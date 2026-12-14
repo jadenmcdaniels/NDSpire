@@ -60,7 +60,7 @@ Dumps must have a decrypted secure area (an encrypted one would need the DS BIOS
 | X / Y | cat / frac |
 | L / R | scratchpad / doc |
 | Start / Select | shift / ctrl |
-| Touchscreen | the touchpad moves a pointer; a click touches |
+| Touchscreen | Touchpad moves, click to tap |
 | Menu | menu or esc |
 | Swap screens | tab |
 | Next layout | = |
