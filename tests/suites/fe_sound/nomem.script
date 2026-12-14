@@ -1,0 +1,8 @@
+# the memory check before an open: a heap too small for the Core is said in the list, the game not opened
+screen games
+press enter
+screen message
+wait 10
+press enter
+screen games
+quit

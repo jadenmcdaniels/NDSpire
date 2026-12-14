@@ -1,0 +1,18 @@
+# M7: ON-CHIP MEMORY's notice and status lines (tools/ui_shots/sram1.sh; fe/trim: no tile, On 2 at every start)
+screen message
+shot sram1-01-notice-not-ended
+press enter
+screen games
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select About
+press enter
+screen about
+shot sram1-05-about-off
+press esc
+press esc
+nav QUIT
+press enter

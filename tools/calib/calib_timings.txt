@@ -1,0 +1,1 @@
+fill=150,write=6,word=3,writeback=30,fastfill=26,tlb=1,tlbsec=10,tlbpage=110,tlbspage=20,ifill=200,clockcost=80,lcdperiod=3000,lcdbusy=200,tlbsdram=407

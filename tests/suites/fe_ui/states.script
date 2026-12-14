@@ -1,0 +1,55 @@
+# SAVES: empty slots save at enter, a state loads at enter, S saves over one after a question; pictures and times
+screen games
+press enter
+screen game
+waitframe 100
+press menu
+screen saves
+expect saves Resume
+shot states_empty
+select Slot 2
+expect saves Slot 2
+press enter
+screen game
+waitframe 160
+press =
+wait 4
+press menu
+screen saves
+select Slot 3
+press enter
+screen game
+waitframe 200
+press menu
+screen saves
+select Slot 2
+press S
+screen dialog
+expect dialog No, keep it
+press enter
+screen saves
+press S
+screen dialog
+press right
+shot states_replace
+press enter
+screen game
+waitframe 260
+press menu
+screen saves
+select Slot 3
+shot states_three
+press enter
+screen game
+wait 3
+shot toast_load
+waitframe 300
+press S
+wait 3
+shot toast_save
+press menu
+screen saves
+select Slot 5
+expect saves Slot 5
+nav QUIT
+press enter

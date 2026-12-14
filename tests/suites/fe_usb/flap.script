@@ -1,0 +1,13 @@
+# fe/usbfix (--port-flap: the controller unreadable every other 133 ms with nothing at the host's end, a CX II
+# with no USB device): one port state logged, quiet after the start's 3 s, no write waits; then a computer's cable
+# (the device's end, flapping the same): one change, quiet again 3 s later
+screen games
+wait 1200
+nav SETTINGS
+wait 60
+audio cable 1
+wait 1200
+nav GAMES
+wait 60
+nav QUIT
+press enter

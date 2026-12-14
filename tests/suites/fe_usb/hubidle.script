@@ -1,0 +1,14 @@
+# review-usbdrive2 N13 (--sleepy, --cost: Auto keeps the sound silent): a calculator game with an idle adapter and the
+# drive on a hub: the hub's OS ticks come (an idle adapter's stream does not serve the OS)
+screen games
+wait 10
+hub plug
+audio plug 48000
+drive plug build/tests/fe_usb/drive.img
+wait 240
+select Traffic Escape DS
+press enter
+screen game
+waitframe 200
+audio log
+quit

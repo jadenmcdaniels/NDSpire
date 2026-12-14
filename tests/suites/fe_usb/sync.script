@@ -1,0 +1,35 @@
+# Fail close after the new temp entry reaches the drive. Resume the uncached
+# ROM read through the usual recovery page, without a physical replug.
+screen game
+waitframe 15
+press S
+waitframe 27
+drive syncfail 1
+press S
+screen drive_lost
+drive protect 0
+press enter
+screen game
+waitframe 45
+press L
+waitframe 50
+# Remount to clear write protection cached by the interrupted transaction.
+drive pull
+wait 20
+drive plug build/tests/fe_usb/sync/drive.img
+screen drive_lost
+press enter
+screen game
+waitframe 60
+press menu
+screen saves
+select Slot 2
+press enter
+screen game
+waitframe 70
+press menu
+screen saves
+select Slot 2
+press enter
+screen game
+quit

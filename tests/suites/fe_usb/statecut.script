@@ -1,0 +1,16 @@
+# review-usbdrive2 N2: a state whose read fails part-way (slot 2: a state's first 2 MB): the game closes, nothing of
+# it written, said
+screen games
+select Traffic Escape DS
+press enter
+screen game
+waitframe 120
+press menu
+screen saves
+select Slot 2
+press enter
+screen games 600
+wait 30
+shot usb_state_cut
+nav QUIT
+press enter

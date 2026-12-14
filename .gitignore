@@ -1,0 +1,13 @@
+build/
+/nds4nspire.tns
+/ndspire.tns
+/_NDSpire.tns
+*.nds
+*.ndz
+*.sav
+*.dst
+!tests/suites/ndz/small.ndz
+__pycache__/
+*.tns
+*.state
+*.elf

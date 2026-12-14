@@ -1,0 +1,23 @@
+# review-usbdrive 9 (--sleepy --hub-before --usb-before): a hub with the drive and the adapter in before the start, all
+# of it suspended at the home screen: the drive replugged into the sleeping hub is never seen (the line says so: the OTG
+# adapter); the OTG adapter out and in with everything on it: both come up
+screen games
+select USB drive
+wait 10
+shot usb_list_hubbefore
+drive pull
+wait 60
+drive plug build/tests/fe_usb/drive.img
+wait 300
+os log
+otg pull
+wait 60
+otg plug
+hub plug
+drive plug build/tests/fe_usb/drive.img
+audio plug 48000
+wait 300
+expect games USB drive
+os log
+nav QUIT
+press enter

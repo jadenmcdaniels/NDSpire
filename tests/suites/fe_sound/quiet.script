@@ -1,0 +1,49 @@
+# deferred writes: a save state pressed right after the adapter comes waits until the tree is quiet (3 s); one
+# pressed while the port keeps changing goes ahead after 10 s; the settings written at the menu's close wait too
+screen games
+press enter
+screen game
+waitframe 200
+audio plug 48000
+wait 2
+press S
+waitframe 600
+echo mark second
+audio unplug
+press S
+wait 60
+audio plug 48000
+wait 60
+audio unplug
+wait 60
+audio plug 48000
+wait 60
+audio unplug
+wait 60
+audio plug 48000
+wait 60
+audio unplug
+wait 60
+audio plug 48000
+wait 60
+audio unplug
+wait 60
+audio plug 48000
+wait 60
+audio unplug
+wait 60
+audio plug 48000
+wait 120
+press menu
+screen saves
+nav SETTINGS
+press down
+screen settings
+select Swap
+press enter
+audio unplug
+press esc
+press esc
+screen game
+waitframe 1800
+quit

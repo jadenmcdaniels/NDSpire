@@ -1,0 +1,7 @@
+# geom2: the geometry skip (FE_API 6) on and off: 480 frames with frameskip 3, then the game closed (the log written)
+screen game
+waitframe 480
+press menu
+screen saves
+nav QUIT
+press enter

@@ -1,0 +1,16 @@
+# fe/trim check (a): a block from an older build with both tiles Off (cpu_jit=0, sram=0): no message, both on (ABOUT)
+screen games
+expect games Game 01
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select About
+press enter
+screen about
+shot about_cpu_old_block
+press esc
+press esc
+nav QUIT
+press enter

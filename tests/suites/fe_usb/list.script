@@ -1,0 +1,33 @@
+# the list without a drive, then one plugged in: the USB DRIVE item and its lines, a folder, BACK
+screen games
+select USB drive
+wait 5
+shot usb_list_nodrive
+drive plug build/tests/fe_usb/drive
+wait 40
+wait 60
+shot usb_list_drive
+press enter
+screen games
+wait 5
+expect games nds/
+shot usb_drive_top
+press enter
+screen games
+wait 220
+shot usb_drive_folder
+select Traffic Escape DS
+expect games Traffic Escape DS
+select Back
+press enter
+screen games
+expect games nds/
+select Back
+press enter
+screen games
+expect games USB drive
+drive pull
+wait 30
+shot usb_list_pulled
+nav QUIT
+press enter

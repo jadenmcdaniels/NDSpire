@@ -1,0 +1,25 @@
+# spu3: plugged in mid-game (mixing from there), then Restart game: the reset keeps mixing (no reopen), sound goes on
+screen games
+press enter
+screen game
+waitframe 50
+audio plug 48000
+waitframe 300
+audio log
+press menu
+screen saves
+nav SETTINGS
+press down
+screen settings
+select More
+press enter
+screen more
+select Restart game
+press enter
+screen dialog
+press right
+press enter
+screen game
+waitframe 300
+audio log
+quit

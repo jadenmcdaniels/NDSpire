@@ -1,0 +1,16 @@
+# review-usbdrive 5: the calculator can't take the save (its files folder read-only here), the drive pulled in the
+# game, Leave: asked again ("could not be kept"), Wait goes back to the page
+gamekeys tests/suites/noods_games/nsmb.keys
+waitframe 3500 20000
+drive pull
+screen drive_lost 20000
+press esc
+screen dialog
+press right
+press enter
+screen dialog 200
+expect dialog Wait
+shot usb_leave_full
+press enter
+screen drive_lost
+quit

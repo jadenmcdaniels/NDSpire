@@ -1,0 +1,23 @@
+# the self-test fails (--jit-mask 4) before the first game with the fast CPU: the game runs without it, a toast says
+# why; ABOUT shows the mask
+screen games
+press enter
+screen game
+waitframe 20
+shot game_cpu_failed
+waitframe 60
+press menu
+screen saves
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select About
+press enter
+screen about
+shot about_cpu_failed
+press esc
+press esc
+nav QUIT
+press enter

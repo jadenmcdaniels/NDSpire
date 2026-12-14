@@ -1,0 +1,4 @@
+# fe_e2e: run 240 emulated frames (the machine's speed is on the command line)
+screen game
+waitframe 240 100000
+quit

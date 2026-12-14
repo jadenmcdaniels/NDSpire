@@ -1,0 +1,18 @@
+# fe/trim: a block from an older build with both tiles Off: the game with the fast CPU; ABOUT in the game
+screen game
+waitframe 80
+press menu
+screen saves
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select About
+press enter
+screen about
+shot about_cpu_old_block_game
+press esc
+press esc
+nav QUIT
+press enter

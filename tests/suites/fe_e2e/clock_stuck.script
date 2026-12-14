@@ -1,0 +1,9 @@
+# clock1: a raise whose step stops on the way up (--clock-fake stuck=35): measured 420, not 432: back to normal, said
+screen game
+waitframe 10
+shot clock1-14-game-not-raised
+waitframe 60
+press menu
+screen saves
+nav QUIT
+press enter

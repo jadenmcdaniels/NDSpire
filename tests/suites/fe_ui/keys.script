@@ -1,0 +1,44 @@
+# KEYS: bind a free key, a key another action has (the question), a key that can't be bound, a second key, clear
+screen games
+nav SETTINGS
+press down
+select Keys
+press enter
+screen keys
+expect keys Up
+shot keys
+select X
+press enter
+expect keys_capture X
+shot keys_capture
+press 7
+expect keys X
+select Y
+press enter
+press del
+screen dialog
+expect dialog Keep
+shot keys_clash
+press right
+expect dialog Use for Y
+press enter
+screen keys
+expect keys Y
+select B
+press enter
+press up
+expect keys_capture B
+press esc
+expect keys B
+select L
+press tab
+expect keys_capture L
+press 9
+expect keys L
+select R
+press del
+shot keys_changed
+press esc
+screen settings
+nav QUIT
+press enter

@@ -1,0 +1,35 @@
+# review-fe3 F4: with Sound Off the adapter plugged in mid-game costs nothing (no burst, no set-up); Sound on again
+# starts its set-up
+screen games
+press enter
+screen game
+waitframe 3
+press menu
+screen saves
+nav SETTINGS
+press down
+screen settings
+select Sound
+press enter
+press esc
+press esc
+screen game
+waitframe 5
+echo mark off
+audio plug 48000
+waitframe 14
+audio log
+echo mark on
+press menu
+screen saves
+nav SETTINGS
+press down
+screen settings
+select Sound
+press enter
+press esc
+press esc
+screen game
+waitframe 24
+audio log
+quit

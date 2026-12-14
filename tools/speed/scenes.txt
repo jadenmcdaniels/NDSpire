@@ -1,0 +1,21 @@
+# The scenes tools/speed/bench.sh measures: NAME ROM FRAMES MEASURE [HARNESS ARGS...]
+# ROM is under $ROMS (default: tools/romdir.sh's build/roms, links to $NDSPIRE_TESTROMS and $NDSPIRE_GAMES; docs/BASELINE.md
+# section 7 says where each came from); frames MEASURE..FRAMES-1 are timed, the boot frames before aren't. Arguments as in
+# tools/speed/headless.cpp (keys=FROM-TO:KEY+KEY,...; touch/X/Y is a bottom-screen touch). "-": none.
+# Each was checked on the PC build: frames dumped every 100 frames show the scene named.
+rockwrestler    rockwrestler.nds   200  100 -
+#   CPU test ROM idling in its menu (LCDC bitmap): both CPUs poll I/O in tight loops
+jamclown        jamclown.nds       700  400 keys=200-204:touch/216/94,240-244:touch/40/94,280-284:touch/128/94,320-324:touch/216/94,360-364:touch/40/94,400-404:touch/128/94,440-444:touch/216/94,480-484:touch/40/94,520-524:touch/128/94,560-564:touch/216/94,600-604:touch/40/94,640-644:touch/128/94,680-684:touch/216/94
+#   small game: 3D-rendered top screen, 2D bottom; a button touched every 40 frames (score changes)
+delve           delve.nds         1300 1000 keys=200-205:start,300-305:a,400-405:a,500-505:a,600-605:a,700-760:right,760-820:down,820-880:left,880-940:up,940-1000:right,1000-1004:a,1050-1110:down,1110-1170:right,1170-1230:up,1230-1290:left,1290-1294:a
+#   roguelike: walking around the camp; the isometric world is drawn by the 3D engine, menus in 2D
+spirits_ds      spirits_ds.nds    1700 1400 keys=700-705:a,800-805:a,900-905:a,1000-1005:a,1100-1105:a,1200-1205:a,1300-1305:a,1400-1700:right
+#   2D platformer: walking right through the first room
+speedtrap       speedtrap.nds     2700 2400 keys=1450-1460:a,1620-1625:a,1720-1725:a,1820-1825:a,1920-1925:a,2000-2700:a
+#   top-down 2D racer: the first race, accelerating (50-140 km/h)
+nmap            nmap.nds           400  100 -
+#   3D tech demo: a normal-mapped floor drawn in 3 alpha-blended passes, static
+minecraftds     minecraftds.nds    700  400 keys=300-500:right,500-700:up
+#   3D voxel world: turning, then walking
+traffic_escape  traffic_escape.nds 800  500 keys=300-305:touch/37/39
+#   3D puzzle: level 1's board with textured cars (bottom screen), timer running

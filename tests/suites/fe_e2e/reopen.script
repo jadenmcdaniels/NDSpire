@@ -1,0 +1,8 @@
+# fe_e2e: the settings came back from the program file (layout 1 = main + inset; the help page not again)
+screen games
+select Traffic Escape DS
+press enter
+screen game
+waitframe 30
+shot reopen_L2
+quit

@@ -1,0 +1,19 @@
+# review-usbdrive 9 (--sleepy, gpSP's Hub 5): a calculator game with the adapter streaming on a hub; the port's power
+# falls under the hub and the hub is dead after it (nothing on it answers): its power restarted between frames, the
+# adapter comes back and streams again
+screen games
+wait 10
+hub plug
+audio plug 48000
+wait 240
+press enter
+screen game
+waitframe 400
+audio log
+hub blip dead
+waitframe 1000
+audio log
+os log
+waitframe 1200
+audio log
+quit

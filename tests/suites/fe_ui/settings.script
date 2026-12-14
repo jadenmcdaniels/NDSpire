@@ -1,0 +1,69 @@
+# every settings tile changes its setting (and the range ones go back with esc); the program file keeps them
+screen games
+nav SETTINGS
+press down
+expect settings Layout
+press left
+expect settings More
+press right
+expect settings Layout
+press enter
+screen layout
+expect layout Single
+shot layouts
+select Stacked
+press enter
+expect settings Layout
+press right
+expect settings Swap
+press enter
+press right
+expect settings Frame skip
+press enter
+expect settings_edit Frame skip
+press right
+press right
+press enter
+expect settings Frame skip
+press right
+expect settings Sound
+press enter
+press right
+expect settings Volume
+press enter
+press left
+press left
+press enter
+press right
+expect settings FPS counter
+press enter
+press right
+expect settings Touch
+press enter
+press right
+expect settings Keys
+press right
+press enter
+screen more
+expect more Touch peek
+press enter
+shot more
+press esc
+expect settings More
+select Volume
+press enter
+press right
+press right
+shot volume_edit
+press esc
+expect settings Volume
+press down
+expect settings Keys
+press up
+press up
+expect settings Swap
+press up
+expect main SETTINGS
+shot settings
+nav QUIT
+press enter

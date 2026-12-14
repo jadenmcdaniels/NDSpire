@@ -1,0 +1,69 @@
+/* r3df internals shared by r3df_raster.c, r3df_span.c and r3df_tex.c */
+#ifndef R3DF_INT_H
+#define R3DF_INT_H
+#include "r3df.h"
+
+#define R3DF_INLINE static inline __attribute__((always_inline))
+#define R3DF_BIT(i) (1U << (i))
+/* per-span and per-pixel counters: PC builds (r3dstats=1); compiled out of the ARM builds the bench measures */
+#if !defined(__arm__) || defined(R3DF_COUNT)
+#define R3DF_CNT(x) (x)
+#define R3DF_COUNTING 1
+#else
+#define R3DF_COUNTING 0
+#define R3DF_CNT(x) ((void)0)
+#endif
+
+enum { R3DF_TEX_NONE = 0, R3DF_TEX_IDX8, R3DF_TEX_RAW32, R3DF_TEX_IDX16 };
+typedef struct r3df_tex {
+    uint32_t k0, k1, k2;   /* key: address | format << 24 | transparent0 << 28, palette address, sizeS | sizeT << 16 */
+    uint32_t hash;         /* of the source bytes at decode */
+    uint32_t frame;        /* last frame the hash was checked */
+    uint32_t palLo, palHi; /* 4x4: the palette byte range the blocks read (relative to the palette address) */
+    uint8_t kind, shT, opaque;
+    uint16_t nsets;        /* 4x4: the palette sets' words (their 8 palette bytes are what the hash covers) */
+    uint16_t lutN;         /* IDX8: reachable LUT entry count (4, 16, 256, or 4*nsets/ncol for 4x4) */
+    const uint8_t *rowFlags; /* bit 0: single colour; bit 1: all texels opaque */
+    const uint16_t *sets;
+    void *data;            /* uint8_t[] (IDX8), uint16_t[] (IDX16: 4x4 with more than 64 palette sets) or uint32_t[]
+                            * (RAW32), sizeS * sizeT texels, row-major */
+    const uint32_t *lut;   /* IDX8: 256 RGBA6 words; IDX16: 4 per palette set */
+} r3df_tex;
+
+void r3df_tex_frame_begin(const r3df_out *output);
+int r3df_tex_reset_happened(void);
+const r3df_tex *r3df_tex_get(const r3d_ctx *c, const r3d_poly *p);
+const r3df_tex *r3df_tex_overflow(void);
+int r3df_tex_changed_since(const r3d_ctx *c, const r3d_poly *p, const r3df_tex *e);
+
+/* per polygon, made once per frame */
+typedef struct r3df_poly {
+    const r3d_poly *p;
+    const r3df_tex *tex;
+    const r3d_ctx *ctx;
+    uint16_t idx;
+    int16_t top, bot;      /* lines [top, bot) after the horizontal-line rule, unclipped */
+    uint8_t cls, flat, white, trans;
+    uint8_t w2;            /* the assembler stepping walker's polygon: set by r3df_w2_mask in the frames it runs in only
+                            * (rfin; a padding byte: the record stays 40 bytes) */
+    uint32_t kflags;
+    r3df_kernel_fn kern;   /* the span kernel for linear spans (edge W equal) */
+    r3df_kernel_fn kernP;  /* and for perspective spans */
+    uint32_t color;        /* flat colour RGBA6 with the polygon alpha */
+} r3df_poly;
+
+extern int r3df_use_asm;
+#if R3DF_COUNTING
+/* counting builds only (dec05 others, r3dstats=1): kernel calls, pixel visits and pass-1 survivors by the kernel's
+ * flag word (R3DF_KF_*; bit 31 a two-pass kernel, bit 30 the generic kernel), r3df_span.c; printed at exit */
+void r3df_knt_add(uint32_t key, uint32_t px, uint32_t pass);
+void r3df_knt_print(void);
+#endif
+#if defined(__arm__)
+extern const uint16_t r3df_eqw_q[257];
+extern const uint8_t r3df_eqw_r[257];
+int32_t r3df_white8_eqw_flatzt_arm(const r3df_kspan *k, int32_t stepQ, int32_t stepR);
+int32_t r3df_trans8_eqw_flatzt_arm(const r3df_kspan *k, int32_t stepQ, int32_t stepR);
+#endif
+
+#endif

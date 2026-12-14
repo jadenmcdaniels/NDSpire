@@ -1,0 +1,19 @@
+# clock1: a game at 432 MHz (gpSP's fake switch): the toast, the HUD, the menu at normal, back at 432, a state saved
+# in the game (normal for its write), the quit
+screen game
+waitframe 10
+shot clock1-10-game-toast-432
+waitframe 240
+shot clock1-11-game-hud-432
+press S
+waitframe 300
+press menu
+screen saves
+shot clock1-12-menu
+press esc
+screen game
+waitframe 400
+press menu
+screen saves
+nav QUIT
+press enter

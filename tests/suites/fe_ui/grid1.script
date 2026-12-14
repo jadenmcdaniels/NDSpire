@@ -1,0 +1,36 @@
+# one game (and the USB DRIVE item after it, r19's GAMES): the arrows stop at the row's ends; the top row wraps; esc
+# in the grid goes to the row, on the row to QUIT
+screen games
+expect games Game 01
+press right
+expect games USB drive
+press right
+expect games USB drive
+press left
+expect games Game 01
+press down
+expect games Game 01
+press up
+expect main GAMES
+press right
+expect main QUIT
+press right
+expect main SETTINGS
+press left
+expect main QUIT
+press left
+expect main GAMES
+press down
+expect games Game 01
+press esc
+expect main GAMES
+press esc
+expect main QUIT
+press down
+expect main QUIT
+press left
+press down
+expect games Game 01
+shot grid1
+nav QUIT
+press enter

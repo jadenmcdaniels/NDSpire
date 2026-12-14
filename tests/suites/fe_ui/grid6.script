@@ -1,0 +1,17 @@
+# six games and the USB DRIVE item: down from the last row goes round
+screen games
+press right
+press right
+expect games Game 03
+press down
+expect games Game 06
+press down
+expect games USB drive
+press down
+expect games Game 01
+press down
+press right
+expect games Game 05
+shot grid6
+nav QUIT
+press enter

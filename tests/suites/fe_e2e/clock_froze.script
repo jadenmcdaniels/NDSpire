@@ -1,0 +1,9 @@
+# clock1: the game after a start that found the marker of a freeze: gpSP's toast once, the game at normal
+screen game
+waitframe 10
+shot clock1-13-game-froze-toast
+waitframe 120
+press menu
+screen saves
+nav QUIT
+press enter

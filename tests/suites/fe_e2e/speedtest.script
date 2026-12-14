@@ -1,0 +1,23 @@
+# fe/prof1: SETTINGS > MORE > SPEED TEST in a game: 3 x 600 frames unpaced, the result page, back to the game
+screen game
+waitframe 120
+press menu
+screen saves
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select Speed test
+shot speedtest_where
+press enter
+screen game
+screen message 400000
+shot speedtest_result
+press enter
+screen game
+waitframe 2100
+press menu
+screen saves
+nav QUIT
+press enter

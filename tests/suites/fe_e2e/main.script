@@ -1,0 +1,123 @@
+# fe_e2e: games -> the first-run help -> game -> swap -> touch -> touch-peek -> layout cycle -> menu -> save state ->
+# load state -> layout page -> quit
+screen games
+shot list
+select Traffic Escape DS
+press enter
+screen help
+shot help_first
+press enter
+screen game
+waitframe 300
+shot game_L1_top
+press tab
+wait 6
+shot game_L1_bottom
+# the bottom screen shown: contact moves the cursor (precise), the pad's click is the pen
+touch 1164 845
+wait 4
+shot touch_cursor
+click 1
+wait 3
+shot touch_pen
+click 0
+untouch
+wait 2
+press tab
+wait 2
+# the top screen shown: no touch reaches the game
+touch 0 0
+click 1
+wait 3
+click 0
+untouch
+wait 2
+# touch-peek on (SETTINGS / MORE): a touch shows the bottom screen and reaches the game
+press menu
+screen saves
+shot single_resume
+nav SETTINGS
+press down
+screen settings
+select More
+press enter
+screen more
+select Touch peek
+press enter
+press esc
+screen settings
+press esc
+expect main SETTINGS
+press esc
+screen game
+touch 0 0
+click 1
+wait 3
+shot touch_peek
+click 0
+untouch
+wait 40
+press menu
+screen saves
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select Touch peek
+press enter
+press esc
+press esc
+press esc
+screen game
+press =
+wait 6
+shot game_L2
+press =
+wait 6
+shot game_L3
+press =
+wait 6
+shot game_L4
+press =
+wait 6
+press menu
+screen saves
+expect saves Resume
+shot menu
+select Slot 1
+press enter
+screen game
+wait 4
+shot menu_saved
+press menu
+screen saves
+select Slot 1
+shot saves_one
+press enter
+screen game
+wait 4
+shot after_load
+press menu
+screen saves
+nav SETTINGS
+press down
+select Layout
+press enter
+screen layout
+select With inset
+shot layout_page
+press enter
+screen settings
+press esc
+press esc
+screen game
+wait 4
+press menu
+screen saves
+nav GAMES
+press down
+screen games
+shot list_again
+nav QUIT
+press enter

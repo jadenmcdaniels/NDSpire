@@ -1,0 +1,11 @@
+# clock1: a game at 432 whose lowering is always refused (--clock-fake nolower): the quit's message says to reset
+screen game
+waitframe 60
+press menu
+screen saves
+nav QUIT
+press enter
+screen message
+expect message The CPU speed could not be put back
+shot clock1-17-quit-not-put-back
+press enter

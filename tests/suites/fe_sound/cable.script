@@ -1,0 +1,19 @@
+# review-fe2 N5: a computer's cable in (the calculator the device), Sound switched on: no "plug it in again"
+screen games
+audio cable 1
+press enter
+screen game
+waitframe 30
+press menu
+screen saves
+nav SETTINGS
+press down
+screen settings
+select Sound
+press enter
+wait 10
+press esc
+press esc
+screen game
+waitframe 60
+quit

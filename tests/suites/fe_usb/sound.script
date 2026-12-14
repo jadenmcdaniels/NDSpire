@@ -1,0 +1,18 @@
+# the sound adapter and the drive together (a hub): the adapter streams while the game reads the drive
+wait 10
+audio plug 48000
+screen games
+select USB drive
+press enter
+screen games
+select nds/
+press enter
+screen games
+wait 220
+select Traffic Escape DS
+press enter
+screen game
+waitframe 900
+audio log
+drive log
+quit

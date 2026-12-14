@@ -1,0 +1,34 @@
+# Sound off at the start (the program file), the adapter in, Sound switched on: TI's OS never offers a device that
+# was in before the driver registered: the menu says to plug it in again; after that it plays
+screen games
+audio plug 48000
+press enter
+screen game
+waitframe 60
+press menu
+screen saves
+nav SETTINGS
+press down
+screen settings
+select Sound
+press enter
+wait 30
+nav SETTINGS
+press down
+screen settings
+select More
+press enter
+screen more
+select Restart game
+press enter
+screen dialog
+press right
+press enter
+screen game
+waitframe 200
+audio unplug
+waitframe 260
+audio plug 48000
+waitframe 500
+audio log
+quit

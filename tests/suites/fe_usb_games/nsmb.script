@@ -1,0 +1,20 @@
+# NSMB from the drive with the noods_games key script; its battery save at the menu: the drive out, kept; back in, written
+gamekeys tests/suites/noods_games/nsmb.keys
+shotframe 3399 usbnsmb_f3399
+shotframe 3699 usbnsmb_f3699
+waitframe 3699 20000
+drive pull
+wait 2
+press menu
+screen saves
+wait 10
+shot usb_save_kept
+drive plug build/tests/fe_usb_games/drive.img
+wait 200
+press esc
+wait 5
+press menu
+screen saves
+wait 10
+shot usb_save_written
+quit

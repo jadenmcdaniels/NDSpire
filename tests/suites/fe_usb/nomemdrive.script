@@ -1,0 +1,22 @@
+# review-usbdrive 10: a drive that can't be opened for lack of memory: its folder shows it once, the keys work, no
+# refresh without end; with memory, enter on USB DRIVE tries again and it opens
+drive nomem 1
+screen games
+drive plug build/tests/fe_usb/drive
+wait 60
+select USB drive
+press enter
+screen games
+wait 120
+shot usb_drive_nomem
+expect games Back
+press enter
+screen games
+expect games USB drive
+drive nomem 0
+press enter
+screen games
+wait 30
+expect games nds/
+nav QUIT
+press enter

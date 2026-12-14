@@ -1,0 +1,5 @@
+# abort()'s USB stop (__wrap_abort's devices_abort) with a drive attached: the drive driver stopped too
+screen games
+wait 120
+audio abort
+quit

@@ -1,0 +1,9 @@
+# review-fe3 F7: the abort path's USB stop with an adapter playing: the driver retired, the ring not freed
+screen games
+audio plug 48000
+press enter
+screen game
+waitframe 200
+audio abort
+waitframe 220
+quit

@@ -1,0 +1,10 @@
+# clock1: a start that finds the raised speed's marker and the fast CPU's: one page naming both first
+screen message
+expect message A run at a raised CPU speed did not end
+shot clock1-19-notice-both
+press enter
+screen message
+press enter
+screen games
+nav QUIT
+press enter

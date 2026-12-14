@@ -1,0 +1,4 @@
+# an abort() in a game with the fast CPU (not the JIT's own error): the marker in the file stays RUNNING
+screen game
+waitframe 60
+abort

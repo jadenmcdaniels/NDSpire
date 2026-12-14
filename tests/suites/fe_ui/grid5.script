@@ -1,0 +1,37 @@
+# five games and the USB DRIVE item, three and three: left and right stop at a row's ends, down from the last row
+# goes round to the first
+screen games
+expect games Game 01
+press right
+expect games Game 02
+press right
+expect games Game 03
+press right
+expect games Game 03
+press down
+expect games USB drive
+press down
+expect games Game 03
+press left
+expect games Game 02
+press left
+expect games Game 01
+press left
+expect games Game 01
+press down
+expect games Game 04
+press right
+expect games Game 05
+press right
+expect games USB drive
+press right
+expect games USB drive
+press up
+expect games Game 03
+press up
+expect main GAMES
+press down
+expect games Game 03
+shot grid5
+nav QUIT
+press enter

@@ -1,0 +1,56 @@
+# fe/trim (2026-12-13: no Fast CPU and no On-chip memory tiles): a fresh program file: no message, the fast
+# CPU on (not tested yet: no game opened), on-chip memory On 2; SETTINGS has nine tiles, MORE five without a game;
+# ABOUT says both
+screen games
+expect games Game 01
+nav SETTINGS
+press down
+expect settings Layout
+press left
+expect settings More
+press right
+expect settings Layout
+press right
+expect settings Swap
+press right
+expect settings Frame skip
+press right
+expect settings Sound
+press right
+expect settings Volume
+press right
+expect settings FPS counter
+press right
+expect settings Touch
+press right
+expect settings Keys
+press right
+expect settings More
+press right
+expect settings Layout
+shot settings_no_cpu_tile
+select More
+press enter
+screen more
+expect more Touch peek
+press right
+expect more Sound device
+press right
+expect more How to play
+press right
+expect more About
+press right
+expect more CPU speed
+press right
+expect more Touch peek
+press left
+expect more CPU speed
+shot more_no_sram_tile
+select About
+press enter
+screen about
+shot about_cpu_on
+press esc
+press esc
+nav QUIT
+press enter

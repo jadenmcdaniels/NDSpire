@@ -1,0 +1,29 @@
+# clock1: SETTINGS > MORE > CPU speed (clockmode.h): Normal -> 408 -> 420 -> 432 -> Normal, then 432 kept
+screen games
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select CPU speed
+expect more CPU speed
+shot clock1-00-tile-normal
+press enter
+press enter
+press enter
+shot clock1-01-tile-432
+press enter
+shot clock1-03-tile-back-to-normal
+press enter
+press enter
+press enter
+select About
+press enter
+screen about
+shot clock1-04-about-432
+press esc
+screen more
+press esc
+press esc
+nav QUIT
+press enter

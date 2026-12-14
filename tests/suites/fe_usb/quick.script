@@ -1,0 +1,21 @@
+# review-usbdrive 11: pulled and plugged back between two reads: the page opens the drive (not the game's frame) and
+# the game goes on by itself
+screen games
+select USB drive
+press enter
+screen games
+select nds/
+press enter
+screen games
+wait 220
+select Traffic Escape DS
+press enter
+screen game
+waitframe 200
+drive late 0
+drive pull
+drive plug build/tests/fe_usb/drive.img
+screen drive_lost 600
+screen game 600
+waitframe 400
+quit

@@ -1,0 +1,8 @@
+# fe_e2e, dec12-pace: fast forward (the F key, gpSP's) on after 120 frames, off after 600 more
+screen game
+waitframe 120 100000
+press F
+waitframe 720 100000
+press F
+waitframe 840 100000
+quit

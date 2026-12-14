@@ -1,0 +1,47 @@
+# the fast CPU on (the program file says cpu_jit=1): a game with it, its frame hashes (--hashes); a state saved, played
+# on, loaded; then Restart game (nds_core_reset keeps the JIT); quit from the menu (marker OK)
+screen game
+waitframe 150
+press menu
+screen saves
+select Slot 1
+press enter
+screen game
+waitframe 260
+press menu
+screen saves
+select Slot 1
+press enter
+screen game
+echo after the load
+wait 120
+press menu
+screen saves
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select Restart game
+press enter
+screen dialog
+press right
+press enter
+screen game
+echo after the reset
+wait 160
+press menu
+screen saves
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select About
+press enter
+screen about
+press esc
+press esc
+press esc
+nav QUIT
+press enter

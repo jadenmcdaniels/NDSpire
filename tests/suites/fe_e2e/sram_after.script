@@ -1,0 +1,17 @@
+# M7: the start after a run with ON-CHIP MEMORY that did not end (its marker left): the message once, ABOUT's line
+screen message
+expect message On-chip memory was switched off
+press enter
+screen games
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select About
+press enter
+screen about
+press esc
+press esc
+nav QUIT
+press enter

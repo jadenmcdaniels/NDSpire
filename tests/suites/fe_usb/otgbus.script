@@ -1,0 +1,18 @@
+# review-usbdrive3 R6 (--sleepy): the OTG adapter replugged with the hub and the drive on it (the hub toast's own
+# advice); the controller's bus structure built anew: the hub watch learns it again and sees the hub again
+screen games
+select USB drive
+wait 10
+hub plug
+drive plug build/tests/fe_usb/drive.img
+wait 240
+otg pull
+wait 60
+otg plug
+hub plug
+drive plug build/tests/fe_usb/drive.img
+wait 300
+expect games USB drive
+os log
+nav QUIT
+press enter

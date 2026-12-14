@@ -1,0 +1,21 @@
+# the drive pulled out in the game: the game waits; plugged back: it goes on (frames hashed to 600)
+screen games
+select USB drive
+press enter
+screen games
+select nds/
+press enter
+screen games
+wait 220
+select Traffic Escape DS
+press enter
+screen game
+waitframe 200
+drive pull
+screen drive_lost 600
+wait 30
+shot usb_drive_lost
+drive plug build/tests/fe_usb/drive.img
+screen game 2000
+waitframe 600
+quit

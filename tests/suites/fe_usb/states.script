@@ -1,0 +1,35 @@
+# a state of a drive game saved to its slot on the drive and loaded back; the drive pulled: the save fails, said
+screen games
+select USB drive
+press enter
+screen games
+select nds/
+press enter
+screen games
+wait 220
+select Traffic Escape DS
+press enter
+screen game
+waitframe 150
+press menu
+screen saves
+select Slot 1
+press enter
+screen game
+waitframe 250
+press menu
+screen saves
+wait 30
+select Slot 1
+shot usb_saves_slot
+press enter
+screen game
+waitframe 300
+drive pull
+press menu
+screen saves
+select Slot 2
+press enter
+wait 20
+shot usb_save_failed
+quit

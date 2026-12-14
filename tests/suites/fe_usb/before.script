@@ -1,0 +1,13 @@
+# a drive in before the program started (never offered by TI's OS): the replug line; replugged, it opens
+screen games
+select USB drive
+wait 10
+shot usb_list_replug
+drive pull
+wait 10
+drive plug build/tests/fe_usb/drive.img
+wait 120
+expect games USB drive
+shot usb_list_after_replug
+nav QUIT
+press enter

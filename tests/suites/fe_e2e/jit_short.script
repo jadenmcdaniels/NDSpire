@@ -1,0 +1,10 @@
+# the game fits without the fast CPU but not with it (--heap-kb), or the open with it fails (--fail-alloc): it opens
+# without it, with a toast in the game
+screen game
+waitframe 20
+shot game_cpu_no_memory
+waitframe 60
+press menu
+screen saves
+nav QUIT
+press enter

@@ -1,0 +1,21 @@
+# spu3: plugged in mid-game but the core's sound ring cannot be had (--fail-ring): the game stays silent, said once
+screen games
+press enter
+screen game
+waitframe 50
+audio plug 48000
+waitframe 300
+press menu
+screen saves
+nav SETTINGS
+press down
+screen settings
+select Sound
+press enter
+press enter
+press enter
+press esc
+press esc
+screen game
+waitframe 50
+quit

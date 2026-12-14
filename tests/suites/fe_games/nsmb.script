@@ -1,0 +1,7 @@
+# fe_games: NSMB through the PC frontend with the headless runner's key script; shots of frames 3399 and 3699
+gamekeys tests/suites/noods_games/nsmb.keys
+shotframe 3399 nsmb_f3399
+shotframe 3699 nsmb_f3699
+waitframe 3699 10000
+wait 2
+quit

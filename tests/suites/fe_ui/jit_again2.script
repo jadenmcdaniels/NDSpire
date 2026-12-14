@@ -1,0 +1,5 @@
+# the start after: no message
+screen games
+expect games Game 01
+nav QUIT
+press enter

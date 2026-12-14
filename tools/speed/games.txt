@@ -1,0 +1,29 @@
+# The bench games (your own dumps): tools/speed/bench.sh with SCENES=speed/games.txt (same format as speed/scenes.txt;
+# ROM is under $ROMS, default tools/romdir.sh's build/roms, whose games/ links to $NDSPIRE_GAMES). Never copy them.
+# Each boots on the PC build to frame state=S with its input script (speed/games/NAME.keys) and saves a NooDS
+# state there; the ARM runs load it and run frames S+1..FRAMES-1, timing MEASURE..FRAMES-1 (see
+# tools/speed/calc_speed.sh). Checked on the PC build: the frames dumped every 30-100 frames show the scene named.
+mkds      games/mkds.nds      2460  2160 args=tools/speed/games/mkds.keys state=2150
+#   Mario Kart DS, Grand Prix 50cc, Figure-8 Circuit, first lap from just after START: 3D kart racing on the
+#   top screen (8 karts, track, stands), 2D map on the bottom; A held
+nsmb      games/nsmb.nds      3700  3400 args=tools/speed/games/nsmb.keys state=3390
+#   New Super Mario Bros., World 1-1: running right and jumping (coins, Goombas, scrolling 2D layers, 3D Mario
+#   model); 2D HUD on the bottom screen
+platinum  games/platinum.nds 19360 19060 args=tools/speed/games/platinum.keys state=19049
+#   Pokemon Platinum, new game: walking around Twinleaf Town after leaving home (overworld drawn by the 3D
+#   engine, sprites as 3D quads), bottom screen a static 2D background
+# --- scenes added in WI-3 (made on the PC build; each checked by dumping frames from boot) ---
+nsmb-map  nsmb.nds       5100  4800 args=tools/speed/games/nsmb-map.keys state=4790
+#   NSMB: 1-1 finished by the key script, then World 1's 3D map (top) with the world strip (bottom), idle
+mkds-menu-L3 mkds.nds    1700  1400 args=tools/speed/games/mkds-menu-L3.keys state=1390
+#   MKDS: the Select Cup menu, idle (top: course list + course preview cycling, bottom: cups); both engines
+plat-bag  platinum.nds  19500 19200 args=tools/speed/games/plat-bag.keys state=19190
+#   Platinum: X menu, Bag open, pockets switched with the d-pad (2D touch menus, no 3D map)
+plat-door platinum.nds  20050 19550 args=tools/speed/games/plat-door.keys state=19540
+#   Platinum: Twinleaf Town, walking into the player's house, standing inside, and back out (overlay and map loads)
+# --- heavy scenes (2026-11-29): the first scenes seen on the calculator; no key script, the game shows them by itself ---
+nsmb-intro  games/nsmb.nds  1600 1300 state=1290
+#   NSMB: the opening cutscene (Peach and Mario, Bowser Jr.): full 3D, the ARM9 busy the whole frame. On the calculator
+#   (build 14d0e1d, one screen, 1 frame in 3 drawn, interpreter) the HUD read 4%; the model says 423.7 ms = 3.9%.
+nsmb-intro2 games/nsmb.nds  1100  800 state=790
+#   NSMB: the frames before it (269.5 model ms in the same configuration)

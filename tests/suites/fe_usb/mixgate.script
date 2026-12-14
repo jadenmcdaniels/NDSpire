@@ -1,0 +1,26 @@
+# mix-gate (--sleepy): a hub with the drive at the list, no adapter: a game from the drive opens silent; the adapter
+# plugged into the hub at frame 150: mixing from the frame after its set-up; pulled at frame 400: silent again
+wait 10
+hub plug
+drive plug build/tests/fe_usb/drive.img
+wait 240
+screen games
+select USB drive
+press enter
+screen games
+select nds/
+press enter
+screen games
+wait 220
+select Traffic Escape DS
+press enter
+screen game
+waitframe 150
+audio plug 48000
+waitframe 400
+audio log
+audio unplug
+waitframe 550
+audio log
+os log
+quit

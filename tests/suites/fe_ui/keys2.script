@@ -1,0 +1,13 @@
+# KEYS: reset to the keys as they came
+screen games
+nav SETTINGS
+press down
+select Keys
+press enter
+screen keys
+select Reset keys
+press enter
+press esc
+screen settings
+nav QUIT
+press enter

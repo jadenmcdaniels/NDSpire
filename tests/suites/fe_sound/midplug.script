@@ -1,0 +1,11 @@
+# spu3: no adapter at the open (silent), plugged in at frame 100: the core mixes from the next frame; what reaches the
+# device is the core's PCM from there (against the headless runner's spusilent=1 spumix=F)
+audio raw build/tests/fe_sound/midplug.raw
+screen games
+press enter
+screen game
+waitframe 100
+audio plug 48000
+waitframe 700
+audio log
+quit

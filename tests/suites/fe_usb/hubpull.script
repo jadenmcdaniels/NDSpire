@@ -1,0 +1,28 @@
+# review-usbdrive 9 (--sleepy): the hub with the drive pulled out in a game from the drive; 5 s later it is back with
+# the drive: the game goes on
+wait 10
+hub plug
+drive plug build/tests/fe_usb/drive.img
+wait 240
+screen games
+select USB drive
+press enter
+screen games
+select nds/
+press enter
+screen games
+wait 220
+select Traffic Escape DS
+press enter
+screen game
+waitframe 300
+hub pull
+screen drive_lost 600
+wait 300
+os log
+hub plug
+drive plug build/tests/fe_usb/drive.img
+screen game 2000
+waitframe 300
+os log
+quit

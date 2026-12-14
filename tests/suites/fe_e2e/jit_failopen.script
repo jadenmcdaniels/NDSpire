@@ -1,0 +1,9 @@
+# review-fejit 9: the self-test fails at the game's open (--jit-mask 4): the game without the fast CPU, a toast says why
+screen game
+waitframe 20
+shot game_cpu_test_failed
+waitframe 60
+press menu
+screen saves
+nav QUIT
+press enter

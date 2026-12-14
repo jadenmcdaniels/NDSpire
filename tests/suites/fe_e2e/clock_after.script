@@ -1,0 +1,4 @@
+# clock1: a start with no game (the marker of an abort at 432 found)
+screen games
+nav QUIT
+press enter

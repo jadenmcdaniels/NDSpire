@@ -1,0 +1,9 @@
+# fe/ndspire: the layout key once in a game, then quit (the settings written into the program file)
+screen game
+waitframe 20
+press =
+wait 4
+press menu
+screen saves
+nav QUIT
+press enter

@@ -1,0 +1,61 @@
+# a slow machine (--cost 20000: 1.6 emulated frames a second): Auto stays silent; On plays what there is; Off nothing
+audio raw build/tests/fe_sound/slow.raw
+screen games
+audio plug 44100
+# mix-gate: the list's ticks give the OS its time: the adapter set up before the game opens
+wait 60
+press enter
+screen game
+waitframe 40
+echo mark auto
+audio log
+press menu
+screen saves
+nav SETTINGS
+press down
+screen settings
+select Sound
+press enter
+press enter
+press esc
+press esc
+screen game
+waitframe 80
+echo mark on
+audio log
+press menu
+screen saves
+nav SETTINGS
+press down
+screen settings
+select Sound
+press enter
+press enter
+press esc
+press esc
+screen game
+waitframe 120
+echo mark off
+audio log
+press menu
+screen saves
+nav SETTINGS
+press down
+screen settings
+select Sound
+press enter
+press enter
+nav SETTINGS
+press down
+screen settings
+select More
+press enter
+screen more
+select Restart game
+press enter
+screen dialog
+press right
+press enter
+screen game
+waitframe 5
+quit

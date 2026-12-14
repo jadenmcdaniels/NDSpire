@@ -1,0 +1,17 @@
+# review-usbdrive2 N11 (--sleepy): the hub's bus learnt once: the adapter's device pointer going stale after it left
+# does not lose the hub
+screen games
+select USB drive
+wait 10
+hub plug
+audio plug 48000
+wait 300
+audio unplug
+audio staledev 1
+wait 120
+drive plug build/tests/fe_usb/drive.img
+wait 240
+expect games USB drive
+os log
+nav QUIT
+press enter

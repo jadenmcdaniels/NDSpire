@@ -1,0 +1,135 @@
+diff --git a/src/core/cpu/interp_glue.cpp b/src/core/cpu/interp_glue.cpp
+index ab61779..6ca4a94 100644
+--- a/src/core/cpu/interp_glue.cpp
++++ b/src/core/cpu/interp_glue.cpp
+@@ -219,6 +219,20 @@ struct BlkGlue {
+             static_assert(NDS_SPU_SAMPLE == INTERP_TASK_SPU_SAMPLE, "the assembler dispatcher's id of the SPU's event");
+             if (core.events[0].task != NDS_SPU_SAMPLE) { interp_ctx_t *mx = ctx(&core); if (mx) mx->cpu[0].memo_ev++; }
+ #ifndef __arm__
++            {   /* KLPROBE (stage-0 sizing of lane klines, PC only, temporary): every dispatched event */
++                static FILE *klp = (FILE *) 1;
++                if (klp == (FILE *) 1) { const char *f = getenv("NDS_KLPROBE"); klp = f ? fopen(f, "w") : 0; }
++                if (klp) {
++                    int t = core.events[0].task;
++                    uint32_t tm = core.globalCycles, v0 = core.gpu.readVCount(), q0 = core.gpu.quickLines;
++                    g_kl_out = 0; g_kl_fail = 0;
++                    core.tasks[t]();
++                    fprintf(klp, "%d %u %u %u %d %d %d %x\n", t, tm, v0, core.gpu.quickLines - q0,
++                            (int) core.interpreter[0].halted, (int) core.interpreter[1].halted, g_kl_out, g_kl_fail);
++                    core.events.erase(core.events.begin());
++                    continue;
++                }
++            }
+             if (g_evlog) {
+                 int t = core.events[0].task;
+                 uint32_t f0 = core.interpreter[0].irf, f1 = core.interpreter[1].irf;
+diff --git a/src/core/cpu/irq_memo_glue.h b/src/core/cpu/irq_memo_glue.h
+index 217430d..eaa63a8 100644
+--- a/src/core/cpu/irq_memo_glue.h
++++ b/src/core/cpu/irq_memo_glue.h
+@@ -28,6 +28,24 @@ enum { MA_NONE, MA_SIZE, MA_LONG, MA_IO, MA_INSN, MA_IRQ, MA_MEM, MA_GEN, MA_END
+ static const char *const memo_why[MA_COUNT] = { "", "size", "long", "io", "insn", "irq", "mem", "code", "end", "unstable", "alias", "reset" };
+ /* why a record whose registers matched was not applied */
+ enum { RJ_OK, RJ_IO, RJ_WINDOW, RJ_MEM, RJ_TLB, RJ_COUNT };
++#ifndef __arm__
++/* KLPROBE (stage-0 sizing of lane klines, PC only, temporary): memo_irq's outcome for the probe in run_tasks */
++static int g_kl_out;
++static uint32_t g_kl_fail;
++#define KL_OUT(v) (g_kl_out = (v))
++#else
++#define KL_OUT(v) ((void) 0)
++#endif
++#if defined(__arm__) && defined(NDS_PRESENT_MODEL_KLMARK)
++/* KLMARK (stage-0 sizing of lane klines, model build only, temporary): the model's frame mark at every application;
++ * twice after a full replay, so that the segments that end in a token application can be told apart */
++extern "C" void timing_frame_mark(uint32_t);
++#define KL_MARK1() timing_frame_mark(1)
++#define KL_MARK2() (timing_frame_mark(2), timing_frame_mark(2))
++#else
++#define KL_MARK1() ((void) 0)
++#define KL_MARK2() ((void) 0)
++#endif
+ 
+ /* A record. Its runs: n_r of words loaded, then n_w of words stored to; each kind's whole words first (ascending, a run
+  * inside one 16 KB page, cnt words), then its words touched in part (cnt 0). body: the runs' values in that order (a
+@@ -834,13 +852,34 @@ static uint32_t g_memo_nfull;
+         interp_ctx_t *x = ctx(core);
+         interp_cpu_t *st = &x->cpu[0];
+         Interpreter &i = core->interpreter[0];
+-        if (__builtin_expect(st->memo_rec, 0)) { memo_end(st, MA_IRQ); return 0; }   /* a second interrupt inside a recorded response */
++        if (__builtin_expect(st->memo_rec, 0)) { KL_OUT(9); memo_end(st, MA_IRQ); return 0; }   /* a second interrupt inside a recorded response */
+         /* taken (BlkGlue::interrupt's test), from halt and nothing else holding the ARM9 */
+         MemoRec *tok = m.tok;
+         m.tok = 0;
+-        if (i.halted != 1 || !i.ime || !(i.ie & i.irf) || (st->cpsr & 0x80)) return 0;
++        if (i.halted != 1 || !i.ime || !(i.ie & i.irf) || (st->cpsr & 0x80)) { KL_OUT(4); return 0; }
+         m.stat.triggers++;
++#ifndef __arm__
++        g_kl_fail = tok ? 0 : 0x80000000u;
++        if (tok) {
++            const MemoRec &r = *tok;
++            const Interpreter &o = core->interpreter[1];
++            uint32_t f = 0;
++            if (st->memo_ev - core->gpu.quickLines != m.tok_ev + 1) f |= 1;
++            if (st->c != m.tok_c9 || i.cycles != m.tok_c9) f |= 2;
++            if (!o.halted) f |= 4;
++            if (o.cycles != m.tok_c7) f |= 8;
++            if (!(i.ime == r.io_e[0] && (uint32_t) i.ie == r.io_e[1] && (uint32_t) (i.ie >> 32) == r.io_e[2] &&
++                  (uint32_t) i.irf == r.io_e[3] && (uint32_t) (i.irf >> 32) == r.io_e[4])) f |= 16;
++            if (!core->spu.memoApart(0, 0)) f |= 32;
++            if (!memo_live(r, st)) f |= 64;
++            if (r.iew && core->gpu3D.gxPending) f |= 128;
++            if (!jit_memo_ok(st)) f |= 256;
++            if (!memo_window(core, core->globalCycles, r.c_end, r)) f |= 512;
++            g_kl_fail = f;
++        }
++#endif
+         if (tok && memo_tok_ok(core, st, *tok, core->globalCycles)) {
++            KL_OUT(1);
+             MemoRec &r = *tok;
+             r.hits++;
+             r.stamp = m.stat.triggers;
+@@ -850,13 +889,14 @@ static uint32_t g_memo_nfull;
+ #endif
+             memo_tok_commit(core, st, r, core->globalCycles);
+             m.stat.replays++;
++            KL_MARK1();
+             return 1;
+         }
+-        if (!core->interpreter[1].halted) { m.stat.rej_arm7++; return 0; }
++        if (!core->interpreter[1].halted) { KL_OUT(5); m.stat.rej_arm7++; return 0; }
+         /* what a response depends on besides its key: the HLE BIOS takes the interrupt and is in no IntrWait, DS mode,
+          * no store log, no lockstep shadow, no heat count (and geometry batched, for a record that writes IE: memo_try) */
+         if (!i.bios || !core->cp15.exceptionAddr || i.bios->shouldCheck() || st->bank == 0x11 ||
+-            core->gbaMode || core->dsiMode || x->lockstep_log || core->memory.blkLog || !jit_memo_ok(st)) { m.stat.rej_state++; return 0; }
++            core->gbaMode || core->dsiMode || x->lockstep_log || core->memory.blkLog || !jit_memo_ok(st)) { KL_OUT(6); m.stat.rej_state++; return 0; }
+         uint32_t t0 = core->globalCycles, io[MEMO_IOW], eq = 0, ne = 0;
+         bool have_io = false, rec_ok = true;
+         for (uint32_t k = 0; k < MEMO_NREC; k++) {
+@@ -878,10 +918,12 @@ static uint32_t g_memo_nfull;
+                 r.fails = 0;
+                 r.stamp = m.stat.triggers;
+                 m.miss = 0;
++                KL_OUT(2);
+ #ifndef __arm__
+                 if (nds_memo == 2) return 1;
+ #endif
+                 m.stat.replays++;
++                KL_MARK2();
+                 return 1;
+             }
+             m.stat.rej[why]++;
+@@ -890,9 +932,10 @@ static uint32_t g_memo_nfull;
+             if (why == RJ_TLB) rec_ok = false;
+         }
+         if (!have_io) m.stat.miss++;
+-        if (!rec_ok) return 0;
+-        if (m.cool) { m.cool--; m.stat.rej_cool++; return 0; }
+-        if (!memo_limit(core, t0)) { m.stat.rej[RJ_WINDOW]++; return 0; }
++        if (!rec_ok) { KL_OUT(7); return 0; }
++        if (m.cool) { KL_OUT(8); m.cool--; m.stat.rej_cool++; return 0; }
++        if (!memo_limit(core, t0)) { KL_OUT(10); m.stat.rej[RJ_WINDOW]++; return 0; }
++        KL_OUT(3);
+         memo_begin(core, st, t0, 0);
+         return 1;
+     }

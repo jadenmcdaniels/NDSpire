@@ -1,0 +1,25 @@
+# review-usbdrive 13: pulled, plugged back with no memory to open it: the page says so; enter (memory there again)
+# opens it and the game goes on
+screen games
+select USB drive
+press enter
+screen games
+select nds/
+press enter
+screen games
+wait 220
+select Traffic Escape DS
+press enter
+screen game
+waitframe 200
+drive pull
+screen drive_lost 600
+drive nomem 1
+drive plug build/tests/fe_usb/drive.img
+wait 120
+shot usb_drive_lost_nomem
+drive nomem 0
+press enter
+screen game 600
+waitframe 400
+quit

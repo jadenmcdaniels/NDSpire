@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Turns ARM926 plugin output (pocketsnes-files/tools/calc_tools/speed/arm926.c) for
+the headless NooDS harness into host instructions and milliseconds per DS
+frame, by subsystem, by CPU and by function.
+
+    speed_report.py RUN_DIR [FUNCS]       one run in detail
+    speed_report.py --table RUN_DIR...    one line per run
+
+RUN_DIR (tools/speed/calc_speed.sh makes it) holds model.out and symbols.txt (the
+plain build, game_test) and, if the split runs ran, split7.out/split9.out and
+split7_run.txt/split9_run.txt (game_split with bracket=7 / bracket=9: every
+instruction of that CPU is bracketed by speed_cpu_begin/speed_cpu_end, the
+plugin's rstart/rend, and the harness prints guest instructions per frame).
+
+Milliseconds two ways, at MHZ (default 396):
+  * instructions x CPI (default 2.58, the cycles per instruction fitted to
+    PocketSNES speed tests on a CX II, pocketsnes-files/tests/calc_speed.sh);
+  * the plugin's own cycle count (pipeline + 16 KB/8 KB caches + write
+    buffer) with the memory timings given to it (calc_speed.sh passes
+    fill=118,write=6,word=6,writeback=60, the fit in pocketsnes-files/TESTING.md).
+Neither includes showing the picture on the calculator's LCD.
+"""
+import bisect
+import collections
+import os
+import re
+import sys
+
+CPI = float(os.environ.get('CPI', '2.58'))
+MHZ = float(os.environ.get('MHZ', '396'))
+
+
+def ms(insns, cpi=CPI):
+    return insns * cpi / (MHZ * 1000.0)
+
+
+def read_model(path):
+    lines = open(path).read().split('\n')
+    end = lines.index('pcs')
+    rows = {}
+    for l in lines[:end]:
+        p = l.split()
+        if p:
+            rows[p[0]] = p[1:]
+    per_pc = []
+    for l in lines[end + 1:]:
+        if l.strip():
+            pc, n, c = l.split()
+            per_pc.append((int(pc, 16), int(n), int(c)))
+    return rows, per_pc
+
+
+def read_symbols(path):
+    syms = []
+    for l in open(path):
+        p = l.rstrip('\n').split(' ', 2)
+        if len(p) == 3 and p[1] in 'tTwW':
+            syms.append((int(p[0], 16), p[2]))
+    syms.sort()
+    return syms
+
+
+# Subsystems by (demangled) function name; first match wins
+PARTS = [
+    ('frame output (Gpu::getFrame)', r'Gpu::getFrame|Gpu::rgb6ToRgb8|Gpu::rgb5ToRgb8'),
+    ('ARM interpreters + run loop', r'\bInterpreter::'),
+    ('memory bus', r'\bMemory::|\bCp15::'),
+    ('2D engines', r'\bGpu2D::'),
+    ('3D geometry', r'\bGpu3D::|\bVertex::|\bMatrix::'),
+    ('3D rasterizer', r'\bGpu3DRenderer::'),
+    ('display timing/capture', r'\bGpu::'),
+    ('scheduler/core', r'\bCore::|_Function_handler|std::_Bind|SchedEvent|std::function'),
+    ('DMA', r'\bN?[Dd]ma::'),
+    ('SPU (audio mixing)', r'\bSpu::'),
+    ('other I/O + HLE BIOS', r'\b(Timers|Ipc|DivSqrt|Rtc|Spi|Input|Wifi|CartridgeNds|Cartridge|I2c|Aes|SdMmc|HleBios|'
+                             r'HleArm7|ActionReplay|Dldi)::'),
+    ('soft-float (no FPU)', r'^__aeabi_[df]|^__ieee754|^__(add|sub|mul|div|eq|ne|lt|le|gt|ge|un)[sd]f[23]|'
+                            r'^__(fix|float|extend|trunc)|^sqrt|^__kernel_'),
+    ('libgcc division (no divide insn)', r'^__aeabi_.*div|^__(u)?div|^__(u)?mod|^__udivmoddi4|^__divmoddi4|'
+                                         r'^\.(u)?divsi3'),
+    ('libc/libgcc other', r'^(memcpy|memset|memmove|malloc|free|calloc|realloc|_malloc_r|_free_r|__aeabi_|'
+                          r'__sync_|__atomic_|operator new|operator delete|__gnu|_ZN|std::)'),
+    ('harness', r'^(main|timing_frame_mark|speed_cpu_|fnv1a|writePpm)'),
+]
+PART_RE = [(n, re.compile(r)) for n, r in PARTS]
+
+
+def use_engine(run):
+    """ENGINE=core runs (RUN/engine says so) bucket functions by symbol prefix (tools/speed/buckets.txt)"""
+    global PART_RE, TABLE_PARTS
+    try:
+        core = open(os.path.join(run, 'engine')).read().strip() == 'core'
+    except OSError:
+        core = False
+    if not core:
+        return
+    PART_RE, TABLE_PARTS = [], []
+    for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'buckets.txt')):
+        if l.strip() and not l.startswith('#'):
+            short, name, rx = l.split(None, 2)
+            PART_RE.append((name, re.compile(rx.strip())))
+            TABLE_PARTS.append((short, name))
+
+
+def part(name):
+    for n, r in PART_RE:
+        if r.search(name):
+            return n
+    return 'other'
+
+
+def by_function(per_pc, syms):
+    addrs = [a for a, _ in syms]
+    funcs = collections.Counter()
+    fcycles = collections.Counter()
+    for pc, n, c in per_pc:
+        i = bisect.bisect_right(addrs, pc) - 1
+        name = syms[i][1] if i >= 0 else '?'
+        funcs[name] += n
+        fcycles[name] += c
+    return funcs, fcycles
+
+
+def guest_ops(path):
+    if not os.path.exists(path):
+        return None
+    for l in open(path):
+        m = re.search(r'guest instructions per frame: arm9 (\d+) arm7 (\d+)', l)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+    return None
+
+
+def split_share(path):
+    """(share of instructions, share of model cycles, instructions per frame, instructions per frame inside
+    the bracketed CPU's opcodes)"""
+    if not os.path.exists(path):
+        return None
+    rows, _ = read_model(path)
+    ins = [int(x) for x in rows['frame_insns']]
+    r = [int(x) for x in rows['render_insns']]
+    cyc = [int(x) for x in rows['frames']]
+    rc = [int(x) for x in rows['render_cycles']]
+    return sum(r) / max(1, sum(ins)), sum(rc) / max(1, sum(cyc)), sum(ins) / len(ins), sum(r) / len(r)
+
+
+def analyze(run):
+    """Everything the report prints about one run directory, as a dict"""
+    use_engine(run)
+    r = {'run': run}
+    rows, per_pc = read_model(os.path.join(run, 'model.out'))
+    syms = read_symbols(os.path.join(run, 'symbols.txt'))
+    insns = [int(x) for x in rows['frame_insns']]
+    cycles = [int(x) for x in rows['frames']]
+    n = r['n'] = len(insns)
+    tot = rows['cycles']
+    r['stat'] = dict(zip(tot[1::2], map(int, tot[2::2])))   # instructions, imiss, dmiss, storemiss, ...
+    r['model'] = ' '.join(rows['model'])
+    r['ins_avg'] = sum(insns) / n
+    r['cyc_avg'] = sum(cycles) / n
+    s = sorted(insns)
+    r['min'], r['max'], r['p95'] = s[0], s[-1], s[max(0, int(n * 0.95) - 1)]
+    funcs, fcycles = by_function(per_pc, syms)
+    r['funcs'], r['fcycles'] = funcs, fcycles
+    r['total'] = sum(funcs.values())
+    r['tail'] = r['total'] - sum(insns)
+    parts = collections.Counter()
+    pcycles = collections.Counter()
+    for name, c in funcs.items():
+        parts[part(name)] += c
+        pcycles[part(name)] += fcycles[name]
+    r['parts'], r['pcycles'] = parts, pcycles
+    r['ops'] = guest_ops(os.path.join(run, 'split7_run.txt')) or guest_ops(os.path.join(run, 'split9_run.txt'))
+    r['s7'] = split_share(os.path.join(run, 'split7.out'))
+    r['s9'] = split_share(os.path.join(run, 'split9.out'))
+    return r
+
+
+def print_detail(r, nfuncs):
+    n, ins_avg, cyc_avg, stat = r['n'], r['ins_avg'], r['cyc_avg'], r['stat']
+    print('%d frames measured; host ARM instructions per DS frame: mean %.0f, min %d, 95%% %d, max %d'
+          % (n, ins_avg, r['min'], r['p95'], r['max']))
+    print('  at %.0f MHz, CPI %.2f: %.1f ms per frame (mean), %.1f ms (95%% of frames); 60 fps needs 16.7 ms'
+          % (MHZ, CPI, ms(ins_avg), ms(r['p95'])))
+    print('  cache model (%s): %.0f cycles per frame = %.1f ms, CPI %.2f; per frame %.0f I-cache misses, '
+          '%.0f D-cache read misses, %.0f store misses'
+          % (r['model'], cyc_avg, cyc_avg / (MHZ * 1000), cyc_avg / ins_avg, stat['imiss'] / n, stat['dmiss'] / n,
+             stat['storemiss'] / n))
+    print('  = %.1fx the 60 fps budget by CPI, %.1fx by the cache model'
+          % (ms(ins_avg) / 16.667, cyc_avg / (MHZ * 1000) / 16.667))
+    print('By subsystem (host instructions per frame, share, ms at CPI %.2f, ms by the cache model; the '
+          'per-function totals also hold the %.0f instructions after the last frame: exit, last dump):'
+          % (CPI, r['tail']))
+    for name, c in r['parts'].most_common():
+        print('  %-34s %10.0f  %5.1f%%  %6.2f ms  %6.2f ms'
+              % (name, c / n, 100.0 * c / r['total'], ms(c / n), r['pcycles'][name] / n / (MHZ * 1000)))
+    ops, s7, s9 = r['ops'], r['s7'], r['s9']
+    if ops:
+        print('Guest instructions per frame (split build): ARM9 %d, ARM7 %d' % ops)
+        print('  host instructions per guest instruction, all of the frame / both CPUs: %.1f'
+              % (ins_avg / max(1, ops[0] + ops[1])))
+    if s7 and s9:
+        print('By CPU (split builds: the share of instructions run inside each CPU\'s opcodes, i.e. fetch, '
+              'decode, execute and the memory and I/O accesses it makes; applied to the plain build\'s mean; '
+              'the split builds run %.1f%% more instructions, their counters; "in split" is the split build\'s '
+              'own count inside the brackets, an upper bound):'
+              % (100.0 * (s9[2] - ins_avg) / ins_avg))
+        rest = 1 - s9[0] - s7[0]
+        rest_c = 1 - s9[1] - s7[1]
+        for label, sh, shc, g, a in (('inside ARM9 opcodes', s9[0], s9[1], ops[0] if ops else 0, s9[3]),
+                                     ('inside ARM7 opcodes', s7[0], s7[1], ops[1] if ops else 0, s7[3]),
+                                     ('outside both (events: 2D/3D/timers/DMA/SPU, loop)', rest, rest_c, 0, 0)):
+            per = ' %6.1f host per guest instruction (%.1f in split)' % (sh * ins_avg / g, a / g) if g else ''
+            print('  %-50s %5.1f%% of instructions %10.0f  %6.2f ms; %5.1f%% of model cycles  %6.2f ms%s'
+                  % (label, 100 * sh, sh * ins_avg, ms(sh * ins_avg), 100 * shc, shc * cyc_avg / (MHZ * 1000), per))
+    print('The %d busiest functions (host instructions per frame, share, model cycles per instruction):' % nfuncs)
+    for name, c in r['funcs'].most_common(nfuncs):
+        print('  %9.0f  %5.1f%%  %4.2f  %-30s %s'
+              % (c / n, 100.0 * c / r['total'], r['fcycles'][name] / max(1, c), part(name)[:30], name[:90]))
+
+
+TABLE_PARTS = [('interp', 'ARM interpreters + run loop'), ('mem', 'memory bus'), ('2D', '2D engines'),
+               ('3Dgeo', '3D geometry'), ('3Dras', '3D rasterizer'), ('out', 'frame output (Gpu::getFrame)'),
+               ('div', 'libgcc division (no divide insn)'), ('libc', 'libc/libgcc other'), ('DMA', 'DMA'),
+               ('SPU', 'SPU (audio mixing)')]
+
+
+def print_table(runs):
+    use_engine(runs[0])
+    print('%-15s %4s %11s %7s %7s %8s %7s %5s %5s %5s | %s | other'
+          % ('scene', 'frms', 'host/frame', 'ms@CPI', 'msModel', 'guest9', 'guest7', 'h/g', 'ARM9', 'ARM7',
+             ' '.join('%6s' % k for k, _ in TABLE_PARTS)))
+    for run in runs:
+        r = analyze(run)
+        ops = r['ops'] or (0, 0)
+        s9 = '%4.0f%%' % (100 * r['s9'][0]) if r['s9'] else '    -'
+        s7 = '%4.0f%%' % (100 * r['s7'][0]) if r['s7'] else '    -'
+        shares = [100.0 * r['parts'][p] / r['total'] for _, p in TABLE_PARTS]
+        print('%-15s %4d %11.0f %7.1f %7.1f %8d %7d %5.0f %s %s | %s | %4.1f%%'
+              % (os.path.basename(run.rstrip('/')), r['n'], r['ins_avg'], ms(r['ins_avg']),
+                 r['cyc_avg'] / (MHZ * 1000), ops[0], ops[1], r['ins_avg'] / max(1, ops[0] + ops[1]), s9, s7,
+                 ' '.join('%5.1f%%' % x for x in shares), 100 - sum(shares)))
+    print('host/frame: mean host ARM instructions per DS frame; ms@CPI: x %.2f cycles / %.0f MHz; msModel: the '
+          'ARM926 cache model\'s cycles; guest9/7: guest instructions per frame; h/g: host per guest instruction '
+          '(whole frame); ARM9/ARM7: share of host instructions inside that CPU\'s opcodes (split builds); then '
+          'shares by function' % (CPI, MHZ))
+
+
+def main():
+    if sys.argv[1] == '--table':
+        print_table(sys.argv[2:])
+        return
+    print_detail(analyze(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 30)
+
+
+if __name__ == '__main__':
+    main()

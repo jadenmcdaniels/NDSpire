@@ -1,0 +1,9 @@
+# clock1 (review-clock1 S2-1): the sound adapter plugged in during a game at 432: normal in that frame
+screen game
+waitframe 60
+audio plug
+waitframe 120
+press menu
+screen saves
+nav QUIT
+press enter

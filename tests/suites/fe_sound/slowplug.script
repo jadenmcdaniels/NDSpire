@@ -1,0 +1,13 @@
+# review-fe2 N1: a game at 1 emulated frame a second (--cost 32768), the adapter plugged in mid-game: the OS gets its
+# time in one burst (after the "connecting" message was shown), so it offers and sets the adapter up within a few frames
+screen games
+press enter
+screen game
+waitframe 5
+audio plug 48000
+waitframe 12
+echo mark twelve
+audio log
+press S
+waitframe 30
+quit

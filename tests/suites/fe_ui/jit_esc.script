@@ -1,0 +1,16 @@
+# ESC held while the program starts: the fast CPU and on-chip memory off for this start, a page each
+down esc
+wait 3
+up esc
+screen message
+expect message The fast CPU was switched off: ESC was held.
+shot jit_esc_message
+press enter
+wait 3
+screen message
+expect message On-chip memory was switched off: ESC was held.
+shot sram_esc_message
+press enter
+screen games
+nav QUIT
+press enter

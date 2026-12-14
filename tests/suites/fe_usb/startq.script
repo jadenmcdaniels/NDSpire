@@ -1,0 +1,7 @@
+# fe/polish2: a start with the fast CPU on (its self-test's marker and the open's are written at once), 30 frames, quit
+screen game
+waitframe 30
+press menu
+screen saves
+nav QUIT
+press enter

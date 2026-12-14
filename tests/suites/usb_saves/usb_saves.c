@@ -1,0 +1,892 @@
+/* usb_saves (branch fe/usbdrive): the battery saves and states of a game on the USB drive, through the real saves.c,
+ * usbfile.c, vfs.c and gpSP's nspire_drive.c over nspire-usbms (msc.c, usbms.c, FatFs) on the library's own pretend
+ * drive (tests/fake_drive.c, a FAT32 image made here with mkfs.vfat), the core faked (a backup memory and a state
+ * written as the core writes them: the state ends with the "FRMS" trailer).
+ *   - a save written to usb:/zNDS4NSPIRE_files at a safe point, the calculator's copy removed;
+ *   - the drive out, full or read-only at a save: kept on the calculator (said), written at the next safe point with
+ *     the drive back, or at the game's next open (before the drive's own is read); never lost;
+ *   - the drive pulled at every command of a save's write in turn (a sweep): the drive's file is the old or the new
+ *     save, whole, and when not the new one the new one is on the calculator;
+ *   - a state's copy pulled at every command in turn: after a replug the slot is the old state or the new one, whole;
+ *     a ".tmp" with a size that is not a whole state (a write the drive filled) is dropped, never takes the name;
+ *   - the leave of a pulled drive's page (saves_hold_now) and the drop of a game that read 0xFF (saves_drop). */
+#include <errno.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include "check.h"
+#include "platform.h"
+#include "saves.h"
+#include "usbfile.h"
+#include "vfs.h"
+#include "dev_quiet.h"
+#include "nspire_drive.h"
+#include "usbms.h"
+#include "usbms_platform.h"
+#include "tests/fake_drive.h"
+
+#define D "build/tests/usb_saves"
+#define GAME "usb:/nds/Game.ndz"
+#define SAV "usb:/zNDS4NSPIRE_files/Game.ndz.sav.tns"
+#define SLOT_ONE "usb:/zNDS4NSPIRE_files/Game.ndz.st1.tns"
+#define HELD D "/files/Game.ndz.AAAE.sav.usb.tns"   /* (review-usbdrive2 N3: the game code in its name) */
+#define SAVE_N 8192u
+#define STATE_N 300000u
+
+static int run(const char *cmd) { int r = system(cmd); return r == -1 ? -1 : WEXITSTATUS(r); }
+
+/* ---- the platform and the device layer, as little as saves.c and nspire_drive.c ask ---- */
+static uint32_t ticks;
+static char said[200];
+uint32_t platform_ticks(void) { return ticks; }
+void platform_wait_ui(uint32_t t) { ticks = t; }
+const char *platform_files_dir(void) { return D "/files"; }
+#include <stdarg.h>
+static int verbose;
+void platform_log(const char *fmt, ...) { if (!verbose) return; va_list ap; va_start(ap, fmt); printf("    log: "); vprintf(fmt, ap); printf("\n"); va_end(ap); }
+void app_osd(const char *text) { snprintf(said, sizeof said, "%s", text); }
+void app_busy_draw(const char *text, unsigned step) { (void) text; (void) step; }
+/* the USB tree busy for busy_ticks more menu passes (review-usbdrive3 R3's test) */
+static unsigned busy_ticks, menu_ticks;
+const char *devices_usb_busy_why(void) { return busy_ticks ? "the test's busy tree" : NULL; }
+void devices_menu_tick(void) { menu_ticks++; if (busy_ticks) busy_ticks--; }
+static unsigned drive_calls, drive_returns;
+void devices_call_begin(void) { drive_calls++; }
+void devices_call_end(void) { drive_returns++; }
+uint32_t nspire_ticks(void) { return ticks; }
+unsigned nspire_os_wanted;
+int nspire_os_sleep(void) { ticks += 328; return 1; }
+void nspire_os_sleep_hold(int on) { (void) on; }
+void nspire_usbport_os_report(int what, unsigned cls, unsigned vid) { (void) what; (void) cls; (void) vid; }
+int nspire_usbport_os(void) { return 0; }
+void nspire_padlog_add(int kind, int a, int b, int c, uint32_t w0, uint32_t w1, uint32_t w2)
+{ (void) kind; (void) a; (void) b; (void) c; (void) w0; (void) w1; (void) w2; }
+void nspire_osd_message(const char *format, ...) { (void) format; }
+void nspire_link_log(const char *fmt, ...) { (void) fmt; }
+uint32_t nspire_rom_load_need_mb;
+
+/* ---- the core: its backup memory and its state, written and read as noods_core.cpp does ---- */
+static uint8_t save_mem[SAVE_N], loaded[SAVE_N];
+static int dirty, loads;
+static uint32_t state_frame, state_loaded_frame;
+static unsigned stream_saves, path_saves;
+enum { STATE_WRITE_OK, STATE_WRITE_FAIL, STATE_WRITE_BAD_TAIL, STATE_WRITE_FAIL_SYNC };
+static int state_write_mode;
+int nds_core_backup_dirty(void) { return dirty; }
+int nds_core_backup_flush(const char *path)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    int ok = fwrite(save_mem, 1, SAVE_N, f) == SAVE_N;
+    ok = fclose(f) == 0 && ok;
+    if (ok) dirty = 0;
+    return ok ? 0 : -1;
+}
+int nds_core_backup_load(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    int ok = fread(loaded, 1, SAVE_N, f) == SAVE_N;
+    fclose(f);
+    loads += ok;
+    return ok ? 0 : -1;
+}
+static void state_bytes(uint8_t *b, uint32_t frame)
+{
+    for (uint32_t i = 0; i < STATE_N - 8; i++) b[i] = (uint8_t) (i * 7 + frame);
+    memcpy(b + STATE_N - 8, "FRMS", 4);
+    memcpy(b + STATE_N - 4, &frame, 4);
+}
+int nds_core_state_save(const char *path)
+{
+    path_saves++;
+    static uint8_t b[STATE_N];
+    state_bytes(b, state_frame);
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    int ok = fwrite(b, 1, STATE_N, f) == STATE_N;
+    ok = fclose(f) == 0 && ok;
+    return ok ? 0 : -1;
+}
+/* review-usbdrive2 N2: the loads as the real one reads (noods_core.cpp state_read): the header checked first (-1, the
+ * machine untouched), then the parts read over the machine without a check of each read (NooDS's), a short or failed
+ * read told only after them (-2: the machine damaged); a whole read of wrong bytes loads them (state_garbage) */
+static int machine_damaged, state_garbage;
+extern int saves_test_refuse_load_memory;
+static int state_load_stream(FILE *f)
+{
+    static uint8_t b[STATE_N], want[STATE_N];
+    long size;
+    if (fseek(f, 0, SEEK_END) || (size = ftell(f)) < 16 || fseek(f, 0, SEEK_SET)) return -1;
+    if (fread(b, 1, 8, f) != 8) return -1;
+    machine_damaged = 1;
+    size_t got = fread(b + 8, 1, STATE_N - 16, f);
+    if (ferror(f) || feof(f) || got != STATE_N - 16) return -2;
+    machine_damaged = 0;
+    uint32_t frame = 0;
+    if (fseek(f, -4, SEEK_END) || fread(&frame, 4, 1, f) != 1) frame = 0;
+    if (fseek(f, -8, SEEK_END) == 0) (void) !fread(b + STATE_N - 8, 1, 8, f);
+    state_bytes(want, frame);
+    state_garbage = size != STATE_N || memcmp(b, want, STATE_N) != 0;
+    state_loaded_frame = frame;
+    return 0;
+}
+int nds_core_state_load(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    int r = state_load_stream(f);
+    fclose(f);
+    return r;
+}
+
+/* FE_API 5's stream forms, the same bytes */
+int nds_core_backup_load_fp(FILE *f)
+{
+    if (fseek(f, 0, SEEK_END) || ftell(f) != SAVE_N || fseek(f, 0, SEEK_SET)) return -1;
+    int ok = fread(loaded, 1, SAVE_N, f) == SAVE_N;
+    loads += ok;
+    return ok ? 0 : -1;
+}
+int nds_core_backup_flush_fp(FILE *f)
+{
+    if (fwrite(save_mem, 1, SAVE_N, f) != SAVE_N || fflush(f)) return -1;
+    dirty = 0;
+    return 0;
+}
+int nds_core_state_save_fp(FILE *f)
+{
+    static uint8_t b[STATE_N];
+    stream_saves++;
+    state_bytes(b, state_frame);
+    if (state_write_mode == STATE_WRITE_BAD_TAIL) b[STATE_N - 8] = 0;
+    if (fwrite(b, 1, STATE_N, f) != STATE_N || ferror(f)) return -1;
+    if (state_write_mode == STATE_WRITE_FAIL) {
+        /* A failed serializer can have flushed bytes ending in FRMS. */
+        (void) fflush(f);
+        return -1;
+    }
+    if (state_write_mode == STATE_WRITE_FAIL_SYNC) {
+        /* FatFs will write the temp directory entry and then try to sync. */
+        if (fflush(f)) return -1;
+        fake.sync_failures = 2;  /* MSC makes two attempts */
+    }
+    return 0;
+}
+int nds_core_state_load_fp(FILE *f) { return state_load_stream(f); }
+
+/* ---- the drive ---- */
+static void plug(void)
+{
+    fake.gone_after = 0;
+    fake.stall = 0;
+    fake.write_protect = 0;
+    CHECK(fake_plug(D "/drive.img") == 0);
+    nspire_drive_poll();
+}
+static void pull(void)
+{
+    fake_unplug();
+    nspire_drive_poll();
+}
+static int held_there(void) { struct stat st; return stat(HELD, &st) == 0; }
+/* the drive's save as bytes: 1 equal to want, 0 not there, -1 something else */
+static int drive_save_is(const uint8_t *want)
+{
+    static uint8_t b[SAVE_N + 1];
+    usbfile *u = usbfile_open(SAV);
+    if (!u) return 0;
+    int r = usbfile_size(u) == SAVE_N && !usbfile_read(u, 0, b, SAVE_N) && !memcmp(b, want, SAVE_N) ? 1 : -1;
+    usbfile_close(u);
+    return r;
+}
+static void fill(uint8_t *b, int v) { for (uint32_t i = 0; i < SAVE_N; i++) b[i] = (uint8_t) (i ^ v); }
+
+static const uint8_t code_a[4] = { 'A', 'A', 'A', 'E' }, code_b[4] = { 'B', 'B', 'B', 'E' };
+void suite_run(void)
+{
+    uint8_t a[SAVE_N], b[SAVE_N];
+    saves_set_code(code_a);
+    CHECK(run("mkdir -p " D "/files && truncate -s 0 " D "/drive.img && truncate -s 40M " D "/drive.img && "
+              "mkfs.vfat -F 32 -s 1 -n SAVETEST " D "/drive.img >/dev/null && MTOOLS_SKIP_CHECK=1 mmd -i " D "/drive.img ::/nds") == 0);
+    /* (what an earlier run left in the calculator's files folder) */
+    static const char *const left[] = { HELD, HELD ".tmp", HELD ".part", HELD ".rollback", HELD ".mark",
+                                        D "/files/Game.ndz.BBBE.sav.usb.tns", D "/files/Game.ndz.BBBE.sav.usb.tns.mark",
+                                        D "/files/Other.ndz.AAAE.sav.usb.tns", D "/files/usbdrive.st.tns" };
+    for (unsigned i = 0; i < sizeof left / sizeof *left; i++) remove(left[i]);
+    /* review-usbdrive2 N14: a state's copy a reset left on the calculator (STAGE), removed at the run's first open */
+    {
+        FILE *st = fopen(D "/files/usbdrive.st.tns", "wb");
+        fputs("half a state", st);
+        fclose(st);
+    }
+    fake_scratch(1);
+    nspire_drive_start();
+    CHECK(nspire_drive_state() == DRIVE_NONE);
+    plug();
+    CHECK(usbfile_drive_live() && nspire_drive_state() == DRIVE_READY);
+
+    /* 1. no save yet; the game saves A: on the drive at the safe point, nothing left on the calculator */
+    saves_open(GAME);
+    {
+        struct stat sb;
+        CHECK(stat(D "/files/usbdrive.st.tns", &sb) != 0);   /* (N14) */
+    }
+    CHECK_EQ_U32(loads, 0);
+    fill(a, 1); memcpy(save_mem, a, SAVE_N); dirty = 1;
+    saves_tick();
+    CHECK(dirty);                         /* (no write in a game's frame for a game on the drive) */
+    CHECK(saves_flush() == 0 && !dirty);
+    CHECK(drive_save_is(a) == 1 && !held_there() && !saves_held());
+    saves_close();
+    saves_open(GAME);                     /* read back at the open */
+    CHECK(loads == 1 && !memcmp(loaded, a, SAVE_N));
+
+    /* 2. the drive out at the save: kept on the calculator, said; back: written at the next safe point */
+    fill(b, 2); memcpy(save_mem, b, SAVE_N); dirty = 1;
+    pull();
+    said[0] = 0;
+    CHECK(saves_flush() == 0 && !dirty && held_there() && saves_held());
+    CHECK(strstr(said, "USB drive out") != NULL);
+    plug();
+    CHECK(saves_flush() == 0 && !held_there() && drive_save_is(b) == 1);
+
+    /* 3. out at the game's end, the program quits; the next open with the drive: the kept one first, then played */
+    fill(a, 3); memcpy(save_mem, a, SAVE_N); dirty = 1;
+    pull();
+    saves_close();
+    CHECK(held_there());
+    plug();
+    loads = 0;
+    saves_open(GAME);
+    CHECK(!held_there() && drive_save_is(a) == 1 && loads == 1 && !memcmp(loaded, a, SAVE_N));
+
+    /* 4. read-only and full drives keep it on the calculator; the open then plays the kept one */
+    fill(b, 4); memcpy(save_mem, b, SAVE_N); dirty = 1;
+    fake.write_protect = 1;
+    said[0] = 0;
+    CHECK(saves_flush() == 0 && held_there() && strstr(said, "read-only") != NULL && drive_save_is(a) == 1);
+    saves_close();
+    pull(); fake_plug(D "/drive.img"); fake.write_protect = 1; nspire_drive_poll();   /* (a protected drive plugged in) */
+    loads = 0;
+    saves_open(GAME);
+    CHECK(held_there() && loads == 1 && !memcmp(loaded, b, SAVE_N));
+    saves_close();
+    plug();
+    saves_open(GAME);
+    CHECK(!held_there() && drive_save_is(b) == 1);
+    saves_close();
+
+    /* 5. the drive pulled at every command of the save's write in turn: old or new, whole, and never lost */
+    unsigned n, cut_old = 0, cut_new = 0, bad = 0, lost = 0;
+    for (n = 1; n < 200; n++) {
+        fill(a, 5); fill(b, 6);
+        /* the old save A on the drive */
+        plug();
+        saves_open(GAME);
+        memcpy(save_mem, a, SAVE_N); dirty = 1;
+        saves_flush();
+        if (drive_save_is(a) != 1 || held_there()) { printf("  (n %u: A not on the drive: %d, held %d)\n", n, drive_save_is(a), held_there()); bad++; break; }
+        /* B, cut at command n */
+        memcpy(save_mem, b, SAVE_N); dirty = 1;
+        fake.gone_after = fake_commands() + n;
+        saves_flush();
+        int cut = fake.gone_after == 0 || usbms_platform_attached() == 0;
+        fake.gone_after = 0;
+        saves_close();
+        plug();
+        /* the drive as the cut left it, its leftovers settled as a save: A or B, whole; not B: B on the calculator */
+        usbfile_settle_checked(SAV, USBF_SAVE);
+        if (drive_save_is(b) == 1) cut_new++;
+        else if (drive_save_is(a) == 1) { cut_old++; if (!held_there()) lost++; }
+        else { printf("  (n %u: neither A nor B: %d %d)\n", n, drive_save_is(a), drive_save_is(b)); bad++; }
+        saves_open(GAME);   /* (the kept one written first) */
+        saves_close();
+        if (drive_save_is(b) != 1 || held_there()) { printf("  (n %u: after the open: B %d, held %d)\n", n, drive_save_is(b), held_there()); lost++; }
+        if (!cut) break;    /* the whole write fitted before n: the sweep is done */
+    }
+    printf("  save write cut at commands 1..%u: new %u, old %u (the new one kept on the calculator), other %u, lost %u\n",
+           n, cut_new, cut_old, bad, lost);
+    CHECK(n > 5 && n < 200);
+    CHECK_EQ_U32(bad, 0);
+    CHECK_EQ_U32(lost, 0);
+    remove(HELD);
+
+    /* 6. a state copied to slot 1, pulled at every command in turn: after a replug the slot is old or new, whole */
+    unsigned s_old = 0, s_new = 0, s_bad = 0;
+    plug();
+    saves_open(GAME);
+    const unsigned load_phases = (1u << STATE_WAIT) | (1u << STATE_STAGE) | (1u << STATE_PAYLOAD);
+    const unsigned save_phases = (1u << STATE_STAGE) | (1u << STATE_PAYLOAD) | (1u << STATE_COMMIT);
+    state_timing timing = { .clock = platform_ticks };
+    state_frame = 100;
+    CHECK(saves_state_save(GAME, 1, &timing) == 0);
+    CHECK_EQ_U32(timing.ran, save_phases);
+    CHECK_EQ_U32(stream_saves, 1);
+    CHECK_EQ_U32(path_saves, 0);
+    state_loaded_frame = 0;
+    timing = (state_timing) { .clock = platform_ticks };
+    CHECK(saves_state_load(GAME, 1, &timing) == 0 && state_loaded_frame == 100);
+    CHECK_EQ_U32(timing.ran, load_phases);
+    state_frame = 200;
+    for (int mode = STATE_WRITE_FAIL; mode <= STATE_WRITE_BAD_TAIL; mode++) {
+        uint32_t tmp_size = 1;
+        uint32_t written = fake.blocks_written;
+        state_write_mode = mode;
+        timing = (state_timing) { .clock = platform_ticks };
+        CHECK(saves_state_save(GAME, 1, &timing) != 0);
+        CHECK_EQ_U32(timing.ran, save_phases & ~(1u << STATE_COMMIT));
+        CHECK(fake.blocks_written - written >= STATE_N / 512);
+        CHECK(usbfile_find(SLOT_ONE ".tmp", &tmp_size) == 0 || tmp_size == 0);
+        CHECK(saves_state_load(GAME, 1, NULL) == 0 && state_loaded_frame == 100 && !state_garbage);
+    }
+    state_write_mode = STATE_WRITE_OK;
+    fake.write_protect = 1;
+    CHECK(saves_state_save(GAME, 1, NULL) != 0 && saves_state_reason() == VFS_DRIVE_PROTECTED);
+    pull();
+    plug();
+    CHECK(saves_state_load(GAME, 1, NULL) == 0 && state_loaded_frame == 100 && !state_garbage);
+    state_write_mode = STATE_WRITE_FAIL_SYNC;
+    CHECK(saves_state_save(GAME, 1, NULL) != 0 && saves_state_reason() == VFS_DRIVE_FAILED);
+    CHECK(fake.sync_failures == 0 && usbms_platform_attached() != 0);
+    CHECK(usbfile_find(SLOT_ONE ".tmp", NULL) == 0);
+    CHECK(saves_state_load(GAME, 1, NULL) == 0 && state_loaded_frame == 100 && !state_garbage);
+    fake.protect_after_sync_failure = 1;
+    timing = (state_timing) { .clock = platform_ticks };
+    CHECK(saves_state_save(GAME, 1, &timing) != 0 && saves_state_reason() == VFS_DRIVE_UNCERTAIN);
+    CHECK_EQ_U32(timing.ran, save_phases);
+    CHECK(fake.sync_failures == 0 && usbms_platform_attached() != 0);
+    uint32_t pending_bytes = 0;
+    CHECK(usbfile_find(SLOT_ONE ".tmp", &pending_bytes) == 1 && pending_bytes == STATE_N);
+    fake.protect_after_sync_failure = 0;
+    state_write_mode = STATE_WRITE_OK;
+    pull();
+    plug();
+    CHECK(saves_state_load(GAME, 1, NULL) == 0 && state_loaded_frame == 200 && !state_garbage);
+    for (n = 1; n < 2000; n++) {
+        state_frame = 100;
+        plug();
+        if (saves_state_save(GAME, 1, NULL)) { s_bad++; break; }
+        state_frame = 200;
+        fake.gone_after = fake_commands() + n;
+        int r = saves_state_save(GAME, 1, NULL);
+        int cut = fake.gone_after == 0 || usbms_platform_attached() == 0;
+        fake.gone_after = 0;
+        plug();
+        state_loaded_frame = 0;
+        int l = saves_state_load(GAME, 1, NULL);
+        if (!l && state_loaded_frame == 200 && !state_garbage) s_new++;
+        else if (!l && state_loaded_frame == 100 && !state_garbage && r) s_old++;
+        else s_bad++;
+        if (!cut) break;
+    }
+    printf("  state copy cut at commands 1..%u: new %u, old %u, other %u\n", n, s_new, s_old, s_bad);
+    CHECK(n > 20 && n < 2000);
+    CHECK_EQ_U32(s_bad, 0);
+    /* a .tmp with a size that is no whole state (the part a full drive took) is dropped, the slot kept */
+    {
+        static uint8_t part[4096];
+        memset(part, 0x5A, sizeof part);
+        CHECK(vfs_put(SLOT_ONE ".tmp", part, sizeof part));
+        state_loaded_frame = 0;
+        CHECK(saves_state_load(GAME, 1, NULL) == 0 && state_loaded_frame == 200);
+        CHECK(!usbfile_stat(SLOT_ONE ".tmp", NULL, NULL));
+    }
+    /* Leave less than a state free, verify that the short overwrite reaches
+     * the drive, then use the same space again after the abort. */
+    {
+        static const uint8_t pad[65536];
+        usbms_file_t *reserve = usbms_create("/reserve.bin");
+        CHECK(reserve != NULL);
+        if (reserve) {
+            CHECK(usbms_write(reserve, pad, sizeof pad) == sizeof pad);
+            CHECK(usbms_commit(reserve) == USBMS_OK);
+        }
+        usbms_file_t *filler = usbms_create("/fill.bin");
+        CHECK(filler != NULL);
+        if (filler) {
+            long put = sizeof pad;
+            for (unsigned block = 0; block <= 40 * 16 && put == sizeof pad; block++)
+                put = usbms_write(filler, pad, sizeof pad);
+            CHECK(put == USBMS_E_FULL);
+            CHECK(usbms_commit(filler) == USBMS_E_FULL);
+            state_frame = 300;
+            CHECK(saves_state_save(GAME, 1, NULL) != 0 && saves_state_reason() == VFS_DRIVE_FULL);
+            CHECK(saves_state_load(GAME, 1, NULL) == 0 && state_loaded_frame == 200 && !state_garbage);
+            CHECK(usbms_remove("/reserve.bin") == USBMS_OK);
+            uint32_t written = fake.blocks_written;
+            CHECK(saves_state_save(GAME, 1, NULL) != 0 && saves_state_reason() == VFS_DRIVE_FULL);
+            CHECK(fake.blocks_written - written >= sizeof pad / 512);
+            uint32_t tmp_size = 1;
+            CHECK(usbfile_find(SLOT_ONE ".tmp", &tmp_size) == 0 || tmp_size == 0);
+            CHECK(saves_state_load(GAME, 1, NULL) == 0 && state_loaded_frame == 200 && !state_garbage);
+            reserve = usbms_create("/reserve.bin");
+            CHECK(reserve != NULL);
+            if (reserve) {
+                CHECK(usbms_write(reserve, pad, sizeof pad) == sizeof pad);
+                CHECK(usbms_commit(reserve) == USBMS_OK);
+                CHECK(usbms_remove("/reserve.bin") == USBMS_OK);
+            }
+            CHECK(usbms_remove("/fill.bin") == USBMS_OK);
+        }
+    }
+    /* Check both load paths at every disconnect point. The core may only see
+     * the complete state. */
+    for (int staged = 0; staged <= 1; staged++) {
+        unsigned whole = 0, none = 0, half = 0;
+        saves_test_refuse_load_memory = staged;
+        for (n = 1; n < 400; n++) {
+            plug();
+            machine_damaged = 0;
+            state_loaded_frame = 0;
+            fake.gone_after = fake_commands() + n;
+            int l = saves_state_load(GAME, 1, NULL);
+            int cut = fake.gone_after == 0 || usbms_platform_attached() == 0;
+            fake.gone_after = 0;
+            if (l == 0 && state_loaded_frame == 200 && !state_garbage && !machine_damaged) whole++;
+            else if (l == -1 && !machine_damaged && saves_state_reason() != STATE_EMPTY) none++;
+            else half++;
+            if (!cut) break;
+        }
+        printf("  %s state load cut at commands 1..%u: whole %u, not loaded %u, half %u\n",
+               staged ? "staged" : "RAM", n, whole, none, half);
+        CHECK(n > 3 && n < 400 && none > 0);
+        CHECK_EQ_U32(half, 0);
+        plug();
+        CHECK(saves_state_load(GAME, 4, NULL) == -1 && saves_state_reason() == STATE_EMPTY);   /* (N15: empty is empty) */
+    }
+    unsigned before_copy = drive_calls, before_return = drive_returns;
+    CHECK(usbfile_get_to(SLOT_ONE, D "/files/usbdrive.st.tns") == 0);
+    CHECK_EQ_U32(drive_calls - before_copy, 6);  /* One open and five reads for 300,000 bytes. */
+    CHECK_EQ_U32(drive_returns - before_return, 6);
+    CHECK(remove(D "/files/usbdrive.st.tns") == 0);
+    /* A flash write can fail after a successful USB read. The staged bytes
+     * must be discarded before a retry, and must never reach the core. */
+    {
+        struct rlimit old_limit;
+        void (*old_handler)(int) = signal(SIGXFSZ, SIG_IGN);
+        CHECK(old_handler != SIG_ERR);
+        CHECK(getrlimit(RLIMIT_FSIZE, &old_limit) == 0);
+        struct rlimit limit = { STATE_N - 1, old_limit.rlim_max };
+        CHECK(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+        state_loaded_frame = 0;
+        timing = (state_timing) { .clock = platform_ticks };
+        CHECK(saves_state_load(GAME, 1, &timing) == -1 && !state_loaded_frame && !machine_damaged);
+        CHECK_EQ_U32(timing.ran, load_phases & ~(1u << STATE_PAYLOAD));
+        CHECK(access(D "/files/usbdrive.st.tns", F_OK) != 0);
+        CHECK(setrlimit(RLIMIT_FSIZE, &old_limit) == 0);
+        CHECK(signal(SIGXFSZ, old_handler) != SIG_ERR);
+        timing = (state_timing) { .clock = platform_ticks };
+        CHECK(saves_state_load(GAME, 1, &timing) == 0 && state_loaded_frame == 200 && !state_garbage);
+        CHECK_EQ_U32(timing.ran, load_phases);
+    }
+    saves_test_refuse_load_memory = 0;
+    /* no drive: the state save fails at once and says why */
+    pull();
+    CHECK(saves_state_save(GAME, 2, NULL) != 0 && saves_state_reason() == VFS_DRIVE_GONE);
+    plug();
+
+    /* 7. the pulled drive's leave: the core's save kept on the calculator now; a game that read 0xFF writes nothing */
+    fill(a, 7); memcpy(save_mem, a, SAVE_N); dirty = 1;
+    pull();
+    CHECK(saves_hold_now() == 1 && held_there() && !dirty);
+    saves_drop();
+    fill(b, 8); memcpy(save_mem, b, SAVE_N); dirty = 1;   /* (what the game did on 0xFF reads) */
+    CHECK(saves_flush_wait() == 0 && dirty);
+    saves_close();
+    {
+        FILE *f = fopen(HELD, "rb");
+        static uint8_t h[SAVE_N];
+        CHECK(f && fread(h, 1, SAVE_N, f) == SAVE_N && !memcmp(h, a, SAVE_N));
+        if (f) fclose(f);
+    }
+    plug();
+    dirty = 0;
+    saves_open(GAME);
+    CHECK(!held_there() && drive_save_is(a) == 1);
+    saves_close();
+
+    /* review-usbdrive 14: a folder with the save's name is an error: saving off for that game, said, nothing written
+     * (and usbfile_put_from refuses such a name: E_EXIST, nothing left as .tmp) */
+    {
+        CHECK(vfs_mkdir("usb:/zNDS4NSPIRE_files/Other.ndz.sav.tns") == 0);
+        said[0] = 0;
+        saves_open("usb:/nds/Other.ndz");
+        CHECK(strstr(said, "not read yet") != NULL);   /* (review-usbdrive2 N4: not told; kept on the calculator) */
+        fill(a, 9); memcpy(save_mem, a, SAVE_N); dirty = 1;
+        CHECK(saves_flush() == 0 && !dirty);
+        struct stat st;
+        CHECK(stat(D "/files/Other.ndz.AAAE.sav.usb.tns", &st) == 0);
+        /* the retries at the safe points fail (a folder stays a folder): the save stays on the calculator, said */
+        said[0] = 0;
+        (void) saves_flush();
+        (void) saves_flush();
+        CHECK(strstr(said, "stays on calculator") != NULL);
+        saves_close();
+        CHECK(stat(D "/files/Other.ndz.AAAE.sav.usb.tns", &st) == 0);
+        remove(D "/files/Other.ndz.AAAE.sav.usb.tns");
+        remove(D "/files/Other.ndz.AAAE.sav.usb.tns.mark");
+        FILE *t = fopen(D "/t.sav", "wb");
+        fwrite(a, 1, SAVE_N, t);
+        fclose(t);
+        CHECK(usbfile_put_from(D "/t.sav", "usb:/zNDS4NSPIRE_files/Other.ndz.sav.tns", USBF_SAVE) == VFS_DRIVE_FAILED);
+        CHECK(!usbfile_stat("usb:/zNDS4NSPIRE_files/Other.ndz.sav.tns.tmp", NULL, NULL));   /* (no .tmp left behind) */
+        dirty = 0;
+    }
+
+    /* ---- the review's findings (review-usbdrive.md) ---- */
+    uint8_t c3[SAVE_N];
+    #define GAME2 "usb:/nds/hack/Game.ndz"
+    #define SAV2 "usb:/zNDS4NSPIRE_files/Game.ndz~BBBE.sav.tns"
+    remove(HELD);
+    remove(HELD ".mark");
+    plug();
+    /* 2: a drive save that can't be read is no "no save": saving off for the session, said, the drive's left alone */
+    saves_set_code(code_a);
+    saves_open(GAME);
+    fill(a, 20); memcpy(save_mem, a, SAVE_N); dirty = 1;
+    CHECK(saves_flush() == 0 && drive_save_is(a) == 1);
+    saves_close();
+    /* review-usbdrive2 N4: a passing "can't tell" at the open (a stall): not read yet, said; the game's saves kept on the
+     * calculator; the drive tried again at the next safe point: told then, the drive's own save stays the game's and
+     * this session's is kept beside it as "(other N)", both named */
+    fake.stall = 1;
+    said[0] = 0; loads = 0;
+    saves_open(GAME);
+    CHECK(strstr(said, "not read yet") != NULL && loads == 0);
+    fill(b, 21); memcpy(save_mem, b, SAVE_N); dirty = 1;
+    CHECK(saves_flush() == 0 && !dirty && held_there());
+    pull();
+    plug();
+    said[0] = 0;
+    CHECK(saves_flush() == 0 && !held_there());
+    CHECK(drive_save_is(a) == 1 && strstr(said, "Two saves: drive's used, other: (other 1)") != NULL);
+    {
+        usbfile *o = usbfile_open("usb:/zNDS4NSPIRE_files/Game.ndz (other 1).sav.tns");
+        static uint8_t ob[SAVE_N];
+        CHECK(o && !usbfile_read(o, 0, ob, SAVE_N) && !memcmp(ob, b, SAVE_N));
+        usbfile_close(o);
+    }
+    /* review-usbdrive3 R1 (the reviewer's probe): after "(other 1)", one more save in the game (HELD and MARK), then a
+     * reset (no close) and the next open: the drive's own save is never replaced by the line that began empty */
+    {
+        static uint8_t c[SAVE_N];
+        fill(c, 23); memcpy(save_mem, c, SAVE_N); dirty = 1;
+        for (int i = 0; i < 62; i++) saves_tick();
+        CHECK(held_there() && drive_save_is(a) == 1);
+        said[0] = 0;
+        loads = 0;
+        saves_open(GAME);   /* (the next run: no saves_close, as after a reset or a freeze) */
+        CHECK(drive_save_is(a) == 1 && drive_save_is(c) != 1 && !held_there());
+        CHECK(loads == 2 && !memcmp(loaded, a, SAVE_N) && strstr(said, "Two saves: drive's used") != NULL);
+        CHECK(vfs_remove("usb:/zNDS4NSPIRE_files/Game.ndz (other 2).sav.tns") == 0);
+    }
+    saves_close();
+    CHECK(vfs_remove("usb:/zNDS4NSPIRE_files/Game.ndz (other 1).sav.tns") == 0);
+    /* review-usbdrive3 R2 (the reviewer's probe 2): the drive's save x (MARK x); an in-game save y kept as HELD; a
+     * reset; the next open can't tell the drive: at the safe point the ordinary reconcile puts y (the newest) */
+    {
+        static uint8_t x[SAVE_N], y[SAVE_N];
+        dirty = 0;
+        saves_open(GAME);
+        fill(x, 36); memcpy(save_mem, x, SAVE_N); dirty = 1;
+        CHECK(saves_flush() == 0 && drive_save_is(x) == 1);
+        fill(y, 37); memcpy(save_mem, y, SAVE_N); dirty = 1;
+        for (int i = 0; i < 62; i++) saves_tick();
+        CHECK(held_there());
+        pull();
+        said[0] = 0;
+        saves_open(GAME);   /* (after a reset; the drive can't be told at the open) */
+        CHECK(strstr(said, "not read yet") != NULL);
+        pull(); plug();
+        said[0] = 0;
+        CHECK(saves_flush() == 0);
+        CHECK(drive_save_is(y) == 1 && !held_there() && strstr(said, "Two saves") == NULL);
+        CHECK(usbfile_find("usb:/zNDS4NSPIRE_files/Game.ndz (other 1).sav.tns", NULL) == 0);
+        saves_close();
+        CHECK(vfs_put(SAV, a, SAVE_N));   /* (the drive's save as the next block expects it) */
+    }
+    dirty = 0;
+    /* 3: the 60-frame rule writes the kept copy on the calculator in the game, the drive only at a safe point */
+    saves_open(GAME);
+    fill(b, 22); memcpy(save_mem, b, SAVE_N); dirty = 1;
+    for (int i = 0; i < 62; i++) saves_tick();
+    CHECK(!dirty && held_there() && drive_save_is(a) == 1);
+    CHECK(saves_flush() == 0 && !held_there() && drive_save_is(b) == 1);
+    saves_close();
+    /* 2 and 4: a kept copy left in its replace's rename window (HELD.tmp, no HELD): recovered, loaded first, then
+     * written (with the drive out: still loaded, still kept) */
+    {
+        /* (its MARK beside it, written before it as saves.c does: the drive's b) */
+        uint32_t m[4] = { 0x4B52414Du, 1, SAVE_N, usbfile_crc32(0, b, SAVE_N) };
+        FILE *mk = fopen(HELD ".mark", "wb");
+        fwrite(m, 4, 4, mk);
+        fclose(mk);
+        FILE *t = fopen(HELD ".tmp", "wb");
+        fill(a, 23);
+        fwrite(a, 1, SAVE_N, t);
+        fclose(t);
+        loads = 0;
+        saves_open(GAME);
+        CHECK(loads == 1 && !memcmp(loaded, a, SAVE_N) && !held_there() && drive_save_is(a) == 1);
+        saves_close();
+    }
+    /* 6: another game of the same file name (another code): its own files ("~CODE"), the first game's untouched */
+    saves_set_code(code_b);
+    loads = 0;
+    saves_open(GAME2);
+    CHECK(loads == 0);
+    {
+        char p2[600];
+        saves_battery_path(GAME2, p2, sizeof p2);
+        CHECK(!strcmp(p2, SAV2));
+    }
+    fill(b, 24); memcpy(save_mem, b, SAVE_N); dirty = 1;
+    CHECK(saves_flush() == 0 && drive_save_is(a) == 1 && usbfile_find(SAV2, NULL) == 1);
+    saves_close();
+    saves_set_code(code_a);
+    /* 7: a kept copy whose drive save was changed meanwhile by another writer: both kept, told once */
+    saves_open(GAME);   /* (the drive's A read: MARK = A) */
+    fill(b, 25); memcpy(save_mem, b, SAVE_N); dirty = 1;
+    pull();
+    CHECK(saves_flush() == 0 && held_there());
+    saves_close();
+    plug();
+    fill(c3, 26);
+    CHECK(vfs_put(SAV, c3, SAVE_N));   /* (a PC wrote its own save of the game onto the drive) */
+    said[0] = 0;
+    loads = 0;
+    saves_open(GAME);
+    /* (review-usbdrive2 6/7/N16: the drive's changed since MARK: it is the newer, used; the kept one beside it) */
+    CHECK(loads == 2 && !memcmp(loaded, c3, SAVE_N));
+    CHECK(strstr(said, "Two saves: drive's used, other: (other 1)") != NULL && !held_there() && drive_save_is(c3) == 1);
+    {
+        usbfile *o = usbfile_open("usb:/zNDS4NSPIRE_files/Game.ndz (other 1).sav.tns");
+        static uint8_t ob[SAVE_N];
+        CHECK(o && !usbfile_read(o, 0, ob, SAVE_N) && !memcmp(ob, b, SAVE_N));
+        usbfile_close(o);
+    }
+    saves_close();
+    /* 16: the drive swapped for another with its own save of the game in the middle of a session: kept as well */
+    saves_open(GAME);
+    fill(c3, 27);
+    CHECK(vfs_put(SAV, c3, SAVE_N));   /* (another drive's save of the game, met after a replug) */
+    fill(a, 28); memcpy(save_mem, a, SAVE_N); dirty = 1;
+    said[0] = 0;
+    CHECK(saves_flush() == 0 && drive_save_is(a) == 1 && !held_there());
+    CHECK(strstr(said, "Two saves: calc's used, other: (other 2)") != NULL);   /* (in a session: the one it plays) */
+    CHECK(usbfile_find("usb:/zNDS4NSPIRE_files/Game.ndz (other 2).sav.tns", NULL) == 1);
+    CHECK(usbfile_find("usb:/zNDS4NSPIRE_files/Game.ndz (other 3).sav.tns", NULL) == 0);
+    saves_close();
+
+    /* ---- review-usbdrive2 ---- */
+    /* N9: the drive lost its save (deleted on the PC) while MARK says it had one: the kept copy goes there, said once */
+    saves_open(GAME);
+    fill(a, 30); memcpy(save_mem, a, SAVE_N); dirty = 1;
+    pull();
+    CHECK(saves_flush() == 0 && held_there());
+    plug();
+    CHECK(vfs_remove(SAV) == 0);
+    said[0] = 0;
+    CHECK(saves_flush() == 0 && !held_there() && drive_save_is(a) == 1);
+    CHECK(strstr(said, "Drive's save was gone: this one written") != NULL);
+    saves_close();
+    /* N3: two games of one file name on two drives (the second drive's .id names its own game): the first one's kept
+     * copy is never loaded into the second, and survives it */
+    saves_open(GAME);
+    fill(a, 31); memcpy(save_mem, a, SAVE_N); dirty = 1;
+    pull();
+    saves_close();                                   /* (game A left with its save kept on the calculator) */
+    CHECK(held_there());
+    plug();
+    CHECK(vfs_put("usb:/zNDS4NSPIRE_files/Game.ndz.id", code_b, 4));   /* ("drive 2": the name is B's there) */
+    fill(b, 32);
+    CHECK(vfs_put(SAV, b, SAVE_N));
+    saves_set_code(code_b);
+    loads = 0;
+    saves_open(GAME);
+    CHECK(loads == 1 && !memcmp(loaded, b, SAVE_N));   /* (B's own save; A's kept copy not loaded) */
+    fill(c3, 33); memcpy(save_mem, c3, SAVE_N); dirty = 1;
+    CHECK(saves_flush() == 0 && drive_save_is(c3) == 1);
+    saves_close();
+    CHECK(held_there());                             /* (A's kept copy as it was) */
+    {
+        FILE *f = fopen(HELD, "rb");
+        static uint8_t h[SAVE_N];
+        CHECK(f && fread(h, 1, SAVE_N, f) == SAVE_N && !memcmp(h, a, SAVE_N));
+        if (f) fclose(f);
+    }
+    remove(HELD);
+    remove(HELD ".mark");
+    saves_set_code(code_a);
+    /* review-usbdrive3 R4: a save under the name and no .id (copied onto the drive by hand): gpSP's rule, the name is
+     * claimed: the save is used and gets its .id at the open */
+    CHECK(vfs_remove("usb:/zNDS4NSPIRE_files/Game.ndz.id") == 0);
+    fill(b, 35);
+    CHECK(vfs_put(SAV, b, SAVE_N));
+    loads = 0;
+    saves_open(GAME);
+    {
+        char p2[600];
+        saves_battery_path(GAME, p2, sizeof p2);
+        CHECK(!strcmp(p2, SAV));
+    }
+    CHECK(loads == 1 && !memcmp(loaded, b, SAVE_N));
+    CHECK(usbfile_find("usb:/zNDS4NSPIRE_files/Game.ndz.id", NULL) == 1);
+    saves_close();
+    /* N10: the name claimed before its first save: a new name's first save cut at every command in turn never leaves a
+     * save without its .id */
+    {
+        unsigned bad = 0, k;
+        for (k = 1; k < 200; k++) {
+            plug();
+            (void) vfs_remove("usb:/zNDS4NSPIRE_files/New.ndz.id");
+            (void) vfs_remove("usb:/zNDS4NSPIRE_files/New.ndz.sav.tns");
+            remove(D "/files/New.ndz.AAAE.sav.usb.tns");
+            remove(D "/files/New.ndz.AAAE.sav.usb.tns.mark");
+            saves_open("usb:/nds/New.ndz");
+            fill(a, 34); memcpy(save_mem, a, SAVE_N); dirty = 1;
+            fake.gone_after = fake_commands() + k;
+            (void) saves_flush();
+            int cut = fake.gone_after == 0 || usbms_platform_attached() == 0;
+            fake.gone_after = 0;
+            saves_close();
+            plug();
+            if (usbfile_find("usb:/zNDS4NSPIRE_files/New.ndz.sav.tns", NULL) == 1 &&
+                usbfile_find("usb:/zNDS4NSPIRE_files/New.ndz.id", NULL) != 1) bad++;
+            if (!cut) break;
+        }
+        printf("  a new name's first save cut at commands 1..%u: a save without its .id %u\n", k, bad);
+        CHECK(k > 3 && k < 200);
+        CHECK_EQ_U32(bad, 0);
+        remove(D "/files/New.ndz.AAAE.sav.usb.tns");
+        remove(D "/files/New.ndz.AAAE.sav.usb.tns.mark");
+        dirty = 0;
+    }
+
+    /* review-usbdrive3 R3: a drive state's load through STAGE (no memory for it) waits for a busy USB tree first and
+     * ends its clock: no calculator write while busy */
+    {
+        unsigned b0, f0, w0, b1, f1, w1;
+        plug();
+        saves_open(GAME);
+        state_frame = 400;
+        CHECK(saves_state_save(GAME, 3, NULL) == 0);
+        dev_quiet_counts(&b0, &f0, &w0);
+        saves_test_refuse_load_memory = 1;
+        busy_ticks = 50;
+        menu_ticks = 0;
+        state_loaded_frame = 0;
+        timing = (state_timing) { .clock = platform_ticks };
+        CHECK(saves_state_load(GAME, 3, &timing) == 0 && state_loaded_frame == 400);
+        CHECK_EQ_U32(timing.ran, load_phases);
+        CHECK(timing.ticks[STATE_WAIT] >= 50 * (TICK_HZ / 100));
+        CHECK(timing.ticks[STATE_STAGE] < timing.ticks[STATE_WAIT]);
+        saves_test_refuse_load_memory = 0;
+        dev_quiet_counts(&b1, &f1, &w1);
+        CHECK(menu_ticks >= 50 && busy_ticks == 0);   /* (it waited for the tree) */
+        CHECK_EQ_U32(w1, w0);                         /* (the STAGE copy not written while busy) */
+        CHECK_EQ_U32(f1, f0);
+        busy_ticks = 3;                               /* (the clock was ended: a new wait starts anew, not "forced") */
+        CHECK(dev_quiet_wait(QW_STATE) == 1);
+        dev_quiet_done(QW_STATE);
+        saves_close();
+    }
+    /* review-usbdrive3 R5: a state saved under a new name claims it (its .id) as a battery save does */
+    {
+        (void) vfs_remove("usb:/zNDS4NSPIRE_files/Stately.ndz.id");
+        saves_open("usb:/nds/Stately.ndz");
+        state_frame = 500;
+        CHECK(saves_state_save("usb:/nds/Stately.ndz", 1, NULL) == 0);
+        CHECK(usbfile_find("usb:/zNDS4NSPIRE_files/Stately.ndz.id", NULL) == 1);
+        saves_close();
+    }
+
+    /* The directory entry for a complete claim can reach the drive before
+     * the close reports a failed sync. Reuse it on retry and after a replug. */
+    {
+        const char *game = "usb:/nds/ClaimRetry.ndz";
+        const char *id = "usb:/zNDS4NSPIRE_files/ClaimRetry.ndz.id";
+        const char *tmp = "usb:/zNDS4NSPIRE_files/ClaimRetry.ndz.id.tmp";
+        uint32_t size = 0;
+        unsigned writes = vfs_drive_writes(), sectors = fake.blocks_written;
+        saves_open(game);
+        CHECK_EQ_U32(vfs_drive_writes(), writes);
+        CHECK_EQ_U32(fake.blocks_written, sectors);
+        fake.sync_failures = 2;
+        CHECK(saves_state_save(game, 1, NULL) != 0);
+        CHECK(usbfile_find(id, NULL) == 0);
+        CHECK(usbfile_find(tmp, &size) == 1 && size == sizeof code_a);
+        pull();
+        plug();
+        writes = vfs_drive_writes();
+        uint32_t commands = fake_commands();
+        sectors = fake.blocks_written;
+        CHECK(saves_state_save(game, 1, NULL) == 0);
+        printf("  claim retry and state save: %u USB commands, %u sectors written\n",
+               (unsigned) (fake_commands() - commands), (unsigned) (fake.blocks_written - sectors));
+        CHECK_EQ_U32(vfs_drive_writes(), writes);
+        CHECK(usbfile_find(id, NULL) == 1 && usbfile_find(tmp, NULL) == 0);
+        saves_close();
+        pull();
+        plug();
+        saves_open(game);
+        timing = (state_timing) { .clock = platform_ticks };
+        CHECK(saves_state_save(game, 2, &timing) == 0);
+        CHECK(!(timing.ran & (1u << STATE_CLAIM)));
+        saves_close();
+    }
+    {
+        const char *game = "usb:/nds/ClaimCollision.ndz";
+        const char *id = "usb:/zNDS4NSPIRE_files/ClaimCollision.ndz.id";
+        const char *slot = "usb:/zNDS4NSPIRE_files/ClaimCollision.ndz.st1.tns";
+        const char *tagged = "usb:/zNDS4NSPIRE_files/ClaimCollision.ndz~BBBE.st1.tns";
+        saves_open(game);
+        fake.sync_failures = 2;
+        CHECK(saves_state_save(game, 1, NULL) != 0);
+        saves_close();
+        pull();
+        plug();
+        saves_set_code(code_b);
+        saves_open(game);
+        CHECK(saves_state_save(game, 1, NULL) == 0);
+        CHECK(usbfile_find(tagged, NULL) == 1 && usbfile_find(slot, NULL) == 0);
+        uint8_t code[4];
+        usbfile *owner = usbfile_open(id);
+        CHECK(owner && !usbfile_read(owner, 0, code, sizeof code) && !memcmp(code, code_a, sizeof code));
+        usbfile_close(owner);
+        saves_close();
+        saves_set_code(code_a);
+    }
+    {
+        const char *game = "usb:/nds/ClaimSwap.ndz";
+        const char *id = "usb:/zNDS4NSPIRE_files/ClaimSwap.ndz.id";
+        const char *tmp = "usb:/zNDS4NSPIRE_files/ClaimSwap.ndz.id.tmp";
+        const char *slot = "usb:/zNDS4NSPIRE_files/ClaimSwap.ndz.st1.tns";
+        CHECK(vfs_put(tmp, code_a, sizeof code_a - 1));
+        saves_open(game);
+        CHECK(usbfile_find(tmp, NULL) == 0 && usbfile_find(id, NULL) == 0);
+        pull();
+        plug();
+        CHECK(vfs_put(id, code_b, sizeof code_b));   /* a replacement drive with an established owner */
+        unsigned writes = vfs_drive_writes();
+        CHECK(saves_state_save(game, 1, NULL) != 0);
+        CHECK_EQ_U32(vfs_drive_writes(), writes);
+        CHECK(usbfile_find(slot, NULL) == 0);
+        uint8_t code[4];
+        usbfile *owner = usbfile_open(id);
+        CHECK(owner && !usbfile_read(owner, 0, code, sizeof code) && !memcmp(code, code_b, sizeof code));
+        usbfile_close(owner);
+        saves_close();
+    }
+
+    /* the driver's stop: no drive callback left, nothing of the drive held */
+    CHECK(nspire_drive_stop_within(1000) == 0 && nspire_drive_state() == DRIVE_OFF);
+    fake_scratch(0);
+}

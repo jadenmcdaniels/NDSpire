@@ -1,0 +1,17 @@
+# the first run of replug: Sound Off saved in the program file
+screen games
+press enter
+screen game
+waitframe 20
+press menu
+screen saves
+nav SETTINGS
+press down
+screen settings
+select Sound
+press enter
+press esc
+press esc
+screen game
+waitframe 30
+quit

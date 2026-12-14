@@ -1,0 +1,12 @@
+# name instructions (per 256x192 frame; xform: 6,400 vertices), measured by tools/bench/bench.sh; tests/suites/kernels allows +-2%
+bg4 728916
+ext 317007
+comp 391114
+blend 666637
+flat 347149
+tex 838851
+gour 888976
+dfail 395918
+xform 345651
+fog 738829
+edge 800299

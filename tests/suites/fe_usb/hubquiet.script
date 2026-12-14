@@ -1,0 +1,20 @@
+# review-usbdrive2 N1 (--sleepy): the USB-quiet rule sees a device being set up behind a hub: a calculator game, the
+# drive on a hub, the sound adapter plugged into the hub; a state saved from the menu right after waits for it
+screen games
+wait 10
+hub plug
+drive plug build/tests/fe_usb/drive.img
+wait 240
+select Traffic Escape DS
+press enter
+screen game
+waitframe 150
+audio plug 48000
+waitframe 170
+press menu
+screen saves
+select Slot 1
+press enter
+screen game
+waitframe 300
+quit

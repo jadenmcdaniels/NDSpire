@@ -1,0 +1,13 @@
+# clock1: a USB cable in (the OS at 288 MHz, --clock-fake cable): the tile's band says so
+screen games
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select CPU speed
+shot clock1-09-tile-cable
+press esc
+press esc
+nav QUIT
+press enter

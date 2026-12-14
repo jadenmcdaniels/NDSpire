@@ -1,0 +1,19 @@
+# review-usbdrive 1 and 8: a drive game's state keys pause the game on a page of their own; saved, then loaded
+screen games
+select USB drive
+press enter
+screen games
+select nds/
+press enter
+screen games
+wait 220
+select Traffic Escape DS
+press enter
+screen game
+waitframe 150
+shotscreen page usb_page_saving
+press S
+waitframe 200
+press L
+waitframe 260
+quit

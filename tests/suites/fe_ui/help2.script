@@ -1,0 +1,25 @@
+# the second start: no help page before the game; it is still there from SETTINGS / MORE / ABOUT
+screen games
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select About
+press enter
+screen about
+shot about
+press enter
+screen help
+press esc
+screen about
+press esc
+screen more
+press esc
+screen settings
+nav GAMES
+press down
+press enter
+screen game
+waitframe 10
+quit

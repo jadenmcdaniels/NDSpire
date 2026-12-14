@@ -1,0 +1,15 @@
+# full speed: the adapter in at the list, the game 1200 frames (Auto plays from the pacer's first second at >= 90%)
+audio raw build/tests/fe_sound/full.raw
+audio wav build/tests/fe_sound/full.wav
+screen games
+audio plug 48000
+# mix-gate: the list's ticks give the OS its time: the adapter set up before the game opens
+wait 60
+press enter
+screen game
+waitframe 1200
+audio log
+press menu
+screen saves
+nav QUIT
+press enter

@@ -1,0 +1,63 @@
+diff --git a/src/core/jit/jit.c b/src/core/jit/jit.c
+index 76509e4..9a55f44 100644
+--- a/src/core/jit/jit.c
++++ b/src/core/jit/jit.c
+@@ -745,6 +745,20 @@ static int jit_compile(struct jit_cpu *j, interp_blk_t *b, int zone)
+     }
+     if (j->nmeta > j->s.meta_max) j->s.meta_max = j->nmeta;
+     jit_write_code(o.w, n * 4);
++#ifdef JIT_RECMAP
++    {   /* (lane arm7, analysis only) "R cpu code key records off0 .. offN" per compile */
++        extern uint16_t jit_recmap_off[513];
++        extern uint32_t jit_recmap_cnt;
++        static FILE *rf;
++        if (!rf && getenv("JIT_RECMAP")) rf = fopen(getenv("JIT_RECMAP"), "w");
++        if (rf) {
++            fprintf(rf, "R %d %08x %08x %u", st->arm7, (unsigned) o.addr, (unsigned) b->key, (unsigned) jit_recmap_cnt);
++            for (uint32_t k = 0; k <= jit_recmap_cnt; k++) fprintf(rf, " %x", (unsigned) jit_recmap_off[k]);
++            fputc('\n', rf);
++            fflush(rf);
++        }
++    }
++#endif
+     j->s.blocks++;
+     j->s.recs += count;
+     j->s.native_recs += o.native;
+diff --git a/src/core/jit/jit_emit.c b/src/core/jit/jit_emit.c
+index 828fe3d..9203553 100644
+--- a/src/core/jit/jit_emit.c
++++ b/src/core/jit/jit_emit.c
+@@ -781,6 +781,12 @@ static void emit_swi7(E *e, const interp_rec_t *x)
+     e->fallthrough = 1;
+ }
+ 
++#ifdef JIT_RECMAP
++/* (lane arm7, analysis only: never in a shipped build) the host word offset of each record of the block last emitted,
++ * [count] = the body's end; jit.c jit_compile writes them to the file named by JIT_RECMAP */
++uint16_t jit_recmap_off[513];
++uint32_t jit_recmap_cnt;
++#endif
+ uint32_t jit_emit_block(interp_cpu_t *st, const interp_blk_t *b, uint32_t count, jit_out_t *o)
+ {
+     E es, *e = &es;
+@@ -798,6 +804,9 @@ uint32_t jit_emit_block(interp_cpu_t *st, const interp_blk_t *b, uint32_t count,
+     for (uint32_t i = 0; i < count; i++) {
+         e->fallthrough = 1;
+         const interp_rec_t *x = &b->rec[i];
++#ifdef JIT_RECMAP
++        if (i < 512) jit_recmap_off[i] = (uint16_t) o->n;
++#endif
+         int cls = classify(st, b, i);
+         uint32_t op = rec_op(x);
+         if (cls == JC_FALL) {
+@@ -935,6 +944,10 @@ uint32_t jit_emit_block(interp_cpu_t *st, const interp_blk_t *b, uint32_t count,
+ #endif
+     }
+     /* the block's end: the next instruction, unchecked (interp_run.h op_END) */
++#ifdef JIT_RECMAP
++    jit_recmap_off[count < 512 ? count : 512] = (uint16_t) o->n;
++    jit_recmap_cnt = count < 512 ? count : 512;
++#endif
+ #if JIT_PROF
+     uint32_t nt = o->n;
+ #endif

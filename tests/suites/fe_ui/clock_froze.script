@@ -1,0 +1,20 @@
+# clock1: the start after a freeze at 432 (its marker left): no page (gpSP tells it in the next game), the tile's band
+# and ABOUT say it
+screen games
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select CPU speed
+shot clock1-07-tile-froze
+select About
+press enter
+screen about
+shot clock1-08-about-froze
+press esc
+screen more
+press esc
+press esc
+nav QUIT
+press enter

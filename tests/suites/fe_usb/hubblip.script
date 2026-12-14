@@ -1,0 +1,13 @@
+# review-usbdrive3 R8 (--sleepy): the port's power dips under the hub at the list, the drive on it idle (nothing reads,
+# no sound): no "USB hub stopped" (nothing was flowing to stop)
+screen games
+select USB drive
+wait 10
+hub plug
+drive plug build/tests/fe_usb/drive.img
+wait 240
+hub blip
+wait 400
+expect games USB drive
+nav QUIT
+press enter

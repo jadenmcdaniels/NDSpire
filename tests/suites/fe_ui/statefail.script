@@ -1,0 +1,17 @@
+# review-ui U2: a hotkey save that fails says so without a picture (not the last good save's)
+screen games
+press enter
+screen game
+waitframe 60
+press S
+wait 3
+press )
+press S
+wait 3
+shot toast_failed
+press L
+wait 3
+press (
+press L
+wait 3
+quit

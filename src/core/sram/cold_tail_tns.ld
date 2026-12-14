@@ -1,0 +1,66 @@
+    /* perf/snd-hle2: the cold tail of the calculator's link (Ndless's ldscript: .text is *(.text), the init and fini
+       arrays, then *(.text.*); .data is *(.rodata*) then *(.data*)). As cold_tail_arm.ld: everything but the cold
+       objects (Makefile SND_COLD_SRCS) by the script's own rules in its order, then the cold objects, padded to whole
+       4 KB pages (text, and read-only plus initialised data); their bss last in .bss. Makefile appends this file to
+       hot_sections.ld into build/gen/hot_sections_tns.ld. */
+    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.text)
+    KEEP(*(.text.crtn))
+    KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))
+    KEEP(*(.init_array))
+    KEEP(*(.fini_array))
+    KEEP(*(SORT_BY_INIT_PRIORITY(REVERSE(.fini_array.*))))
+    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.text.*)
+    /* perf/layout: the cold block, and so .rodata, .data and .bss after it, starts at a fixed offset in its 4 KB page
+       whatever the code before it weighs (0x26c: master 6e0b3bf's own offset in this link), so that a change of
+       code layout does not move the data's cache sets with it (DEVNOTES "Code layout", perf/layout) */
+    . = ALIGN(0x1000) - 0x1000 + 0x26c >= . ? ALIGN(0x1000) - 0x1000 + 0x26c : ALIGN(0x1000) + 0x26c;
+    nds_cold_begin = .;
+    /* perf/snd-hle2 4: the audible driver's per-iteration path first and in call order, one run of cache lines (an
+       iteration every 5.33 ms finds the I-cache cold); the rest of the cold objects after it */
+    *snd_hle.o(.text._ZN6SndHle9eventTaskEPvi .text._ZN6SndHle5eventEv .text._ZN6SndHle3nowEv*)
+    *snd_hle.o(.text._ZN6SndHle7advanceEj .text._ZN6SndHle7iterateEb .text._ZN6SndHle8scheduleEv*)
+    *snd_drv.o(.text._ZN6SndDrv15updateExChannelEv .text._ZN6SndDrv3iowEjij .text._ZN6SndDrv15setChannelTimerEij)
+    *snd_drv.o(.text._ZN6SndDrv16setChannelVolumeEiij .text._ZN6SndDrv13setChannelPanEii)
+    *snd_hle.o(.text._ZN6SndHle7ioWriteEjij .text._ZN6SndHle6ioReadEji .text._ZN6SndHle4rd32Ej)
+    *snd_hle.o(.text._ZN6Memory4readIjEET_bjb.constprop.0 .text._ZN6SndHle4wr32Ejj .text._ZN6SndHle4wr16Ejt)
+    *snd_drv.o(.text._ZN6SndDrv7seqMainEb .text._ZN6SndDrv13playerSeqMainER12SndDrvPlayer)
+    *snd_drv.o(.text._ZN6SndDrv10playerStepER12SndDrvPlayerb .text._ZN6SndDrv11playerTrackER12SndDrvPlayeri)
+    *snd_drv.o(.text._ZN6SndDrv9trackStepER11SndDrvTrackR12SndDrvPlayerb .text._ZN6SndDrv10parseValue*)
+    *snd_drv.o(.text._ZN6SndDrv18trackUpdateChannel* .text._ZNK6SndDrv4dbsqEj*)
+    *snd_drv.o(.text._ZN6SndDrv13exChannelMainEb .text._ZN6SndDrv17calcChannelVolumeEi .text._ZN6SndDrv9calcTimerEii)
+    *snd_drv.o(.text._ZN6SndDrv6sinIdxEi .text._ZN6SndDrv10sweepValueEiii .text._ZN6SndDrv12chanCallbackEii)
+    *snd_hle.o(.text._ZN6SndHle10chanActiveEii .text._ZN6SndHle10activeMaskEi .text._ZN6SndHle9capActiveEi)
+    *snd_drv.o(.text._ZN6SndDrv16updateSharedWorkEv .text._ZN6SndDrv10calcRandomEv)
+    *snd_drv.o(.text._ZN6SndDrv17exChannelEnvelope* .text._ZN6SndDrv12exChannelLfo* .text._ZN6SndDrv14exChannelSweep*)
+    *snd_drv.o(.text._ZN6SndDrv12exChannelEnd* .text._ZN6SndDrv17updateExStartStop*)
+    *snd_drv.o(.text .text.*) *snd_hle.o(.text .text.*) *snd_shadow.o(.text .text.*)
+    /* perf/small-poly: the small-polygon path (r3df_raster.c, section .r3dsmall: NSMB's frames only) after every other
+       function, inside the fixed block, so that nothing of the base moves (DEVNOTES "A direct path for polygons of a
+       few lines"); .r3dsmall.test and .r3dsmall.tro: its tests' code and message (dropped: nothing refers to them).
+       (sound/r4 4) at the offset in its 4 KB page it had at master 40aca64 (0x020), whatever the sound code before it
+       weighs: the sound code grew 8,808 B and moved it with it, and NSMB with the key on lost 0.187 ms at equal
+       instructions in the model (r3df_small_poly 1.55 -> 1.62 cycles an instruction; DEVNOTES "sound/r4 4") */
+    . = ALIGN(0x1000) - 0x1000 + 0x020 >= . ? ALIGN(0x1000) - 0x1000 + 0x020 : ALIGN(0x1000) + 0x020;
+    nds_small_begin = .;
+    *(.r3dsmall) *(.r3dsmall.test) *(.r3dsmall.tro)
+    nds_small_end = .;
+    /* (perf/snd-hle2 4) a fixed 60 KB, as cold_tail_arm.ld: what follows does not move with the cold code's size */
+    . = MAX(., nds_cold_begin + 0xF000);
+    /* (integ/r2 review 12) the one size this block keeps: cold code past it moves everything after the block */
+    ASSERT(. == nds_cold_begin + 0xF000, "cold code (snd_drv, snd_hle, snd_shadow) past its fixed 60 KB");
+    nds_cold_end = .;
+}
+.data : {
+    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.rodata*)
+    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.data*)
+    nds_cold_ro_begin = .;
+    *snd_drv.o(.rodata* .data*) *snd_hle.o(.rodata* .data*) *snd_shadow.o(.rodata* .data*)
+    . = nds_cold_ro_begin + ((. - nds_cold_ro_begin + 0xFFF) & ~0xFFF);
+}
+.bss : {
+    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.bss*)
+    nds_cold_bss_begin = .;
+    *snd_drv.o(.bss*)
+    *snd_hle.o(.bss*) *snd_shadow.o(.bss*)
+    . = nds_cold_bss_begin + ((. - nds_cold_bss_begin + 0xFFF) & ~0xFFF);
+}

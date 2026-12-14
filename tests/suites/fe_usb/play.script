@@ -1,0 +1,14 @@
+# a game played from the drive (frames hashed), 600 frames
+screen games
+select USB drive
+press enter
+screen games
+select nds/
+press enter
+screen games
+wait 220
+select Traffic Escape DS
+press enter
+screen game
+waitframe 600
+quit

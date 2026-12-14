@@ -1,0 +1,14 @@
+# PCM (audio=, FNV-1a 32 of the drained s16 stereo stream) and frame (all=) hashes of NooDS's own mixer, recorded on
+# b1e5365 (before the fast mixer) with build/pc/nds4nspire-headless ROM FRAMES [args=KEYS] quiet=1 audio=1.
+# name rom frames keys all audio stereo_frames
+delve delve.nds 1500 - 9b00e226 c4e3edd5 820443
+jamclown jamclown.nds 1500 - 0c9fb891 bff8ba35 820443
+minecraftds minecraftds.nds 1500 - f17eb205 bff8ba35 820443
+mkds games/mkds.nds 2460 tests/suites/noods_games/mkds.keys 6b9bc162 3231a392 1345621
+nmap nmap.nds 1500 - 41379227 bff8ba35 820443
+nsmb games/nsmb.nds 3700 tests/suites/noods_games/nsmb.keys bce2cb18 4abb12b6 2023976
+platinum games/platinum.nds 19360 tests/suites/noods_games/platinum.keys cc09d688 3402aa0a 10590944
+rockwrestler rockwrestler.nds 1500 - 5cd48ec5 bff8ba35 820443
+speedtrap speedtrap.nds 1500 - 16c82d6d 6c529f17 820443
+spirits_ds spirits_ds.nds 1500 - 470aaa12 98134a36 820443
+traffic_escape traffic_escape.nds 1500 - c906477e ea76b4d4 820443

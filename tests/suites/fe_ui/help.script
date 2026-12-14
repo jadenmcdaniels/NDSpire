@@ -1,0 +1,13 @@
+# the first game: the keys' help page first (once)
+screen games
+press enter
+screen help
+expect help
+shot help
+press enter
+screen game
+waitframe 30
+press menu
+screen saves
+nav QUIT
+press enter

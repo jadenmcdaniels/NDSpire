@@ -1,0 +1,31 @@
+# forty games: the grid scrolls a row at a time to keep the picked one shown; the last (a long title) runs round
+screen games
+expect games Game 01
+press down
+press down
+press down
+expect games Game 10
+wait 15
+shot grid40_row4
+press down
+press down
+press down
+press down
+press down
+press down
+press down
+press down
+press down
+expect games Game 37
+press down
+expect games Zelda-like Adventure With A Very Long Title
+shot grid40_end
+wait 150
+shot grid40_running
+press down
+expect games Game 01
+shot grid40_top
+press up
+expect main GAMES
+nav QUIT
+press enter

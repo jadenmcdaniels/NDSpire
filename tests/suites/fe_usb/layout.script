@@ -1,0 +1,7 @@
+# review-usbdrive 15: a port layout neither bit names, a drive in before the start: no replug line (the donor's rule)
+drive layout unknown
+screen games
+select USB drive
+wait 10
+nav QUIT
+press enter

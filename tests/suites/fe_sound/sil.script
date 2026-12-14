@@ -1,0 +1,6 @@
+# spu3: no adapter at the open: the core silent (FE_API 7); 600 frames (their hashes against mix.script's)
+screen games
+press enter
+screen game
+waitframe 600
+quit

@@ -1,0 +1,1 @@
+fill=100,write=6,word=3,writeback=30,fastfill=6,tlb=1,tlbsec=10,tlbpage=207,tlbspage=20

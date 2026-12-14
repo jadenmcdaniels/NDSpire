@@ -1,0 +1,27 @@
+# the drive pulled out in the game, the player leaves: back to the list, nothing more of the game
+screen games
+select USB drive
+press enter
+screen games
+select nds/
+press enter
+screen games
+wait 220
+select Traffic Escape DS
+press enter
+screen game
+waitframe 200
+drive pull
+screen drive_lost 600
+press esc
+screen dialog
+expect dialog Wait
+press right
+expect dialog Leave
+shot usb_drive_leave
+press enter
+screen games 600
+wait 10
+shot usb_after_leave
+nav QUIT
+press enter

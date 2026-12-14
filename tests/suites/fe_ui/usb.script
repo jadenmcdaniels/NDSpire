@@ -1,0 +1,46 @@
+# the menus stay quick while the fake USB adapter is set up: every press moves at once
+screen games
+expect games Game 01
+audio plug 48000
+press right
+expect games Game 02
+press right
+expect games Game 03
+press down
+expect games Game 06
+press left
+expect games Game 05
+wait 20
+press left
+expect games Game 04
+press up
+expect games Game 01
+press up
+expect main GAMES
+press left
+expect main SETTINGS
+press down
+expect settings Layout
+press right
+expect settings Swap
+wait 120
+press right
+expect settings Frame skip
+audio log
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select Sound device
+press enter
+screen device
+shot device
+press esc
+screen more
+press esc
+nav GAMES
+press down
+wait 30
+nav QUIT
+press enter

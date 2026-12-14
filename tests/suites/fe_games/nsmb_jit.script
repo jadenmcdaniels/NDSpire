@@ -1,0 +1,5 @@
+# fe_games: NSMB with the FAST CPU tile on (the program file), frames hashed (--hashes) to frame 1200
+gamekeys tests/suites/noods_games/nsmb.keys
+waitframe 1200 10000
+wait 2
+quit

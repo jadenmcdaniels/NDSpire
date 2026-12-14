@@ -1,0 +1,25 @@
+# review-fe3 F2, F3: the burst ends on a new key press, when the port goes empty, and after 700 sleeps if the timer
+# stands still (each time a device no driver takes: never offered, the burst's longest case); 1 frame a second
+screen games
+press enter
+screen game
+waitframe 3
+echo mark key
+audio plugdead
+audio keyafter 50
+waitframe 6
+audio keyup
+audio unplug
+waitframe 9
+echo mark empty
+audio plugdead
+audio unplugafter 40
+waitframe 13
+echo mark clock
+audio plugdead
+audio clockstop 1
+waitframe 16
+audio clockstop 0
+audio unplug
+waitframe 18
+quit

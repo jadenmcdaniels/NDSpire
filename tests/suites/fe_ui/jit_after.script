@@ -1,0 +1,5 @@
+# fe/trim: the start after a start that switched the fast CPU off: no message, on again
+screen games
+expect games Game 01
+nav QUIT
+press enter

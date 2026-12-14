@@ -1,0 +1,34 @@
+# hot-plug: in the menu, out mid-game, in again at another rate; a stuck callback at the quit
+screen games
+press enter
+screen game
+waitframe 100
+press menu
+screen saves
+audio plug 48000
+wait 60
+press esc
+screen game
+waitframe 300
+audio unplug
+waitframe 400
+audio plug 44100
+waitframe 700
+audio log
+press menu
+screen saves
+nav SETTINGS
+press down
+screen settings
+select More
+press enter
+screen more
+select Restart game
+press enter
+screen dialog
+press right
+press enter
+screen game
+waitframe 100
+audio stuck 1
+quit

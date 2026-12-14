@@ -1,0 +1,13 @@
+# review-usbdrive 9 (--sleepy: TI's suspend modelled): a hub plugged in empty at the list, the drive into it 5 s later
+screen games
+select USB drive
+wait 5
+hub plug
+wait 300
+os log
+drive plug build/tests/fe_usb/drive.img
+wait 240
+expect games USB drive
+os log
+nav QUIT
+press enter

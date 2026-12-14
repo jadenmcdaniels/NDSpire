@@ -1,0 +1,11 @@
+# review-usbdrive2 N8 (--sleepy): the port suspended under a device no driver of ours has, the controller running:
+# resumed only while the OS's code is kept awake (the donor's rule)
+screen games
+wait 10
+audio plugdead
+wait 120
+os suspendport
+wait 120
+os log
+nav QUIT
+press enter

@@ -1,0 +1,15 @@
+# after a game with the fast CPU closed normally: ABOUT shows its arena use and flushes
+screen games
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select About
+press enter
+screen about
+shot about_cpu_ok
+press esc
+press esc
+nav QUIT
+press enter

@@ -1,0 +1,9 @@
+# spu3: the adapter in at the list: the core mixes; the same 600 frames as sil.script
+screen games
+audio plug 48000
+# mix-gate: the list's ticks give the OS its time: the adapter set up before the game opens
+wait 60
+press enter
+screen game
+waitframe 600
+quit

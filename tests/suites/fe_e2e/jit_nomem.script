@@ -1,0 +1,4 @@
+# not even without the fast CPU: the message, nothing opened
+screen message
+expect message Not enough memory for this game
+press enter

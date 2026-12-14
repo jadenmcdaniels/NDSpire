@@ -1,0 +1,25 @@
+# pulled, another drive plugged in (a file of the same name that is another game): said; the right one: it goes on
+screen games
+select USB drive
+press enter
+screen games
+select nds/
+press enter
+screen games
+wait 220
+select Traffic Escape DS
+press enter
+screen game
+waitframe 200
+drive pull
+screen drive_lost 600
+drive plug build/tests/fe_usb/other
+wait 200
+expect drive_lost other
+shot usb_drive_other
+drive pull
+wait 10
+drive plug build/tests/fe_usb/drive.img
+screen game 2000
+waitframe 400
+quit

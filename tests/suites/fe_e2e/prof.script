@@ -1,0 +1,14 @@
+# fe/prof1: the logger on and off (--no-prof): the same frames and the same state file; the log written at the menu and
+# the close only
+screen game
+waitframe 300
+press menu
+screen saves
+select Slot 1
+press enter
+screen game
+waitframe 700
+press menu
+screen saves
+nav QUIT
+press enter

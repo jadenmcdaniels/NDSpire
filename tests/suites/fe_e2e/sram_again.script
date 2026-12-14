@@ -1,0 +1,15 @@
+# fe/trim: the start after the start that found ON-CHIP MEMORY's marker: no message, On 2 again (ABOUT)
+screen games
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select About
+press enter
+screen about
+shot about_sram_again
+press esc
+press esc
+nav QUIT
+press enter

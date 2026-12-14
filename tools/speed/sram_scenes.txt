@@ -1,0 +1,10 @@
+# M7: the scenes the on-chip SRAM's hot stretch is ranked on (tools/speed/sram_rank.sh): the calculator's configuration
+# without a sound device (FE_API 7 NDS_OPT_SPU_SILENT: spusilent=1) and with the shown screens leaving the core as RGB565
+# as the frontend asks at every open (FE_API 8 NDS_OPT_RGB565: out565=1), the bench windows from their states, nsmb-intro the
+# opening cutscene; jitzone=16,4 jitheat=2,3840,1: the JIT's zones past level 2's 10 / 4 pages with its counts on (as
+# level 2 runs them; the budget reads the zones' curve); memlog=1 names the heap objects. Same format as games.txt
+# (ROMs under $ROMS, never copied).
+mkds-3s    games/mkds.nds      2460  2160 args=tools/speed/games/mkds.keys state=2150 r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1 spusilent=1 out565=1 jitzone=16,4 jitheat=2,3840,1 memlog=1
+nsmb-3s    games/nsmb.nds      3700  3400 args=tools/speed/games/nsmb.keys state=3390 r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1 spusilent=1 out565=1 jitzone=16,4 jitheat=2,3840,1 memlog=1
+plat-3s    games/platinum.nds 19360 19060 args=tools/speed/games/platinum.keys state=19049 r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1 spusilent=1 out565=1 jitzone=16,4 jitheat=2,3840,1 memlog=1
+intro-3s   games/nsmb.nds      1600  1300 state=1290 r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1 spusilent=1 out565=1 jitzone=16,4 jitheat=2,3840,1 memlog=1

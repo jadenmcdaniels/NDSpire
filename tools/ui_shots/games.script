@@ -1,0 +1,113 @@
+# every screen, with the bench games' banners and NSMB's pictures (tools/ui_shots/ui_shots.sh)
+screen games
+shot 02-games-many
+select New Super Mario Bros.
+wait 80
+shot 03-games-name-runs
+press up
+shot 04-top-row
+press down
+press enter
+screen help
+shot 05-help-first-run
+press enter
+screen game
+gamekeys tests/suites/noods_games/nsmb.keys
+waitframe 1500 100000
+shot 06-game-single-hud
+press menu
+screen saves
+shot 07-saves-empty
+select Slot 1
+press enter
+screen game
+wait 2
+shot 08-toast-saved
+waitframe 3399 100000
+press =
+wait 3
+shot 09-game-inset-hud
+press menu
+screen saves
+select Slot 2
+press enter
+screen game
+press =
+waitframe 3500 100000
+shot 10-game-side-hud
+waitframe 3699 100000
+press =
+wait 3
+shot 11-game-stacked-hud
+press menu
+screen saves
+select Slot 3
+press enter
+screen game
+press =
+waitframe 3800 100000
+press menu
+screen saves
+select Slot 2
+wait 70
+shot 12-saves-pictures
+press S
+screen dialog
+shot 13-replace-question
+press esc
+screen saves
+nav SETTINGS
+shot 14-top-row-paused
+press down
+screen settings
+shot 15-settings
+select Volume
+press enter
+press right
+shot 16-volume-edit
+press esc
+select Layout
+press enter
+screen layout
+shot 17-layouts
+press esc
+screen settings
+select Keys
+press enter
+screen keys
+shot 18-keys
+select Y
+shot 19-keys-y
+press enter
+shot 20-keys-capture
+press del
+screen dialog
+shot 21-keys-clash
+press esc
+screen keys
+press esc
+screen settings
+select More
+press enter
+screen more
+shot 22-more
+select About
+press enter
+screen about
+shot 23-about
+press esc
+screen more
+select Sound device
+press enter
+screen device
+shot 24-sound-device
+press esc
+screen more
+press esc
+screen settings
+nav GAMES
+press down
+shot 25-games-paused
+nav QUIT
+shot 26-quit
+press enter

@@ -1,0 +1,20 @@
+# Subsystem buckets for ENGINE=core runs (DESIGN.md section 8): SHORT  NAME  REGEX on the symbol name; first match wins.
+# The convention for this repo's core: a function belongs to a subsystem by the prefix of its symbol, so new code
+# only has to be named right. The NooDS classes that are still in the core are matched by class name (demangled). Unprefixed functions land in "other". libc/libgcc symbols are matched by name.
+jit9     jit9        ^jit9_
+jit7     jit7        ^jit7_
+stubs    stubs       ^(stub_|stubs_|stub9_|stub7_)
+jitc     jitc        ^jit_
+interp   interp      (^(interp_|arm9_|arm7_|an_|thumb_to_arm|thumb_class))|((^| )(Interpreter|Cp15|HleBios|HleArm7|BlkGlue)::)
+sched    sched       (^sched_)|((^| )(Core|Gpu)::)
+2d       2d          (^(g2d_|r2d_|bg_|obj_))|((^| )Gpu2D::)
+3dras    3draster    (^(r3d_|r3df_|span_|raster_))|((^| )Gpu3DRenderer::)
+3dpost   3dpost      ^(post3d_|fog_|edge_)
+geom     geom        (^(geom_|geom[A-Z]|gx_))|((^| )(Gpu3D|GeomRecipS64)::)
+gxfifo   gxfifo      ^gxfifo_
+dma      dma         (^dma_)|((^| )(Dma|Ndma)::)
+io       io          (^(io_|mmio_|tlb_))|((^| )(Memory|Ipc|Timers|Input|Spi|Rtc|Cartridge\w*|DivSqrt|Wifi|ActionReplay|Dldi|SaveStates)::)
+spu      spu         (^spu_)|((^| )Spu::)
+div      division    ^(__aeabi_.*div|__(u)?div|__(u)?mod|__udivmoddi4|__divmoddi4)
+libc     libc        ^(memcpy|memset|memmove|malloc|free|calloc|realloc|_malloc_r|_free_r|__aeabi_|__sync_|__atomic_|_vfprintf|__sfvwrite|__sprint|__ssprint|_svfprintf|fwrite|fputs|printf)
+fe       frontend    ^(fe_|nds_core_|rom_|main$|timing_frame_mark|fnv)

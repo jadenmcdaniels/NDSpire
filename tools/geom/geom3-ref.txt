@@ -1,0 +1,14 @@
+# geom3 (DEVNOTES "geom3"): the four scenes with the geometry skip at 1 frame in 3 drawn, none drawn, 1 in 6 drawn
+# (the calculator's auto frameskip sits around 1 in 3 to 1 in 5); bench from a snapshot, scenes started apart
+intro-3s   games/nsmb.nds      1600  1300 state=1290 r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1
+intro-6s games/nsmb.nds      1600  1300 state=1290 r3d=fast shown=top render=6 slices=1 jit=1 geomskip=1
+intro-ns   games/nsmb.nds      1600  1300 state=1290 r3d=fast shown=top render=100000 slices=1 jit=1 geomskip=1
+mkds-3s    games/mkds.nds      2460  2160 args=tools/speed/games/mkds.keys state=2150 r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1
+mkds-6s games/mkds.nds      2460  2160 args=tools/speed/games/mkds.keys state=2150 r3d=fast shown=top render=6 slices=1 jit=1 geomskip=1
+mkds-ns    games/mkds.nds      2460  2160 args=tools/speed/games/mkds.keys state=2150 r3d=fast shown=top render=100000 slices=1 jit=1 geomskip=1
+nsmb-3s    games/nsmb.nds      3700  3400 args=tools/speed/games/nsmb.keys state=3390 r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1
+nsmb-6s games/nsmb.nds      3700  3400 args=tools/speed/games/nsmb.keys state=3390 r3d=fast shown=top render=6 slices=1 jit=1 geomskip=1
+nsmb-ns    games/nsmb.nds      3700  3400 args=tools/speed/games/nsmb.keys state=3390 r3d=fast shown=top render=100000 slices=1 jit=1 geomskip=1
+plat-3s    games/platinum.nds 19360 19060 args=tools/speed/games/platinum.keys state=19049 r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1
+plat-6s games/platinum.nds 19360 19060 args=tools/speed/games/platinum.keys state=19049 r3d=fast shown=top render=6 slices=1 jit=1 geomskip=1
+plat-ns    games/platinum.nds 19360 19060 args=tools/speed/games/platinum.keys state=19049 r3d=fast shown=top render=100000 slices=1 jit=1 geomskip=1

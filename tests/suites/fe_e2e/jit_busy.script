@@ -1,0 +1,12 @@
+# review-fejit 5: the USB tree stays busy (the fake adapter's callback inside the OS) when the game opens: the marker
+# is not forced, the game runs without the fast CPU, a toast says so
+audio busy 1
+screen game
+waitframe 20
+shot game_cpu_usb_busy
+audio busy 0
+waitframe 60
+press menu
+screen saves
+nav QUIT
+press enter

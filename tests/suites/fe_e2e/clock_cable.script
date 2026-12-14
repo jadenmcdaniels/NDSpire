@@ -1,0 +1,21 @@
+# clock1: a USB cable in (the OS at 288 MHz): the HUD says it; SPEED TEST's band says to unplug first
+screen game
+waitframe 240
+shot clock1-15-game-hud-cable
+press menu
+screen saves
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select Speed test
+shot clock1-16-speedtest-cable
+press esc
+press esc
+press esc
+screen game
+press menu
+screen saves
+nav QUIT
+press enter

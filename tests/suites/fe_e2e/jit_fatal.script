@@ -1,0 +1,4 @@
+# the JIT's fatal error in a game (its log line, then abort()): the text kept in the file, the marker RUNNING
+screen game
+waitframe 60
+jitfatal

@@ -1,0 +1,30 @@
+# review-usbdrive 9 (--sleepy): the drive and the adapter on a hub plugged in at the list; a game from the drive with
+# the sound streaming; the drive pulled from the hub and plugged back 5 s later: the game goes on
+wait 10
+hub plug
+audio plug 48000
+drive plug build/tests/fe_usb/drive.img
+wait 240
+screen games
+select USB drive
+press enter
+screen games
+select nds/
+press enter
+screen games
+wait 220
+select Traffic Escape DS
+press enter
+screen game
+waitframe 300
+audio log
+drive pull
+screen drive_lost 600
+wait 300
+audio log
+drive plug build/tests/fe_usb/drive.img
+screen game 2000
+waitframe 300
+audio log
+os log
+quit

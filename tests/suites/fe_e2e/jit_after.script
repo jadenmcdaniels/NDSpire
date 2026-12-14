@@ -1,0 +1,18 @@
+# the start after a start that did not finish: the message once, the tile off, ABOUT says what is known
+screen message
+expect message The fast CPU was switched off
+press enter
+screen games
+nav SETTINGS
+press down
+select More
+press enter
+screen more
+select About
+press enter
+screen about
+shot about_cpu_error
+press esc
+press esc
+nav QUIT
+press enter

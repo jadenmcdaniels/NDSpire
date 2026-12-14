@@ -1,0 +1,55 @@
+# make tns: _NDSpire.tns (since fe/trim, 2026-12-13; ndspire.tns before, nds4nspire.tns
+# before that) for the calculator (Ndless SDK): the CX II check (src/fe/tns_main.c), the frontend
+# (src/app, platform_nspire.c), the ROM pipeline and the NooDS core (C++). It runs only on a calculator.
+# Flags as PocketSNES's Nspire port (Makefile.nspire); the core with the arm-qemu build's flags (mk/arm-qemu.mk ARM_CXXFLAGS).
+# Objects per CPU variant (as build/pc/obj-block): the core is compiled with -DNDS_CPU_BLOCK or without
+TNS_OBJ     := $(BUILD)/tns/obj$(OBJ_SUFFIX)
+TNS_CC      ?= nspire-gcc
+TNS_CXX     ?= nspire-g++
+TNS_LD      ?= nspire-g++
+# atomic_shim.c: __atomic_exchange_N for the core's std::atomic (ARMv5, no libatomic; one thread, as under qemu)
+TNS_SRCS    := src/fe/tns_main.c src/app/platform_nspire.c src/app/platform_nspire_ui.c $(APP_COMMON) $(APP_DEV_TNS) src/platform/arm_qemu/atomic_shim.c \
+               src/core/sram/core_stack_wrap.c   # perf/core-stack: with CS_WRAP_LD and fwrite/fread (below)
+TNS_CFLAGS  := $(ARCH) -O3 -fomit-frame-pointer -fno-strict-aliasing -ffunction-sections -fdata-sections $(INT32) \
+               -Wall -Wextra -Wno-unused-parameter $(INCLUDES) $(APP_INCLUDES)
+# clock1: the core's fixed date (src/noods/rtc_fixed.cpp) is the PC's and qemu's; the calculator keeps the real time()
+TNS_CORE    := $(filter-out src/noods/rtc_fixed.cpp,$(filter %.cpp,$(CORE_SRCS)))   # the .c core files (CPU=block: src/core/cpu/*.c) go through the %.c rule
+TNS_OBJS    := $(patsubst %.c,$(TNS_OBJ)/%.o,$(TNS_SRCS) $(filter %.c,$(CORE_SRCS))) \
+               $(patsubst %.cpp,$(TNS_OBJ)/%.o,$(TNS_CORE))
+TNS_OBJS    += $(patsubst %.S,$(TNS_OBJ)/%.o,$(filter %.S,$(CORE_SRCS)))   # the 2D renderer's ARM kernels (src/video/*.S)
+TNS_OBJS    += $(patsubst %.S,$(TNS_OBJ)/%.o,$(APP_CLOCK_TNS))   # clock1: gpSP's clock switch (runs from on-chip SRAM)
+TNS_LDFLAGS := -Wl,--gc-sections $(APP_DEV_LD) -Wl,--wrap=abort   # review-fe-hw 1: abort() restores the LCD and timer (platform_nspire.c)
+TNS_LDFLAGS += $(CS_WRAP_LD) -Wl,--wrap=fwrite,--wrap=fread   # perf/core-stack: OS calls from the core's stack (core_stack_wrap.c)
+TNS_LDFLAGS += -Wl,--section-ordering-file=$(HOT_LD_TNS)   # M7: the hot stretch first in .text, after crt0 (hot_sections.ld; snd-hle2: + cold_tail_tns.ld)
+# color-support marks the program as supporting the CX II screen (no compatibility-mode dialog). --name stays "ndspire",
+# the program's own message boxes' title (tns_main.c, platform_nspire.c); only the file's name changed (fe/trim)
+TNS_ZEHN    := --name "ndspire" --author "ndspire" --version 1 --color-support=true --clickpad-support=false \
+               --compress --ndless-min 31 --ndless-rev-min 2001
+
+TNS_OUT     := _NDSpire.tns
+tns: $(TNS_OUT)
+$(TNS_OBJ)/src/app/dev/%.o $(TNS_OBJ)/third_party/%.o: XFLAGS = $(DEV_XFLAGS)
+# nspire-usbms at -Os (gpSP Makefile:290-301, PocketSNES Makefile.nspire: its retry loops are not inlined into every
+# command; each command waits on the drive, milliseconds)
+$(TNS_OBJ)/$(MS_DIR)/%.o: XFLAGS = $(DEV_XFLAGS) -Os -Wno-unused-parameter -Wno-implicit-fallthrough
+$(TNS_OBJ)/%.o: %.c $(BUILD)/tns/.sound
+	@mkdir -p $(dir $@)
+	$(TNS_CC) -std=gnu11 $(TNS_CFLAGS) $(XFLAGS) -MMD -MP -c $< -o $@
+$(TNS_OBJ)/%.o: %.S
+	@mkdir -p $(dir $@)
+	$(TNS_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -c $< -o $@
+$(TNS_OBJ)/src/app/proflog.o: $(BUILD_ID_H)
+$(TNS_OBJ)/src/app/proflog.o: XFLAGS = -I$(BUILD)/gen
+$(TNS_OBJ)/src/core/jit/jit_stubs.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h
+$(TNS_OBJ)/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(TNS_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
+$(TNS_OBJ)/$(BUILD)/gen/%.o: $(BUILD)/gen/%.c
+	@mkdir -p $(dir $@)
+	$(TNS_CC) -std=gnu11 $(ARCH) -O2 -c $< -o $@
+$(BUILD)/tns/nds4nspire.elf: $(TNS_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS)
+	$(TNS_LD) $(TNS_OBJS) -o $@ $(TNS_LDFLAGS) -Wl,-Map=$(BUILD)/tns/nds4nspire.map   # (the map: tools/cpu/core_stack_audit.py)
+$(TNS_OUT): $(BUILD)/tns/nds4nspire.elf
+	genzehn --input $< --output $(BUILD)/tns/nds4nspire.zehn $(TNS_ZEHN)
+	make-prg $(BUILD)/tns/nds4nspire.zehn $@
+-include $(TNS_OBJS:.o=.d)
