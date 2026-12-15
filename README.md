@@ -164,23 +164,9 @@ The design and its measurements are in `docs/` (`DESIGN.md` the plan, `BASELINE.
 `BENCH.md` the speed tables, `GOLDEN.md` the frame hashes). The development notes they cite (DEVNOTES, FINDINGS,
 TESTING and the review notes) are not part of the public tree.
 
-## Credits
-
-- **NooDS** by Hydr8gon and its contributors: the emulation core (`src/noods/`), GPL-3.0-or-later.
-- **melonDS** by the melonDS team: the ARM interpreter used as a test oracle (`tests/oracle/melonds_arm/`), and, through
-  SeedlessDS's copy, the game database behind `data/gamedb.bin`; GPL-3.0-or-later.
-- **gpSP** (Exophase and the libretro and Nspire port contributors): the Nspire port's device, clock, on-chip-memory
-  and menu code (`src/app/dev/`, `src/core/sram/`, the menus' look), GPL-2.0-or-later.
-- **FatFs** by ChaN (USB drive file system), **Spleen** by Frederic Cambus (BSD-2-Clause) and **IBM Plex Mono** by IBM
-  (SIL OFL 1.1) for the fonts.
-- The Nspire USB audio, USB host and mass-storage libraries in `third_party/` (Unlicense).
-- The Ndless team for Ndless and its SDK.
-
-[LICENSING.md](LICENSING.md) lists every part with its author, licence and origin.
-
 ## License
 
 NDSpire as a whole is licensed under the **GNU General Public License, version 3 or (at your option) any later
 version** ([LICENSE](LICENSE)). The files written for NDSpire itself are in addition dedicated to the public domain
 under **CC0 1.0 Universal** ([LICENSES/CC0-1.0.txt](LICENSES/CC0-1.0.txt)); third-party parts keep their own licences.
-[LICENSING.md](LICENSING.md) says which is which.
+[LICENSING.md](LICENSING.md) says which is which and credits every third-party part.
