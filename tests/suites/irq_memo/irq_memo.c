@@ -35,6 +35,8 @@
  *                nothing, by turns): every record dies before its first use (review dec05-A D1)       -> the
  *                recordings back off; with the DMA stopped after two frames and one more rewrite later (a
  *                record in use), no back-off is left after it
+ *  20 running    HBlank interrupts while executing, with a code or data change during the run
+ *  21-24         interrupted register or flag read, saved word used as data, or r4 clobbered -> never replayed
  * and of case 1: the ARM7 spinning instead (never tried), a word the response loads poked between two responses (the
  * new value is stored on), sound mixed (the SPU's events inside a response's time: fewer replays, the same PCM), the
  * hand-over (memocut: every recording given up part way), the self-check (host builds: memo=2), a state saved in
@@ -105,6 +107,7 @@ int fe_vblank(const nds_frame_t *f)
     while ((got = nds_core_audio_read(buf, 1024))) { cur->pcm = fnv(buf, got * 4, cur->pcm); cur->pcm_n += got; }
     if (n == MID + 1 && act == 6) noods_dbg_write(0, GUEST_PATCH, 4, 0xE3A02022u, 0);   /* mov r2, #0x22 */
     if (n == MID + 1 && act == 8) noods_dbg_write(0, 0x04000290u, 4, 0x777, 0);        /* DIV_NUMER */
+    if (n == MID + 1 && act == 120) noods_dbg_write(0, GUEST_PATCH20, 4, 0xE3A02006u, 0);
     if (n == MID + 1 && act == 99) noods_dbg_write(0, DATA, 4, 0x1234ABCDu, 0);
     if (n == MID + 1 || n == FRAMES - 1) {
         uint32_t *m = cur->mark[n == FRAMES - 1];
@@ -120,6 +123,7 @@ static const uint32_t *guest9(int c, uint32_t *n)
     switch (c) {
 #define G(k) case k: *n = sizeof guest9_##k / 4; return guest9_##k
     G(1); G(2); G(3); G(4); G(5); G(6); G(7); G(8); G(9); G(10); G(11); G(12); G(13); G(14); G(15); G(16); G(17); G(18);
+    G(20); G(21); G(22); G(23); G(24);
     default: *n = sizeof guest9_19 / 4; return guest9_19;
 #undef G
     }
@@ -142,6 +146,19 @@ static void run(result_t *r, int c, int spin, uint32_t flags, int memo, int what
     for (int k = 0; k < 48; k++) s0[k] = memo_stat(k);
     nds_options_t opt = { FE_API_VERSION, flags, 0, 0 };
     if (nds_core_open(&opt)) { CHECK(0); return; }
+    if (what == 121) {
+        /* Brighten the backdrop only inside two windows. Include a wrapped
+         * window and different Y transitions on the two engines. */
+        for (uint32_t e = 0; e < 2; ++e) {
+            uint32_t base = 0x04000000u + e * 0x1000;
+            noods_dbg_write(0, base, 4, 0x16000, 0);
+            noods_dbg_write(0, base + 0x40, 4, 0x80F81070, 0);
+            noods_dbg_write(0, base + 0x44, 4, e ? 0x95183042 : 0xA10F236A, 0);
+            noods_dbg_write(0, base + 0x48, 2, 0x2020, 0);
+            noods_dbg_write(0, base + 0x50, 2, 0xA0, 0);
+            noods_dbg_write(0, base + 0x54, 1, 16, 0);
+        }
+    }
     if (from && nds_core_state_load(from)) { CHECK(0); nds_core_close(); return; }
     /* (the state in the middle is saved between two runs: inside fe_vblank the frame is not counted yet) */
     if (!from) { r->ok = nds_core_run(MID + 1) == MID + 1; if (mid) CHECK(nds_core_state_save(mid) == 0); }
@@ -190,13 +207,27 @@ enum { S_TRIG, S_REPLAY, S_RECORD, S_ABORT, S_CHECK, S_ARM7, S_STATE, S_COOL, S_
 #define B_MID "build/tests/irq_memo_b_mid.state"
 #define B_END "build/tests/irq_memo_b_end.state"
 
-extern uint32_t nds_spu_batch;
+extern uint32_t nds_spu_batch, nds_spu_defer;
 extern int nds_loose; /* core.cpp: dec11 loose timing */
 void suite_run(void)
 {
     static result_t a, b;
     const uint32_t JIT = NDS_OPT_JIT | NDS_OPT_SPU_SILENT;
     nds_cpu_block = 1; nds_cpu_quantum = 0;
+    /* Running HBlank. Compare every saved byte including the IRQ bank and stack.
+     * A changed data word or instruction must invalidate the old effect. */
+    for (int k = 19; k <= 24; k++) {
+        int c = k < 20 ? 20 : k, what = k == 19 ? 99 : 120;
+        if (c > 20) what = 0;
+        run(&a, c, 0, NDS_OPT_JIT | NDS_OPT_AUDIO, 0, what, A_MID, A_END, 0);
+        uint32_t before = memo_stat(42);
+        run(&b, c, 0, NDS_OPT_JIT | NDS_OPT_AUDIO, 1, what, B_MID, B_END, 0);
+        same("running HBlank", &a, &b, 1);
+        uint32_t hits = memo_stat(42) - before;
+        printf("  running case %d change %d: %u replays\n", c, what, hits);
+        if (c == 20) CHECK(hits > 200 * (FRAMES - 1));
+        else CHECK_EQ_U32(hits, 0);
+    }
     for (int c = 1; c <= 14; c++) {
         static const char *const names[] = { "", "exact", "counter", "nested", "timer", "io", "rewritten", "two states", "io key", "dma", "v-count",
                                              "two states in memory", "two states in a register", "timer irq", "two states in the divider" };
@@ -334,6 +365,22 @@ void suite_run(void)
         printf("  sound mixed, the channel apart: from-halt %u replays %u in a row %u window %u\n", b.stat[S_TRIG], b.stat[S_REPLAY],
                b.stat[S_ROW], b.stat[S_RJ_WINDOW]);
         uint32_t apart = a.pcm;
+        /* Frequent refills inside long HBlank handlers. Compare both replay
+         * paths and require the range to actually cross refill boundaries. */
+        uint32_t defer = nds_spu_defer;
+        int mode = nds_memo_x;
+        nds_spu_defer = 2;
+        nds_memo_x = 3;
+        before = nds_memo_batched;
+        run(&a, 15, 2, NDS_OPT_JIT | NDS_OPT_AUDIO, 1, 121, A_MID, A_END, 0);
+        uint32_t old = nds_memo_batched - before;
+        nds_memo_x = 7;
+        before = nds_memo_batched;
+        run(&b, 15, 2, NDS_OPT_JIT | NDS_OPT_AUDIO, 1, 121, B_MID, B_END, 0);
+        same("HBlank ranges across SPU refills", &a, &b, 1);
+        CHECK(nds_memo_batched - before > old);
+        nds_memo_x = mode;
+        nds_spu_defer = defer;
         run(&a, 16, 3, NDS_OPT_JIT | NDS_OPT_AUDIO, 0, 0, A_MID, A_END, 0);
         run(&b, 16, 3, NDS_OPT_JIT | NDS_OPT_AUDIO, 1, 0, B_MID, B_END, 0);
         same("sound mixed, the channel on the handler's page", &a, &b, 1);

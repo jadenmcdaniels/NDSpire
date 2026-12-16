@@ -2,7 +2,7 @@
  * it (DEVNOTES "Interrupt response replay"). Slice mode with the JIT only (the block cache's invalidation hooks and the
  * slice drivers are the JIT's); never under lockstep.
  *
- * A response is what the ARM9 does from an interrupt taken while it is halted (the HLE BIOS's entry, Interpreter::
+ * The separate running HBlank proof and its key are in irq_running.h. Below, an idle response is what the ARM9 does from an interrupt taken while it is halted (the HLE BIOS's entry, Interpreter::
  * interrupt) until it halts again through CP15's wait for interrupt, with the ARM7 halted all the while. A record holds
  * what one such response read before writing it (the key), and what it left behind (the effect):
  *   key     the ARM9's registers of every mode, CPSR, the SPSRs, the pc it was halted in front of; IME, IE, IF and the
@@ -53,7 +53,7 @@ extern "C" {
  * difference, or a response that breaks a rule its record's match promised, aborts the program with a report.
  * Read when a core attaches (blk_attach). */
 extern int nds_memo;
-extern int nds_memo_x;   /* dec12-harvest: memox=0|1 (irq_memo_glue.h) */
+extern int nds_memo_x;   /* dec12-harvest: memox bit 0 idle batching, bit 1 running IRQ replay, bit 2 idle ranges across SPU refills */
 extern uint32_t nds_memo_batched;   /* dec12-harvest: lines batched by memo_batch_idle (tests) */
 /* self-check: every Nth check also compares all of main RAM and the DTCM before and after (0 = never) */
 extern uint32_t nds_memo_full;

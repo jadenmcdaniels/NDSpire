@@ -23,43 +23,53 @@ static inline int32_t mulRow3(int32_t x, int32_t y, int32_t z, int32_t a, int32_
     return (int32_t)(s >> 12);
 }
 
-// geom2 step 3: d = a x b for 4x4 matrices of 20.12 fixed point, exactly Matrix::operator* (each entry the 64-bit sum
-// of four 32x32 products, shifted right 12 and truncated to 32 bits); d must be neither a nor b (geomMatMulIn: b =
-// a x b through a temporary). ARM: unrolled, column by column (b's column in 4 registers, a's rows reloaded), 80
-// loads, 64 smull/smlal, 16 stores, 192 instructions and no stack (gcc's code for operator* spilled b: about 270,
-// plus the copy of the returned matrix).
-#if defined(__arm__) && !defined(GEOM_MATMUL_C)
-static inline void geomMatMul(int32_t *__restrict d, const int32_t *a, const int32_t *b) {
-#define GM_OUT(X, Y) \
-    "ldr r8, [%[a], #" #Y "*16]\n\t" "ldr r9, [%[a], #" #Y "*16+4]\n\t" \
-    "smull r10, r11, r8, r4\n\t" "smlal r10, r11, r9, r5\n\t" \
-    "ldr r8, [%[a], #" #Y "*16+8]\n\t" "ldr r9, [%[a], #" #Y "*16+12]\n\t" \
-    "smlal r10, r11, r8, r6\n\t" "smlal r10, r11, r9, r7\n\t" \
-    "lsr r10, r10, #12\n\t" "orr r10, r10, r11, lsl #20\n\t" \
-    "str r10, [%[d], #" #Y "*16+" #X "*4]\n\t"
-#define GM_COL(X) \
-    "ldr r4, [%[b], #" #X "*4]\n\t" "ldr r5, [%[b], #" #X "*4+16]\n\t" \
-    "ldr r6, [%[b], #" #X "*4+32]\n\t" "ldr r7, [%[b], #" #X "*4+48]\n\t" \
-    GM_OUT(X, 0) GM_OUT(X, 1) GM_OUT(X, 2) GM_OUT(X, 3)
-    __asm__ volatile(GM_COL(0) GM_COL(1) GM_COL(2) GM_COL(3)
-        : : [d] "r"(d), [a] "r"(a), [b] "r"(b)
-        : "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "memory");
-#undef GM_COL
-#undef GM_OUT
+// d = a x b in 20.12 fixed point. Load a column of b before writing any of its results,
+// so d may be b but must not alias a. The packed variants take 4 or 3 rows of 3 words;
+// the other entries are implicit from the identity matrix.
+#if defined(__arm__) && !defined(__thumb__) && !defined(GEOM_MATMUL_C)
+extern "C" {
+void geom_matmul_arm(int32_t *d, const int32_t *a, const int32_t *b);
+void geom_matmul43_in_arm(int32_t *b, const uint32_t *params);
+void geom_matmul33_in_arm(int32_t *b, const uint32_t *params);
+}
+static inline void geomMatMul(int32_t *d, const int32_t *a, const int32_t *b) {
+    geom_matmul_arm(d, a, b);
+}
+static inline void geomMatMulIn(int32_t *b, const int32_t *a) {
+    geom_matmul_arm(b, a, b);
+}
+static inline void geomMatMul43In(int32_t *b, const uint32_t *params) {
+    geom_matmul43_in_arm(b, params);
+}
+static inline void geomMatMul33In(int32_t *b, const uint32_t *params) {
+    geom_matmul33_in_arm(b, params);
 }
 #else
-static inline void geomMatMul(int32_t *__restrict d, const int32_t *a, const int32_t *b) {
-    for (int y = 0; y < 4; y++)
-        for (int x = 0; x < 4; x++)
-            d[y * 4 + x] = (int32_t)(((int64_t)a[y * 4 + 0] * b[0 + x] + (int64_t)a[y * 4 + 1] * b[4 + x] +
-                                      (int64_t)a[y * 4 + 2] * b[8 + x] + (int64_t)a[y * 4 + 3] * b[12 + x]) >> 12);
+static __attribute__((noinline)) void geomMatMul(int32_t *d, const int32_t *a, const int32_t *b) {
+    for (int x = 0; x < 4; x++) {
+        int32_t b0 = b[0 + x], b1 = b[4 + x], b2 = b[8 + x], b3 = b[12 + x];
+        for (int y = 0; y < 4; y++) {
+            uint64_t s = (uint64_t)((int64_t)a[y * 4 + 0] * b0) + (uint64_t)((int64_t)a[y * 4 + 1] * b1) +
+                         (uint64_t)((int64_t)a[y * 4 + 2] * b2) + (uint64_t)((int64_t)a[y * 4 + 3] * b3);
+            d[y * 4 + x] = (int32_t)(s >> 12);
+        }
+    }
+}
+static inline void geomMatMulIn(int32_t *b, const int32_t *a) {
+    geomMatMul(b, a, b);
+}
+static inline void geomMatMul43In(int32_t *b, const uint32_t *params) {
+    Matrix a;
+    for (int r = 0; r < 4; r++) memcpy(a.data + 4 * r, params + 3 * r, 3 * sizeof(*params));
+    geomMatMulIn(b, a.data);
+}
+static inline void geomMatMul33In(int32_t *b, const uint32_t *params) {
+    Matrix a;
+    for (int r = 0; r < 3; r++) memcpy(a.data + 4 * r, params + 3 * r, 3 * sizeof(*params));
+    geomMatMulIn(b, a.data);
 }
 #endif
-static inline void geomMatMulIn(int32_t *b, const int32_t *a) {
-    alignas(8) int32_t t[16];
-    geomMatMul(t, a, b);
-    memcpy(b, t, sizeof(t));
-}
+
 // MTX_SCALE's product diag(s0, s1, s2, 1) x m in place: rows 0-2 scaled ((s * m) >> 12, the other terms are 0), row
 // 3 unchanged ((4096 * m) >> 12 == m exactly): 12 products for the 64 of Matrix::operator*, the same entries
 static inline void geomScaleRows(int32_t *m, int32_t s0, int32_t s1, int32_t s2) {

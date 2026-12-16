@@ -79,6 +79,9 @@ public:
     const uint32_t *clock = nullptr;
     uint32_t spuEventAt = 0;
     bool spuEventQueued = false;
+    // p60/A3: the audible SND HLE's queued event (Spu::hleWindow ends a window by its time on the suite's clock)
+    uint32_t hleEventAt = 0;
+    bool hleEventQueued = false;
     void schedule(SchedTask t, uint32_t cycles) {
         scheduled++;
         if (t == NDS_SPU_SAMPLE && clock) { spuEventAt = *clock + cycles; spuEventQueued = true; }

@@ -786,6 +786,22 @@ static void testKernels(uint32_t n) {
         Matrix bb = b;
         geomMatMulIn(bb.data, a.data);
         bad += memcmp(&r, &bb, sizeof r) != 0;
+        // Packed matrix products include full-range inputs. Sum with unsigned arithmetic
+        // so the reference also models the accumulator's wrap at 64 bits.
+        uint32_t packed[12];
+        for (int k = 0; k < 12; k++) packed[k] = (uint32_t)a.data[k];
+        for (int rows = 3; rows <= 4; rows++) {
+            Matrix lhs, product = b;
+            for (int y = 0; y < rows; y++)
+                for (int x = 0; x < 3; x++) lhs.data[4 * y + x] = a.data[3 * y + x];
+            if (rows == 3) geomMatMul33In(product.data, packed);
+            else geomMatMul43In(product.data, packed);
+            for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) {
+                uint64_t sum = 0;
+                for (int k = 0; k < 4; k++) sum += (uint64_t)((int64_t)lhs.data[4 * y + k] * b.data[4 * k + x]);
+                bad += (uint32_t)product.data[4 * y + x] != (uint32_t)(sum >> 12);
+            }
+        }
         for (int k = 0; k < 3; k++) { s.data[k * 5] = a.data[k]; t.data[12 + k] = a.data[4 + k]; }
         Matrix rs = s * b, rt = t * b, ms = b, mt = b;
         geomScaleRows(ms.data, a.data[0], a.data[1], a.data[2]);

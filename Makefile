@@ -116,6 +116,15 @@ else
 EV_DEFS :=
 endif
 
+# Packed view reuse (the V35 view cache), on by default. VIEWCACHE=0 builds without it, with its own objects and
+# package under build/nocache.
+VIEWCACHE ?= 1
+ifeq ($(VIEWCACHE),1)
+VIEW_ORDER := -f src/video/r3d/v35_order.sed
+else
+BUILD := $(BUILD)/nocache
+endif
+
 # ---- what the program is made of (later work items append here) ---------------------------------
 FE_SRCS   := src/fe/headless_main.c src/fe/rom_flat.c src/core/sram/sram_iowrap.c   # (M7 L2-1: with --wrap=fwrite,fread)
 # CORE=stub builds the WI-1 stand-in core instead of NooDS (WI-2): make pc CORE=stub
@@ -142,7 +151,7 @@ HOT_LD_ARM := $(BUILD)/gen/hot_sections_arm.ld
 HOT_LD_TNS := $(BUILD)/gen/hot_sections_tns.ld
 # (made when make reads this file, as cpu.txt below: every ARM link names them; rewritten only when they change)
 $(shell mkdir -p $(BUILD)/gen; for t in arm tns; do o=$(BUILD)/gen/hot_sections_$$t.ld; \
-        { sed '$$d' $(HOT_LD); cat src/core/sram/cold_tail_$$t.ld; } > $$o.new; \
+        { sed $(VIEW_ORDER) -e '$$d' $(HOT_LD); cat src/core/sram/cold_tail_$$t.ld; } > $$o.new; \
         cmp -s $$o.new $$o || mv -f $$o.new $$o; done)
 # CPU=block (M3a) adds the block interpreter (src/core/cpu, -DNDS_CPU_BLOCK; NooDS's interpreter stays as the oracle,
 # selected at run time with cpu=noods); CPU=noods builds NooDS's interpreter only. Each variant has its own object
@@ -166,10 +175,15 @@ ARM_OBJ := $(BUILD)/arm-qemu/obj$(OBJ_SUFFIX)
 # the 2D renderer (src/video, M5): C kernels for every build, ARM asm kernels only in the ARM builds
 G2D_SRCS     := $(sort $(wildcard src/video/*.c))
 G2D_ARM_ASM  := $(sort $(wildcard src/video/*.S)) src/noods/core/io/spu_arm.S src/video/r3d/r3df_arm.S src/video/r3d/r3df_w3_arm.S \
-                src/video/r3d/r3df_spw_arm.S src/video/r3d/r3df_scan_arm.S src/core/sram/core_stack_arm.S
+                src/video/r3d/r3df_spw_arm.S src/video/r3d/r3df_scan_arm.S src/video/r3d/r3df_palette_arm.S src/video/r3d/r3df_pal_finish_arm.S src/video/geom/geom_core_arm.S src/core/sram/core_stack_arm.S
 NOODS_SRCS += $(CPU_SRCS) $(G2D_SRCS)
 # the 3D span rasteriser (src/video/r3d, M5)
 R3D_SRCS   := $(sort $(wildcard src/video/r3d/r3d_*.c src/video/r3d/r3df_*.c))
+ifeq ($(VIEWCACHE)-$(CPU),1-block)
+R3D_SRCS += src/video/r3d/v35_codec.c
+# Only the native JIT supplies leases. PC and CPU=noods use the ordinary renderer.
+VIEW_DEFS := -DV35_POOL -DV35_VIDEO_POOL -DV35_LIVE
+endif
 NOODS_SRCS += $(R3D_SRCS)
 # the geometry engine's helpers and oracle (src/video/geom, M6; the oracle and checker compile to nothing outside GEOM=check)
 GEOM_SRCS  := $(sort $(wildcard src/video/geom/geom_*.c src/video/geom/geom_*.cpp))
@@ -201,8 +215,13 @@ help:
 include mk/app.mk
 include mk/host.mk
 include mk/arm-qemu.mk
+include mk/pgo.mk   # (before tns.mk: it can name the calculator's link order)
 include mk/tns.mk
 include mk/present-model.mk
+ifneq ($(VIEW_DEFS),)
+ARM_CFLAGS += $(VIEW_DEFS)
+TNS_CFLAGS += $(VIEW_DEFS)
+endif
 # perf/snd-hle2: the cold objects without unwind tables (SND_COLD_SRCS)
 $(addprefix $(ARM_OBJ)/,$(SND_COLD_SRCS:.cpp=.o)) $(addprefix $(TNS_OBJ)/,$(SND_COLD_SRCS:.cpp=.o)): ARM_CXXFLAGS += $(SND_COLD_FLAGS)
 # -Os for the driver model (perf/snd-hle2 4): its iteration every 5.33 ms finds the caches cold, and at -O3 its code was
@@ -229,6 +248,7 @@ $(filter-out $(CORE_CXX_DEPS:.d=.o),$(wildcard $(CORE_CXX_OBJS))): FORCE
 
 # Assembly rules do not generate header dependencies.
 $(ARM_OBJ)/src/video/r3d/r3df_scan_arm.o $(TNS_OBJ)/src/video/r3d/r3df_scan_arm.o: src/video/r3d/r3df_scan_job.h
+$(ARM_OBJ)/src/video/r3d/r3df_palette_arm.o $(TNS_OBJ)/src/video/r3d/r3df_palette_arm.o: src/video/r3d/r3df_scan_job.h
 
 # ---- the ARM926 cache-model plugin for qemu-arm (tools/calc_speed/arm926.c, forked in WI-3) ------
 QEMU_PLUGIN_DIR ?= $(HOME)/nspire/build/tools/qemu-plugins/qemu-10.2.1/build

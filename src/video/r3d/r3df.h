@@ -82,11 +82,18 @@ typedef struct r3df_out {
     uint8_t uni[192];      /* 1: line l is `row` */
     uint8_t cov[192];      /* 0: unknown, 1: has alpha==0, 2: all alpha!=0 (some <63), 3: all alpha==63 */
     uint8_t keyOk[192];    /* fb[0] row l holds key[l] outside [lo[l], hi[l]) */
+    uint8_t palette; /* uses the former alignment byte before lo; see below */
     uint16_t lo[192], hi[192];
     uint32_t key[192];
 } r3df_out;
 /* forget what fb[0] holds (it was written by something else: the exact mode, a test): every line from fb[0] again */
 void r3df_out_reset(r3df_out *o);
+/* With palette set, fb[0] starts with 192 rows of 128 words containing
+ * pairs of 16-bit indices, left in the low half, followed by up to 1024
+ * RGBA words. Resolve in place before a regular pixel reader. */
+#define R3DF_PALETTE_OFFSET (128 * 192)
+extern int r3df_scan_palette;
+void r3df_out_unpack(r3df_out *o, uint32_t *fb0);
 /* write the uniform lines into fb[0] (for readers of the whole layer: tests, the headless layer3d dump) */
 void r3df_out_materialise(r3df_out *o, uint32_t *fb0);
 /* tests (tests/suites/r3df): 0 = the stage-3 path (every line cleared, finished and copied: the reference the
@@ -114,6 +121,7 @@ extern int r3df_direct;
 /* dec06 rastcuts: exact cuts, each with its bit so that on and off can be measured in one binary (headless
  * r3dcuts=MASK; default all on). The pictures, records and state are the same either way */
 extern int r3df_cuts;
+#define R3DF_CUT_FUSE 0x10 /* prepare packed jobs directly from projected vertices */
 #define R3DF_CUT_ORDER 0x8 /* bounded front-to-back order inside packed bands */
 #define R3DF_CUT_SCAN 0x4  /* dense indexed Z scenes, r3df_scan.h, r3dcuts=3 to compare */
 #define R3DF_CUT_BIAS 0x1  /* item 2: r3df_p1_z_eqw_arm's remainder kept biased (rem - den) */

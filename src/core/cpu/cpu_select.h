@@ -24,6 +24,7 @@ extern int nds_cpu_cache_jit;   /* fe/polish1 (tests): -1 the block cache's size
 extern int nds_cpu_jit;
 extern uint32_t nds_jit_arena_kb;
 extern int nds_jit_lookaside;
+extern int nds_jit_la0;          /* ARM9 front cache (jitla0=0: none) */
 extern int nds_jit_la2;          /* cpu-stubs P4: the second-level lookaside (jitla2=0: none) */
 extern int nds_jit_link;
 extern uint32_t nds_jit_max_recs;
@@ -39,6 +40,7 @@ extern int nds_jit_swi7;         /* dec05 arm7: the ARM7's table SWIs 0x1B / 0x1
 extern int nds_jit_cut;
 #define JCUT_HALT 1      /* item 1: the ARM9's wait for interrupt (MCR c7,c0,4 / c7,c8,2) and the ARM7's HLE halt SWI in
                           * translated code (jit_emit.c emit_halt), not through jit_c_fallback */
+extern int nds_jit_memreg;       /* scalar transfer optimizations (jit.h JMR_*) */
 extern int nds_jit_fmt;          /* dec06 jitfmt: the block format's cuts (jitfmt=MASK; src/core/jit/jit.h JF_*); set before
                                   * nds_core_open (blocks compiled meanwhile keep their form) */
 /* dec05 arm7-io (src/core/cpu/interp_glue.cpp jit_io7_*, notes brief-arm7-io.md): the ARM7's I/O register families

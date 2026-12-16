@@ -15,6 +15,7 @@
  * All cache state lives in file-static storage indexed by engine (NOT inside g2d_engine / Core), preserving
  * Core struct offsets and hot_sections.ld. Headless switch: g2dfast=0|1 (default 1). */
 #include "g2d_int.h"
+#include "r3d/r3df.h"
 #include "../prof/prof.h"
 
 int nds_g2d_fast = 1;
@@ -1371,7 +1372,66 @@ static inline int g2d_f_d3_is_full(const g2d_engine *e, int line, const uint32_t
     return 0;
 }
 
-G2D_PERLINE int g2d_batch_565(g2d_engine *e, int y_from, int n, const g2d_batch_out *out)
+/* The space after the RGBA palette is free while fb[0] is packed. Use a 32-bit
+ * stride for the RGB565 table so ARM can index it with a shifted word load.
+ * Two rows of temporary RGBA suffice for mixed strips (at most a window pair
+ * lives across iterations). Pending pure strips always point into the tokens. */
+#define LUT565 (R3DF_PALETTE_OFFSET + 1024)
+static const uint32_t *g2d_f_expand(uint32_t *packed, int y)
+{
+    const uint32_t *src = packed + 128 * y, *pal = packed + R3DF_PALETTE_OFFSET;
+    uint32_t *dst = packed + LUT565 + 1024 + 256 * (y & 1);
+    for (int i = 0; i < 128; i++) {
+        uint32_t pair = src[i];
+        dst[2*i] = pal[pair & 1023];
+        dst[2*i+1] = pal[pair >> 16];
+    }
+    return dst;
+}
+
+/* A short or unpaired pure strip, including linear output and held odd splits. */
+static void g2d_f_emit_direct(const g2d_batch_out *out, g2d_engine *e, int y, int h,
+                              const uint32_t *const *rows, const uint32_t *lut)
+{
+    if (lut) {
+        for (int r = 0; r < h; r++) {
+            uint16_t *dst = &g2d_strip[r][G2D_STRIP_PAD];
+            for (int i = 0; i < 128; i++) {
+                uint32_t pair = rows[r][i];
+                dst[2*i] = (uint16_t) lut[pair & 1023];
+                dst[2*i+1] = (uint16_t) lut[pair >> 16];
+            }
+        }
+        rows = NULL;
+    }
+    g2d_f_emit_strip(out, e, y, h, rows);
+}
+
+#if defined(__arm__) && !defined(G2D_NO_ASM)
+void g2d_turn8_tokens(const uint32_t *row, uint32_t *dst, int pitch, const uint32_t *lut);
+#else
+static void g2d_turn8_tokens(const uint32_t *row, uint32_t *dst, int pitch, const uint32_t *lut)
+{
+    for (int x = 0; x < 256; x++) {
+        int shift = (x & 1) * 16;
+        for (int j = 0; j < 4; j++) {
+            const uint32_t *p = row + (6 - 2*j) * 128 + x / 2;
+            dst[j] = lut[(p[128] >> shift) & 1023] | (lut[(p[0] >> shift) & 1023] << 16);
+        }
+        if (x < 255) dst = (uint32_t *) (void *) ((char *) dst + pitch);
+    }
+}
+#endif
+
+int g2d_batch_565(g2d_engine *e, int y_from, int n, const g2d_batch_out *out)
+{
+    return g2d_batch_565_layer(e, y_from, n, out, NULL);
+}
+
+#if defined(__arm__)
+__attribute__((section(".text.g2d_batch_565")))
+#endif
+G2D_PERLINE int g2d_batch_565_layer(g2d_engine *e, int y_from, int n, const g2d_batch_out *out, uint32_t *packed)
 {
     PROF_SCOPE(PB_2D);
     if (n <= 0 || g2d_force_layered) return 0;
@@ -1528,6 +1588,12 @@ G2D_PERLINE int g2d_batch_565(g2d_engine *e, int y_from, int n, const g2d_batch_
 
     /* raster-census: a pure 3D 4-line strip of fb[0] rows waits here for the next one, so that the two go out with
      * g2d_turn8 (one 4-word write-buffer entry per LCD line); an unpaired one goes out as before */
+    uint32_t *lut = NULL;
+    if (packed && has_3d) {
+        lut = packed + LUT565;
+        g2d_touch_lines(lut, 1024 * 4 / 32);
+        for (int i = 0; i < 1024; i++) lut[i] = g2d_rgb6_to_565(packed[R3DF_PALETTE_OFFSET + i]);
+    }
     int pend_y0 = -1;
     const uint32_t *pend_rows[4] = { 0, 0, 0, 0 };
     for (int y0 = y_from; y0 < y_end;) {
@@ -1554,7 +1620,10 @@ G2D_PERLINE int g2d_batch_565(g2d_engine *e, int y_from, int n, const g2d_batch_
             uint32_t again_hits = 0;
             for (int r = 0; r < h; r++) {
                 int y = y0 + r;
-                const uint32_t *d3 = e->get3d(e->ctx, y);
+                /* With tokens, only coverage can decide a direct strip. Never
+                 * scan packed pixels as RGBA or call get3d (it expands in place). */
+                if (packed && (!e->d3cov || !e->d3cov[y])) { all_d3 = 0; break; }
+                const uint32_t *d3 = packed ? packed + 128 * y : e->get3d(e->ctx, y);
                 d3_rows[r] = d3;
                 if (out->d3_was && ((out->d3_was[y >> 5] >> (y & 31)) & 1)) {
                     if (g2d_f_d3_is_full(e, y, d3, tg2, 0)) {
@@ -1597,20 +1666,22 @@ G2D_PERLINE int g2d_batch_565(g2d_engine *e, int y_from, int n, const g2d_batch_
                     for (int r = 0; r < h; r++)
                         out->d3_now[(y0 + r) >> 5] |= 1u << ((y0 + r) & 31);
                 if (out->d3_again_cnt && again_hits) *out->d3_again_cnt += again_hits;
-                if (g2d_turn8_on && out->turn_at && h == 4 && !(y0 & 1) && d3_rows[1] == d3_rows[0] + 256 &&
-                    d3_rows[2] == d3_rows[0] + 512 && d3_rows[3] == d3_rows[0] + 768) {
-                    if (pend_y0 >= 0 && pend_y0 + 4 == y0 && d3_rows[0] == pend_rows[0] + 1024) {
-                        g2d_turn8(pend_rows[0], (uint32_t *) (void *) (out->turn_at - (pend_y0 + 7)),
-                                  out->turn_pitch_bytes);
+                if (g2d_turn8_on && out->turn_at && h == 4 && !(y0 & 1) &&
+                    (packed || (d3_rows[1] == d3_rows[0] + 256 && d3_rows[2] == d3_rows[0] + 512 &&
+                                d3_rows[3] == d3_rows[0] + 768))) {
+                    if (pend_y0 >= 0 && pend_y0 + 4 == y0 && (packed || d3_rows[0] == pend_rows[0] + 1024)) {
+                        uint32_t *dst = (uint32_t *) (void *) (out->turn_at - (pend_y0 + 7));
+                        if (packed) g2d_turn8_tokens(pend_rows[0], dst, out->turn_pitch_bytes, lut);
+                        else g2d_turn8(pend_rows[0], dst, out->turn_pitch_bytes);
                         g2d_turn8_calls++;
                         pend_y0 = -1;
                     } else {
-                        if (pend_y0 >= 0) g2d_f_emit_strip(out, e, pend_y0, 4, pend_rows);
+                        if (pend_y0 >= 0) g2d_f_emit_direct(out, e, pend_y0, 4, pend_rows, lut);
                         pend_y0 = y0;
                         for (int r = 0; r < 4; r++) pend_rows[r] = d3_rows[r];
                     }
                 } else
-                    g2d_f_emit_strip(out, e, y0, h, d3_rows);
+                    g2d_f_emit_direct(out, e, y0, h, d3_rows, lut);
                 y0 += h;
                 continue;
             }
@@ -1672,7 +1743,7 @@ G2D_PERLINE int g2d_batch_565(g2d_engine *e, int y_from, int n, const g2d_batch_
                 } else {
                     for (int r = 0; r < h; r++) {
                         int y = y0 + r;
-                        const uint32_t *d3 = e->get3d(e->ctx, y);
+                        const uint32_t *d3 = packed ? g2d_f_expand(packed, y) : e->get3d(e->ctx, y);
                         if (e->d3uni && e->d3uni[y] && !(d3[0] & 0xFC0000u)) continue;
                         if (over3d) g2d_bg_3d_over_565(d3, &g2d_strip[r][G2D_STRIP_PAD]);
                         else        g2d_bg_3d_copy_565(d3, &g2d_strip[r][G2D_STRIP_PAD], bd565, 0);
@@ -1690,7 +1761,7 @@ G2D_PERLINE int g2d_batch_565(g2d_engine *e, int y_from, int n, const g2d_batch_
         const uint32_t *pair_d3[2] = { 0, 0 };
         for (int r = 0; r < ph; r++) {
             int y = y0 + r;
-            const uint32_t *d3 = (k3 < 32) ? e->get3d(e->ctx, y) : 0;
+            const uint32_t *d3 = (k3 < 32) ? (packed ? g2d_f_expand(packed, y) : e->get3d(e->ctx, y)) : 0;
 
             if (k3 < 32 && out->d3_was && ((out->d3_was[y >> 5] >> (y & 31)) & 1) &&
                 g2d_f_d3_is_full(e, y, d3, tg2, 0)) {
@@ -1808,7 +1879,7 @@ G2D_PERLINE int g2d_batch_565(g2d_engine *e, int y_from, int n, const g2d_batch_
             g2d_f_emit_single(out, e, y0, pair_d3[0], &g2d_strip[0][G2D_STRIP_PAD]);
         y0 += ph;
     }
-    if (pend_y0 >= 0) g2d_f_emit_strip(out, e, pend_y0, 4, pend_rows);
+    if (pend_y0 >= 0) g2d_f_emit_direct(out, e, pend_y0, 4, pend_rows, lut);
 
     for (int k = 0; k < nb; k++) {
         if (bgs[k].kind == FK_EXT_ID) {

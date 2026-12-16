@@ -148,6 +148,16 @@ start:
     mov   r8, #0
     msr   cpsr_c, #0x1F            @ system mode, interrupts on
 idle:
+.if CASE >= 20
+    @ Keep changing both volatile and preserved registers across the IRQs.
+    adds  r0, r0, #1
+    adc   r1, r1, r4
+    eor   r5, r1, r0
+    add   r4, r4, r0
+    mov   r12, r5
+    tst   r4, #1
+    b     idle
+.endif
     mov   r0, #0
     mcr   p15, 0, r0, c7, c0, 4    @ wait for interrupt
     b     idle
@@ -156,6 +166,33 @@ handler:                           @ from the HLE BIOS: IRQ mode, r0-r3, r12, lr
     mov   r3, #0x04000000
     add   r12, r3, #0x200
     ldr   r1, =DATA
+.if CASE >= 20
+.if CASE == 21
+    mov   r2, r4                  @ interrupted register used before definition
+.elseif CASE == 22
+    beq   1f                      @ branch on interrupted flags
+    mov   r2, #42
+1:
+.elseif CASE == 23
+    ldr   r2, [sp]                @ symbolic word read as data
+.elseif CASE == 24
+    mov   r4, #42                 @ unpreserved register
+.endif
+    push  {r4, r5, lr}
+    ldr   r4, [r1]                @ poke the key from the frontend
+    cmp   r4, #0
+    beq   1f
+    add   r4, r4, #1
+1:
+patch20:
+    mov   r2, #5
+    push  {r2, r4}                @ values derived from code and data
+    pop   {r2, r4}
+    mov   r5, r2
+    mov   r0, #2
+    str   r0, [r12, #0x14]
+    pop   {r4, r5, pc}
+.endif
 .if CASE == 3                      @ interrupted by a second interrupt: the request is not acknowledged before I clears
     ldr   r2, [r1, #0x24]
     cmp   r2, #0

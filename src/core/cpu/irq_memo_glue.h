@@ -5,10 +5,10 @@
 #include "irq_memo.h"
 extern "C" {
 int nds_memo = 1;
-/* dec12-harvest (from perf/dec06-plat60 4476198; headless memox=0|1, default 1): a token's idle H-blank lines batched
+/* Headless memox bit 1: running HBlank replay (irq_running.h). Bit 0: idle H-blank lines batched
  * (memo_batch_idle, Gpu::batchIdleLines). plat60's other memo change (records and tokens used with the ARM7 awake) is
  * not taken: with the ARM7 SND HLE it would serve 0.22 interrupts a frame on Twinleaf (DEVNOTES dec12-harvest) */
-int nds_memo_x = 1;
+int nds_memo_x = 7; /* bit 2: idle ranges across deferred SPU refills */
 uint32_t nds_memo_batched;   /* dec12-harvest: H-blank lines memo_batch_idle has run in one step (tests) */
 uint32_t nds_memo_full = 64;
 uint32_t nds_memo_cut;
@@ -99,6 +99,7 @@ struct Memo {
     } s;
 };
 static Memo g_memo;
+#include "irq_running.h"
 /* (memo_task and memo_begin call it: it stays the one copy the hot list places, src/core/sram/hot_sections.ld) */
 void blk_on_interrupt(Core *core, int arm7) __attribute__((noinline, noclone));
 #ifndef __arm__
@@ -390,7 +391,9 @@ static uint32_t g_memo_nfull;
         if (m.tok != &r || !core->interpreter[1].halted) return;
         if (r.io_e[3] != (r.io_x[3] | BIT(1)) || (r.io_x[3] & BIT(1)) || r.io_e[4] != r.io_x[4]) return;
         uint32_t last_t0 = t0;
-        uint32_t K = core->gpu.batchIdleLines(t0, r.c_end, last_t0);
+        uint32_t K = (nds_memo_x & 4) && core->spu.deferPending()
+            ? core->gpu.rangeIdleLines(t0, r.c_end, last_t0, r.pg, r.pgw)
+            : core->gpu.batchIdleLines(t0, r.c_end, last_t0);
         if (!K) return;
         st->memo_ev += 3u * K;
         core->globalCycles = last_t0;
@@ -448,8 +451,10 @@ static uint32_t g_memo_nfull;
     }
 
     /* ---- recording ---- */
+#include "irq_running.h"
     static void memo_end(interp_cpu_t *st, int why)
     {
+        if (g_run_irq.s.active) { running_abort(st); return; }
         Memo &m = g_memo;
 #ifndef __arm__
         /* (a block invalidated or the cache flushed while the response ran, MA_GEN, is the block cache's business: the
@@ -529,6 +534,7 @@ static uint32_t g_memo_nfull;
     {
         Memo &m = g_memo;
         if (m.s.fail) return;
+        if (g_run_irq.s.active && !running_access(a, size, v, w)) { m.s.fail = MA_MEM; return; }
         a &= ~(uint32_t) (size - 1);
         if ((a >> 24) == 4) {
             /* I/O: IME, IE, IF, the divider and the root unit, whole (memory.cpp's maps: 0x4000208, 0x4000210,
@@ -942,10 +948,16 @@ static uint32_t g_memo_nfull;
     }
     /* the ARM9_INTERRUPT task while the path is on. What it replaced is Interpreter::interrupt of the ARM9, which
      * with the block CPU attached is blk_on_interrupt(core, 0) and nothing else (interpreter.cpp): called directly.
-     * An interrupt of the running ARM9 (2 of 3 in Platinum's overworld) costs two loads and a compare more. */
+     * On PC this is also the running replay hook. The ARM driver uses irq_fast for it. */
     static void memo_task(void *o, int)
     {
         Core *core = (Core *) o;
+#ifndef __arm__
+        auto &i = core->interpreter[0];
+        auto *st = &ctx(core)->cpu[0];
+        if (!i.halted && !st->memo_rec && i.ime && (i.ie & i.irf) == BIT(1) && !(st->cpsr & 0x80) &&
+            running_irq(core, st)) return;
+#endif
         if (__builtin_expect(core->interpreter[0].halted != 1, 1) && !ctx(core)->cpu[0].memo_rec) { blk_on_interrupt(core, 0); return; }
         if (!memo_irq(core)) blk_on_interrupt(core, 0);
     }
@@ -956,11 +968,13 @@ static uint32_t g_memo_nfull;
         if (m.core || !nds_memo || !x->jit || !x->slices || core->gbaMode || core->dsiMode) return;
         memset(m.rec, 0, sizeof m.rec);
         for (uint32_t k = 0; k < MEMO_NREC; k++) m.order[k] = (uint8_t) k;
+        g_run_irq.gen = g_run_irq.cool = g_run_irq.miss = 0;
         m.cool = m.miss = 0;
         m.tok = 0;
         m.last = 0;
         m.s.verify = 0;
         m.core = core;
+        if ((nds_memo_x & 2) && nds_memo == 1 && !nds_memo_cut) g_run_irq.owner = core;
         m.orig = core->tasks[ARM9_INTERRUPT];
         core->tasks[ARM9_INTERRUPT].fn = memo_task;
         core->tasks[ARM9_INTERRUPT].obj = core;
@@ -974,12 +988,14 @@ static uint32_t g_memo_nfull;
         interp_cpu_t *st = &ctx(core)->cpu[0];
         if (st->memo_rec) memo_end(st, MA_RESET);
         for (uint32_t k = 0; k < MEMO_NREC; k++) m.rec[k].gen = 0;
+        g_run_irq.gen = g_run_irq.cool = g_run_irq.miss = 0;
         m.cool = m.miss = 0;
         m.tok = 0;
         m.last = 0;
         memo_code_changed();
         if (detach) {
             core->tasks[ARM9_INTERRUPT] = m.orig;
+            g_run_irq.owner = 0;
             m.core = 0;
         }
     }
@@ -1019,12 +1035,18 @@ extern "C" int memo_step(interp_cpu_t *st)
                 else if (!interp_mcr_keeps_slice(w)) why = MA_INSN;                                /* (c7's others do nothing) */
             }
         }
+        if (!why && g_run_irq.s.active && !BlkGlue::running_step(st, r, m.s.nhle != 0)) why = MA_INSN;
     }
     if (why) { BlkGlue::memo_end(st, why); return 0; }
     return 1;
 }
 extern "C" void memo_stepped(interp_cpu_t *st)
 {
+    if (g_run_irq.s.active) {
+        if (g_memo.s.nhle) BlkGlue::running_finish(st);
+        else if (BlkGlue::I(st).halted) BlkGlue::running_abort(st);
+        return;
+    }
     if (st->memo_rec && BlkGlue::I(st).halted) BlkGlue::memo_finish(st);
 }
 extern "C" uint32_t memo_stat(int k)
@@ -1046,11 +1068,13 @@ extern "C" uint32_t memo_stat(int k)
         if (k >= 20 && k < 20 + MA_COUNT) return s.why[k - 20];
         if (k == 40) return s.remaps;
         if (k == 41) return s.tokens;
+        if (k == 42) return g_run_irq.hits;
         return 0;
     }
 }
 extern "C" void memo_stats_print(void)
 {
+    if (g_run_irq.hits) fprintf(stderr, "jit: running HBlank replays %u\n", g_run_irq.hits);
     const MemoStat &s = g_memo.stat;
     fprintf(stderr, "jit: memo %s from-halt %u replays %u in-a-row %u records %u checks %u not-tried: arm7 %u state %u backoff %u no-record %u; "
             "not-applied: io %u window %u memory %u tlb %u; remaps %u dropped %u; recordings given up %u (",

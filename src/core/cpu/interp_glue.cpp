@@ -352,7 +352,7 @@ struct BlkGlue {
      * task's function is NooDS's lambda -> Interpreter::interrupt -> blk_on_interrupt -> BlkGlue::interrupt (with the
      * replay attached, memo_task first, which hands a CPU that is not halted and not being recorded straight to
      * blk_on_interrupt). For a CPU that is not halted and not recorded this is BlkGlue::interrupt's fast branch alone:
-     * the conditions, the leaf, unhalt(0) of a CPU that is not halted (nothing). 0 = not served here and nothing
+     * the conditions, running HBlank replay or the leaf, and unhalt(0) of a running CPU (nothing). 0 = not served here and nothing
      * written: the task's function (a halted CPU, so the replay's hook sees every interrupt taken from halt; a
      * recording; an entry the leaf declines; no HLE BIOS). */
     /* (one function for both, so that both fit the hot stretch: hleret 1 = step 2, 0 = step 3 below) */
@@ -366,6 +366,7 @@ struct BlkGlue {
         } else {
             if (st->memo_rec || i.halted) return 0;   /* (the replay's hook sees every event of a halted or recorded ARM9) */
             if (!(i.ime && (i.ie & i.irf) && !(st->cpsr & 0x80))) return 1;   /* (the conditions no longer hold: nothing) */
+            if (!a7 && (i.ie & i.irf) == BIT(1) && running_irq(&core, st)) return 1;
         }
         if (!i.halted && i.bios && (a7 || core.cp15.exceptionAddr) && jit_hle_irq_enter(st, a7 ? 0x3FFFFFCu : core.cp15.dtcmAddr + 0x3FFC)) {
             (&st->jit_nchain)[!hleret]++;   /* (jit_nchain, jit_ntask) */
@@ -987,6 +988,16 @@ void blk_on_vram_slot(Core *core, int arm7, uint32_t start, uint32_t end)
             break;
         }
     }
+}
+
+// Without a TCM overlay all eight LCDC mirrors share the same old host pages.
+// Check those pages for code once before replacing any mapping, clear every mirror.
+void blk_on_lcdc_bank(Core *core, uint32_t start)
+{
+    blk_on_vram_slot(core, 0, start, start + 0x20000);
+    interp_ctx_t *x = BlkGlue::ctx(core);
+    for (uint32_t a = start + 0x100000; a < 0x7000000; a += 0x100000)
+        interp_tlb_clear(&x->cpu[0], a, a + 0x20000);
 }
 
 /* ---- slow paths called by interp.c ------------------------------------------------------------------ */
@@ -2353,6 +2364,15 @@ extern "C" int blk_test_jit_kill_entries(void *p, int cpu, uint32_t pc_t)
 {
     Core *c = (Core *) p;
     return BlkGlue::ctx(c)->jit ? jit_test_kill_entries(&BlkGlue::ctx(c)->cpu[cpu], pc_t) : -1;
+}
+/* A valid front-cache key maps back to its own index (jit.c jit_la_clear). */
+extern "C" uint32_t blk_test_jit_la0(void *p, int cpu)
+{
+    Core *c = (Core *) p;
+    const interp_cpu_t *st = &BlkGlue::ctx(c)->cpu[cpu];
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < JIT_LA0_N; i++) count += ((st->jit_la0[2 * i] >> 2) & (JIT_LA0_N - 1u)) == i;
+    return count;
 }
 /* dec12 block-head: jit.c jit_test_head on a test core */
 extern "C" int blk_test_jit_head(void *p, int cpu, uint32_t pc_t, int32_t budget, int body, uint32_t *out)

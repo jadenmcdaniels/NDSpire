@@ -5,8 +5,9 @@
 # classes from lazyTab, which only skimInit filled: a standalone engine had it zero (every command a parameterless
 # one), recorded each word as a command and left SWAP_BUFFERS in the FIFO (DEVNOTES dec12-harvest, item 1)
 SUITE_geom_sa_SRCS    := tests/suites/geom_sa/geom_sa.cpp src/noods/core/gpu/gpu_3d.cpp src/prof/prof.c \
-                         src/video/geom/geom_ref.cpp src/noods/core/gpu/exact_div.cpp
+                         src/video/geom/geom_ref.cpp src/noods/core/gpu/exact_div.cpp src/video/geom/geom_core_arm.S
 SUITE_geom_sa_TARGET  := host arm
-SUITE_geom_sa_CFLAGS  := -DGEOM_STANDALONE=1 -DLOG_LEVEL=0 -Isrc/noods -Wno-unused-parameter -Wno-misleading-indentation
+# (the standalone engine has no Core: no view cache, whatever VIEWCACHE says)
+SUITE_geom_sa_CFLAGS  := -DGEOM_STANDALONE=1 -UV35_POOL -UV35_VIDEO_POOL -UV35_LIVE -DLOG_LEVEL=0 -Isrc/noods -Wno-unused-parameter -Wno-misleading-indentation
 SUITE_geom_sa_LIBS    := -lstdc++
 SUITE_geom_sa_BIGHEAP := 1

@@ -14,7 +14,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define R3DF_TEX_ENTRIES 512
 #define R3DF_TEX_HASH 1024
 #define R3DF_TEX_MAX (256 * 256)
 
@@ -22,6 +21,27 @@ static uint8_t *arena;
 static uint32_t arenaSize, arenaUsed;
 static r3df_tex entries[R3DF_TEX_ENTRIES];
 static int nEntries;
+#ifdef V35_LIVE
+/* Decoded entries are append-only until invalidate. Retiring one only
+ * changes k0. Canonicalize repeats by exact index plane and reachable
+ * palette, so an animation that returns to a past image can hit again. */
+const r3df_tex *const strip_tex_entries = entries;
+uint16_t strip_tex_ids[R3DF_TEX_ENTRIES];
+int strip_tex_dirty = 1;
+
+static void strip_tex_register(const r3df_tex *e) {
+    uint32_t n = (e->k2 & 65535u) * (e->k2 >> 16);
+    for (int i = 0; i < nEntries; i++) {
+        const r3df_tex *p = entries + i;
+        if (p->kind == R3DF_TEX_IDX8 && p->k2 == e->k2 && p->lutN == e->lutN &&
+            !memcmp(p->lut, e->lut, 4u * e->lutN) && !memcmp(p->data, e->data, n)) {
+            strip_tex_ids[nEntries] = strip_tex_ids[i];
+            return;
+        }
+    }
+    strip_tex_ids[nEntries] = (uint16_t)nEntries;
+}
+#endif
 static int16_t table[R3DF_TEX_HASH];
 static uint32_t curFrame = 1;
 static int resetThisFrame;
@@ -37,6 +57,9 @@ int r3df_open(uint32_t bytes) {
     return 0;
 }
 void r3df_close(void) {
+#ifdef V35_LIVE
+    strip_tex_dirty = 1;
+#endif
     lastOutput = NULL;
     free(arena);
     arena = 0;
@@ -47,6 +70,9 @@ int r3df_ready(void) { return arena != 0; }
 const void *r3df_arena_at(uint32_t *bytes) { *bytes = arenaSize; return arena; }
 
 void r3df_invalidate(void) {
+#ifdef V35_LIVE
+    strip_tex_dirty = 1;
+#endif
     lastOutput = NULL;
     arenaUsed = 0;
     nEntries = 0;
@@ -429,6 +455,9 @@ const r3df_tex *r3df_tex_get(const r3d_ctx *c, const r3d_poly *p) {
     /* A flat-Z/T opaque span stays on one texture row. Equal decoded colours
      * stay equal in a premodulated palette, even with different source indices. */
     if (e->kind == R3DF_TEX_IDX8) {
+#ifdef V35_LIVE
+        strip_tex_register(e);
+#endif
         uint8_t *flags = r3df_arena_alloc(p->sizeT);
         if (flags) {
             const uint8_t *row = e->data;

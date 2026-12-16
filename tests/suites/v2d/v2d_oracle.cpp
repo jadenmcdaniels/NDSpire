@@ -980,3 +980,97 @@ extern "C" void v2d_batch565_check(long *diff, long *batches, long *lines)
     }
     *diff = d; *batches = nb; *lines = nl;
 }
+
+/* Synthetic r3df output, with no dependency on a game's choice of textures or the
+ * producer's eligibility checks. Feed identical pixels to both paths. */
+struct V2DPaletteTest {
+    static int run(int mode) {
+        setup(1, 12345);
+        Regs r = base_regs(0x10908);
+        r.bgcnt[0] = 0;
+        r.bgcnt[3] = 3;
+        r.bldcnt = r.mbright = 0;
+        if (mode == 2) { // masked BG0, including an odd split in the window
+            r.dispcnt |= BIT(13);
+            r.win0h = 0x177F;
+            r.winin = 8;
+            r.winout = 9;
+        }
+        both(r);
+        C->gpu2D[0].g2dSync();
+        Gpu3DRenderer &gpu = C->gpu3DRenderer;
+        static uint32_t rgba[256 * 192];
+        static uint16_t got[256 * 240], ref[256 * 240];
+        uint32_t *layer = gpu.framebuffer[0], *pal = layer + R3DF_PALETTE_OFFSET;
+        r3df_out_reset(&gpu.fastOut);
+        for (int i = 0; i < 1024; i++)
+            pal[i] = BIT(26) | ((i == 0 ? 0 : i == 1 ? 39 : 63) << 18) | rn(1 << 18);
+        uint8_t win[192];
+        for (int y = 0; y < 192; y++) {
+            win[y] = y > 28 && y < 99;
+            int cov = y % 21 == 0 ? 1 : y % 19 == 0 ? 2 : 3;
+            gpu.fastOut.cov[y] = cov;
+            for (int x = 0; x < 256; x += 2) {
+                unsigned a = x == 36 && cov < 3 ? cov - 1 : 2 + rn(1022);
+                unsigned b = x == 100 ? 1023 : 2 + rn(1022);
+                layer[y * 128 + x / 2] = a | (b << 16);
+                rgba[y * 256 + x] = pal[a];
+                rgba[y * 256 + x + 1] = pal[b];
+            }
+        }
+        gpu.fastOut.palette = 1;
+        if (mode == 3) {
+            // Only the 126 bytes of 3D registers are part of a saved state.
+#ifdef __arm__
+            FILE *file = fopen("build/tests/v2d-arm-registers.bin", "w+b");
+#else
+            FILE *file = fopen("build/tests/v2d-host-registers.bin", "w+b");
+#endif
+            if (!file) return 0;
+            gpu.saveState(file);
+            int ok = ftell(file) == 126 && gpu.packedLayer();
+            rewind(file);
+            gpu.loadState(file);
+            ok &= ftell(file) == 126 && !ferror(file);
+            fclose(file);
+            ok &= !gpu.packedLayer() && !memcmp(layer, rgba, sizeof rgba);
+            r3df_out_reset(&gpu.fastOut);
+            return ok;
+        }
+        if (mode == 4) {
+            // Exact drawing can touch both 71 and 72. All other rows must survive.
+            int old = gpu.modeOverride;
+            gpu.modeOverride = R3D_MODE_EXACT;
+            gpu.drawScanline(72);
+            gpu.modeOverride = old;
+            int ok = !gpu.packedLayer() && !memcmp(layer, rgba, 71 * 1024) &&
+                !memcmp(layer + 73 * 256, rgba + 73 * 256, (192 - 73) * 1024);
+            r3df_out_reset(&gpu.fastOut);
+            return ok;
+        }
+        g2d_engine e = *C->gpu2D[0].g2dState();
+        g2d_batch_out out = {};
+        out.due_win = win;
+        out.turn_pitch_bytes = 480;
+        if (mode) out.turn_at = got + 215;
+        else out.fb565 = got;
+        memset(got, 0xA5, sizeof got);
+        memset(ref, 0xA5, sizeof ref);
+        uint32_t before = g2d_turn8_calls;
+        int split = mode == 1 ? 192 : 65;
+        int ok = g2d_batch_565_layer(&e, 0, split, &out, gpu.packedLayer());
+        if (split < 192) ok &= g2d_batch_565_layer(&e, split, 192 - split, &out, gpu.packedLayer());
+        if (mode == 1 && g2d_turn8_calls == before) ok = 0;
+
+        // Capture via getLine must still see the full RGBA layer after a mixed batch.
+        if (!gpu.packedLayer() || memcmp(gpu.getLine(99), rgba + 99*256, 1024) ||
+            gpu.packedLayer() || memcmp(gpu.colorLayer(), rgba, sizeof rgba)) ok = 0;
+        r3df_out_reset(&gpu.fastOut);
+        e = *C->gpu2D[0].g2dState();
+        if (mode) out.turn_at = ref + 215;
+        else out.fb565 = ref;
+        return ok && g2d_batch_565(&e, 0, 192, &out) && !memcmp(got, ref, sizeof got);
+    }
+};
+
+extern "C" int v2d_palette(int mode) { return V2DPaletteTest::run(mode); }

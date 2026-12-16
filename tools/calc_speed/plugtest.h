@@ -68,7 +68,7 @@ static int pt_run(char prog, const char *out, const char *extra)
     char mark[32];
     if (pt_sym("mark", mark, sizeof mark))
         return -1;
-    return pt_sh("tools/speed/qemu_guest.sh %s -cpu arm926 -plugin %s,mark=%s,out=%s%s -- %s %c >/dev/null 2>&1", pt_qemu(), PT_PLUGIN, mark,
+    return pt_sh("tools/speed/qemu_guest.sh %s -cpu arm926 -plugin %s,mark=%s,out=%s%s -- %s '%c' >/dev/null 2>&1", pt_qemu(), PT_PLUGIN, mark,
                  out, extra, PT_PROGS, prog);
 }
 

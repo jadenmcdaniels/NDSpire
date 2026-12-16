@@ -32,6 +32,7 @@ typedef struct {
     /* Conditional exits that need an out-of-line target sequence. */
     struct { uint32_t at, cycles, target, flags, lr, tflip; uint8_t has_lr; } ex[JIT_MAX_EXITS];
     uint32_t nex;
+    int temp;                 /* unpinned guest value also in r0, or -1 */
 } E;
 
 static inline void W(E *e, uint32_t w) { jit_out_t *o = e->o; if (o->n < o->max) o->w[o->n++] = w; else o->fail = 1; }
@@ -370,7 +371,29 @@ static void emit_alu(E *e, const interp_rec_t *x)
     int test = aluop >= 8 && aluop <= 11, mov = aluop == 13 || aluop == 15;
     int g[4] = { test ? G_ZERO : x->rd, mov ? G_ZERO : x->rn, kind ? x->rm : G_KEEP, kind == 3 ? x->rs : G_KEEP };
     static const int rw[4] = { 2, 1, 1, 1 };
+    /* A plain register MOV between a pinned register and the state
+     * block is itself a host load or store. Keep its condition. */
+    if ((nds_jit_memreg & JMR_MOV) && !e->st->arm7 && aluop == 13 && kind && !(x->word & 0x00100FF0u) &&
+        x->rm < 15 && jit_rec_cycles(e->st, x) == 1) {
+        int d = jit_pin[x->rd], m = jit_pin[x->rm];
+        if (d < 0 && m >= 0) {
+            emit_str(e, x->cond, (uint32_t) m, 4u * x->rd);
+            if (e->temp == x->rd) e->temp = -1;
+            return;
+        }
+        if (d >= 0 && m < 0) {
+            if (e->temp == x->rm) emit_mov(e, x->cond, (uint32_t) d, 0);
+            else emit_ldr(e, x->cond, (uint32_t) d, 4u * x->rm);
+            return;
+        }
+    }
+    /* Only ALU source fields get this alias: scratch 1..3 remain independent,
+     * and r0 is written as the result after all inputs have been read. */
+    if (e->temp >= 0) {
+        for (int i = 1; i < 4; i++) if (g[i] == e->temp) g[i] = 32;
+    }
     emit_fields(e, x, x->word, g, rw);
+    if (!test && jit_pin[x->rd] < 0) e->temp = x->cond == AL ? x->rd : -1;
 }
 
 /* cpu4: a folded literal (interp.c interp_fold_literals): guest rd = the constant; nothing else of the load is left */
@@ -532,7 +555,7 @@ static void add_site(E *e, uint32_t rec, uint32_t tail)
         o->sites[o->nsites].rec = (uint8_t) rec;
         o->sites[o->nsites].tail = (uint8_t) tail;
         o->sites[o->nsites].pend = (uint16_t) e->pend;
-        o->sites[o->nsites].pad = 0;
+        o->sites[o->nsites].data = 0;
         o->nsites++;
     } else o->fail = 1;
 }
@@ -551,16 +574,32 @@ static void emit_mem(E *e, const interp_rec_t *x, uint32_t i, int cls)
         kind = kinds[k / 6]; load = k / 6 != 1;
     }
     uint32_t tok = cond_open(e, x);
-    if (!load) {                                               /* the value, before any writeback */
+    /* A store that writes back its source must still capture the old value. */
+    int data = 0;
+    if (!e->st->arm7 && jit_pin[x->rd] >= 0 &&
+        ((kind == JM_LD32 && (nds_jit_memreg & JMR_WORD)) ||
+         ((kind == JM_LD16 || kind == JM_LD8) && (nds_jit_memreg & JMR_SMALL)) ||
+         (kind == JM_ST32 && (nds_jit_memreg & JMR_STORE) && !jit_log_stores && (!mode || x->rn != x->rd))))
+        data = jit_pin[x->rd];
+    if (!load && !data) {                                       /* the value, before any writeback */
         uint32_t hv = src_reg(e, x, x->rd, 1);
         emit_mov(e, AL, 1, hv);
     }
     /* r3 = base + offset (or r0 when no writeback keeps the old base) */
     uint32_t ra = mode == 2 ? 3u : 0u, hn = 0;
-    if (x->rn == 15 && !reg && mode == 0 && (nds_jit_x & JX6_LIT))
+    int self = data && kind == JM_LD32 && !reg && !mode && x->rn == x->rd && !x->imm;
+    if (self) { /* address supplied by the stub's preceding MOV */ }
+    else if (x->rn == 15 && !reg && mode == 0 && (nds_jit_x & JX6_LIT))
         emit_const(e, AL, ra, interp_pcv(x) + x->imm);       /* stage 6: a literal's address as one constant */
     else {
-        hn = src_reg(e, x, x->rn, 0);
+        /* A store has so far touched at most r1. The offset uses r2. */
+        hn = e->temp == x->rn ? 0 : src_reg(e, x, x->rn, 0);
+        /* With a pinned post-index base we can update it directly after
+         * copying the original bus address. This also covers Rm == Rn. */
+        if (mode == 2 && jit_pin[x->rn] >= 0 && (nds_jit_memreg & JMR_POST)) {
+            emit_mov(e, AL, 0, hn);
+            ra = hn;
+        }
         if (!reg) emit_addi(e, AL, ra, hn, x->imm);
         else {
             uint32_t hm = src_reg(e, x, x->rm, 2);
@@ -570,12 +609,19 @@ static void emit_mem(E *e, const interp_rec_t *x, uint32_t i, int cls)
         }
     }
     if (mode == 1) put_reg(e, AL, x->rn, 0);
-    else if (mode == 2) { emit_mov(e, AL, 0, hn); put_reg(e, AL, x->rn, 3); }
+    else if (mode == 2 && ra == 3) { emit_mov(e, AL, 0, hn); put_reg(e, AL, x->rn, 3); }
     int stub = JS_MEM + (e->st->arm7 ? 8 : 0) + (int) kind;
     if (!load && jit_log_stores) stub = JS_MEMLOG + (int) kind;
-    emit_bl(e, stub);
+    if (data) stub = (load ? JS_LDREG + (int) kind * 7 : JS_STREG) + data - 4;
+    if (self) {
+        uint32_t to = e->st->jit->stub[stub] - 4;
+        if (!jit_b_reach(HERE(e), to)) e->o->fail = 1;
+        W(e, jit_enc_b(AL, 1, HERE(e), to));
+    } else emit_bl(e, stub);
     add_site(e, i, load ? x->rd : JIT_TAIL_NONE);
-    if (load) put_reg(e, AL, x->rd, 0);
+    if (data && !e->o->fail) e->o->sites[e->o->nsites - 1].data = (uint16_t) data;
+    if (load && !data) put_reg(e, AL, x->rd, 0);
+    e->temp = load && x->cond == AL && jit_pin[x->rd] < 0 ? x->rd : -1;
     cond_close(e, x, tok);
 }
 
@@ -604,7 +650,8 @@ static void emit_indirect(E *e, const interp_rec_t *x, uint32_t cyc, uint32_t ki
                                                                * state must not match an ARM->Thumb flip entry (odd key) */
     emit_sub12(e, AL, e->pend + (cyc << e->sh));
     int fused = check && (nds_jit_fmt & JF_ICHK);              /* dec06 jitfmt: the probe tests the budget (stub_ind_*_f) */
-    emit_bl(e, fused ? (e->b->thumb ? JS_IND_THUMB_F : JS_IND_ARM_F) : (e->b->thumb ? JS_IND_THUMB : JS_IND_ARM) + (check ? 0 : 2));
+    int arm_f = !e->st->arm7 && nds_jit_la0 ? JS_IND_ARM_F0 : JS_IND_ARM_F;
+    emit_bl(e, fused ? (e->b->thumb ? JS_IND_THUMB_F : arm_f) : (e->b->thumb ? JS_IND_THUMB : JS_IND_ARM) + (check ? 0 : 2));
     /* jit-dense2 (JF_NOKIND): no kind word. Nothing reads it any more: a miss's class is the probe's (jit_stubs.S
      * stub_ind_miss), its kind JI_BX's rule (r0's bit 0 is the state JI_KEEP keeps, set above; JI_LOAD9 is an ARM-state
      * record's, where its rule is BX's) */
@@ -1111,6 +1158,9 @@ uint32_t jit_emit_block(interp_cpu_t *st, const interp_blk_t *b, uint32_t count,
         const jit_sdk_sig_t *g = o->nosdk ? 0 : jit_sdk_find(st, b, count);   /* sdk-leaf: the intrinsic, then its return (i) */
         if (g) { sdk_decl = jit_sdk_emit(e, g); i = count - 1; }
     }
+    /* r0 never survives a call. The only exceptions below seed it
+     * afresh after a completed load. All state writes are retained. */
+    e->temp = -1;
     for (; i < count; i++) {
         e->fallthrough = 1;
         const interp_rec_t *x = &b->rec[i];
@@ -1118,6 +1168,8 @@ uint32_t jit_emit_block(interp_cpu_t *st, const interp_blk_t *b, uint32_t count,
         if (o->recoff) o->recoff[i] = (uint16_t) o->n;         /* jit-dense: the map's record offsets (measurement) */
 #endif
         int cls = classify(st, b, i);
+        if (!(nds_jit_memreg & JMR_TEMP) || st->arm7 ||
+            (cls != JC_ALU && cls != JC_LDST && cls != JC_HALF)) e->temp = -1;
         uint32_t op = rec_op(x);
         if (cls == JC_FALL) {
             emit_fallback(e, x);
@@ -1168,7 +1220,10 @@ uint32_t jit_emit_block(interp_cpu_t *st, const interp_blk_t *b, uint32_t count,
         switch (cls) {
         case JC_NOP: break;
         case JC_ALU: emit_alu(e, x); break;
-        case JC_LIT: emit_lit(e, x); break;
+        case JC_LIT:
+            emit_lit(e, x);
+            if (x->cond == AL && jit_pin[x->rd] < 0) e->temp = x->rd;
+            break;
         case JC_NEG: {   /* negDpT: rsbs, V always clear: cmnvs rd, #0 gives N=1 Z=0 C=0 V=0 for 0x80000000 */
             int g[4] = { x->rd, x->rm, G_KEEP, G_KEEP };
             static const int rw[4] = { 2, 1, 0, 0 };
@@ -1312,10 +1367,24 @@ uint32_t jit_thunk_prof;      /* the counter the next thunk increments (jit.c) *
 /* What a site's bl calls once the site's slow access was an I/O register the direct path serves (jit.c
  * jit_thunk_try): the address the thunk was made for goes to the register's function through the shared stub_io /
  * stub_io_x (r2 = the site's pending cycles - 1, r0 = the function, r3 = the flags), any other address to the site's
- * own memory stub, as before (lr is the site's return address either way). Flag-safe: mrs before the compare, msr
+ * own memory stub, as before (the miss keeps the site in lr). Flag-safe: mrs before the compare, msr
  * on the way to the memory stub; the shared stub restores them. */
+/* data < 0: save the site's return address in the load destination
+ * (callee-saved) until the handler returns to the thunk. A store's data
+ * is already in r1 at this point. */
+static void emit_io_return(E *e, int cls, int data)
+{
+    if (data < 0) emit_mov(e, AL, (uint32_t) -data, 14);
+    emit_bl(e, cls ? JS_IO_X : JS_IO);
+    if (data < 0) {
+        emit_mov(e, AL, 14, (uint32_t) -data);
+        emit_mov(e, AL, (uint32_t) -data, 0);
+        W(e, 0xE12FFF1Eu);                                     /* bx lr */
+    } else if (!e->o->fail) e->o->w[e->o->n - 1] &= ~0x01000000u;
+}
+
 uint32_t jit_emit_thunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t addr, int32_t pend1, uint32_t fn, int cls,
-                        uint32_t generic, int inl)
+                        uint32_t generic, int inl, int data)
 {
     jit_out_t o;
     E es, *e = &es;
@@ -1328,6 +1397,7 @@ uint32_t jit_emit_thunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t add
         hi = off & ~0xFFu;
         if (!enc_imm(hi, &eh) || !enc_imm(off & 0xFFu, &enc)) return 0;
     }
+    if (data < 0 && generic + 4 == st->jit->stub[JS_LDREG - data - 4]) emit_mov(e, AL, 0, (uint32_t) -data);
     W(e, 0xE10F3000u);                                         /* mrs r3, cpsr */
     W(e, 0xE2402301u);                                         /* sub r2, r0, #0x04000000 */
     if (hi) W(e, 0xE2422000u | eh);   /* sub r2, r2, #hi */
@@ -1337,6 +1407,7 @@ uint32_t jit_emit_thunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t add
 #if JIT_PROF
     if (jit_thunk_prof) emit_prof_inc(e, 0, 2, jit_thunk_prof);   /* (JITPROF=1: the thunk's served accesses) */
 #endif
+    if (data > 0) emit_mov(e, AL, 1, (uint32_t) data);
     if (inl == JIO_W_GXQ) {
         /* geom-lazy (DEVNOTES "geom-lazy"): a GXFIFO word of the ARM9 goes into the stage (st->jit_gxq, the next free
          * word; Gpu3D::gxqClose delivers the words at the engine's next access, before anything else reaches it) when
@@ -1457,6 +1528,7 @@ uint32_t jit_emit_thunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t add
         default: o.fail = 1; return finish_thunk(&o);
         }
         W(e, 0xE128F003u);                                     /* msr cpsr_f, r3 (an mrs value: NZCVQ) */
+        if (data < 0) emit_mov(e, AL, (uint32_t) -data, 0);
         W(e, 0xE12FFF1Eu);                                     /* bx lr */
         if (slow) {
             if (slow < o.max) o.w[slow] = jit_enc_b(1, 0, at + 4 * slow, HERE(e));   /* NE: the register's function */
@@ -1474,8 +1546,7 @@ uint32_t jit_emit_thunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t add
     }
     emit_const(e, AL, 2, (uint32_t) pend1);                    /* r2 = pend - 1 */
     emit_const(e, AL, 0, fn);                                  /* r0 = the register's function (r12 is the budget) */
-    emit_bl(e, cls ? JS_IO_X : JS_IO);
-    o.w[o.n - 1] &= ~0x01000000u;                              /* (b, not bl: lr stays the site's) */
+    emit_io_return(e, cls, data);
     if (bne < o.max) o.w[bne] = jit_enc_b(1, 0, at + 4 * bne, HERE(e));   /* NE */
     W(e, 0xE128F003u);                                         /* miss: msr cpsr_f, r3 (an mrs value: NZCVQ) */
     if (!jit_b_reach(HERE(e), generic)) o.fail = 1;
@@ -1540,7 +1611,7 @@ uint32_t jit_emit_io_span(interp_cpu_t *st, uint32_t at, uint32_t *w, int32_t pe
  * finding 2): only the words in these {start, bytes} pairs from lo are the family's (the command ports' holes miss:
  * no address the family has no function for reaches Memory::write from a thunk) */
 uint32_t jit_emit_fthunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t base, uint32_t lo, uint32_t n,
-                         uint32_t amask, const uint16_t *runs, int32_t pend1, uint32_t fn, int cls, uint32_t generic)
+                         uint32_t amask, const uint16_t *runs, int32_t pend1, uint32_t fn, int cls, uint32_t generic, int data)
 {
     jit_out_t o;
     E es, *e = &es;
@@ -1549,6 +1620,7 @@ uint32_t jit_emit_fthunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t ba
     e->o = &o; e->st = st; e->b = 0; e->pend = 0; e->sh = (uint32_t) st->arm7; e->nex = 0; e->leaves = 0;
     uint32_t ebase, elo = 0, en;
     if (!enc_imm(base, &ebase) || (lo && !enc_imm(lo, &elo)) || !enc_imm(n, &en) || amask > 0xFFu) return 0;
+    if (data < 0 && generic + 4 == st->jit->stub[JS_LDREG - data - 4]) emit_mov(e, AL, 0, (uint32_t) -data);
     W(e, 0xE10F3000u);                                         /* mrs r3, cpsr */
     W(e, 0xE2402000u | ebase);                                 /* sub r2, r0, #base */
     if (lo) W(e, 0xE2422000u | elo);                           /* sub r2, r2, #lo */
@@ -1581,14 +1653,14 @@ uint32_t jit_emit_fthunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t ba
         W(e, 0);                                               /* b miss */
     }
     for (uint32_t i = 0; i < nok; i++) if (okb[i] < o.max) o.w[okb[i]] = jit_enc_b(3, 0, at + 4 * okb[i], HERE(e));   /* LO */
+    if (data > 0) emit_mov(e, AL, 1, (uint32_t) data);
     emit_str(e, AL, 0, R11_OFF(jit_arg));                      /* the address for the family's function */
 #if JIT_PROF
     if (jit_thunk_prof) emit_prof_inc(e, 0, 2, jit_thunk_prof);   /* (after the str: r1 is the value) */
 #endif
     emit_const(e, AL, 2, (uint32_t) pend1);
     emit_const(e, AL, 0, fn);
-    emit_bl(e, cls ? JS_IO_X : JS_IO);
-    o.w[o.n - 1] &= ~0x01000000u;                              /* (b, not bl: lr stays the site's) */
+    emit_io_return(e, cls, data);
     if (bhs < o.max) o.w[bhs] = jit_enc_b(2, 0, at + 4 * bhs, HERE(e));   /* HS */
     if (bne < o.max) o.w[bne] = jit_enc_b(1, 0, at + 4 * bne, HERE(e));   /* NE */
     if (holes && holes < o.max) o.w[holes] = jit_enc_b(AL, 0, at + 4 * holes, HERE(e));

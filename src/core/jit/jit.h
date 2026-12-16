@@ -67,6 +67,7 @@ extern "C" {
 extern int nds_cpu_jit;                 /* 1 = the JIT runs the slices (needs slices=1) */
 extern uint32_t nds_jit_arena_kb;       /* cap on each CPU's arena in KB (0 = the built size); tests use 64 */
 extern int nds_jit_lookaside;           /* 0 = every indirect branch goes through the dispatcher */
+extern int nds_jit_la0;                 /* ARM9 fused ARM front cache, read at compile */
 extern int nds_jit_la2;                 /* cpu-stubs P4: 0 = no second-level lookaside (jitla2=; read at every driver entry) */
 extern int nds_jit_link;                /* 0 = no direct exit is ever linked */
 extern uint32_t nds_jit_max_recs;       /* blocks are cut after this many records for the emitter (0 = all; the
@@ -74,6 +75,15 @@ extern uint32_t nds_jit_max_recs;       /* blocks are cut after this many record
 extern int nds_jit_native;              /* 0 = every record through the interpreter (the skeleton) */
 extern int nds_jit_lockstep;            /* 1 = a shadow core runs the slice interpreter; compared after every block */
 extern int nds_jit_drv;                 /* 1 = the slice loops in assembler (jit_stubs.S stub_run), 0 = in C (jitdrv=) */
+/* Scalar memory and register transfers. Select before compiling blocks. */
+#define JMR_WORD  1  /* pinned word loads */
+#define JMR_STORE 2  /* pinned word stores */
+#define JMR_SMALL 4  /* pinned unsigned byte and halfword loads */
+#define JMR_POST  8  /* pinned post-index writeback */
+#define JMR_TEMP 16  /* reuse an unpinned result in host r0 */
+#define JMR_MOV  32  /* direct register moves to/from the state block */
+#define JMR_ALL  63
+extern int nds_jit_memreg;
 extern int nds_jit_fmt;                 /* dec06 jitfmt (jitfmt=MASK, default JF_ICHK | JF_FWD): the block format's cuts, JF_* */
 extern int nds_jit_sdk;                 /* sdk-leaf (sdkleaf=MASK, default JSDK_ALL): known NitroSDK leaf routines done whole
                                          * by a helper when their every word matches (jit_emit.c jit_sdk_sigs) */

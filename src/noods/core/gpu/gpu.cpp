@@ -716,6 +716,96 @@ void Gpu::scanline355() {
 #endif
 }
 
+// Repeating HBlank responses while the mixer is deferring pure samples. The
+// token proves every response leaves RAM unchanged. deferAhead requires all
+// playing channels decoded ahead (startWindow proves RAM/WRAM or no reads),
+// or no channels. Without CPU or DMA writes no new channel or capture starts.
+// memoApart also excludes a refill observing a transient store in a response.
+uint32_t Gpu::rangeIdleLines(uint32_t t0, uint32_t duration, uint32_t &last,
+                             const uint32_t *pg, uint32_t pgw) {
+#ifdef NDS_EV_PROBE
+    return 0;
+#else
+    if (lineQuickOff || thread || frames != 0 || displayCapture || core->dma[0].hblankArmed() ||
+        !(dispStat[0] & BIT(4)) || (dispStat[1] & BIT(4)) || ((dispStat[0] | dispStat[1]) & BIT(2)) ||
+        ((core->gpu2D[0].skipPlan | core->gpu2D[1].skipPlan) & Gpu2D::SKIP_MODE3) ||
+        duration >= 2129 || !core->spu.memoApart(pg, pgw)) return 0;
+
+    uint32_t t355 = 0, t256 = 0, stop = 0x7fffffff;
+    bool sample = false;
+    auto &q = core->events;
+    for (size_t k = 1; k < q.size(); ++k) {
+        const auto &e = q[k];
+        if (e.task == NDS_SCANLINE355 && !t355) t355 = e.cycles;
+        else if (e.task == NDS_SCANLINE256 && !t256) t256 = e.cycles;
+        else if (e.task == NDS_SPU_SAMPLE && !sample) sample = true;
+        else { stop = e.cycles - t0; break; }
+    }
+    if (t355 <= t0 || t256 != t355 + 1536 || t256 - t0 + 1 + duration >= stop) return 0;
+    // Exclusive end. Never cross frame, VCOUNT, 3D or window boundaries.
+    uint32_t first = vCount + 1;
+    bool visible = first < 192;
+    uint32_t crosses = duration >= 593;
+    uint32_t end = visible ? 192 - crosses : 262 - crosses;
+    if (first <= 143) end = 143;
+    if (first <= 215 && !visible) end = 215;
+    for (int i = 0; i < 2; ++i) {
+        uint32_t match = (dispStat[i] >> 8) | ((dispStat[i] & BIT(7)) << 1);
+        if (match >= first && match < end + crosses) end = match - crosses;
+    }
+    if (first == 192 || first >= end) return 0;
+    end = std::min(end, first + 1 + (stop - (t256 - t0) - 2 - duration) / 2130);
+    bool has3D = core->gpu2D[0].readDispCnt() & BIT(3);
+    bool line3D = dirty3D && has3D && (first < 144 || first >= 215);
+    int d3 = first < 144 ? first + 48 : first - 215;
+    if ((visible && !draw3D && draw2D[0] && has3D) ||
+        (line3D && (!draw3D || !core->gpu3DRenderer.canFastNoop(d3)))) return 0;
+    for (int i = 0; i < 2; ++i) {
+        auto &g = core->gpu2D[i];
+        if (visible && draw2D[i] && (!core->memory.g2dDue || !g.canLineDueFast(first))) return 0;
+        end = g.idleEnd(first, end, visible, draw2D[i]);
+    }
+    uint32_t count = end - first;
+    if (!count) return 0;
+    if (visible) for (int i = 0; i < 2; ++i) {
+        if (draw2D[i]) {
+            core->gpu2D[i].idleDue(first, count);
+            stats.lines2D[i] += count;
+        } else skipped2D[i] += count;
+    }
+    if (line3D) {
+        core->gpu3DRenderer.advanceFastNoop(d3 + count - 1);
+        stats.lines3D += count;
+    }
+    vCount = end - 1;
+    quickLines += count * 2;
+    q.remove(NDS_SCANLINE355);
+    q.remove(NDS_SCANLINE256);
+    // The current IRQ stays at q[0]. Run each actual sample task on its
+    // own clock, inserting the last two scanner successors in dispatch
+    // order so FIFO ties with a queued sample keep their original order.
+    // A sample tied with the scanner itself cannot create a successor tied
+    // with that same scanner (1024 does not divide 2130).
+    auto mixBefore = [&](uint32_t limit) {
+        while (q.size() > 1 && q[1].task == NDS_SPU_SAMPLE && q[1].cycles < limit) {
+            core->globalCycles = q[1].cycles;
+            q.remove(NDS_SPU_SAMPLE);
+            PROF_SCOPE(PB_SPU);
+            prof_count(PC_TASKS, 1);
+            core->spu.runSample();
+        }
+    };
+    uint32_t next355 = t355 + count * 2130, next256 = t256 + count * 2130;
+    last = next256 - 2129;
+    mixBefore(next355 - 2130);
+    q.insertSorted(SchedEvent(NDS_SCANLINE355, next355));
+    mixBefore(next256 - 2130);
+    q.insertSorted(SchedEvent(NDS_SCANLINE256, next256));
+    mixBefore(last + 1);
+    return count;
+#endif
+}
+
 // dec06-plat60: batch consecutive plain idle scanlines when both CPUs are halted and a self-repeating ARM9 HBlank
 // memo token just committed at time t0. Advances VCOUNT, 2D due/skipped lines, 3D fast-noop lines, windows, and the
 // SCANLINE355/SCANLINE256 event timestamps in one step. Stop strictly before a non-scanline event unless it only

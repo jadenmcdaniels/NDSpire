@@ -32,6 +32,7 @@ void blk_on_log(Core *core, bool arm7, uint32_t address, int size, uint32_t valu
 void blk_on_map(Core *core, int end);
 void blk_on_tlb(Core *core, int arm7, uint32_t start, uint32_t end); // M3b: map entries of [start, end) changed
 void blk_on_vram_slot(Core *core, int arm7, uint32_t start, uint32_t end); // updateVramMaps, before it rewrites them
+void blk_on_lcdc_bank(Core *core, uint32_t start); // A-D bank without TCM overlays
 void blk_vram_guard(Core *core); // v2d3: Memory::g2dDue changed: the ARM9's VRAM TLB entries refill (write-slow while due)
 void blk_dl_mark_pages(Core *core, uint32_t p0, uint32_t p1); // dec06-plat60: mark Main RAM pages holding cached 3D DLs
 void blk_dl_clear_pages(Core *core); // dec06-plat60: clear cached 3D DL write-guard bits
@@ -186,6 +187,7 @@ public:
     void writeMbk8(bool arm7, uint32_t mask, uint32_t value);
 
 private:
+    void updateVramLcdc(int bank);
     Core *core;
     uint32_t gbaBiosAddr = 0;
 

@@ -368,93 +368,130 @@ FN stub_ind_walk
     msr   cpsr_f, r3
     b     .Lind_class              @ (jit_hflags keeps NZCVQ | the class)
 
-@ ---- memory: r0 = address, r1 = value (stores); loads return r0. r2, r3 and (loads) r1 are scratch. The fast
+@ ---- memory: r0 = address, r1 = value (stores); loads return r0 or their pinned register. r2, r3 and (loads) r1 are scratch. The fast
 @ path uses the 16 KB page's TLB entry (host - guest) | flags and naturally aligned host transfers (interp.h).
 @ The C path jit_c_mem serves slow accesses as the interpreter's RDX/WRX do. No stub changes the flags: a slow
 @ path can end the slice (a store to IME, IPCSYNC...), and the CPSR an interrupt then saves must be the guest's.
-@ ARM9 dispatches on the TLB's low three bits. The common read/write bias is already untagged.
-@ ARM7 combines its 256 MB limit with the load alignment test and restores the guest flags on every exit.
-
-.macro SCALAR9_ACCESS kind, mask, insn
-  .if \kind >= 5
-    .if \mask
-      bic   r3, r0, #\mask
-      \insn r1, [r2, r3]
-    .else
-      \insn r1, [r2, r0]
-    .endif
-  .elseif \mask == 1
-    bic   r1, r0, #1            @ ARM9 signed/unsigned halfword loads align the address down
-    \insn r0, [r2, r1]
-  .else
-    \insn r0, [r2, r0]
-  .endif
-    bx    lr
-.endm
-
-.macro SCALAR9 name, kind, mask, slow, insn
-    .balign 32
-FN stub9_\name
+@ Test only the bits that inhibit this direction. Keep r0 intact for the C path.
+.macro TLB9
     ldr   r3, [r11, #JO_TLB]
     mov   r2, r0, lsr #14
     ldr   r2, [r3, r2, lsl #2]
-  .if \kind == 0
-    orr   r3, r2, r0
-    and   r3, r3, #7             @ slots 0 and 4 both describe readable, word-aligned addresses
-  .else
-    and   r3, r2, #7
-  .endif
+.endm
+
+.macro READ9 name, kind, half, insn, data=r0
+FN stub9_\name
+    TLB9
+    and   r3, r2, #1
+    bic   r2, r2, #7
+  .if \half
     add   pc, pc, r3, lsl #4
     nop
-    .set tag, 0
-    .rept 8
-0:
-      .if tag == 0
-        SCALAR9_ACCESS \kind, \mask, \insn
-      .elseif \kind == 0 && tag == 4
-        bic   r2, r2, #4
-        .global stub9_ld32_load
-stub9_ld32_load:                 @ actual load for the self-test's guest address 0x24
-        ldr   r0, [r2, r0]
-        bx    lr
-      .elseif \kind == 0
-        b     .Lword\@
-      .elseif tag & \slow
-        mov   r2, #\kind
-        b     stub_mem_slow       @ preserve the original bus address and value
-      .else
-        sub   r2, r2, #tag        @ permissible tagged page: recover its exact bias
-        SCALAR9_ACCESS \kind, \mask, \insn
-      .endif
-      .fill (16 - (. - 0b)) / 4, 4, 0xE1A00000  @ each PC-indexed slot is four words
-      .set tag, tag + 1
-    .endr
-  .if \kind == 0
-.Lword\@:
-    and   r3, r2, #1             @ even tagged/unaligned addresses can still read an ordinary page
-    bic   r2, r2, #7
-    add   pc, pc, r3, lsl #5
-    nop
-    bic   r1, r0, #3
-    ldr   r1, [r2, r1]
-    mov   r0, r0, lsl #3
-    ror   r0, r1, r0             @ ARM guest word rotation; host memory accesses themselves stay aligned
+    bic   r0, r0, #1
+    \insn \data, [r2, r0]
     bx    lr
     nop
+  .else
+    add   pc, pc, r3, lsl #3
     nop
+    \insn \data, [r2, r0]
+    bx    lr
+  .endif
+    b     .Lread\kind
+.endm
+
+.macro WRITE9 name, kind, mask, insn, data=r1
+FN stub9_\name
+    TLB9
+  .if \mask
+    and   r3, r2, #2
+    bic   r2, r2, #7
+    add   pc, pc, r3, lsl #3
     nop
+    bic   r0, r0, #\mask
+    \insn \data, [r2, r0]
+    bx    lr
+    nop
+  .else
+    and   r3, r2, #6
+    bic   r2, r2, #7
+    add   pc, pc, r3, lsl #2
+    nop
+    strb  r1, [r2, r0]
+    bx    lr
+    b     0f
+    nop
+    b     0f
+    nop
+  .endif
+0:
+  .ifnc \data,r1
+    mov   r1, \data
+  .endif
+    b     .Lwrite\kind
+.endm
+
+@ Untag the bias even on readable code pages. A misaligned word or a protected read goes
+@ through jit_c_mem with the original flags and bus address.
+.macro WORD9 name, data
+FN stub9_\name
+    ldr   r3, [r11, #JO_TLB]
+    mov   r2, r0, lsr #14
+    mrs   r1, cpsr
+    ldr   r2, [r3, r2, lsl #2]
+    tst   r0, #3
+    tsteq r2, #1
+    bic   r2, r2, #7
+    bne   .Lword9_slow
+  .ifc \data,r0
+    .global stub9_ld32_load
+stub9_ld32_load:
+  .endif
+    ldr   \data, [r2, r0]
+    msr   cpsr_f, r1
+    bx    lr
+.endm
+    WORD9 ld32, r0
+    .irp n,4,5,6,7,8,9,10
+    mov   r0, r\n                @ alternate entry for ldr rN, [rN]
+    WORD9 ld32_\n, r\n
+    .endr
+.Lword9_slow:
+    msr   cpsr_f, r1
     mov   r2, #0
     b     stub_mem_slow
+    .irp k,1,2,3,4
+.Lread\k:
+    mov   r2, #\k
+    b     stub_mem_slow
+    .endr
+    .irp n,4,5,6,7,8,9,10
+    READ9 ld16_\n, 1, 1, ldrh, r\n
+    READ9 ld8_\n, 2, 0, ldrb, r\n
+  @ The four most frequent store sources get a full path. Others share the generic store.
+  .if \n < 8
+    WRITE9 st32_\n, 5, 3, str, r\n
+  .else
+FN stub9_st32_\n
+    mov   r1, r\n
+    b     stub9_st32
   .endif
-.endm
-    SCALAR9 ld32,  0, 3, 1, ldr
-    SCALAR9 ld16,  1, 1, 1, ldrh
-    SCALAR9 ld8,   2, 0, 1, ldrb
-    SCALAR9 lds16, 3, 1, 1, ldrsh
-    SCALAR9 lds8,  4, 0, 1, ldrsb
-    SCALAR9 st32,  5, 3, 2, str
-    SCALAR9 st16,  6, 1, 2, strh
-    SCALAR9 st8,   7, 0, 6, strb
+    .endr
+
+@ jit_c_mem can redirect a normal continuation through one two-word slot.
+FN stub9_ldret
+    .irp n,4,5,6,7,8,9,10
+    mov   r\n, r0
+    ldr   pc, [r11, #JO_ARG]
+    .endr
+
+    READ9 ld16, 1, 1, ldrh
+    READ9 ld8, 2, 0, ldrb
+    READ9 lds16, 3, 1, ldrsh
+    READ9 lds8, 4, 0, ldrsb
+    WRITE9 st32, 5, 3, str
+    WRITE9 st16, 6, 1, strh
+    WRITE9 st8, 7, 0, strb
 .macro TLBE7
     ldr   r3, [r11, #JO_TLB]
     mov   r2, r0, lsr #14
@@ -462,51 +499,41 @@ stub9_ld32_load:                 @ actual load for the self-test's guest address
     ldrlo r2, [r3, r2, lsl #2]
     movhs r2, #7
 .endm
+@ Guard the ARM7 table's 256 MB range before the lookup. The same
+@ predicate gates the access, including alignment for its loads.
 .macro LOAD7 name, kind, amask, insn
-    .balign 32
 FN stub7_\name
     ldr   r3, [r11, #JO_TLB]
     mov   r2, r0, lsr #14
     mrs   r1, cpsr
     tst   r0, #(0xf0000000 | \amask)
     ldreq r2, [r3, r2, lsl #2]
-    tsteq r2, #7
+    tsteq r2, #1
+    bic   r2, r2, #7
     bne   1f
-0:  \insn r0, [r2, r0]
+    \insn r0, [r2, r0]
     msr   cpsr_f, r1
     bx    lr
-1:  tst   r0, #(0xf0000000 | \amask)
-    tsteq r2, #1
-    biceq r2, r2, #7
-    beq   0b
-    msr   cpsr_f, r1
+1:  msr   cpsr_f, r1
     mov   r2, #\kind
     b     stub_mem_slow
 .endm
 .macro STORE7 name, kind, amask, slow, insn
-    .balign 32
 FN stub7_\name
     mrs   r3, cpsr
     str   r3, [r11, #JO_HFLAGS]
-    ldr   r3, [r11, #JO_TLB]
-    mov   r2, r0, lsr #14
-    tst   r0, #0xf0000000
-    ldreq r2, [r3, r2, lsl #2]
-    tsteq r2, #7
+    TLBE7
+    tst   r2, #\slow
+    bic   r2, r2, #7
     ldr   r3, [r11, #JO_HFLAGS]
     bne   1f
-0:
   .if \amask
     bic   r0, r0, #\amask
   .endif
     \insn r1, [r2, r0]
     msr   cpsr_f, r3
     bx    lr
-1:  tst   r0, #0xf0000000
-    tsteq r2, #\slow
-    biceq r2, r2, #7
-    beq   0b
-    msr   cpsr_f, r3
+1:  msr   cpsr_f, r3
     mov   r2, #\kind
     b     stub_mem_slow
 .endm
@@ -519,6 +546,7 @@ FN stub7_\name
     STORE7 st16, 6, 1, 2, strh
     STORE7 st8, 7, 0, 6, strb
 .macro MEMLOG name, kind
+.Lwrite\kind:
 FN stub_log_\name
     mov   r2, #\kind
     b     stub_mem_slow
@@ -1609,6 +1637,50 @@ FN stub_run
     ldr   ip, [r6, #JO_CFN_SLICE]
     blx   ip                            @ jit_drv_slice_c(st, c)
     bx    r11
+
+@ ARM9 fused ARM exits probe a direct-mapped front cache. Only a confirmed ARM-set hit
+@ supplies a pair. Its full raw key, flip tag and checked entry have the same lifetime as
+@ the pair in the sets. A miss leaves r1 pointing at the original set for stub_ind_miss_0.
+@ An empty way matching raw zero copies stub_ind_empty, whose entries both lead to C as above.
+FN stub_ind_arm_f0
+    and   r1, r0, #((JO_LA0_N - 1) << 2)
+    add   r1, r11, r1, lsl #1
+    ldr   r2, [r1, #JO_LA0]
+    mrs   r3, cpsr
+    cmp   r2, r0
+    ldreq r2, [r1, #JO_LA0 + 4]
+    bne   2f
+1:  tst   r2, #2
+    bne   5f
+    cmp   r12, #0
+    addge r2, r2, #4
+    msr   cpsr_f, r3
+    bx    r2
+5:  msr   cpsr_f, r3
+    mov   r3, r2
+    b     stub_ind_flip
+2:  mov   r1, r0, lsl #(30 - JO_LA_ABITS)
+    mov   r1, r1, lsr #(32 - JO_LA_ABITS)
+    add   r1, r11, r1, lsl #4
+  .if JO_LA_ARM_EXTRA
+    add   r1, r1, #JO_LA_ARM_EXTRA
+  .endif
+    ldr   r2, [r1, #JO_LA_ARM]
+    cmp   r2, r0
+    ldreq r2, [r1, #JO_LA_ARM + 4]
+    beq   3f
+    ldr   r2, [r1, #JO_LA_ARM + 8]
+    cmp   r2, r0
+    bne   4f
+    ldr   r2, [r1, #JO_LA_ARM + 12]
+3:  and   r1, r0, #((JO_LA0_N - 1) << 2)
+    add   r1, r11, r1, lsl #1
+    str   r0, [r1, #JO_LA0]
+    str   r2, [r1, #JO_LA0 + 4]
+    b     1b
+4:  and   r3, r3, #NZCVQ
+    orr   r3, r3, #0x200
+    b     stub_ind_miss_0
 
 .Lstubs_end:
 @ the stubs' extent from stub_enter (a constant: no relocation; no symbol in .text, which would take the profile's

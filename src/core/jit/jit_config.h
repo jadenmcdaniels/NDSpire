@@ -11,6 +11,8 @@
 #ifndef JIT_ARENA7_KB
 #define JIT_ARENA7_KB 512
 #endif
+/* ARM9 fused ARM probes first check a direct-mapped table on the hot register page. */
+#define JIT_LA0_N 128
 /* Two {raw PC, checked code} pairs per set. Thumb goes first so its entire table
  * and the lowest ARM sets share the SRAM pages with the ARM9 hot registers. */
 #ifndef JIT_LA_ASETS

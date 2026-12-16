@@ -1384,7 +1384,7 @@ static void scan_frames(void) {
             }
         }
         uint32_t hits = r3df_st.scanFrames;
-        r3df_cuts = (cuts | R3DF_CUT_SCAN) & ~R3DF_CUT_ORDER;
+        r3df_cuts = (cuts | R3DF_CUT_SCAN) & ~(R3DF_CUT_ORDER | R3DF_CUT_FUSE);
         r3df_frame(&c,npoly,0);
         r3df_out_materialise(&o,layer);
         const int packed = scene != 10 && scene != 11;
@@ -1395,13 +1395,112 @@ static void scan_frames(void) {
         }
         memcpy(first_fast,layer,sizeof(layer));
         memcpy(cov,o.cov,sizeof(cov));
-        r3df_cuts |= R3DF_CUT_ORDER;
+        r3df_cuts |= R3DF_CUT_ORDER | R3DF_CUT_FUSE;
+        uint32_t lookups = r3df_st.texLookups;
         r3df_frame(&c,npoly,0);
         r3df_out_materialise(&o,layer);
         CHECK(r3df_st.scanFrames == hits + 2 * packed);
+        /* A late rejection discards partial jobs and restarts setup. */
+        if (scene == 10) CHECK(r3df_st.texLookups > lookups + npoly);
+        if (packed) CHECK(r3df_st.texLookups == lookups + npoly);
         CHECK_MEM(first_fast,layer,sizeof(layer));
         if (packed) CHECK_MEM(cov,o.cov,sizeof(cov));
     }
+    /* Use the last scene to force arena exhaustion during preparation,
+     * including a mix of clamps, repeats and deferred translucent polygons.
+     * Compare the overflow fallback, texture demand and rendered layer. */
+    for (int i = 0; i < npoly; i++) {
+        polys[i].textureFmt = 4;
+        polys[i].sizeS = polys[i].sizeT = 256;
+        polys[i].paletteAddr = (i % 16) * 512;
+        polys[i].repeatS = i & 1;
+        polys[i].repeatT = (i >> 1) & 1;
+    }
+    uint32_t uncached = 0;
+    for (int fuse = 0; fuse < 2; fuse++) {
+        r3df_invalidate();
+        r3df_cuts = fuse ? cuts | R3DF_CUT_FUSE : cuts & ~R3DF_CUT_FUSE;
+        uint32_t misses = r3df_st.texUncached, resets = r3df_st.texResets;
+        CHECK(r3df_frame(&c,npoly,0) & R3DF_USES_UNCACHED);
+        CHECK(r3df_st.texResets == resets + 1);
+        r3df_out_materialise(&o,layer);
+        if (!fuse) {
+            memcpy(first_fast,layer,sizeof(layer));
+            uncached = r3df_st.texUncached - misses;
+        } else {
+            CHECK_MEM(first_fast,layer,sizeof(layer));
+            CHECK(r3df_st.texUncached - misses == uncached);
+        }
+    }
+    r3df_invalidate();
+    r3df_direct = direct;
+    r3df_cuts = cuts;
+    rng = seed;
+    npoly = nvert = 0;
+}
+
+/* Exercise the actual dense path twice. The second draw should hand out
+ * indexed pixels unless we deliberately exceed Z or colour capacity.
+ * A late overflow must restore tile X and replay the whole frame. */
+static void scan_palette_frames(void) {
+    const int keep = r3df_scan_palette, cuts = r3df_cuts, direct = r3df_direct;
+    const uint32_t seed = rng;
+    static uint32_t layer[256*192];
+    static r3df_out o;
+    r3d_ctx c = { .fb = {layer}, .out = &o, .polys = polys, .verts = verts,
+        .tex3D = tex, .pal3D = pal, .edgeColor = R.edge, .toonTable = R.toon,
+        .disp3DCnt = 0x29, .clearDepth = 0x7fff };
+    r3df_direct = 1;
+    for (int scene = 0; scene < 28; scene++) {
+        npoly = nvert = 0;
+        c.clearColor = scene & 1 ? 0x071f1234 : 0;
+        c.clearDepth = scene == 24 ? 0x0400 : 0x7fff;
+        r3df_cuts = (cuts | R3DF_CUT_SCAN) & ~(scene & 2 ? R3DF_CUT_FUSE : 0);
+        for (int i = 0; i < 56; i++) {
+            int x = rr(0,215), y = rr(0,145), d = 0xd00100 - 18*i;
+            int z[] = {d, d, d+100, d+100}, w[] = {7001,7001,8409,8409};
+            int s[] = {-40,600,600,0}, t[] = {0,0,400,400};
+            if (i % 4 == 0) z[1]++;
+            if (i % 7 == 3) w[0] = w[1] = w[2] = w[3] = 8192;
+            if (i == 0 && scene == 25) z[0] = 0x100;
+            int many = scene == 27;
+            r3d_poly *p = quad(x,y,x+36,y+30,z,w,s,t,many);
+            p->textureFmt = 3;
+            p->sizeS = p->sizeT = 32;
+            p->repeatS = p->repeatT = 1;
+            p->flipS = i%11 == 3;
+            p->transparent0 = i & 1;
+            p->id = scene == 26 ? i : (i & 2) ? 63 : 0;
+            p->wBuffer = 0;
+            if (!many) for (int k=0; k<4; k++) verts[p->vertices+k].color = 0x3ffff;
+            if (i == 51 || i == 52 || i == 53) {
+                /* Same-ID blends over another translucent, then a distinct ID. */
+                p->alpha = 21;
+                p->id = i == 53 ? 11 : 5;
+                for (int k=0; k<4; k++) {
+                    verts[p->vertices+k].s = 0;
+                    verts[p->vertices+k].t = 0;
+                }
+            }
+        }
+        r3df_scan_palette = 0;
+        r3df_frame(&c,npoly,0);
+        r3df_out_materialise(&o,layer);
+        memcpy(first_fast,layer,sizeof layer);
+        uint8_t cov[192];
+        memcpy(cov, o.cov, sizeof cov);
+        memset(layer,0x5a,sizeof layer);
+        uint32_t hits = r3df_st.scanFrames;
+        r3df_scan_palette = 2;
+        r3df_frame(&c,npoly,0);
+        CHECK(r3df_st.scanFrames == hits+1);
+        CHECK(o.palette == (scene < 24));
+        CHECK_MEM(cov,o.cov,sizeof cov);
+        r3df_out_materialise(&o,layer);
+        CHECK(!o.palette);
+        CHECK_MEM(first_fast,layer,sizeof layer);
+    }
+    r3df_scan_palette = keep;
     r3df_direct = direct;
     r3df_cuts = cuts;
     rng = seed;
@@ -1614,8 +1713,180 @@ static void scan_rows_block(void) {
     npoly = nvert = 0;
 }
 
+/* Truncating a 24.8 ceiling step at each edge position is not exact.
+ * For example 1/17 * 16 rounds up to 1. Check the production
+ * reciprocal and factor against the original interpolators at all
+ * positions, including W pairs with a zero denominator. */
+extern int r3df_test_scan_edge(int z0, int z1, int w0, int w1, int len, int pos);
+static void scan_edge_values(void) {
+    CHECK(r3df_test_scan_edge(0, 1, 3, 7, 17, 16));
+    uint32_t seed = rng;
+    int bad = 0;
+    for (int len = 1; len <= 256; len++) {
+        for (int k = 0; k <= len; k++) {
+            bad += !r3df_test_scan_edge(0, 0xffffff, 1, 1, len, k);
+            bad += !r3df_test_scan_edge(0xffffff, 0, 32767, 1, len, k);
+            bad += !r3df_test_scan_edge(1, 0xfffffe, 2, 32767, len, k);
+            int z0 = (int)(rnd() & 0xffffffu), z1 = (int)(rnd() & 0xffffffu);
+            int w0 = rr(1, 32767), w1 = rr(1, 32767);
+            bad += !r3df_test_scan_edge(z0, z1, w0, w1, len, k);
+        }
+    }
+    CHECK(bad == 0);
+    rng = seed;
+}
+
+/* Compare complete batches with and without the compact jobs. Full-height
+ * columns in the last batch overflow the old 28-byte span reservation even
+ * though an eight-byte profile per row would fit. Both must fall back. */
+static void scan_stream_frames(void) {
+    extern int r3df_scan_stream;
+    const int cuts = r3df_cuts, stream = r3df_scan_stream, direct = r3df_direct;
+    const uint32_t seed = rng;
+    static uint32_t layer[256*192];
+    static r3df_out o;
+    r3d_ctx c = { .fb = {layer}, .out = &o, .polys = polys, .verts = verts,
+        .tex3D = tex, .pal3D = pal, .edgeColor = R.edge, .toonTable = R.toon,
+        .disp3DCnt = 0x29, .clearDepth = 0x7fff };
+    r3df_cuts |= R3DF_CUT_SCAN;
+    r3df_direct = 1;
+    for (int scene = 0; scene <= 16; scene++) {
+        npoly = nvert = 0;
+        for (int i = 0; i < 48; i++) {
+            int x = rr(8,190), y = scene == 16 ? 0 : rr(0,148);
+            int height = scene == 16 ? 192 : rr(8,44);
+            int single = scene != 16 && i % 4 == 0;
+            int bottom = (i & 1) ? 0xffffff : 0;
+            int z[] = {0xffffff-bottom,0xffffff-bottom,bottom,bottom};
+            int w[] = {7001,7001,8409,8409};
+            int s[] = {-32768,-32768,32767,32767};
+            int t[] = {256,-256,-256,256};
+            if (single) z[1] = z[2] = 0x800000;
+            if (i % 3 == 0) w[0] = w[1] = 8192;
+            if (scene != 16 && i % 7 == 0) t[2] = t[1] = -257;
+            /* Horizontal endpoints at the first texel beyond the edge.
+             * Try both axes with just enough linear-step margin and
+             * one unit too little. A bottom W of one can round f to
+             * 512 early, so the vertical endpoint then matters too. */
+            int border = (scene & 1) && !single;
+            if (border) {
+                int gap = 15 + (i % 3);
+                if (i & 2) {
+                    s[0] = s[3] = 1024-gap; s[1] = s[2] = 1024;
+                    t[0] = t[1] = 0; t[2] = t[3] = 512;
+                } else {
+                    s[0] = s[1] = 0; s[2] = s[3] = 1024;
+                    t[0] = t[3] = 512-gap; t[1] = t[2] = 512;
+                }
+                if (i & 8) w[2] = w[3] = 1;
+                if (i % 11 == 0) { x = 0; height = 32; }
+            }
+            int right = border && !x ? 256 : x + (single ? 1 : 34);
+            r3d_poly *p = quad(x,y,right,y+height,z,w,s,t,0);
+            p->textureFmt = 3; p->sizeS = 64; p->sizeT = 32;
+            p->repeatS = p->repeatT = !border || (i & 16);
+            p->flipS = p->flipT = border && (i & 16);
+            p->transparent0 = i & 1;
+            p->id = (uint8_t)i;
+            p->wBuffer = 0;
+            if (i%5 == 3) p->alpha = 23;
+            r3d_vertex *v = verts + p->vertices;
+            if (!single && x) { v[2].x += rr(-8,8); v[3].x += rr(-8,8); }
+            if (i & 2) {
+                r3d_vertex tmp = v[1]; v[1] = v[3]; v[3] = tmp;
+                p->clockwise = 0;
+            }
+            if (i & 4) {
+                r3d_vertex tmp = v[2]; v[2] = v[3]; v[3] = tmp;
+                p->crossed = 1;
+            }
+        }
+        uint8_t cov[192];
+        for (int pass = 0; pass < 2; pass++) {
+            r3df_scan_stream = pass ? 7 : 0;
+            uint32_t hits = r3df_st.scanFrames;
+            r3df_frame(&c,npoly,0);
+            r3df_out_materialise(&o,layer);
+            CHECK(r3df_st.scanFrames == hits + (scene != 16));
+            if (!pass) {
+                memcpy(first_fast, layer, sizeof(layer));
+                memcpy(cov,o.cov,sizeof(cov));
+            } else {
+                CHECK_MEM(first_fast,layer,sizeof(layer));
+                if (scene != 16) CHECK_MEM(cov,o.cov,sizeof(cov));
+            }
+        }
+    }
+    r3df_scan_stream = stream;
+    r3df_direct = direct;
+    r3df_cuts = cuts;
+    rng = seed;
+    npoly = nvert = 0;
+}
+
 #if defined(__arm__)
 #include "r3df_scan_job.h"
+
+/* Direct ARM comparison against ordinary spans. Exercise the signed
+ * scaled-delta limits, both texture axes wrapping, linear W, singletons,
+ * equal depths with different low bits, the last column and last band. */
+static void scan_stream_planes(void) {
+    typedef struct { uint32_t depth[4][256], colour[1024]; uint8_t id[1024]; } planes;
+    static planes got, ref;
+    static uint8_t texels[1024*32];
+    const uint32_t seed = rng;
+    uint32_t recip[257], lut[256];
+    const uint16_t order[] = {0};
+    scan_band b = { .colour = got.colour, .trans = got.id, .start = 188 };
+    scan_band c = { .colour = ref.colour, .trans = ref.id, .start = 188 };
+    for (int r = 0; r < 4; r++) { b.depth[r] = got.depth[r]; c.depth[r] = ref.depth[r]; }
+    for (unsigned i = 1; i <= 256; i++) recip[i] = UINT32_MAX / i;
+    for (unsigned i = 0; i < sizeof(texels); i++) texels[i] = rnd();
+    for (int i = 0; i < 512; i++) {
+        int sh = 3 + (i & 7), width = 1 + (i >> 1), x = 256 - width;
+        int single = i & 8, trans = !single && (i & 16);
+        if (single) { width = 1; x = i & 64 ? 255 : 0; }
+        int tl = i & 32 ? -32768 : 32767;
+        int tr = tl + (i & 32 ? (32767 >> sh) : -(32768 >> sh));
+        for (int k = 0; k < 256; k++)
+            lut[k] = k % 11 ? ((trans && (k & 1) ? 23u : 63u) << 18) | (rnd() & 0x3ffff) : 0;
+        scan_curve curve[4];
+        scan_span sp[4];
+        scan_job j = { .tex = texels, .lut = lut, .rcp = recip,
+            .mask = ((1u << sh)-1) | 31 << 10 | sh << 20,
+            .flags = 29 | (trans ? SCAN_TRANS : 0), .top = 188, .bottom = 191 };
+        scan_job oracle = j;
+        oracle.sp = sp;
+        for (int r = 0; r < 4; r++) {
+            uint32_t z = (r == 0 ? 0u : r == 3 ? 0xffffff00u : rnd() & 0xffffff00u);
+            int lin = (i + r) % 9 == 0, s = -32768 + ((65535 * (r*137)) >> 9);
+            curve[r] = (scan_curve){z | lin, r*137};
+            sp[r] = (scan_span){ .x = x, .width = width, .e0 = !r || r==3 ? width : 1,
+                .e1 = width-1, .z = z, .dz = single ? 0x80000000u : 0,
+                .s0 = s, .s1 = s, .t0 = tl, .t1 = tr, .w0 = 8192+!lin, .w1 = single ? 1 : 8192+!lin };
+            for (int k = 0; k < 256; k++) {
+                got.depth[r][k] = (i+k)%3 ? z | (rnd() & 255) : z+256;
+                got.colour[r*256+k] = rnd() & 0xffffff;
+                got.id[r*256+k] = k%5 ? 255 : 29;
+            }
+        }
+        if (single) {
+            j.flags |= SCAN_SINGLE;
+            j.sp = sp;
+        } else {
+            j.flags |= SCAN_COLUMN | SCAN_TILE;
+            j.xl = x << 16; j.xr = 255 << 16; j.curve = curve;
+            j.sl = j.el = tl; j.sr = j.er = tr;
+            j.t0 = -32768; j.dt = 65535;
+        }
+        ref = got;
+        r3df_scan_band_arm(&j, order, order+1, &b);
+        r3df_scan_slow(&oracle,188,192,&c);
+        CHECK_MEM(&got,&ref,sizeof(got));
+    }
+    rng = seed;
+}
+
 
 /* The scalar slow path evaluates every tile row, including the exact
  * per-pixel S, depth, endpoint bits, alpha and translucent ID rules. */
@@ -1705,7 +1976,7 @@ static void scan_uniform_blend(void) {
     const scan_curve curve[] = {{256,0}, {257,1}, {256,2}, {257,3}};
     const uint8_t indices[] = {0}, flags[] = {1};
     uint32_t source;
-    scan_band band = {{depth[0], depth[1], depth[2], depth[3]}, colour, id, 4};
+    scan_band band = {{depth[0], depth[1], depth[2], depth[3]}, colour, id, 4, 0};
     scan_job job = {
         .tex = indices, .lut = &source, .flags = SCAN_TILE | SCAN_TRANS | 17,
         .top = 4, .bottom = 7, .xr = 255 << 16, .curve = curve, .rowFlags = flags
@@ -1981,6 +2252,163 @@ static void scan_arm_classes(void) {
     CHECK(persp > 10000 && slope > 5000);
     rng = seed;
 }
+
+/* The two-pixel kernel handles both depth failures together, then
+ * mixed pairs and full pairs separately. Force each branch for every
+ * legal width, with both S directions, cutout texels and ties.
+ * Run after scan_frames so the C reference has its reciprocal table. */
+static void scan_tile_pairs(void) {
+    typedef struct {
+        uint32_t depth[4][256], colour[1024];
+        uint8_t id[1024];
+    } planes;
+    static planes got, ref;
+    const uint32_t z = 0x7f8400;
+    const uint16_t order[] = {0};
+    const scan_curve curve[4] = {{z, 0}, {z, 128}, {z, 256}, {z, 384}};
+    const uint8_t tex[8] = {1, 0, 0, 2, 3, 0, 4, 2};
+    const uint32_t lut[5] = {0, 0xFC0021, 0xFC0A42, 0xFC24C0, 0xFCEA01};
+    uint32_t recip[257];
+    for (unsigned i = 1; i <= 256; i++) recip[i] = UINT32_MAX / i;
+    scan_band a = { .colour = got.colour, .trans = got.id, .start = 12 };
+    scan_band b = { .colour = ref.colour, .trans = ref.id, .start = 12 };
+    for (int r = 0; r < 4; r++) {
+        a.depth[r] = got.depth[r];
+        b.depth[r] = ref.depth[r];
+    }
+    for (int width = 1; width <= 256; width++)
+    for (int reverse = 0; reverse <= 1; reverse++) {
+        int left = reverse ? 0 : 256 - width;
+        scan_job job = {
+            .tex = tex, .lut = lut, .mask = 7 | 3 << 20,
+            .flags = SCAN_TILE | SCAN_FIXED_S | 37, .top = 12, .bottom = 15,
+            .rcp = recip, .xl = left << 16, .xr = (left + width - 1) << 16,
+            .curve = curve, .sl = reverse ? 2047 : -145, .sr = reverse ? -145 : 2047
+        };
+        job.el = job.sl; job.er = job.sr;
+        scan_job expected = job;
+        memset(&got, 0xa5, sizeof got);
+        for (int r = 0; r < 4; r++)
+            for (int x = 0; x < 256; x++)
+                got.depth[r][x] = r & (1 << (x & 1)) ? z + 256 : z | 255;
+        ref = got;
+        r3df_scan_band_arm(&job, order, order + 1, &a);
+        for (int y = 12; y < 16; y++) r3df_scan_slow(&expected, y, y+1, &b);
+        CHECK_MEM(&got, &ref, sizeof got);
+    }
+}
+
+/* A 256-texel ramp turns any error in the quotient into a different
+ * colour. Exercise both signs, the largest input, and the shared mixed
+ * tile shader with endpoint edges and translucent ID writes. */
+static void scan_wide_rows(void) {
+    typedef struct {
+        uint32_t depth[4][256], colour[1024];
+        uint8_t id[1024];
+    } planes;
+    static planes got, ref;
+    static uint8_t tex[256];
+    static uint32_t lut[256], recip[257];
+    scan_band b = { .colour = got.colour, .trans = got.id, .start = 0 };
+    scan_band c = { .colour = ref.colour, .trans = ref.id, .start = 0 };
+    const uint16_t order[1] = {0};
+    const scan_curve curve[4] = {{0x123400, 0}, {0x123400, 127}, {0x123400, 255}, {0x123400, 500}};
+    scan_span sp[4];
+    for (int i = 0; i < 4; i++) {
+        b.depth[i] = got.depth[i];
+        c.depth[i] = ref.depth[i];
+    }
+    for (unsigned i = 0; i < 256; i++) { recip[i+1] = UINT32_MAX / (i+1); tex[i] = (uint8_t)i; }
+    slowRows = 0;
+    for (int kind = 0; kind < 3; kind++) {
+        for (unsigned i = 0; i < 256; i++) {
+            unsigned alpha = !kind || (i & 3) == 0 ? 63 : (i & 3) == 1 ? 0 : (i & 3) == 2 ? 1 : 62;
+            lut[i] = (alpha << 18) | i;
+        }
+        for (int width = 1; width <= 256; width++) {
+            for (int r = 0; r < 4; r++) {
+                sp[r] = (scan_span){ .width = width, .e0 = 1, .e1 = width-1, .s1 = 4096,
+                    .w0 = r & 1 ? 1 : 32767, .w1 = r & 1 ? 32767 : r & 2 ? 12345 : 1 };
+            }
+            scan_job job = { .tex = tex, .lut = lut, .mask = 255 | 8 << 20, .top = 0, .bottom = 3,
+                .flags = 35 | (kind ? SCAN_TRANS : 0), .rcp = recip };
+            if (kind == 2) {
+                job.flags |= SCAN_TILE;
+                job.xr = (width-1) << 16;
+                job.curve = curve;
+                job.sr = 4096; job.el = -512; job.er = 1536;
+            } else job.sp = sp;
+            scan_job expected = job;
+            memset(&got, 0xff, sizeof got);
+            ref = got;
+            slowOn = 1;
+            r3df_scan_band_arm(&job, order, order+1, &b);
+            slowOn = 0;
+            for (int y = 0; y < 4; y++) r3df_scan_slow(&expected, y, y+1, &c);
+            CHECK_MEM(&got, &ref, sizeof got);
+        }
+    }
+    CHECK(slowRows == 0);
+}
+
+static void scan_finish_arm_test(void) {
+    static uint32_t z[256], up[256], down[256], coGot[256], coRef[256], e6[8];
+    const uint32_t seed = rng;
+    for (int i = 0; i < 8; i++) e6[i] = 0x4FC0000u | ((uint32_t)(i * 0x13579u) & 0x3FFFFu);
+    int marked = 0, cov1 = 0, cov2 = 0, cov3 = 0;
+    for (int round = 0; round < 500; round++) {
+        const uint32_t clear = ((uint32_t)rr(0, 0xFFFFFF) << 8) | SCAN_CLEAR | (uint32_t)rr(0, 63);
+        const uint32_t base = (uint32_t)rr(0, 0xFFFFF0) << 8;
+        for (int x = 0; x < 256; x++) {
+            uint32_t dz = (base + ((uint32_t)rr(-4, 4) << 8)) & ~0xFFu;
+            z[x] = dz | (uint32_t)rr(0, 63) | ((rnd() % 5 == 0) ? SCAN_EDGE : 0) | ((rnd() % 7 == 0) ? SCAN_CLEAR : 0);
+            up[x] = ((base + ((uint32_t)rr(-4, 4) << 8)) & ~0xFFu) | (uint32_t)rr(0, 63);
+            down[x] = ((base + ((uint32_t)rr(-4, 4) << 8)) & ~0xFFu) | (uint32_t)rr(0, 63);
+            uint32_t a = (round % 3 == 0) ? 63u : (round % 3 == 1) ? (uint32_t)rr(1, 63) : (rnd() % 16 ? (uint32_t)rr(1, 63) : 0u);
+            coGot[x] = coRef[x] = 0x4000000u | (a << 18) | (rnd() & 0x3FFFFu);
+        }
+        /* Also force edge cases at x=0 and x=255 and an empty candidate group. */
+        z[0] |= SCAN_EDGE; z[255] |= SCAN_EDGE;
+        if (round & 1) { for (int x = 16; x < 24; x++) z[x] &= ~SCAN_EDGE; }
+        const uint32_t candidates = (round % 5 == 0) ? 0u : (rnd() | 0x80000005u);
+        const uint32_t marks = (round & 2) ? 0u : SCAN_CLEAR;
+        uint32_t c = candidates;
+        while (c) {
+            int j = 31 - __builtin_clz(c);
+            c ^= 1u << j;
+            for (int x = j * 8; x < j * 8 + 8; x++) {
+                uint32_t a = z[x];
+                if (!(a & SCAN_EDGE)) continue;
+                uint32_t zl = x > 0 ? z[x - 1] : clear;
+                uint32_t zr = x < 255 ? z[x + 1] : clear;
+#define SO(v) (((a ^ (v)) & 63u) && (a | 255u) < (v))
+                if (SO(zl) || SO(zr) || SO(up[x]) || SO(down[x])) {
+                    coRef[x] = e6[(a & 63u) >> 3];
+                    marked++;
+                }
+#undef SO
+            }
+        }
+        uint8_t refCov = 3;
+        if (marks & SCAN_CLEAR) {
+            uint32_t opq = 0xFC0000u;
+            int hasZero = 0;
+            for (int x = 0; x < 256; x++) {
+                uint32_t a = coRef[x] & 0xFC0000u;
+                if (!a) { hasZero = 1; break; }
+                opq &= a;
+            }
+            refCov = hasZero ? 1 : (opq == 0xFC0000u ? 3 : 2);
+        }
+        uint8_t gotCov = r3df_scan_finish_arm(z, up, down, coGot, marks, candidates, clear, e6);
+        CHECK_EQ_U32(gotCov, refCov);
+        CHECK_MEM(coGot, coRef, sizeof coGot);
+        if (refCov == 1) cov1++; else if (refCov == 2) cov2++; else cov3++;
+    }
+    printf("  r3df scan finish ARM: 500 rows (%d edge px, cov 1/2/3 = %d/%d/%d), exact\n", marked, cov1, cov2, cov3);
+    CHECK(marked > 1000 && cov1 > 50 && cov2 > 50 && cov3 > 100);
+    rng = seed;
+}
 #endif
 
 void suite_run(void) {
@@ -2058,13 +2486,20 @@ void suite_run(void) {
 #endif
     scan_frames();
     scan_lazy_clear();
+    scan_palette_frames();
     scan_convex_frames();
     scan_rows_block();
+    scan_edge_values();
+    scan_stream_frames();
 #if defined(__arm__)
+    scan_stream_planes();
     scan_uniform_rows();
     scan_uniform_blend();
     scan_general_rows();
     scan_arm_classes();
+    scan_tile_pairs();
+    scan_wide_rows();
+    scan_finish_arm_test();
 #endif
     texture_remap_frames();
     r3d_test_close(envS);

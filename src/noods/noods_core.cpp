@@ -11,6 +11,10 @@
 #include "../prof/prof.h"
 #include "../core/sram/core_stack.h"   /* perf/core-stack: the core's own stack */
 
+#ifdef V35_POOL
+#include "../core/jit/v35_pool.h"
+#endif
+
 static Core *g_core;
 #ifdef NDS_CPU_BLOCK
 #include "../core/cpu/cpu_select.h"
@@ -665,6 +669,9 @@ static int state_body(Core *c, FILE *f)
     spu_defer_wake(c);
     LZP(c->gpu3D.gxqOpen && *c->gpu3D.gxqP != c->gpu3D.gxqBuf ? lzp.gxqHeldAtLoad++ : 0);
     if (c->gpu3D.gxqOpen) c->gpu3D.gxqClose(); // (geom-lazy: the stage's words, delivered before the state replaces any part)
+#ifdef V35_POOL
+    v35_revoke();
+#endif
     state_parts(c, StateLoader{ f });
     /* (the parts' freads are not checked by NooDS: a short or failed read shows here, the trailer still unread) */
     return ferror(f) || feof(f) ? -2 : 0;

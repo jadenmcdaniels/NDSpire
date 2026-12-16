@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """perf/sram-rank: every 4 KB page's price in the on-chip SRAM, from calib-model runs made with the plugin's
-pages=1,dlines=1,wpages=1 (the timed window alone) and the harness's memlog=1.
+pages=1,dlines=1,wpages=2 and the harness's memlog=1. Older wpages=1 runs include teardown.
 
   python3 tools/speed/sram_price.py ELF RUN... [--top N] [--csv FILE]
 

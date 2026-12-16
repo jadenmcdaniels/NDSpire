@@ -13,6 +13,8 @@ _Static_assert(O(r) == 0, "guest registers at [r11, #4*n]");
 /* For a large Thumb table, add its size before the ARM probe. The default 2 KB
  * Thumb table fits directly in the LDR offsets alongside the CPU hot fields. */
 #define ARM_LA_EXTRA (O(jit_la) + 16 * JIT_LA_TSETS + 12 < 4096 ? 0 : 16 * JIT_LA_TSETS)
+_Static_assert(O(jit_la0) + sizeof(((interp_cpu_t *) 0)->jit_la0) <= 4096 && JIT_LA0_N == 128,
+               "the 128 front pairs must fit the ARM9 register page");
 _Static_assert(O(jit_la) + 12 < 4096, "lookaside ways must fit an LDR offset");
 _Static_assert(sizeof(((interp_cpu_t *) 0)->jit_la) == 16 * JIT_LA_TOT && JIT_LA_TOT * 2 == JIT_LA_N &&
                (JIT_LA_ASETS & (JIT_LA_ASETS - 1)) == 0 && JIT_LA_ASETS >= 64 && JIT_LA_ASETS <= 1024 &&
@@ -129,6 +131,8 @@ void jit_offsets(void)
     D(JO_EPOCHP, O(jit_epochp));
     D(JO_REFETCH, O(refetch));
     D(JO_SNAP_N, O(snap_n));
+    D(JO_LA0, O(jit_la0));
+    D(JO_LA0_N, JIT_LA0_N);
     D(JO_LA_ARM_EXTRA, ARM_LA_EXTRA);
     D(JO_LA_ARM, O(jit_la) + 16 * JIT_LA_TSETS - ARM_LA_EXTRA);
     D(JO_LA_THUMB, O(jit_la));

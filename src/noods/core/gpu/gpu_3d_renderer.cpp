@@ -26,6 +26,15 @@
 #include "../core.h"
 #include "../../../prof/prof.h" // fe/prof1: the 3D raster bucket
 
+#ifdef V35_POOL
+#include "../../../core/jit/v35_pool.h"
+#endif
+#ifdef V35_AUX_LAYERS
+// Only the embedded renderer, while its exact-mode layers are still pristine.
+// Once an exact scanline runs, the back layer can carry over between frames.
+static Gpu3DRenderer *v35Pristine;
+#endif
+
 // r3d reads NooDS's lists through mirror structs (src/video/r3d/r3d.h): their layouts must match
 static_assert(sizeof(r3d_vertex) == sizeof(Vertex), "r3d_vertex");
 static_assert(offsetof(r3d_vertex, x) == offsetof(Vertex, x) && offsetof(r3d_vertex, y) == offsetof(Vertex, y) &&
@@ -43,6 +52,9 @@ static_assert(sizeof(bool) == 1, "stencilClear is read as bytes");
 #undef R3D_SAME
 
 Gpu3DRenderer::Gpu3DRenderer(Core *core): core(core) {
+#ifdef V35_AUX_LAYERS
+    if (!v35Pristine && core && this == &core->gpu3DRenderer) v35Pristine = this;
+#endif
     r3d_init();
     // fast mode's texture cache: allocated at core open when fast mode is selected (else at its first frame)
     if (nds_r3d_mode == R3D_MODE_FAST) r3df_open(R3DF_ARENA_DEFAULT);
@@ -62,6 +74,12 @@ Gpu3DRenderer::Gpu3DRenderer(Core *core): core(core) {
 }
 
 Gpu3DRenderer::~Gpu3DRenderer() {
+#ifdef V35_AUX_LAYERS
+    if (v35Pristine == this) {
+        v35_video_end(core, 0);
+        v35Pristine = nullptr;
+    }
+#endif
     r3df_close();
 #ifdef R3D_CHECK
     fprintf(stderr, "r3d-check lines=%llu lines_diff=%llu pixels_diff=%llu finish_diff=%llu\n",
@@ -96,6 +114,11 @@ void Gpu3DRenderer::saveState(FILE *file) {
 }
 
 void Gpu3DRenderer::loadState(FILE *file) {
+#ifdef V35_AUX_LAYERS
+    if (v35Pristine == this) v35_video_end(core, 1);
+#endif
+    // The layer is derived (never saved). Keep the old pixels readable until the next batch.
+    if (fastOut.palette) r3df_out_unpack(&fastOut, framebuffer[0]);
     // Read state data from the file
     fread(&disp3DCnt, sizeof(disp3DCnt), 1, file);
     fread(edgeColor, 2, sizeof(edgeColor) / 2, file);
@@ -122,6 +145,8 @@ uint32_t Gpu3DRenderer::rgba5ToRgba6(uint32_t color) {
 }
 
 uint32_t *Gpu3DRenderer::getLine(int line) {
+    // Includes capture, the original 2D renderer and g2d's per-line fallback.
+    if (fastOut.palette) r3df_out_unpack(&fastOut, framebuffer[0]);
     // r3d4: a finished line at native resolution (always so without 3D threads): getLine1's answer without its call
     if (!resShift && ready[line].load() >= 3) return fastOut.uni[line] ? fastOut.row : &framebuffer[0][line * 256];
 
@@ -177,6 +202,15 @@ void Gpu3DRenderer::drawScanlineFull(int line) {
 #else
     const bool fast = false;
 #endif
+#ifdef V35_AUX_LAYERS
+    if ((!fast || activeThreads || resShift) && v35Pristine == this) {
+        v35_video_end(core, 1);
+        v35Pristine = nullptr;
+    }
+#endif
+    // Switching to per-line rendering can finish the preceding scanline. Expand before
+    // either row is touched (also before launching any worker threads at line zero).
+    if (!fast && fastOut.palette) r3df_out_unpack(&fastOut, framebuffer[0]);
     if (line == 0) {
         if (fast) boundsStale = true;
         else computeBounds();
@@ -401,6 +435,10 @@ void Gpu3DRenderer::dumpFrame(int line) {
 #endif
 
 void Gpu3DRenderer::drawFast(int line) {
+#ifdef V35_AUX_LAYERS
+    if (v35Pristine == this && !activeThreads && !resShift)
+        v35_video_fast(core, framebuffer[1], depthBuffer[0], depthBuffer[1], attribBuffer[0], attribBuffer[1]);
+#endif
     // The frame in one batch at its first line (line 0 at VCOUNT 215, or the first line drawn when the 3D
     // became dirty mid-frame); later lines only check whether a register changed since (then the bands from
     // this line's predecessor are drawn again with the new values: the exact mode draws line L with the

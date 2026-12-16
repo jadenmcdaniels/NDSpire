@@ -323,6 +323,52 @@ static uint32_t fmt_probe(uint32_t pc)
         if ((code[i] >> 24) == 0xEBu) t = o[3] + 4u * i + 8u + (uint32_t) ((int32_t) (code[i] << 8) >> 6);
     return t;
 }
+/* ALU and memory records can forward an unpinned result in r0 until
+ * a clobber. Check the conditional kill, source aliases, register shifts
+ * and the shape of a single block against the interpreter. */
+static void memreg_cases(void)
+{
+    const uint32_t pc = 0x0231C000u, done = pc + 0x100;
+    static const uint32_t prog[] = {
+        0xE590C000u, 0xE08C200Cu, 0xE08CC002u,   /* ldr ip,[r0]; add r2,ip,ip; add ip,ip,r2 */
+        0xE0813C11u, 0xE3510000u, 0x11A0C004u,   /* add r3,r1,r1,lsl ip; cmp r1,#0; movne ip,r4 */
+        0xE1A0500Cu, 0xE2808004u, 0xE4986004u,   /* mov r5,ip; add r8,r0,#4; ldr r6,[r8],#4 */
+        0xE0867006u, 0xE1A09007u, 0xE12FFF1Eu    /* add r7,r6,r6; mov r9,r7; bx lr */
+    };
+    int saved = nds_jit_memreg;
+    uint32_t limit = nds_jit_max_recs;
+    nds_jit_max_recs = 0;
+    for (unsigned i = 0; i < sizeof prog / sizeof *prog; i++) wr(pc + 4 * i, 4, prog[i]);
+    wr(done, 4, 0xEAFFFFFEu);
+    wr(SRC, 4, 3);
+    wr(SRC + 4, 4, 0xA5508501u);
+    uint32_t old_words = 0;
+    for (int mask = 0; mask <= 63; mask += 63) {
+        nds_jit_memreg = mask;
+        blk_test_jit_flush(B, 0);
+        for (int t = 0; t < 2; t++) {
+            blk_test_cpu_t s, a, b;
+            base_state(&s, pc, 0);
+            s.r[0] = SRC; s.r[1] = (uint32_t) t; s.r[4] = 73; s.r[14] = done;
+            blk_test_set(A, 0, &s);
+            blk_test_set(B, 0, &s);
+            uint32_t ca = 0, cb = 0;
+            for (int i = 0; i < 32; i++) { blk_test_get(A, 0, &a); if (a.r[15] == done) break; ca += blk_test_step(A, 0); }
+            for (int i = 0; i < 32; i++) { blk_test_get(B, 0, &b); if (b.r[15] == done) break; cb += blk_test_step(B, 0); }
+            CHECK_EQ_U32(a.r[15], done);
+            CHECK_EQ_U32(b.r[5], t ? 73u : 9u);
+            CHECK(!memcmp(a.r, b.r, sizeof a.r) && a.cpsr == b.cpsr && !memcmp(a.pipe, b.pipe, sizeof a.pipe));
+            CHECK_EQ_U32(cb, ca);
+            uint32_t code[96], n = blk_test_jit_code(B, 0, pc, code, 96);
+            CHECK(n > 0 && n < 96);
+            if (mask) CHECK(n + 7 <= old_words);
+            else old_words = n;
+        }
+    }
+    nds_jit_memreg = saved;
+    nds_jit_max_recs = limit;
+}
+
 static void fmt_cases(void)
 {
     const uint32_t F = 0x02314000u, done = F + 0x100;
@@ -960,6 +1006,7 @@ void suite_run(void)
     dense_cases();           /* (runs both cores' events, as fmt_cases) */
     kind_cases();            /* (jit-dense2; runs both cores' events, as fmt_cases) */
     zone_lend();
+    memreg_cases();
     fmt_cases();   /* (last: it runs both cores' events) */
     blk_test_jit_summary(B);
 #endif

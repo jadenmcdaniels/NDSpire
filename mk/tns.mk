@@ -26,7 +26,7 @@ TNS_LDFLAGS += -Wl,--section-ordering-file=$(HOT_LD_TNS)   # M7: the hot stretch
 TNS_ZEHN    := --name "ndspire" --author "ndspire" --version 1 --color-support=true --clickpad-support=false \
                --compress --ndless-min 31 --ndless-rev-min 2001
 
-TNS_OUT     := _NDSpire.tns
+TNS_OUT     := $(if $(filter 1,$(VIEWCACHE)),,$(BUILD)/tns/)_NDSpire.tns
 tns: $(TNS_OUT)
 $(TNS_OBJ)/src/app/dev/%.o $(TNS_OBJ)/third_party/%.o: XFLAGS = $(DEV_XFLAGS)
 # nspire-usbms at -Os (gpSP Makefile:290-301, PocketSNES Makefile.nspire: its retry loops are not inlined into every

@@ -8,7 +8,8 @@ ARCH    := -marm -march=armv5te -mtune=arm926ej-s
 INT32   := -U__INT32_TYPE__ -D__INT32_TYPE__=int -U__UINT32_TYPE__ '-D__UINT32_TYPE__=unsigned int'
 ARM_OPT := -O3 -fomit-frame-pointer -fno-strict-aliasing -ffunction-sections -fdata-sections
 ARM_CFLAGS   = $(ARCH) $(ARM_OPT) $(INT32) $(if $(LOCKSTEP),-DNDS_LOCKSTEP)
-ARM_CXXFLAGS = $(ARM_CFLAGS) -std=c++11 -DNO_THREADS -DNO_FDOPEN -w
+ARM_CXXFLAGS_BASE = $(ARM_CFLAGS) -std=c++11 -DNO_THREADS -DNO_FDOPEN
+ARM_CXXFLAGS = $(ARM_CXXFLAGS_BASE) -w   # (mk/pgo.mk: the profiled objects use the base without -w)
 # --wrap=_sbrk: the heap comes from arena_shim.c (qemu's semihosting heap is 128 MB at most)
 # M7: -Wl,--section-ordering-file puts the hot stretch first in .text (src/core/sram/hot_sections.ld; ld 2.43+)
 ARM_LDFLAGS := $(ARCH) -specs=rdimon.specs -Wl,--gc-sections -Wl,--wrap=time,--wrap=localtime,--wrap=_sbrk \

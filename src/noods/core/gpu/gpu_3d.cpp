@@ -183,8 +183,19 @@ extern "C" { uint64_t geom_ws_used; } // (the geom suite's count of the W shifts
 LzProbe lzp;
 static int lzpCaller;
 #endif
-static uint8_t lazyTab[0x100]; // dec05-geom round 2 ("lazyRun" below): made by lazyTabInit
+// Headless geomlogs=0 selects the original ARM table and C++ log writer.
+extern "C" { int nds_geomlogs = 1; }
+#ifdef V35_LIVE
+#ifndef V35_BYPASS
+#define V35_BYPASS 1
+#endif
+#include "v35_key.inc"
+#endif
+static uint8_t lazyTab[0x100], logTab[0x100]; // dec05-geom round 2 ("lazyRun" below): made by lazyTabInit
 void Gpu3D::skimInit() {
+#ifdef V35_LIVE
+    live35::clear();
+#endif
 #ifndef GEOM_STANDALONE
     skimArm = nds_geom_skim != 0; // (the standalone programs set skimArm themselves; on by default)
     geomLazy = (uint8_t)nds_geom_lazy; // (round 2; the same: 0 off, 1 where it pays, 2 always)
@@ -198,6 +209,9 @@ Gpu3D::SkimState Gpu3D::skimSt;
 Gpu3D::SkimStats Gpu3D::skimStats;
 
 Gpu3D::~Gpu3D() {
+#ifdef V35_LIVE
+    live35::clear();
+#endif
     if (skimSt.owner == this) skimSt.owner = nullptr;
     wsReset(); // (dec05-gasm: an engine made later may have these addresses)
     free(recWord[0]);
@@ -276,6 +290,10 @@ void Gpu3D::GX_BODY(saveState)(FILE *file) {
     materialiseOut();
     materialiseIn();
     if (skimPlane) skimExit(); // dec05-geom: and what a skim left unbuilt (the stale entries, savedPolygon, savedVertex)
+#ifdef V35_LIVE
+    live35::ensureSaveState(this, polygonsIn == polygons2 ? 1 : 0, vertexCountIn, polygonCountIn,
+                            vertexCountOut, polygonCountOut, vertices1, vertices2, polygons1, polygons2);
+#endif
     // Write state data to the file
     fwrite(&state, sizeof(state), 1, file);
     fwrite(&pipeSize, sizeof(pipeSize), 1, file);
@@ -343,6 +361,9 @@ void Gpu3D::GX_BODY(saveState)(FILE *file) {
 }
 
 void Gpu3D::GX_BODY(loadState)(FILE *file) {
+#ifdef V35_LIVE
+    live35::clear();
+#endif
     if (__builtin_expect(gxqOpen, 0)) gxqClose(); // (geom-lazy: the stage's words first)
     // dec05-geom: a skim belongs to the state being replaced (and the tries start afresh: a state loaded twice is
     // skimmed the same way twice)
@@ -1778,6 +1799,9 @@ void Gpu3D::processVertices() {
         for (int i = 0; i < 4; i++) viewport[i] = viewportNext[i];
         return;
     }
+#ifdef V35_BYPASS
+    if (vertexCountIn > live35::high) live35::high = ~0u;
+#endif
     // Scale the viewport based on the high-res 3D setting
     bool resShift = Settings::highRes3D;
     uint16_t x = viewport[0] << resShift;
@@ -1906,12 +1930,40 @@ void Gpu3D::finishList() {
 
     // Determine each polygon's W-shift value to be used for reducing (or expanding) W values to 16 bits
     int i0 = 0;
+#ifdef V35_LIVE
+    int inIdx = (polygonsIn == polygons2) ? 1 : 0;
+    if (live35::deferredCur == inIdx && live35::deferred[inIdx].gpu == this) {
+        if ((uint16_t)vertexCountIn > live35::deferred[inIdx].vEnd)
+            live35::deferred[inIdx].vEnd = (uint16_t)vertexCountIn;
+        if ((uint16_t)polygonCountIn > live35::deferred[inIdx].pEnd)
+            live35::deferred[inIdx].pEnd = (uint16_t)polygonCountIn;
+    } else {
+        if (live35::deferred[inIdx].gpu == this) {
+            live35::Deferred35 &old = live35::deferred[inIdx];
+            live35::pushStale(inIdx, old.v, old.pre, old.pv, old.vEnd, old.pEnd, old.ws);
+            old.gpu = nullptr;
+        }
+        if (live35::hasStale(inIdx))
+            live35::pushStale(inIdx, nullptr, 0, 0, (uint16_t)vertexCountIn, (uint16_t)polygonCountIn, 0);
+    }
+    live35::deferredCur = -1;
+#endif
     if (nds_geom_ws) { // dec05-gasm: those made when the polygons were added (wsSide)
         int k = wsSide.buf[0] == polygonsIn ? 0 : wsSide.buf[1] == polygonsIn ? 1 : -1;
         if (k >= 0) {
             i0 = (int)wsSide.n[k] < polygonCountIn ? (int)wsSide.n[k] : polygonCountIn;
             const int8_t *ws = wsSide.ws[k];
-            for (int i = 0; i < i0; i++) {
+            int wsStart = 0;
+#ifdef V35_LIVE
+            if (live35::skipWsPre) {
+                if (live35::skipWsPre <= (uint32_t)i0)
+                    wsStart = (int)live35::skipWsPre;
+                else
+                    live35::ensureBufDecoded(this, inIdx);
+                live35::skipWsPre = 0;
+            }
+#endif
+            for (int i = wsStart; i < i0; i++) {
 #ifdef GEOM_CHECK
                 int8_t want = wShiftOf(wMax(&verticesIn[polygonsIn[i].vertices], polygonsIn[i].size));
                 if (ws[i] != want) {
@@ -1926,6 +1978,12 @@ void Gpu3D::finishList() {
 #endif
         }
     }
+#ifdef V35_LIVE
+    if (live35::skipWsPre) {
+        live35::ensureBufDecoded(this, inIdx);
+        live35::skipWsPre = 0;
+    }
+#endif
     for (int i = i0; i < polygonCountIn; i++) {
         _Polygon *p = &polygonsIn[i];
 
@@ -1966,7 +2024,16 @@ void Gpu3D::GX_BODY(swapBuffers)() {
     // lists and the whole state as executing each command when it came leaves them: materialiseIn), and the next
     // stretch is recorded from the swap on
     const bool lazy = geomLazy && (geomFlags & GF_SKIP) && !planSkip;
+#ifdef V35_LIVE
+    live35::published = live35::pending = nullptr;
+    if (lazy) {
+        if (r3df_scan_palette == 3 || r3df_scan_palette == 4) live35::during = this;
+        materialiseIn();
+        live35::during = nullptr;
+    }
+#else
     if (lazy) materialiseIn();
+#endif
     if (__builtin_expect(geomFlags & GF_SKIP, 0)) {
         // geom2 skip mode: the lists stay unbuilt; this stretch's snapshot and recording become the out-lists' (built
         // when read: materialiseOut), the next stretch is skipped too until geomPlan says otherwise. geom3: a parity
@@ -1989,6 +2056,10 @@ void Gpu3D::GX_BODY(swapBuffers)() {
         vertexCountOut = 0;
         polygonCountOut = 0;
         outPending = true;
+#ifdef V35_LIVE
+        live35::lastPublished = nullptr;
+        live35::lastPublishedOwner = nullptr;
+#endif
         geomListGen++;
         skipStats.skippedSwaps++;
         // a triangle strip's parity carried into the next frame is what skip mode counted, which is NooDS's unless a
@@ -2020,10 +2091,29 @@ void Gpu3D::GX_BODY(swapBuffers)() {
 
         // Exact 3D frame equivalence: compare new finished lists (In) against previous (Out) before swapping.
         // Vertices diverge at index 0 on moving frames (<20 cycles); identical frames keep geomListGen unchanged.
+#ifdef V35_LIVE
+        bool sameGeom;
+        if (!outPending && live35::pending && live35::pending == live35::lastPublished &&
+            live35::lastPublishedOwner == this) {
+            const live35::View &v = *live35::pending;
+            sameGeom = polygonCountIn == polygonCountOut && vertexCountIn == vertexCountOut &&
+                polygonCountIn >= v.pre && vertexCountIn >= v.pv &&
+                memcmp(verticesIn + v.pv, verticesOut + v.pv, (size_t)(vertexCountIn - v.pv) * sizeof(Vertex)) == 0 &&
+                memcmp(polygonsIn + v.pre, polygonsOut + v.pre, (size_t)(polygonCountIn - v.pre) * sizeof(_Polygon)) == 0;
+        } else if (live35::hasDeferred(this)) {
+            sameGeom = false;
+        } else {
+            sameGeom = !outPending && polygonCountIn == polygonCountOut &&
+                (polygonCountIn == 0 || (vertexCountIn == vertexCountOut &&
+                 memcmp(verticesIn, verticesOut, (size_t)vertexCountIn * sizeof(Vertex)) == 0 &&
+                 memcmp(polygonsIn, polygonsOut, (size_t)polygonCountIn * sizeof(_Polygon)) == 0));
+        }
+#else
         bool sameGeom = !outPending && polygonCountIn == polygonCountOut &&
             (polygonCountIn == 0 || (vertexCountIn == vertexCountOut &&
              memcmp(verticesIn, verticesOut, (size_t)vertexCountIn * sizeof(Vertex)) == 0 &&
              memcmp(polygonsIn, polygonsOut, (size_t)polygonCountIn * sizeof(_Polygon)) == 0));
+#endif
         if (!sameGeom) geomListGen++;
 
         // Swap the vertex buffers
@@ -2038,6 +2128,20 @@ void Gpu3D::GX_BODY(swapBuffers)() {
         polygonCountOut = polygonCountIn;
         polygonCountIn = 0;
         outPending = false; // (older unbuilt out-lists, if any, are never shown now)
+#ifdef V35_LIVE
+        live35::lastPublished = live35::pending;
+        live35::lastPublishedOwner = live35::pending ? this : nullptr;
+        if (live35::pending) {
+            live35::owner = this;
+            live35::out = polygonsOut;
+            live35::verts = verticesOut;
+            live35::count = polygonCountOut;
+            live35::nv = vertexCountOut;
+            live35::published = live35::pending;
+            if (polygonCountOut < 48 || polygonCountOut > 512)
+                live35::ensureBufDecoded(this, polygonsOut == polygons2 ? 1 : 0);
+        }
+#endif
         recHasDlRef[0] = recHasDlRef[1] = false;
         // dec05-geom round 2, the lazy path's policy (geomLazy 1). Recording pays when the stretch is long and the
         // eager engine runs it in short pieces (gpu_3d.h, LAZY_MIN_CMDS): a stretch that ran eager from swap to swap
@@ -2047,7 +2151,11 @@ void Gpu3D::GX_BODY(swapBuffers)() {
                 lazyWant = stretchCmds >= LAZY_MIN_CMDS && stretchCmds < LAZY_RUN_CMDS * stretchRuns;
                 lazyProbe = LAZY_PROBE;
             }
+#ifdef V35_LIVE
+            else if (lazyProbe && !live35::published) lazyProbe--;
+#else
             else if (lazyProbe) lazyProbe--;
+#endif
         }
         stretchCmds = stretchRuns = 0;
         stretchRecorded = false;
@@ -2068,7 +2176,9 @@ void Gpu3D::GX_BODY(swapBuffers)() {
     if (__builtin_expect(gxPending, 0)) gxDrain();
 }
 
-void Gpu3D::addVertex() {
+// Keep the transform shared. With compact matrix products GCC also inlines it
+// in vtxDiffCmd, growing that hot handler from 60 to 672 ARM bytes.
+__attribute__((noinline)) void Gpu3D::addVertex() {
 #ifdef GEOM_CHECK
     geomCheckStats.submitted++;
 #endif
@@ -2098,6 +2208,9 @@ void Gpu3D::addVertex() {
 
     // Move to the next vertex
     vertexCountIn++;
+#ifdef V35_BYPASS
+    live35::note(vertexCountIn, 1);
+#endif
     int n = ++vertexCount;
 
     // Move to the next polygon if one has been completed
@@ -2201,6 +2314,9 @@ void Gpu3D::addPolygon() {
             verticesIn[vertexCountIn - 0] = verticesIn[vertexCountIn - 1];
             verticesIn[vertexCountIn - 1] = verticesIn[vertexCountIn - 2];
             vertexCountIn++;
+#ifdef V35_BYPASS
+            live35::note(vertexCountIn, 1);
+#endif
             vertexCount = 2;
         }
         return;
@@ -2401,150 +2517,77 @@ void Gpu3D::mtxIdentityCmd() {
     }
 }
 
+static inline void storeMtx43(int32_t *__restrict d, const uint32_t *__restrict p) {
+    d[0] = (int32_t)p[0]; d[1] = (int32_t)p[1]; d[2]  = (int32_t)p[2];  d[3]  = 0;
+    d[4] = (int32_t)p[3]; d[5] = (int32_t)p[4]; d[6]  = (int32_t)p[5];  d[7]  = 0;
+    d[8] = (int32_t)p[6]; d[9] = (int32_t)p[7]; d[10] = (int32_t)p[8];  d[11] = 0;
+    d[12] = (int32_t)p[9]; d[13] = (int32_t)p[10]; d[14] = (int32_t)p[11]; d[15] = 1 << 12;
+}
+
 void Gpu3D::mtxLoad44Cmd(const uint32_t *params) {
-    // Convert the parameters to a 4x4 matrix
-    Matrix matrix = *(Matrix*)&params[0];
-
-    // Set a matrix to the 4x4 matrix
+    // Set a matrix directly from the 4x4 parameter words (no stack Matrix temporary)
+    int32_t *dst;
     switch (matrixMode) {
-    case 0: // Projection stack
-        projection = matrix;
-        clipDirty = true;
-        break;
-
-    case 1: // Coordinate stack
-        coordinate = matrix;
-        clipDirty = true;
-        break;
-
-    case 2: // Coordinate and directional stacks
-        coordinate = matrix;
-        direction = matrix;
-        clipDirty = true;
-        break;
-
-    case 3: // Texture stack
-        texture = matrix;
-        break;
+    case 0: dst = projection.data; clipDirty = true; break;
+    case 1: case 2: dst = coordinate.data; clipDirty = true; break;
+    case 3: dst = texture.data; break;
+    default: return;
     }
+    memcpy(dst, params, sizeof(Matrix));
+    if (matrixMode == 2) memcpy(direction.data, params, sizeof(Matrix));
 }
 
 void Gpu3D::mtxLoad43Cmd(const uint32_t *params) {
-    // Convert the parameters to a 4x3 matrix
-    Matrix matrix;
-    for (int i = 0; i < 4; i++)
-        memcpy(&matrix.data[i * 4], &params[i * 3], 3 * sizeof(int32_t));
-
-    // Set a matrix to the 4x3 matrix
+    // Store the 4x3 matrix directly into the target (single expansion, zero stack Matrix)
+    int32_t *dst;
     switch (matrixMode) {
-    case 0: // Projection stack
-        projection = matrix;
-        clipDirty = true;
-        break;
-
-    case 1: // Coordinate stack
-        coordinate = matrix;
-        clipDirty = true;
-        break;
-
-    case 2: // Coordinate and directional stacks
-        coordinate = matrix;
-        direction = matrix;
-        clipDirty = true;
-        break;
-
-    case 3: // Texture stack
-        texture = matrix;
-        break;
+    case 0: dst = projection.data; clipDirty = true; break;
+    case 1: case 2: dst = coordinate.data; clipDirty = true; break;
+    case 3: dst = texture.data; break;
+    default: return;
     }
+    storeMtx43(dst, params);
+    if (matrixMode == 2) memcpy(direction.data, dst, sizeof(Matrix));
 }
 
 void Gpu3D::mtxMult44Cmd(const uint32_t *params) {
-    // Convert the parameters to a 4x4 matrix
-    Matrix matrix = *(Matrix*)&params[0];
-
-    // Multiply a matrix by the 4x4 matrix
+    // Multiply a matrix in place directly from the 4x4 parameter words (zero stack Matrix/memcpy)
+    const int32_t *a = reinterpret_cast<const int32_t *>(params);
+    int32_t *dst;
     switch (matrixMode) {
-    case 0: // Projection stack
-        geomMatMulIn(projection.data, matrix.data);
-        clipDirty = true;
-        break;
-
-    case 1: // Coordinate stack
-        geomMatMulIn(coordinate.data, matrix.data);
-        clipDirty = true;
-        break;
-
-    case 2: // Coordinate and directional stacks
-        geomMatMulIn(coordinate.data, matrix.data);
-        geomMatMulIn(direction.data, matrix.data);
-        clipDirty = true;
-        break;
-
-    case 3: // Texture stack
-        geomMatMulIn(texture.data, matrix.data);
-        break;
+    case 0: dst = projection.data; clipDirty = true; break;
+    case 1: case 2: dst = coordinate.data; clipDirty = true; break;
+    case 3: dst = texture.data; break;
+    default: return;
     }
+    geomMatMulIn(dst, a);
+    if (matrixMode == 2) geomMatMulIn(direction.data, a);
 }
 
 void Gpu3D::mtxMult43Cmd(const uint32_t *params) {
-    // Convert the parameters to a 4x3 matrix
-    Matrix matrix;
-    for (int i = 0; i < 4; i++)
-        memcpy(&matrix.data[i * 4], &params[i * 3], 3 * sizeof(int32_t));
-
-    // Multiply a matrix by the 4x3 matrix
+    // Multiply a matrix in place by the 4x3 parameters (48-mul direct kernel, zero stack Matrix/memcpy)
+    int32_t *dst;
     switch (matrixMode) {
-    case 0: // Projection stack
-        geomMatMulIn(projection.data, matrix.data);
-        clipDirty = true;
-        break;
-
-    case 1: // Coordinate stack
-        geomMatMulIn(coordinate.data, matrix.data);
-        clipDirty = true;
-        break;
-
-    case 2: // Coordinate and directional stacks
-        geomMatMulIn(coordinate.data, matrix.data);
-        geomMatMulIn(direction.data, matrix.data);
-        clipDirty = true;
-        break;
-
-    case 3: // Texture stack
-        geomMatMulIn(texture.data, matrix.data);
-        break;
+    case 0: dst = projection.data; clipDirty = true; break;
+    case 1: case 2: dst = coordinate.data; clipDirty = true; break;
+    case 3: dst = texture.data; break;
+    default: return;
     }
+    geomMatMul43In(dst, params);
+    if (matrixMode == 2) geomMatMul43In(direction.data, params);
 }
 
 void Gpu3D::mtxMult33Cmd(const uint32_t *params) {
-    // Convert the parameters to a 3x3 matrix
-    Matrix matrix;
-    for (int i = 0; i < 3; i++)
-        memcpy(&matrix.data[i * 4], &params[i * 3], 3 * sizeof(int32_t));
-
-    // Multiply a matrix by the 3x3 matrix
+    // Multiply a matrix in place by the 3x3 parameters (36-mul direct kernel, zero stack Matrix/memcpy)
+    int32_t *dst;
     switch (matrixMode) {
-    case 0: // Projection stack
-        geomMatMulIn(projection.data, matrix.data);
-        clipDirty = true;
-        break;
-
-    case 1: // Coordinate stack
-        geomMatMulIn(coordinate.data, matrix.data);
-        clipDirty = true;
-        break;
-
-    case 2: // Coordinate and directional stacks
-        geomMatMulIn(coordinate.data, matrix.data);
-        geomMatMulIn(direction.data, matrix.data);
-        clipDirty = true;
-        break;
-
-    case 3: // Texture stack
-        geomMatMulIn(texture.data, matrix.data);
-        break;
+    case 0: dst = projection.data; clipDirty = true; break;
+    case 1: case 2: dst = coordinate.data; clipDirty = true; break;
+    case 3: dst = texture.data; break;
+    default: return;
     }
+    geomMatMul33In(dst, params);
+    if (matrixMode == 2) geomMatMul33In(direction.data, params);
 }
 
 void Gpu3D::mtxScaleCmd(const uint32_t *params) {
@@ -4340,6 +4383,9 @@ __attribute__((optimize("no-tree-loop-distribute-patterns"))) void Gpu3D::clipPo
                 verticesIn[vertexCountIn - 0] = verticesIn[vertexCountIn - 1];
                 verticesIn[vertexCountIn - 1] = verticesIn[vertexCountIn - 2];
                 vertexCountIn++;
+#ifdef V35_BYPASS
+                live35::note(vertexCountIn, 1);
+#endif
                 vertexCount = 2;
             }
             return;
@@ -4360,6 +4406,10 @@ __attribute__((optimize("no-tree-loop-distribute-patterns"))) void Gpu3D::clipPo
         }
     }
 
+#ifdef V35_BYPASS
+    // Outline the clip writeback to keep the hot stretch within 16 pages.
+    auto writeBack = [this](bool clip, int size, Vertex *clipped, Vertex *unclipped) __attribute__((noinline)) {
+#endif
     // Update the vertices of clipped polygons
     if (clip) {
         switch (polygonType) {
@@ -4427,6 +4477,14 @@ __attribute__((optimize("no-tree-loop-distribute-patterns"))) void Gpu3D::clipPo
 
     // Move to the next polygon
     polygonCountIn++;
+#ifdef V35_BYPASS
+    };
+    // Even a partial write at the RAM limit extends the same contiguous
+    // range. Reject a gap before the write, then record the final extent.
+    if (vertexCountIn > live35::high) live35::high = ~0u;
+    writeBack(clip, size, clipped, unclipped);
+    if (vertexCountIn > live35::high) live35::high = vertexCountIn;
+#endif
 }
 
 void Gpu3D::updateLightTerms() {
@@ -4982,6 +5040,9 @@ void Gpu3D::replay(int slot, int how) {
     uint32_t cr = 0, crN = how == REPLAY_IN ? clipRdN : 0, nextCr = crN ? clipRd[0] : 0xFFFFFFFFu;
     // (the commands in runs that end where one of those comes, or at the end: the loop over a run tests nothing else)
     const uint8_t *cp = c;
+#ifdef V35_LIVE
+#include "v35_replay.inc"
+#endif
     G3P(G3Probe::replayBegin(this, slot, how));
     S0P(S0Probe::replay(this, how, true));
     for (;;) {
@@ -4992,7 +5053,21 @@ void Gpu3D::replay(int slot, int how) {
             nextCr = ++cr < crN ? clipRd[cr] : 0xFFFFFFFFu;
         }
         if (i >= n) break;
+#ifdef V35_LIVE
+        uint32_t lim = next < nextCr ? next : nextCr;
+        if (__builtin_expect(i == event35, 0)) {
+            event35 = step35(i, w, lim);
+            if (!event35) {
+                cp = c + events35.cut;
+                w += events35.view->m;
+                event35 = ~0u;
+                continue;
+            }
+        }
+        if (event35 < lim) lim = event35;
+#else
         const uint32_t lim = next < nextCr ? next : nextCr;
+#endif
         const uint8_t *const seg = c + (lim < n ? lim : n);
         do {
             G3P(G3Probe::replayCmd(this, (uint32_t)(cp - c), w));
@@ -5040,6 +5115,119 @@ void Gpu3D::replay(int slot, int how) {
     memcpy(vecResult, keepVec, sizeof(keepVec));
     if (!skims) skimArm = keepArm; // (else: as the replay's skims left the backoff)
 }
+
+#ifdef V35_LIVE
+__attribute__((noinline, cold)) void Gpu3D::replayPrefix35(const void *vp, uint8_t ws, Vertex *vertDst,
+                                                           _Polygon *polyDst, bool preserveTail) {
+    if (!live35::mem || !vp) return;
+    const live35::View &v = *static_cast<const live35::View *>(vp);
+    static_assert(2 * sizeof(Snap) <= sizeof(live35::Pool::normalized), "replayPrefix35 snap scratch");
+    Snap &keepSnap = reinterpret_cast<Snap *>(live35::mem->normalized)[0];
+    Snap &initSnap = reinterpret_cast<Snap *>(live35::mem->normalized)[1];
+    snapTake(keepSnap);
+    Vertex *keepVertIn = verticesIn;
+    _Polygon *keepPolyIn = polygonsIn, *keepPolyOut = polygonsOut;
+    uint32_t keepState = state;
+    uint8_t keepFlags = geomFlags, keepArm = skimArm, keepPlane = skimPlane;
+    uint32_t keepHigh = live35::high;
+    uint32_t wsN0 = wsSide.n[0], wsN1 = wsSide.n[1];
+
+    memcpy(&initSnap, live35::mem->initial[v.input], 388);
+    memcpy(&initSnap.gxStat, live35::mem->initial[v.input] + 388, 476);
+#define INIT35(f)                                                                                                      \
+    if (offsetof(Snap, f) < 388 || offsetof(Snap, f) >= 4548) memcpy(&f, &initSnap.f, sizeof(f));
+    GEOM_SNAP_FIELDS(INIT35)
+#undef INIT35
+    gxStat = v.stat;
+    geomFlags = 0;
+    skimArm = 0;
+    skimPlane = 0;
+    live35::high = ~0u;
+
+    // The replay writes exactly the vertices the prefix wrote, [0, e.high) (save35 kept only contiguous writes).
+    // preserveTail: the live list's [pv, e.high) are the cut's raw tail as the rest of the list went on with it,
+    // kept in the scratch after the two snapshots (save35 bounds the tail by maxTail35) and put back after.
+    static_assert(2 * sizeof(Snap) + live35::maxTail35 * sizeof(Vertex) <= sizeof(live35::Pool::normalized),
+                  "replayPrefix35 tail scratch");
+    Vertex *const tailKeep = reinterpret_cast<Vertex *>(reinterpret_cast<Snap *>(live35::mem->normalized) + 2);
+    uint32_t tailN = 0;
+    if (preserveTail && live35::pref) {
+        const live35::Entry35 &e = live35::pref->memo[&v - live35::mem->views];
+        uint32_t hi = e.high > v.vc ? e.high : v.vc;
+        tailN = hi > v.pv ? hi - v.pv : 0;
+        if (tailN > live35::maxTail35) tailN = live35::maxTail35; // (never: save35 refuses a longer tail)
+        memcpy(tailKeep, vertDst + v.pv, (size_t)tailN * sizeof(Vertex));
+    }
+    verticesIn = vertDst;
+    polygonsIn = polyDst;
+    polygonsOut = keepPolyIn;
+
+    uint32_t tmpW[16];
+    const uint16_t *r = reinterpret_cast<const uint16_t *>(v.offset);
+    uint32_t cDone = 0;
+    while (cDone < v.n) {
+        live35::Block b = live35::mem->blocks[*r++];
+        uint32_t np = *r++;
+        const uint8_t *bc = b.start;
+        const uint32_t *bw = live35::base(b);
+        uint32_t pi = 0, wIdx = 0;
+        uint32_t nextPatch = np ? r[0] : ~0u;
+        for (uint32_t ci = 0; ci < b.n; ci++) {
+            uint32_t cmd = bc[ci];
+            uint32_t pc = paramCounts[cmd];
+            uint32_t nw = pc > 1 ? pc : 1;
+            if (__builtin_expect(cmd == REC_CMD_DL_REF, 0)) {
+                uint32_t word = bw[wIdx];
+                if (wIdx == nextPatch) {
+                    word = r[pi * 3 + 1] | ((uint32_t)r[pi * 3 + 2] << 16);
+                    pi++;
+                    nextPatch = pi < np ? r[pi * 3] : ~0u;
+                }
+                live35::Witness wit = live35::mem->files[(word & ~DL_REF_TAG) - 1];
+                replayDlRange(wit.at, 0, wit.n, reinterpret_cast<const uint32_t *>(wit.at + live35::round4(wit.n)), wit.n);
+            } else {
+                const uint32_t *wp = bw + wIdx;
+                if (__builtin_expect(nextPatch < wIdx + nw, 0)) {
+                    for (uint32_t k = 0; k < nw; k++) {
+                        if (wIdx + k == nextPatch) {
+                            tmpW[k] = r[pi * 3 + 1] | ((uint32_t)r[pi * 3 + 2] << 16);
+                            pi++;
+                            nextPatch = pi < np ? r[pi * 3] : ~0u;
+                        } else {
+                            tmpW[k] = bw[wIdx + k];
+                        }
+                    }
+                    wp = tmpW;
+                }
+                if (geomKnown(cmd, pc)) execCommand(cmd, wp[0], wp);
+            }
+            wIdx += nw;
+        }
+        r += np * 3;
+        cDone += b.n;
+    }
+
+    if (tailN) memcpy(vertDst + v.pv, tailKeep, (size_t)tailN * sizeof(Vertex));
+    for (uint32_t i = 0; i < v.pre; i++) polyDst[i].wShift = (int8_t)ws;
+
+    if (polyDst == keepPolyIn) {
+        if (wsSide.buf[0] == keepPolyIn) wsSide.n[0] = wsN0;
+        if (wsSide.buf[1] == keepPolyIn) wsSide.n[1] = wsN1;
+    } else {
+        for (int k = 0; k < 2; k++)
+            if (wsSide.buf[k] == polyDst) { wsSide.buf[k] = nullptr; wsSide.n[k] = 0; }
+    }
+    verticesIn = keepVertIn;
+    polygonsIn = keepPolyIn;
+    polygonsOut = keepPolyOut;
+    snapRestore(keepSnap);
+    state = keepState;
+    geomFlags = keepFlags;
+    skimArm = keepArm;
+    skimPlane = keepPlane;
+    live35::high = keepHigh;
+}
+#endif
 
 void Gpu3D::materialiseIn() {
     if (__builtin_expect(gxqOpen, 0)) gxqClose(); // (geom-lazy: the stage's words first)
@@ -5158,7 +5346,9 @@ void Gpu3D::recToRing() {
 // geom3 step 2: skipRun's assembler loop over a pass's common commands: a command of no parameter (its byte, a word
 // 0), of one (its byte, its word), of two whole in the pass (VTX_16), none of the matrix or test queue (runTab bits
 // 6-7); the next command word when the packed one is used up. Stops at the pass's end (packed 0, p == wend) or before
-// any other command, its byte not stored (packed: that command at the bottom)
+// any other command, its byte not stored (packed: that command at the bottom).
+// Finish at 9 on exhaustion. At 6 the caller handles a special command.
+// Label 3 copies one parameter already checked for room.
 #define SKIPRUN_ASM \
     "1:\n\t" \
     "cmp %[pk], #0\n\t" \
@@ -5175,6 +5365,7 @@ void Gpu3D::recToRing() {
     "bne 4f\n\t" \
     "cmp %[p], %[we]\n\t" \
     "beq 9f\n\t" \
+    "3:\n\t" \
     "ldr %[w0], [%[p]], #4\n\t" \
     "strb %[c], [%[rc]], #1\n\t" \
     "str %[w0], [%[rw]], #4\n\t" \
@@ -5191,7 +5382,7 @@ void Gpu3D::recToRing() {
     "b 1b\n\t" \
     "5:\n\t" \
     "cmp %[ti], #2\n\t" \
-    "bne 9f\n\t" \
+    "bne 6f\n\t" \
     "sub %[w0], %[we], %[p]\n\t" \
     "cmp %[w0], #8\n\t" \
     "blo 9f\n\t" \
@@ -5203,7 +5394,7 @@ void Gpu3D::recToRing() {
     "movs %[pk], %[pk], lsr #8\n\t" \
     "bne 2b\n\t" \
     "b 1b\n\t" \
-    "9:\n\t"
+    "6:\n\t"
 
 // ---- dec05-geom round 2: delivery in the fast timing (gxfast=2) while every stretch is recorded (geomLazy) ----
 // In the fast timing nothing of the FIFO is seen between two drains (every reader drains first, gpu_3d.h), and a
@@ -5217,9 +5408,18 @@ void Gpu3D::recToRing() {
 
 // lazyTab: per command byte 0, 1 or 2 = a command of skipEnt's kind 0 with as many parameters (nothing to do but
 // record it), 0xFF = any other (skipCommand's)
-// (the table itself: with the skim's switch above)
+// logTab extends that classification for lazyRun only. A 3 logs a single
+// state word, 4 sets matrix mode, 0x40 | n logs a non-stack matrix operation
+// of n words. Stack, test, multiword state and swap commands stay in C++.
+// writeGxFifoLazy still tests lazyTab for commands without state effects.
 void Gpu3D::lazyTabInit() {
-    for (int c = 0; c < 0x100; c++) lazyTab[c] = (skipEnt[c] >> 6) ? 0xFF : paramCounts[c];
+    for (int c = 0; c < 0x100; c++) {
+        uint32_t kind = skipEnt[c] >> 6;
+        logTab[c] = lazyTab[c] = kind ? 0xFF : paramCounts[c];
+        if (kind == 6 && paramCounts[c] == 1) logTab[c] = 3;
+        if (c == 0x10) logTab[c] = 4;
+        if (c >= 0x16 && c <= 0x1C) logTab[c] = 0x40 | paramCounts[c];
+    }
 }
 
 inline bool Gpu3D::lazyFastOk() const {
@@ -5242,7 +5442,7 @@ inline bool Gpu3D::lazyClean() const {
 // stopped: end, or sooner before a command whose parameters are not all in the run (its command word is taken, the
 // packed word holds it), after SWAP_BUFFERS (the engine halts), or where the recording or the matrix log may not
 // have room; the caller's code takes the rest
-__attribute__((optimize("no-tree-loop-distribute-patterns")))
+__attribute__((optimize("O2,no-tree-loop-distribute-patterns")))
 const uint32_t *Gpu3D::lazyRun(const uint32_t *p, const uint32_t *const end) {
     const uint32_t slot = recIn, words = (uint32_t)(end - p);
     LZP((lzp.runCalls++, lzp.runWordsIn += words, lzpCaller == 1 ? lzp.runFromW32++ : lzpCaller == 2 ? lzp.runFromEnd++ : (lzp.runFromSkip++, lzp.runWordsSkip += words)));
@@ -5253,15 +5453,87 @@ const uint32_t *Gpu3D::lazyRun(const uint32_t *p, const uint32_t *const end) {
     uint32_t packed = gxFifo;
     const uint32_t *const p0 = p;
     const uint8_t *const rcStart = rcp;
+#if defined(__arm__) && !defined(GEOM_SKIP_C)
+    // A state command consumes at least one parameter. Even packed groups
+    // of parameterless stack commands can add at most four operations per
+    // remaining input word, plus the residual group. Reserve both logs once
+    // including the batch headroom checked by the fallback. Otherwise use
+    // the C++ per-command checks for the whole run, including stateFull.
+    const uint8_t *table = nds_geomlogs && stateN + words <= GEOM_SLOG &&
+        mtxOpN + 4 * words + 4 + GPU3D_BATCH / 2 <= GEOM_OPS ? logTab : lazyTab;
+#endif
     for (;;) {
 #if defined(__arm__) && !defined(GEOM_SKIP_C)
         {
-            uint32_t c, ti, w0, w1;
+            // Log directly from the decoded command. Preserve transfer order
+            // in the three-register matrix copy. Gpu3D has mixed member
+            // access, so ask GCC for the offsets in each build.
+            register uint32_t c asm("r0"), w0 asm("r1"), w1 asm("r2");
+            uint32_t ti;
+            uint32_t *out = stateLog + stateN;
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
             __asm__ volatile(SKIPRUN_ASM
-                : [pk] "+r"(packed), [p] "+r"(p), [rc] "+r"(rcp), [rw] "+r"(rwp),
-                  [c] "=&r"(c), [ti] "=&r"(ti), [w0] "=&r"(w0), [w1] "=&r"(w1)
-                : [we] "r"(end), [tab] "r"(lazyTab)
+                "cmp %[ti], #255\n\t"
+                "beq 9f\n\t"
+                "cmp %[ti], #4\n\t"
+                "bhi 7f\n\t"
+                "cmp %[p], %[we]\n\t"
+                "beq 9f\n\t"
+                "cmp %[ti], #4\n\t"
+                "beq 8f\n\t"
+                // State entry = command | (word index << 16). rw - base
+                // counts bytes, so both log writers shift by 14.
+                "sub %[ti], %[rw], %[base]\n\t"
+                "orr %[ti], %[c], %[ti], lsl #14\n\t"
+                "str %[ti], [%[out]], #4\n\t"
+                "b 3b\n\t"
+                "8:\n\t"
+                "ldr %[w0], [%[p]]\n\t"
+                "and %[w0], %[w0], #3\n\t"
+                "strb %[w0], [%[gpu], %[mode]]\n\t"
+                "b 3b\n\t"
+                // Matrix entry as in skipMatrix, with stack slot zero.
+                // Check for a whole command before changing either log.
+                "7:\n\t"
+                "and %[ti], %[ti], #63\n\t"
+                "sub %[w1], %[we], %[p]\n\t"
+                "cmp %[w1], %[ti], lsl #2\n\t"
+                "blo 9f\n\t"
+                "strb %[c], [%[rc]], #1\n\t"
+                "sub %[c], %[c], #16\n\t"
+                "ldrb %[w1], [%[gpu], %[mode]]\n\t"
+                "orr %[c], %[c], %[w1], lsl #4\n\t"
+                "sub %[w1], %[rw], %[base]\n\t"
+                "orr %[c], %[c], %[w1], lsl #14\n\t"
+                "ldr %[w0], [%[gpu], %[mn]]\n\t"
+                "ldr %[w1], [%[gpu], %[ml]]\n\t"
+                "str %[c], [%[w1], %[w0], lsl #2]\n\t"
+                "add %[w0], %[w0], #1\n\t"
+                "str %[w0], [%[gpu], %[mn]]\n\t"
+                // 3, 9, 12 or 16 words. Only a 4x4 has a tail word.
+                "7:\n\t"
+                "ldmia %[p]!, {%[c], %[w0], %[w1]}\n\t"
+                "sub %[ti], %[ti], #3\n\t"
+                "stmia %[rw]!, {%[c], %[w0], %[w1]}\n\t"
+                "cmp %[ti], #3\n\t"
+                "bhs 7b\n\t"
+                "cmp %[ti], #0\n\t"
+                "ldrne %[w1], [%[p]], #4\n\t"
+                "strne %[w1], [%[rw]], #4\n\t"
+                "movs %[pk], %[pk], lsr #8\n\t"
+                "bne 2b\n\t"
+                "b 1b\n\t"
+                "9:\n\t"
+                : [pk] "+&r"(packed), [p] "+&r"(p), [rc] "+&r"(rcp), [rw] "+&r"(rwp),
+                  [c] "=&r"(c), [ti] "=&r"(ti), [w0] "=&r"(w0), [w1] "=&r"(w1),
+                  [out] "+&r"(out)
+                : [we] "r"(end), [tab] "r"(table), [gpu] "r"(this), [base] "r"(rw0),
+                  [mn] "i"(offsetof(Gpu3D, mtxOpN)), [ml] "i"(offsetof(Gpu3D, mtxOps)),
+                  [mode] "i"(offsetof(Gpu3D, matrixMode))
                 : "cc", "memory");
+#pragma GCC diagnostic pop
+            stateN = out - stateLog;
         }
 #endif
         if (!packed) {
@@ -5652,7 +5924,7 @@ void Gpu3D::skipRun(const uint32_t *p, uint32_t n) {
 #if defined(__arm__) && !defined(GEOM_SKIP_C)
             {
                 uint32_t c, ti, w0, w1;
-                __asm__ volatile(SKIPRUN_ASM
+                __asm__ volatile(SKIPRUN_ASM "9:\n\t"
                     : [pk] "+r"(packed), [p] "+r"(p), [rc] "+r"(rcp), [rw] "+r"(rwp),
                       [c] "=&r"(c), [ti] "=&r"(ti), [w0] "=&r"(w0), [w1] "=&r"(w1)
                     : [we] "r"(wend), [tab] "r"(runTab)
@@ -5880,6 +6152,17 @@ uint32_t Gpu3D::readVecMtxResult(int index) {
 // ---- dec06-plat60: static Main-RAM DMA3 display-list cache + sub-chunk AABB frustum culling ----
 extern "C" { int nds_gxq = 1; } // geom-lazy (headless gxq=0|1): the GXFIFO word stage (gxqAttach, read when a thunk is made)
 extern "C" { int nds_dlcache = 1, nds_dlcull = 1, nds_gx32 = 1, nds_dlcoal = 1, nds_dlwatch = 1; uint32_t nds_dl_opens, nds_dl_extends, nds_dl_culled, nds_dl_cchunks; } // dec12 dlport A/B switches
+extern "C" { int nds_dlretry = 1, nds_dlquads = 1, nds_dlreclaim = 1; }
+// One last invalidation per 4 KiB Main RAM page, following the hash.
+static constexpr size_t DL_AGES = 1024 * sizeof(uint16_t);
+// The optional compiled runs live at the end of the display-list arena.
+// They share its invalidation rules: a recording can still reference a
+// retired entry until dlReset, which retires the entire bank at once.
+Gpu3D::DlQuadBank *Gpu3D::quadBank() {
+    static_assert(sizeof(DlQuad) == 32, "compiled quad size");
+    static_assert((DL_HASH_N * sizeof(uint16_t) + DL_AGES) % alignof(DlQuadBank) == 0, "quad bank alignment");
+    return reinterpret_cast<DlQuadBank *>(dlHash + DL_HASH_N + DL_AGES / sizeof(uint16_t));
+}
 bool Gpu3D::dlAlloc() {
     if (dlArena) return true;
     if (dlAllocFail) return false;
@@ -5887,9 +6170,9 @@ bool Gpu3D::dlAlloc() {
     size_t szChunks = (size_t)DL_MAX_CHUNKS * sizeof(DlChunk);
     size_t szCmds = (size_t)DL_CMD_ARENA + 16;
     size_t szWords = (size_t)DL_WORD_ARENA * sizeof(uint32_t);
-    size_t szHash = (size_t)DL_HASH_N * sizeof(uint16_t);
+    size_t szHash = (size_t)DL_HASH_N * sizeof(uint16_t) + DL_AGES;
     size_t total = ((szEntries + 15) & ~15u) + ((szChunks + 15) & ~15u) + ((szCmds + 15) & ~15u) + szWords + szHash;
-    dlArena = malloc(total);
+    dlArena = malloc(total + sizeof(DlQuadBank));
     if (!dlArena) { dlAllocFail = true; return false; }
     uint8_t *p = static_cast<uint8_t *>(dlArena);
     dlEntries = reinterpret_cast<DlEntry *>(p); p += ((szEntries + 15) & ~15u);
@@ -5898,18 +6181,25 @@ bool Gpu3D::dlAlloc() {
     dlWords = reinterpret_cast<uint32_t *>(p); p += szWords;
     dlHash = reinterpret_cast<uint16_t *>(p);
     memset(dlHash, 0, szHash);
+    quadBank()->used = 0;
+    quadBank()->exhausted = false;
     dlN = dlChunkUsed = dlCmdUsed = dlWordUsed = 0;
     return true;
 }
 
 void Gpu3D::dlReset() {
+#ifdef V35_LIVE
+    live35::bank = nullptr;
+#endif
     dlOpenWords = 0;
     if (!dlArena) return;
 #if defined(NDS_CPU_BLOCK) && !defined(GEOM_STANDALONE)
     blk_dl_clear_pages(core);
 #endif
-    memset(dlHash, 0, (size_t)DL_HASH_N * sizeof(uint16_t));
+    memset(dlHash, 0, (size_t)DL_HASH_N * sizeof(uint16_t) + DL_AGES);
     memset(dlSkipPages, 0, sizeof(dlSkipPages));
+    quadBank()->used = 0;
+    quadBank()->exhausted = false;
     dlN = dlChunkUsed = dlCmdUsed = dlWordUsed = 0;
     recHasDlRef[0] = recHasDlRef[1] = false;
 }
@@ -5933,7 +6223,13 @@ void Gpu3D::invalidateDlPage(uint32_t memPage) {
     uint32_t ramP0 = (uint32_t)((core->memory.mainRamBase() - reinterpret_cast<const uint8_t *>(&core->memory)) >> 12);
     if (memPage >= ramP0 && memPage < ramP0 + 1024u) {
         uint32_t rp = memPage - ramP0;
-        dlSkipPages[rp >> 5] |= 1u << (rp & 31);
+        // A bulk upload can replace a whole region with new static meshes.
+        // Retire a page only if it loses two watches within eight frames.
+        // Stamp wrap can affect admission only. All writes invalidate below.
+        uint16_t &last = dlHash[DL_HASH_N + rp];
+        if (!nds_dlretry || (last && (uint16_t)(planFrame - last) <= 8))
+            dlSkipPages[rp >> 5] |= 1u << (rp & 31);
+        last = (uint16_t)planFrame;
     }
 #endif
     // Remove any hash entries overlapping memPage (leave unpacked arena intact for any in-flight recCmd!)
@@ -5947,12 +6243,8 @@ void Gpu3D::invalidateDlPage(uint32_t memPage) {
     }
 }
 
-// dec12-harvest: the boxes the frustum test takes (dlTestAabb) hold coordinates within +-0x8000. With |clip| below
-// 2^26 (dlBuildFrustum's test) each product is below 2^41 and the vertex transform's 64-bit sum >> 12 (mulRow,
-// geomXformVertex) fits in 32 bits, so the transformed coordinate is the plane function's value >> 12 and the test's
-// +-8192 margin covers the truncation. plat60 allowed +-0x10000 (VTX_DIFF can walk past the int16 range: savedVertex
-// is int32 in NooDS): there 3 * 2^42 >> 12 passes 2^31, the transform wraps and an "outside" box could hold a
-// vertex the engine draws.
+// The frustum bound assumes all three input coordinates fit in int16_t.
+// VTX_DIFF can walk beyond that range, so check whole lists and chunks.
 // Half-open at the positive end so each accepted bound and exit position fits
 // in int16_t. A VTX_DIFF that reaches +32768 goes through the ordinary replay.
 static const int32_t DL_BOX_LIM = 0x8000;
@@ -6008,6 +6300,7 @@ int Gpu3D::dlBuild(DlEntry *e, uint32_t srcAddr, uint32_t initPacked, const uint
         if (endCmd <= chCmdStart) return;
         if (chunkStart + nCh >= DL_MAX_CHUNKS) { chunkOverflow = true; return; }
         DlChunk *ch = &dlChunks[chunkStart + nCh++];
+        ch->quad = 0;
         ch->cmdOff = chCmdStart;
         ch->cmdEnd = endCmd;
         ch->wordOff = chWordStart;
@@ -6226,6 +6519,12 @@ void Gpu3D::dlCloseOpen() {
     dlOpenWords = 0;
     LZP((lzp.dlClose++, lzp.dlCloseWords += nWords));
 
+    // A full arena can miss on the same tail forever when each recording
+    // starts with a cache hit. Retry before the first reference of a later
+    // recording. The open run has closed, and dlBuild will rearm its watch.
+    if (nds_dlreclaim && dlArena && !recHasDlRef[0] && !recHasDlRef[1] && quadBank()->exhausted)
+        dlReset();
+
     // Skip dynamic Main-RAM scratch pages that were previously written to
     bool skipPage = false;
     uint32_t rp0 = keyAddr >> 12, rp1 = (keyAddr + (nWords << 2) - 1) >> 12;
@@ -6259,7 +6558,7 @@ void Gpu3D::dlCloseOpen() {
                 if (!recHasDlRef[0] && !recHasDlRef[1]) {
                     dlReset();
                     firstTomb = h;
-                }
+                } else quadBank()->exhausted = true;
             }
             if (dlN < DL_MAX_ENTRIES && firstTomb != DL_HASH_N) {
                 DlEntry *e = &dlEntries[dlN];
@@ -6270,6 +6569,10 @@ void Gpu3D::dlCloseOpen() {
                     e = &dlEntries[0];
                     res = dlBuild(e, keyAddr, initPk, words, nWords);
                 }
+                // At most four entries per packed word, plus the initial group.
+                // Avoid flushing repeatedly for an oversized single mesh.
+                if (res < 0 && nWords <= (DL_WORD_ARENA - 4) / 4)
+                    quadBank()->exhausted = true;
                 if (res >= 0) {
                     LZP(res ? lzp.dlBuilt++ : 0);
                     if (res == 0) {
@@ -6388,11 +6691,14 @@ bool Gpu3D::tryDlRef(uint32_t guestAddr, const uint32_t *words, uint32_t nWords)
 void Gpu3D::dlBuildFrustum(DlFrustum &f) const {
     const int32_t *m = clip.data;
     uint32_t big = 0;
-    for (int i = 0; i < 16; i++) big |= (uint32_t)(m[i] + 0x04000000);
-    if (big & 0xF8000000u) { f.valid = false; return; }
+    // With |m| <= 2^25, even at -32768 each transformed coordinate
+    // including W is bounded by (3 * 8 + 1) * 2^25 < 0x3FFFFFFF.
+    // Thus intersectionPlane's signed val + W cannot wrap and turn
+    // interpolation into extrapolation. Truncation preserves this bound.
+    for (int i = 0; i < 16; i++) big |= (uint32_t)m[i] + 0x02000000u;
+    if (big & 0xFC000000u) { f.valid = false; return; }
     f.valid = true;
     // Left (x + w), Right (w - x), Bottom (y + w), Top (w - y), Near (z + w), Far (w - z)
-    // Safe in int32_t because big & 0xF8000000u == 0 guarantees |m[i]| <= 0x04000000 -> |m[a] +/- m[b]| <= 0x08000000!
     f.A[0] = m[0] + m[3]; f.B[0] = m[4] + m[7]; f.C[0] = m[8]  + m[11]; f.D[0] = ((int64_t)m[12] + m[15]) << 12;
     f.A[1] = m[3] - m[0]; f.B[1] = m[7] - m[4]; f.C[1] = m[11] - m[8];  f.D[1] = ((int64_t)m[15] - m[12]) << 12;
     f.A[2] = m[1] + m[3]; f.B[2] = m[5] + m[7]; f.C[2] = m[9]  + m[11]; f.D[2] = ((int64_t)m[13] + m[15]) << 12;
@@ -6412,7 +6718,10 @@ int Gpu3D::dlTestAabb(const DlFrustum &f, int32_t x0, int32_t x1, int32_t y0, in
         int32_t py = B >= 0 ? y1 : y0;
         int32_t pz = C >= 0 ? z1 : z0;
         int64_t maxF = (int64_t)A * px + (int64_t)B * py + (int64_t)C * pz + D;
-        if (maxF < -8192) return 1;
+        // Flooring W and the coordinate separately can raise W - coord
+        // by <1. Leave clipOutcode's 12 more units for earlier planes
+        // (at most five interpolations truncating two coordinates each).
+        if (maxF < -13 * 4096) return 1;
     }
     return 0;
 }
@@ -6570,6 +6879,133 @@ bool Gpu3D::dlNextBreaksStrip(const uint8_t *cp, const uint8_t *end, const uint3
     return false; // the recording's end: the strip may go on
 }
 
+// Store object-space corners only. A valid chunk summary guarantees all
+// three coordinates at every vertex are supplied by this display list and
+// fit in 16 bits. A partial command at its start can read the preceding
+// chunk's exact exit, including when the preceding chunk was culled.
+__attribute__((noinline)) bool Gpu3D::compileQuads(DlChunk *ch, const uint8_t *cmd, const uint32_t *word) {
+    ch->quad = 0xffff;
+    DlQuadBank *bank = quadBank();
+    if (bank->used + ch->nVtx / 4 > sizeof(bank->data) / sizeof(DlQuad)) return false;
+    DlQuad *q = &bank->data[bank->used];
+    int x = savedVertex.x, y = savedVertex.y, z = savedVertex.z;
+    int xs[4], ys[4], zs[4];
+    uint32_t n = 0, tex = 0, normal = 0;
+    bool haveTex = false;
+    word += ch->wordOff;
+    for (unsigned i = ch->cmdOff; i < ch->cmdEnd; ++i) {
+        uint32_t w = *word++;
+        switch (cmd[i]) {
+        case 0x40: if (i != ch->cmdOff) return false; continue;
+        case 0x41: continue;
+        case 0x21:
+            if ((n & 3) || n == ch->nVtx) return false;
+            normal = (w & 0x3fffffff) | 0x80000000;
+            continue;
+        case 0x22: tex = w; haveTex = true; continue;
+        case 0x23: x = (int16_t)w; y = (int16_t)(w >> 16); z = (int16_t)*word++; break;
+        case 0x24: x = (int16_t)(w << 6); y = (int16_t)((w >> 10) << 6); z = (int16_t)((w >> 20) << 6); break;
+        case 0x25: x = (int16_t)w; y = (int16_t)(w >> 16); break;
+        case 0x26: x = (int16_t)w; z = (int16_t)(w >> 16); break;
+        case 0x27: y = (int16_t)w; z = (int16_t)(w >> 16); break;
+        default: return false;
+        }
+        if (!haveTex) return false;
+        unsigned j = n++ & 3;
+        xs[j] = x; ys[j] = y; zs[j] = z;
+        q->tex[j] = tex;
+        if (j != 3) continue;
+        // Corners 0 and 2 are opposite. One neighbour of 0 shares its
+        // X, the other its (Y,Z) pair. Preserve their submission order.
+        const int a = xs[0] == xs[1] ? 3 : 1, b = 4 - a;
+        if (xs[0] != xs[b] || xs[2] != xs[a] || ys[0] != ys[a] ||
+            zs[0] != zs[a] || ys[2] != ys[b] || zs[2] != zs[b]) return false;
+        q->x0 = xs[0]; q->x1 = xs[2];
+        q->y0 = ys[0]; q->z0 = zs[0]; q->y1 = ys[2]; q->z1 = zs[2];
+        q->normal = normal | (a == 3 ? 0x40000000 : 0);
+        normal = 0;
+        q++;
+    }
+    ch->quad = bank->used + 1;
+    bank->used += n / 4;
+    return true;
+}
+
+// Only reached with a valid frustum. Its 26-bit bound and signed 16-bit
+// coordinates bound each shifted sum by 2^30 before the translation.
+// When the matrix separates X from Y/Z, a quad needs just two X products
+// and two (Y,Z,W) transforms. Leave room even for maximal clip expansion.
+// Mode zero lets us replay NORMAL with the live lights and apply the last
+// TEXCOORD to the registers once, independently of those normal writes.
+__attribute__((noinline)) bool Gpu3D::replayQuads(DlChunk *ch, const uint8_t *cmd, const uint32_t *word) {
+    const int32_t *m = clip.data;
+    if (textureCoordMode || geomFlags || skimPlane || !(ch->exit.flags & DLE_VALID) ||
+        (ch->nVtx & 3) || ((ch->exit.flags & DLE_BEGIN) ? ch->exit.begin != 1 :
+            (polygonType != 1 || (vertexCount & 3))) ||
+        (m[1] | m[2] | m[3] | m[4] | m[8]) ||
+        vertexCountIn + GEOM_CLIP_MAX * (ch->nVtx / 4) > 6144 ||
+        polygonCountIn + ch->nVtx / 4 > 2048) return false;
+    if (!ch->quad && !compileQuads(ch, cmd, word)) return false;
+    if (ch->exit.flags & DLE_BEGIN) beginVtxsCmd(1);
+    const DlQuad *q = &quadBank()->data[ch->quad - 1];
+    const DlQuad *end = q + ch->nVtx / 4;
+    // These are complete, independent quads. Only a command skim could
+    // need the running count or the input registers between polygons.
+    uint8_t arm = skimArm;
+    skimArm = 0;
+    for (; q != end; ++q) {
+        if (q->normal & 0x80000000) normalCmd(q->normal);
+        const int32_t x0 = mulRow3(q->x0, 0, 0, m[0], 0, 0) + m[12];
+        const int32_t x1 = mulRow3(q->x1, 0, 0, m[0], 0, 0) + m[12];
+        const int32_t w0 = mulRow3(0, q->y0, q->z0, 0, m[7], m[11]) + m[15];
+        const int32_t w1 = mulRow3(0, q->y1, q->z1, 0, m[7], m[11]) + m[15];
+        const int32_t y0 = mulRow3(0, q->y0, q->z0, 0, m[5], m[9]) + m[13];
+        const int32_t y1 = mulRow3(0, q->y1, q->z1, 0, m[5], m[9]) + m[13];
+
+        // Same X/Y plane proofs as geomOutsideXY. The next quad will
+        // overwrite all four stale vertices and the polygon's transient
+        // fields. Always emit the last one, including its stale slots.
+        if (q + 1 != end && (w0 | w1) >= 0) {
+            const int32_t hi = w0 > w1 ? w0 : w1, lo = w0 < w1 ? w0 : w1;
+            if ((x0 < -hi && x1 < -hi) || (x0 > hi && x1 > hi)) continue;
+            if (((y0 < -w0 && y1 < -w1) || (y0 > w0 && y1 > w1)) &&
+                x0 >= -lo && x0 <= lo && x1 >= -lo && x1 <= lo) continue;
+        }
+        const int32_t z0 = mulRow3(0, q->y0, q->z0, 0, m[6], m[10]) + m[14];
+        const int32_t z1 = mulRow3(0, q->y1, q->z1, 0, m[6], m[10]) + m[14];
+        Vertex *v = &verticesIn[vertexCountIn];
+        const int a = q->normal & 0x40000000 ? 3 : 1, b = 4 - a;
+        v[0].x = v[b].x = x0;
+        v[2].x = v[a].x = x1;
+        v[0].y = v[a].y = y0;
+        v[0].z = v[a].z = z0;
+        v[0].w = v[a].w = w0;
+        v[2].y = v[b].y = y1;
+        v[2].z = v[b].z = z1;
+        v[2].w = v[b].w = w1;
+        const uint32_t color = savedVertex.color;
+        for (int i = 0; i < 4; ++i) {
+            const uint32_t st = q->tex[i];
+            v[i].s = (int16_t)st;
+            v[i].t = (int16_t)(st >> 16);
+            v[i].color = color;
+        }
+        vertexCountIn += 4;
+#ifdef V35_BYPASS
+        live35::note(vertexCountIn, 4);
+#endif
+        addPolygon();
+    }
+    vertexCount += ch->nVtx;
+#ifdef GEOM_CHECK
+    geomCheckStats.submitted += ch->nVtx;
+#endif
+    skimArm = arm;
+    savedVertex.x = ch->exit.x; savedVertex.y = ch->exit.y; savedVertex.z = ch->exit.z;
+    texCoordCmd(ch->exit.tex);
+    return true;
+}
+
 void Gpu3D::replayDlRange(const uint8_t *dc0, uint32_t cStart, uint32_t cEnd, const uint32_t *dw, uint32_t totalCmds) {
     const uint8_t *dc = dc0 + cStart;
     const uint8_t *const dend = dc0 + cEnd;
@@ -6606,7 +7042,6 @@ void Gpu3D::replayDlRef(uint32_t dlId, int how, const uint8_t *nextCp, const uin
         // vertex or polygon is refused: below the polygon limit (addPolygon returns before its discard there, and the
         // strip's vertices stay) and with room for every vertex of the run (addVertex refuses one at 6144). Else the
         // list runs as it is
-        const bool roomP = polygonCountIn < 2048;
         if (fr.valid && (e->flags & DL_F_AABB)) {
             int wres = dlTestAabb(fr, e->minX, e->maxX, e->minY, e->maxY, e->minZ, e->maxZ);
             // dec12-harvest (!shortStrip): BEGIN_VTXS drops the vertices of a strip too short for a polygon (beginVtxsCmd);
@@ -6614,7 +7049,7 @@ void Gpu3D::replayDlRef(uint32_t dlId, int how, const uint8_t *nextCp, const uin
             // drop vertices it never added, at a BEGIN_VTXS in the list or at the next one (tests/suites/dl_cache, scene 4).
             // Its chunks (6 vertices or more each) are still culled one by one
             if (wres == 1 && (nds_dlcull & 1) && noTex3 && !e->shortStrip && ((e->flags & DL_F_BEGIN) || vertexCount == 0) &&
-                nextBreaks && roomP && vertexCountIn + (uint32_t)e->nVtx <= 6144u) {
+                nextBreaks && polygonCountIn < 2048 && vertexCountIn + (uint32_t)e->nVtx <= 6144u) {
                 if (__builtin_expect(skimPlane, 0)) skimExit(); // (the counts of a polygon a skim holds, first)
                 nds_dl_culled++;
                 LZP(lzp.replayDlCull++);
@@ -6623,17 +7058,21 @@ void Gpu3D::replayDlRef(uint32_t dlId, int how, const uint8_t *nextCp, const uin
             }
         }
         if (fr.valid && e->nChunks > 1) {
-            const DlChunk *chs = &dlChunks[e->chunkOff];
+            DlChunk *chs = &dlChunks[e->chunkOff];
             const uint32_t nCh = e->nChunks;
             LZP(lzp.replayDlChunks += nCh);
             for (uint32_t k = 0; k < nCh; k++) {
-                const DlChunk *ch = &chs[k];
+                DlChunk *ch = &chs[k];
                 const uint8_t cf = ch->flags;
                 const bool isBeginBox = (cf & (DLC_F_BEGIN | DLC_F_AABB | DLC_F_MAT | DLC_F_TEXMODE3)) == (DLC_F_BEGIN | DLC_F_AABB);
                 const bool isMidBox   = (cf & (DLC_F_MIDPOLY | DLC_F_AABB | DLC_F_MAT | DLC_F_TEXMODE3)) == (DLC_F_MIDPOLY | DLC_F_AABB);
+                // Recheck each chunk: an earlier one can fill polygon RAM. Keeping this local
+                // also avoids a duplicate chunk loop with ARM GCC 14.
+                const bool roomP = polygonCountIn < 2048;
                 if (isBeginBox || isMidBox) {
                     int cres = dlTestAabb(fr, ch->minX, ch->maxX, ch->minY, ch->maxY, ch->minZ, ch->maxZ);
-                    if (cres == 1 && (nds_dlcull & 1) && noTex3 && roomP && vertexCountIn + (uint32_t)ch->nVtx <= 6144u) {
+                    if (cres == 1 && (nds_dlcull & 1) && noTex3 && roomP &&
+                        vertexCountIn + (uint32_t)ch->nVtx <= 6144u) {
                         bool canSkip = false;
                         if (isMidBox) {
                             // Mid-batch separate tris/quads: guaranteed complete polygon boundary if not last or next is midpoly/begin/end
@@ -6658,6 +7097,8 @@ void Gpu3D::replayDlRef(uint32_t dlId, int how, const uint8_t *nextCp, const uin
                         }
                     }
                 }
+                if (nds_dlquads && ch->quad != 0xffff && (isBeginBox || isMidBox) &&
+                    replayQuads(ch, dc0, dw0)) continue;
                 replayDlRange(dc0, ch->cmdOff, ch->cmdEnd, dw0 + ch->wordOff, e->nCmds);
             }
             return;

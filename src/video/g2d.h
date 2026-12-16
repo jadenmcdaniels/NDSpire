@@ -154,6 +154,9 @@ typedef struct g2d_batch_out {
  * When turn_at != NULL, handles arbitrary even/odd y_from and n using an internal 512-byte held RGB565 row.
  * Returns 1 if handled (affine ix/iy advanced by n lines), 0 to fall back to per-line g2d_draw_line. */
 int g2d_batch_565(g2d_engine *e, int y_from, int n, const g2d_batch_out *out);
+/* Internal batch entry for r3df_out.palette. packed is NULL or a native fb[0] layer
+ * with exact d3cov, no uniform rows and scratch space beyond its RGBA palette. */
+int g2d_batch_565_layer(g2d_engine *e, int y_from, int n, const g2d_batch_out *out, uint32_t *packed);
 /* If g2d_batch_565 held a trailing even RGB565 row for engine (0/1) on an odd mid-frame turn split, convert it
  * back to RGB6 into dst_rgb6 and clear the held flag (returns 1 if a row was flushed, 0 otherwise). */
 int g2d_fast_take_held(g2d_engine *e, uint32_t *dst_rgb6);

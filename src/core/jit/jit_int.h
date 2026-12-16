@@ -40,7 +40,7 @@ typedef struct jit_site {
     uint8_t  tail;            /* guest register that takes r0 after the call (JIT_TAIL_NONE = none); LDM/STM: the
                                * words of transfer code the C path skips */
     uint16_t pend;            /* the block's cycles not yet charged to r12 at this site */
-    uint16_t pad;
+    uint16_t data;            /* pinned host register for scalar transfers, or 0 */
 } jit_site_t;
 /* a direct exit */
 typedef struct jit_exit {
@@ -76,6 +76,10 @@ enum {
     JS_HLERET,                /* stage 5 step 1: the HLE IRQ return word (stub_hleret) */
     JS_IND_ARM_F, JS_IND_THUMB_F,   /* dec06 jitfmt (JF_ICHK): the check points' probes that test the budget themselves */
     JS_SPIA, JS_SPDB,         /* jit-dense (JF_SPBLK): the ARM9's LDMIA sp! / STMDB sp!: the base's writeback, then stub9_blkr / blkw */
+    JS_IND_ARM_F0,            /* ARM9 fused probe with a 128-pair front cache */
+    JS_LDREG,                 /* + 7 * JM_LD{32,16,8} + host register - 4 */
+    JS_STREG = JS_LDREG + 21, /* + host register - 4 */
+    JS_LDRET = JS_STREG + 7,  /* two words per pinned load destination */
     JS_COUNT
 };
 
@@ -98,7 +102,7 @@ typedef struct jit_out {
 } jit_out_t;
 
 struct jit_sitec { uint32_t lr, pc; const interp_rec_t *rec; uint16_t pend, cyc; uint8_t tail, thumb, noexit, tk; };
-/* tk bit 0: a thunk was tried; bit 1: the site's next two instructions are in its block (jit_site_fill) */
+/* tk bit 0: a thunk was tried; bit 1: the site's next two instructions are in its block (jit_site_fill), bits 2+ = data */
 #define JIT_SC_N 512          /* the site cache (jit.c jit_site): 256 missed 0.7K times a frame on MKDS */
 #define JM_LD32RAW 8          /* jit_mem_access: a word as LDM reads it (no rotation) */
 
@@ -413,7 +417,7 @@ uint32_t jit_emit_block(interp_cpu_t *st, const interp_blk_t *b, uint32_t count,
 /* Thunk emitters synchronize words written to w (JIT_THK_WORDS at most) and return their count,
  * or 0 if the thunk cannot be encoded. */
 uint32_t jit_emit_thunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t addr, int32_t pend1, uint32_t fn, int cls,
-                        uint32_t generic, int inl);
+                        uint32_t generic, int inl, int data);
 /* a code-page store thunk (stub7_cw*, stub7_cwblk) or an I/O run's (stub_ioblk): r2 = pend - 1, r3 = the TLB entry or
  * the run's jit_ioblk_t, then the shared stub */
 uint32_t jit_emit_cwthunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t entry, int32_t pend1, int stub);
@@ -432,7 +436,7 @@ uint32_t jit_io_family(interp_cpu_t *st, uint32_t a, int size, int store, uint32
 uint32_t jit_emit_io_span(interp_cpu_t *st, uint32_t at, uint32_t *w, int32_t pend1, uint32_t generic,
                           uint32_t addr, uint32_t direct, uint32_t due);
 uint32_t jit_emit_fthunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t base, uint32_t lo, uint32_t n,
-                         uint32_t amask, const uint16_t *runs, int32_t pend1, uint32_t fn, int cls, uint32_t generic);
+                         uint32_t amask, const uint16_t *runs, int32_t pend1, uint32_t fn, int cls, uint32_t generic, int data);
 int jit_io_thunk_ok(interp_cpu_t *st, uint32_t a);
 /* sdk-leaf: the interrupt registers' store functions an SDK leaf's intrinsic calls through stub_io_x (interp_glue.cpp jit_tk_w_ime / ie / if) */
 void jit_sdk_fns(uint32_t *w_ime, uint32_t *w_ie, uint32_t *w_if);
@@ -467,7 +471,7 @@ extern void stub_hit(void), stub_exit_direct(void), stub_inval_c(void), stub_inv
             stub_ind_arm_nc(void), stub_ind_thumb_nc(void), stub_ind_empty(void), stub_run(void), stub_msrc(void),
             stub_io(void), stub_io_x(void), stub7_cw32(void), stub7_cw16(void), stub7_cw8(void),
             stub_msrcf(void), stub7_cwblk(void), stub_ioblk(void), stub_mrs_spsr(void), stub_msr_spsr(void),
-            stub_ind_arm_f(void), stub_ind_thumb_f(void);
+            stub_ind_arm_f(void), stub_ind_thumb_f(void), stub_ind_arm_f0(void);
 #define JIT_MEM_STUBS(X) X(ld32) X(ld16) X(ld8) X(lds16) X(lds8) X(st32) X(st16) X(st8)
 #define JIT_DECL9(n) extern void stub9_##n(void);
 #define JIT_DECL7(n) extern void stub7_##n(void);
@@ -475,6 +479,11 @@ JIT_MEM_STUBS(JIT_DECL9) JIT_MEM_STUBS(JIT_DECL7)
 extern void stub_log_st32(void), stub_log_st16(void), stub_log_st8(void);
 extern void stub9_blkr(void), stub9_blkw(void), stub7_blkr(void), stub7_blkw(void), stub_blk_slow(void);
 extern void stub9_blkru(void), stub9_blkwu(void), stub7_blkru(void), stub7_blkwu(void), stub_eret(void);
+#define JIT_REGS(X) X(4) X(5) X(6) X(7) X(8) X(9) X(10)
+#define JIT_DECLREG(r) extern void stub9_ld32_##r(void), stub9_ld16_##r(void), stub9_ld8_##r(void), stub9_st32_##r(void);
+JIT_REGS(JIT_DECLREG)
+#undef JIT_DECLREG
+extern void stub9_ldret(void);
 extern void stub9_spia(void), stub9_spdb(void);
 extern void stub_hleret(void);
 #endif

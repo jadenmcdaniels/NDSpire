@@ -96,6 +96,7 @@ public:
     void setLazy(uint32_t batch);
     uint32_t lazyBatch() const { return batchMax; }
     bool windowOpen() const { return winLen != 0; }
+    uint32_t windowLength() const { return winLen; } // (spu_mix: the open window's length, 0 when none)
 #ifdef SPU_STATS
     void syncW() { statAccess(true); rewind(); }
     void statAccess(bool write);
@@ -118,7 +119,7 @@ public:
     void lateShift(uint32_t cycles) { nextSample -= cycles; deferEnd -= cycles; } // Core::resetCycles
 
     // dec13 spu-late (DEVNOTES "SPU samples deferred while the ARM7 is halted"; headless spudefer=N, nds_spu_defer,
-    // default 32 in loose slice mode; 0 = off): a sample's event that finds the ARM7 halted and no capture unit
+    // default 256 (32 before p60/A3) in loose slice mode; 0 = off): a sample's event that finds the ARM7 halted and no capture unit
     // running, with every enabled channel decoded ahead in the open window (or none enabled), queues the next event
     // at the window's next start (at most N samples on) instead of the next sample. The samples between are pure:
     // they read no guest memory and store nothing (memoDecodedSamples' rule), so they are mixed later (deferMix: at

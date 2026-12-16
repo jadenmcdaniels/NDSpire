@@ -37,11 +37,17 @@ extern "C" {
 }
 
 int Settings::highRes3D = 0;
-extern "C" int nds_dlcache, nds_dlcull, nds_gxq;
+extern "C" int nds_dlcache, nds_dlcull, nds_gxq, nds_geomlogs;
 extern "C" uint32_t nds_dl_culled, nds_dl_cchunks;
+
+enum QuadCase {
+    Ordinary, Skewed, CornerNormal, InheritedTex, TexMatrix, Rotated, VertexLimit, PolygonLimit, BankFull, ModeSwitch
+};
 
 // (gpu_3d.h: a friend in the standalone builds) what a culled list leaves that no register shows
 struct GeomPeek {
+    static void clipBounds(Gpu3D *cached, Gpu3D *raw, const uint32_t *words, uint32_t nw, int gap);
+    static void quads(Gpu3D *a, Gpu3D *b, const uint32_t *words, uint32_t nw, QuadCase scenario);
     // the counts NooDS keeps for the vertex RAM and the strip (RAM_COUNT is two of them)
     static void counts(const Gpu3D *e, uint32_t *o) {
         o[0] = e->vertexCountIn; o[1] = e->polygonCountIn; o[2] = (uint32_t)e->vertexCount; o[3] = e->clockwise;
@@ -63,6 +69,26 @@ struct GeomPeek {
             CHECK(a->savedVertex.color == b->savedVertex.color);
             CHECK(a->lightDiffMask == b->lightDiffMask && a->lightSpecMask == b->lightSpecMask);
         }
+    }
+
+    static void polygonLimit(Gpu3D *cached, Gpu3D *raw, const uint32_t *words, uint32_t n,
+                             unsigned polygons, uint32_t expected, unsigned culls) {
+        CHECK(cached->dlAlloc());
+        if (!cached->dlEntries) return;
+        Gpu3D::DlEntry *e = cached->dlEntries;
+        CHECK(cached->dlBuild(e, 0, 0, words, n) == 1);
+        CHECK_EQ_U32(e->nChunks, 2);
+        for (auto gpu : {cached, raw}) {
+            gpu->polygonCountIn = polygons;
+            gpu->vertexCountIn = gpu->processCount = 2049;
+            gpu->polygonAttr = 0x1F00C0;
+        }
+        const uint32_t before = nds_dl_cchunks;
+        cached->replayDlRef(0, Gpu3D::REPLAY_IN, nullptr, nullptr, nullptr);
+        raw->replayDlRange(cached->dlCmds + e->cmdOff, 0, e->nCmds, cached->dlWords + e->wordOff, e->nCmds);
+        CHECK_EQ_U32(raw->readRamCount(), expected);
+        CHECK_EQ_U32(cached->readRamCount(), expected);
+        CHECK_EQ_U32(nds_dl_cchunks - before, culls);
     }
 
     // Test a summary against the existing culled walk. The first partial vertex
@@ -119,6 +145,26 @@ struct GeomPeek {
         if (c0 < nc && memcmp(a->recCmd[s] + c0, b->recCmd[s] + c0, nc - c0)) return false;
         if (w0 < nw && memcmp(a->recWord[s] + w0, b->recWord[s] + w0, (nw - w0) * 4)) return false;
         return !memcmp(a->stateLog, b->stateLog, a->stateN * 4) && !memcmp(a->mtxOps, b->mtxOps, a->mtxOpN * 4);
+    }
+    // Compare the old decoder with the fused ARM recorder, including partial
+    // packed groups. Use lazyRun directly to see where the log reserve stops it.
+    static void logs(Gpu3D *a, Gpu3D *b, const uint32_t *p, uint32_t n, uint32_t states, uint32_t matrices) {
+        for (auto e : {a, b}) {
+            e->setSkip(true);
+            e->gxStat = 0x06000000u;
+            CHECK(e->skipping());
+            e->stateN = states;
+            e->mtxOpN = matrices;
+            memset(e->stateLog, 0, states * 4);
+            memset(e->mtxOps, 0, matrices * 4);
+        }
+        nds_geomlogs = 0;
+        auto left = a->lazyRun(p, p + n);
+        nds_geomlogs = 1;
+        CHECK(left == b->lazyRun(p, p + n));
+        bool recorded;
+        CHECK(recSame(a, b, 0, 0, &recorded) && recorded);
+        CHECK(a->gxStat == b->gxStat && a->matrixQueue == b->matrixQueue && a->testQueue == b->testQueue);
     }
     // a run open (1), and open outside skip mode (2): the GXFIFO paths test it only in skip mode (gpu_3d.h, dlOpenWords)
     static int runOpen(const Gpu3D *e) { return !e->dlOpenWords ? 0 : (e->geomFlags & Gpu3D::GF_SKIP) ? 1 : 2; }
@@ -198,6 +244,103 @@ static Gpu3D *mk() {
 }
 static void drop(Gpu3D *e) { e->~Gpu3D(); free(e); }
 
+// Both quads lie above the top plane. With the large matrix, x + w
+// wraps on the first plane and the ordinary clipper keeps both polygons.
+void GeomPeek::clipBounds(Gpu3D *cached, Gpu3D *raw, const uint32_t *words, uint32_t nw, int gap) {
+    CHECK(cached->dlAlloc());
+    if (!cached->dlEntries) return;
+    auto e = cached->dlEntries;
+    CHECK(cached->dlBuild(e, 0, 0, words, nw) == 1);
+    const int32_t large[] = {45000000, 40904000, 0, 45000000, 45000000, 45000000, 0, 45000000,
+                             45000000, 45000000, 0, 45000000, 0, 32000000, 0, 0};
+    const int32_t near[] = {4096, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4096 + gap, 0, 4096};
+    for (auto gpu : {cached, raw}) {
+        gpu->polygonAttr = 0x1F00C0;
+        gpu->clipDirty = false;
+        memcpy(gpu->clip.data, gap ? near : large, sizeof(large));
+    }
+    uint32_t before = nds_dl_culled;
+    cached->replayDlRef(0, Gpu3D::REPLAY_IN, nullptr, nullptr, nullptr);
+    raw->replayDlRange(cached->dlCmds + e->cmdOff, 0, e->nCmds, cached->dlWords + e->wordOff, e->nCmds);
+    CHECK_EQ_U32(raw->readRamCount(), gap ? 0 : 0x100002);
+    CHECK_EQ_U32(cached->readRamCount(), raw->readRamCount());
+    CHECK_EQ_U32(nds_dl_culled - before, gap > 13);
+}
+
+static void testClipBounds() {
+    Stream s;
+    s.cmd1(0x40, 1);
+    s.flush();
+    for (int q = 0; q < 2; ++q) {
+        for (int x : {-32768, 22000, -32768, 22000}) {
+            uint32_t v[] = {(uint32_t(x) << 16) | uint16_t(x), uint16_t(x)};
+            s.cmd(0x23, v);
+        }
+    }
+    s.cmd(0x41);
+    s.done();
+    nds_dlcull = 1;
+    for (int gap : {0, 13, 14}) {
+        Gpu3D *a = mk(), *b = mk();
+        GeomPeek::clipBounds(a, b, s.w, s.n, gap);
+        drop(a); drop(b);
+    }
+}
+
+// One visible quad, then a second BEGIN with two offscreen quads. At 2047 the
+// first chunk fills polygon RAM, so the next eight vertices stay in vertex RAM.
+static void testPolygonLimit() {
+    Stream s;
+    for (int left : {-500, 6000}) {
+        s.cmd1(0x40, 1);
+        s.flush();
+        for (int q = 0; q < (left < 0 ? 1 : 2); ++q) {
+            for (int i = 0; i < 4; ++i) {
+                int x = left + (i == 1 || i == 2 ? 1000 : 0);
+                int y = i < 2 ? -500 : 500;
+                uint32_t v[] = {(uint32_t(y) << 16) | uint16_t(x), 0};
+                s.cmd(0x23, v);
+            }
+        }
+        s.cmd(0x41);
+        s.flush();
+    }
+    nds_dlcull = 1;
+    auto run = [&](unsigned polygons, uint32_t expected, unsigned culls) {
+        Gpu3D *a = mk(), *b = mk();
+        GeomPeek::polygonLimit(a, b, s.w, s.n, polygons, expected, culls);
+        drop(a); drop(b);
+    };
+    run(2046, 0x080507FF, 1);
+    run(2047, 0x080D0800, 0);
+    run(2048, 0x080D0800, 0);
+}
+
+static void testLogs() {
+    Stream stream;
+    uint32_t args[32];
+    for (unsigned i = 0; i < 32; ++i) args[i] = 0x12345678u * (i + 1);
+    for (unsigned i = 0x16; i <= 0x1C; ++i) {
+        stream.cmd1(0x10, i);
+        stream.cmd1(0x29, i);
+        stream.cmd(i, args);
+        stream.cmd1(0x33, i);
+    }
+    for (unsigned i : {0x11, 0x12, 0x13, 0x14, 0x15, 0x22, 0x23, 0x41, 0x30, 0x31, 0x32, 0x34})
+        stream.cmd(i, args);
+    stream.done();
+    auto run = [&](unsigned count, unsigned states, unsigned matrices) {
+        Gpu3D *a = mk(), *b = mk();
+        GeomPeek::logs(a, b, stream.w, count, states, matrices);
+        drop(a);
+        drop(b);
+    };
+    for (unsigned i = 0; i <= stream.n; ++i) run(i, 0, 0);
+    run(stream.n, GEOM_SLOG - stream.n, GEOM_OPS - GPU3D_BATCH / 2 - 4 * stream.n - 4);
+    run(stream.n, GEOM_SLOG - 1, 0);
+    run(stream.n, 0, GEOM_OPS - GPU3D_BATCH / 2);
+}
+
 static void testExits() {
     Stream s;
     const uint32_t v[2] = {0xC3F00100u, 0x1337u};
@@ -257,6 +400,87 @@ static uint8_t *stateOf(Gpu3D *e, long *size) {
     if (b && fread(b, 1, *size, f) != (size_t)*size) { free(b); b = nullptr; }
     fclose(f);
     return b;
+}
+
+// Compare the complete serialized state against ordinary command replay,
+// including the unused vertex slots left by consecutive off-screen quads.
+void GeomPeek::quads(Gpu3D *a, Gpu3D *b, const uint32_t *words, uint32_t nw, QuadCase scenario) {
+    CHECK(a->dlAlloc());
+    if (!a->dlEntries) return;
+    auto e = a->dlEntries;
+    CHECK(a->dlBuild(e, 0, 0, words, nw) == 1);
+    CHECK(e->nChunks == 2);
+    unsigned expected = 0;
+    if (scenario == Ordinary || scenario == ModeSwitch) expected = 10;
+    if (scenario == Skewed || scenario == CornerNormal || scenario == InheritedTex) expected = 2;
+    if (scenario == BankFull) expected = a->quadBank()->used = 2048;
+    for (int pass = 0; pass < 4; ++pass) {
+        for (auto g : {a, b}) {
+            g->skimArm = 0;
+            g->polygonAttr = 0x1f0001 | ((pass & 3) << 6);
+            g->lightColorCmd(0x73ac - pass);
+            g->lightVectorCmd(0x201ff);
+            g->difAmbCmd(0x12347fff);
+            g->speEmiCmd(0x1f0000 * pass);
+            g->textureCoordMode = scenario == TexMatrix ? 1 : 0;
+            if (scenario == ModeSwitch) g->textureCoordMode = pass;
+            g->clip.data[4] = scenario == Rotated ? 1 : 0;
+            g->clip.data[7] = pass * -91;
+            g->clip.data[9] = 105 + pass;
+            g->clip.data[11] = pass * 243;
+            g->clip.data[12] = pass * 973;
+            g->clip.data[13] = pass * 337;
+            if (scenario == Ordinary && pass == 2) g->clip.data[15] = -4096;
+            else g->clip.data[15] = 4096;
+            if (scenario == VertexLimit) g->vertexCountIn = 6130;
+            if (scenario == PolygonLimit) g->polygonCountIn = 2047;
+        }
+        a->replayDlRef(0, Gpu3D::REPLAY_IN, nullptr, nullptr, nullptr);
+        b->replayDlRange(a->dlCmds, 0, e->nCmds, a->dlWords, e->nCmds);
+        CHECK(a->quadBank()->used == expected);
+        long an = 0, bn = 0;
+        uint8_t *as = stateOf(a, &an), *bs = stateOf(b, &bn);
+        CHECK(as && bs && an == bn && !memcmp(as, bs, an));
+        free(as); free(bs);
+    }
+    a->dlReset();
+    CHECK(!a->quadBank()->used);
+}
+
+static void testQuads() {
+    int old = nds_dlcull;
+    nds_dlcull = 0;
+    for (QuadCase scenario : {Ordinary, Skewed, CornerNormal, InheritedTex, TexMatrix, Rotated,
+                              VertexLimit, PolygonLimit, BankFull, ModeSwitch}) {
+        Stream s;
+        s.cmd1(0x40, 1);
+        for (int i = 0; i < 10; ++i) {
+            if (i % 3 == 0) s.cmd1(0x21, 0xc007fc00u + i);
+            int x = (i == 1 || i == 2) ? -9000 : i * 640 - 2304;
+            int y = (i == 3 || i == 4) ? 6400 : -1024;
+            for (int j = 0; j < 4; ++j) {
+                int k = i & 1 ? (4 - j) & 3 : j;
+                int dx = k == 1 || k == 2 ? 1536 : 0;
+                int dy = k >= 2 ? 2048 : 0;
+                if (scenario == Skewed && i == 5 && j == 2) dx++;
+                if (scenario == CornerNormal && i == 0 && j == 1) s.cmd1(0x21, 0x1234);
+                if (scenario != InheritedTex || i || j) s.cmd1(0x22, 0x80011234u + j * 0x1234567u + i);
+                uint32_t v[] = {(uint16_t)(x + dx) | ((uint32_t)(y + dy) << 16), 128};
+                if (!i && !j) s.cmd1(0x24, (((v[0] >> 6) & 1023) | (v[0] >> 22 << 10) | (2 << 20)));
+                else if (j == 1 && (i & 1)) s.cmd1(0x27, (v[0] >> 16) | (v[1] << 16));
+                else if (j == 1) s.cmd1(0x26, (v[0] & 0xffff) | (v[1] << 16));
+                else if (j || i == 8) s.cmd1(0x25, v[0]); // second chunk inherits Z
+                else s.cmd(0x23, v);
+            }
+        }
+        s.cmd1(0x22, 0x13579bdf);
+        s.cmd(0x41);
+        s.done();
+        Gpu3D *a = mk(), *b = mk();
+        GeomPeek::quads(a, b, s.w, s.n, scenario);
+        drop(a); drop(b);
+    }
+    nds_dlcull = old;
 }
 
 static uint32_t compares, bad, semBad, vtxDiff;
@@ -773,8 +997,12 @@ static void scene(const char *name, int sc, int frames) {
 
 void suite_run(void) {
     setvbuf(stdout, nullptr, _IONBF, 0);
+    testQuads();
+    testLogs();
     testExits();
     { Gpu3D *a = mk(), *b = mk(); GeomPeek::lighting(a, b); drop(a); drop(b); }
+    testPolygonLimit();
+    testClipBounds();
     // pass 1: the cache without the culling (nds_dlcull 0): the state files equal after every swap. Pass 2: with the
     // culling (1): what a game and the rasteriser can see equal (the built lists polygon by polygon, the register
     // reads, RAM_COUNT mid-frame and the strip's counts behind it) and the state files but the fields no command

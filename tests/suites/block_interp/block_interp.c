@@ -48,11 +48,15 @@ static uint32_t caddr(int cpu) { return (cpu ? CODE7 : CODE9) + 0x800 + (rnd() &
 static const uint32_t modes[] = { 0x10, 0x11, 0x12, 0x13, 0x17, 0x1B, 0x1F };
 
 typedef struct { const char *name; uint32_t cases, fail, printed; } cls_t;
-static cls_t cls[64];
+static cls_t cls[80];
 static int ncls;
 static cls_t *C(const char *n)
 {
     for (int i = 0; i < ncls; i++) if (!strcmp(cls[i].name, n)) return &cls[i];
+    if ((unsigned) ncls >= sizeof cls / sizeof cls[0]) {
+        CHECK(0 && "test class table full");
+        return &cls[0];
+    }
     cls[ncls].name = n;
     return &cls[ncls++];
 }
@@ -720,6 +724,102 @@ static void mem_region(const char *name, int cpu, uint32_t base, int readback)
         }
     }
 }
+/* LDR[EQ] rN,[rN]: the patched call must still take the address from the
+ * pin. Exercise the inline IME, GXSTAT handler and DMA family returns.
+ * The first call takes the slow path and patches the site exactly once.
+ * Keep that same translation through RAM misses and a skipped LDREQ. */
+static void mem_pinned_io(uint32_t r, uint32_t pc)
+{
+    static const uint32_t io[] = { 0x04000208u, 0x04000600u, 0x040000B8u };
+    const uint32_t ram = DATA + 0x2400;
+    blk_test_write(A, 0, ram, 4, 0xA1B2C3D4u);
+    blk_test_write(B, 0, ram, 4, 0xA1B2C3D4u);
+    cls_t *test = C("pinned io");
+    for (unsigned k = 0; k < 6; k++) {
+        uint32_t a = io[k % 3], w = (k < 3 ? 0xE5900000u : 0x05900000u) | r << 16 | r << 12;
+        /* Also hit DMA3CNT with the thunk made for DMA0CNT. */
+        uint32_t addr[] = { a, a, ram, ram + 1, ram + 2, ram + 3, a, k % 3 == 2 ? 0x040000DCu : a };
+        uint32_t plain = 0;
+        for (unsigned on = 0; on < 2; on++) {
+            nds_jit_memreg = on ? 63 : 0;
+            uint32_t site = pc + 32 * k + 16 * on;
+            put_code(0, site, 0, w);
+            uint32_t before = blk_test_jit_thunks(B, 0);
+            for (unsigned t = 0; t < sizeof addr / sizeof addr[0]; t++) {
+                blk_test_cpu_t st;
+                state(&st, 0, 0, 0x1F);
+                st.r[15] = site;
+                st.r[r] = addr[t];
+                if (k >= 3) {
+                    if (t == 6) st.cpsr &= ~0x40000000u;
+                    else st.cpsr |= 0x40000000u;
+                }
+                uint64_t slow = blk_test_slow(B, 0);
+                one_run(test, test->name, 0, 0, w, &st);
+                CHECK_EQ_U32(blk_test_jit_thunks(B, 0) - before, 1);
+                CHECK_EQ_U32((uint32_t) (blk_test_slow(B, 0) - slow), t == 0);
+                if (!t) {
+                    uint32_t code[32], n = blk_test_jit_code(B, 0, site, code, 32);
+                    CHECK(n > 0 && n < 32);
+                    if (!on) plain = n;
+                    else CHECK_EQ_U32(n + 2, plain);   /* no address or result MOV in the block */
+                }
+            }
+        }
+    }
+}
+
+/* Pinned scalar transfers: check the emitted length as well as the result.
+ * Each mask has its own sites. First cover ordinary slow I/O returns
+ * with logging on, then patch separate sites with direct I/O enabled.
+ * Store-base aliasing must capture the old value before post-indexing. */
+static void mem_pinned(void)
+{
+    static const uint32_t regs[] = { 0, 1, 2, 3, 4, 5, 14 };
+    static const uint32_t ops[] = { 0xE5980000u, 0xE1D800B0u, 0xE5D80000u, 0xE5880000u };
+    int saved = nds_jit_memreg;
+    uint32_t lens[5][7];
+    for (unsigned on = 0; on < 2; on++) {
+        nds_jit_memreg = on ? 15 : 0;
+        for (unsigned i = 0; i < 7; i++) {
+            uint32_t r = regs[i], pc = CODE9 + 0x18000 + on * 0x1000 + i * 0x100;
+            for (unsigned k = 0; k < 5; k++) {
+                uint32_t w = (k == 4 ? 0xE5900000u | (r << 16) : ops[k]) | (r << 12);
+                for (unsigned t = 0; t < 7; t++) {
+                    blk_test_cpu_t st;
+                    state(&st, 0, 0, 0x1F);
+                    st.r[15] = pc + k * 16;
+                    st.r[8] = t < 2 || t == 6 ? (k ? 0x04000208u : 0x04000600u) : DATA + 0x1800 + t;
+                    st.r[r] = t < 2 || t == 6 ? 0 : 0xC0A0B000u + 16 * i + t;
+                    if (k == 4) st.r[r] = st.r[8];   /* ldr rN,[rN] enters at the preceding mov */
+                    one("pinned", 0, 0, w, &st);
+                    if (k == 3 && t >= 2 && t < 6)
+                        CHECK_EQ_U32(blk_test_read(B, 0, st.r[8] & ~3u, 4), st.r[r]);
+                    if (!t) {
+                        uint32_t code[32], n = blk_test_jit_code(B, 0, st.r[15], code, 32);
+                        CHECK(n > 0 && n < 32);
+                        if (!on) lens[k][i] = n;
+                        else CHECK_EQ_U32(n + (k == 4 ? 2u : 1u), lens[k][i]);
+                    }
+                }
+            }
+            for (unsigned k = 0; k < 4; k++) {
+                blk_test_cpu_t st;
+                state(&st, 0, 0, 0x1F);
+                st.r[15] = pc + 0x80 + k * 16;
+                st.r[r] = DATA + 0x2000 + 16 * i + 4 * k;
+                uint32_t op = k == 0 ? 0xE4800004u : k == 1 ? 0xE5A00004u : k == 2 ? 0xE6800000u | r : 0xE4900004u;
+                one("pinned", 0, 0, op | (r << 16) | (r << 12), &st);
+                if (k != 3) CHECK_EQ_U32(blk_test_read(B, 0, st.r[r] + (k == 1 ? 4u : 0u), 4), st.r[r]);
+            }
+        }
+    }
+    blk_test_jit_iod(B, 0);   /* store logging disables direct I/O and thunk creation */
+    for (unsigned i = 0; i < 7; i++) mem_pinned_io(regs[i], CODE9 + 0x1B000 + i * 0x100);
+    blk_test_jit_iod(B, 1);
+    nds_jit_memreg = saved;
+}
+
 static void mem_sweep(void)
 {
     /* ARM9: ITCM and a mirror, main RAM and a mirror, the DTCM (direct boot's), shared WRAM, I/O, palette, VRAM
@@ -2545,6 +2645,7 @@ void suite_run(void)
     irq_hle(1, 1500);
     io_block7();
     zone_refill_partial();
+    mem_pinned();
     if (0)
 #endif
     for (int cpu = 0; cpu < 2; cpu++) {

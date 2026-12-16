@@ -78,11 +78,14 @@ public:
     // r3d4: per line, 1 when getLine hands out the fast mode's uniform row (every word the same: no polygon drew on
     // the line); g2d reads it (g2d_engine.d3uni) to skip a 3D line that draws nothing
     const uint8_t *uniformLines() const { return fastOut.uni; }
+    // Only the synchronous g2d batch understands this layout. No getLine during that batch.
+    uint32_t *packedLayer() { return fastOut.palette && !activeThreads ? framebuffer[0] : nullptr; }
     const uint8_t *covLines() const { return fastOut.cov; }
     uint32_t frameGenVal() const { return frameGen; }
     void bumpFrameGen() { frameGen++; if (!frameGen) frameGen = 1; }
     // tests/suites/v2d: the lines with lines[l] != 0 handed out as the uniform row of `value` (as the fast mode does)
     void testUniform(uint32_t value, const uint8_t *lines) {
+        if (fastOut.palette) r3df_out_unpack(&fastOut, framebuffer[0]);
         for (int x = 0; x < 256; x++) fastOut.row[x] = value;
         fastOut.u = value; fastOut.rowOk = 1;
         for (int l = 0; l < 192; l++) { fastOut.uni[l] = lines[l] != 0; fastOut.cov[l] = 0; }
@@ -90,6 +93,7 @@ public:
         bumpFrameGen();
     }
     // tests/suites/r3d (extern "C" wrappers r3d_test_* at the end of gpu_3d_renderer.cpp)
+    friend struct V2DPaletteTest;
     friend void r3d_test_reset(void *h);
     friend void r3d_test_write_clear(void *h, int which, uint32_t value);
     static int testFrame(Gpu3DRenderer *a, Gpu3DRenderer *b, char *msg, int msgLen);

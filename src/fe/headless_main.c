@@ -69,10 +69,13 @@
  *     gxfast=1|2        with slices=1: geometry commands run without GPU3D_COMMANDS events (1: eager drain;
  *                       2: batched lazy drain keeping WRITERUN_ASM, JIT thunks and geomskip; default 0)
  *     spubatch=N        with slices=1: the SPU decodes its channels up to N samples ahead (spu2; 0/1 = at each sample)
+ *     spubatchhle=N     p60/A3 (spu.cpp nds_spu_batch_hle, default 256): windows end at the audible SND HLE's next event
+ *                       and, at full length, last up to N samples; 0 = windows of spubatch alone
  *     jitswi7=0         with jit=1: the ARM7's BIOS table calls (SWI 0x1B GetPitchTable, 0x1C GetVolumeTable) through
  *                       the JIT's C case as before, not as a table read in translated code (dec05 arm7; default 1)
  *     jitcut=MASK       with jit=1: the dec06 cpucuts items (cpu_select.h JCUT_*; default all on): 1 the ARM9's wait for
  *                       interrupt and the ARM7's HLE halt SWI in translated code; a clear bit: the C case as before
+ *     jitmemreg=MASK    scalar memory and ALU optimizations (src/core/jit/jit.h JMR_*, default 63)
  *     jitfmt=MASK       with jit=1: the block format's cuts (dec06 jitfmt; src/core/jit/jit.h JF_*, default 15): 1 an
  *                       indirect branch's lookaside probe tests the target's budget itself and enters its body, 2 a
  *                       conditional forward B exits in line (sub<c> r12; b<c>) as a backward one does; jit-dense
@@ -86,7 +89,7 @@
  *                       addresses keep the C path, and a family holding one gets no family thunk (TESTING "Bisecting")
  *     spuev=N           with slices=1: one SPU event every N samples, the samples due mixed at it and before every SPU
  *                       register access (ev1, class S: timing differs, default 0 = every sample)
- *     spudefer=N        dec13 (spu.cpp nds_spu_defer, default 32; loose slice mode): while the ARM7 is halted and no
+ *     spudefer=N        dec13 (spu.cpp nds_spu_defer, default 256, 32 before p60/A3; loose slice mode): while the ARM7 is halted and no
  *                       capture unit runs, a sample event defers up to N decoded or silent samples (exact); 0 = off
  *     dmanow=1          with slices=1: a DMA's start runs at its trigger's time, not one cycle later (ev1, class S)
  *     loose=0|1         dec11 (core.cpp nds_loose, default 1): with slices=1 the calculator's loose timing: gxfast=2
@@ -110,6 +113,10 @@
  *                       A/B; same pictures: src/video/r3d/r3df_raster.c r3df_small_poly)
  *     r3ddirect=0       the fast mode with every frame's colour through its ring and the copy (1, the default: frames
  *                       with edge marking and blending and no fog draw it straight into the output; same pictures)
+ *     scanpalette=N   one-word packed scan, off (0), immediate RGBA (1), indexed output (2, default).
+ *     scanstream=MASK  packed scan axis-aligned UVs (1), opaque singletons (2), fast profiles (4), default 7.
+ *     scancuts=MASK     ARM packed scan: wide perspective (1), mixed alpha tiles (2), default 3.
+ *                       With either bit clear the respective rows use the scalar reference.
  *     r3dcuts=MASK      the fast mode's exact cuts of lane dec06-rastcuts (r3df.h R3DF_CUT_*, default all on): a bit
  *                       clear turns that one off (the pictures are the same either way); r3dcuts=0 all off;
  *                       r3dcuts=1 turns off bit 1, the one-pass white W kernels (lane dec11-wpass)
@@ -304,6 +311,9 @@ extern int nds_r3d_mode __attribute__((weak));
 extern int nds_mem_log __attribute__((weak));
 extern int r3df_walk2 __attribute__((weak));    /* the fast rasteriser's stepping walker (r3df.h): r3dwalk2=0 turns it off */
 extern int r3df_direct __attribute__((weak));   /* the fast rasteriser's direct colour (r3df.h): r3ddirect=0 turns it off */
+extern int r3df_scan_palette __attribute__((weak));
+extern int r3df_scan_stream __attribute__((weak));
+extern int r3df_scan_cuts __attribute__((weak));
 extern int r3df_cuts __attribute__((weak));     /* the fast rasteriser's exact cuts (r3df.h R3DF_CUT_*): r3dcuts=MASK */
 extern int nds_sram __attribute__((weak));      /* M7 (src/core/sram/sram.c): sram=1 level 1, 2 level 2, 3 TEST, 4 TEST 2 (tables only) */
 int sram_active(void) __attribute__((weak));
@@ -336,10 +346,12 @@ extern int nds_geom_skim_diff __attribute__((weak)); /* dec06-geomcuts (gpu_3d.c
 extern void nds_geom_skim_stats(uint32_t *out) __attribute__((weak));
 static int geom_skim_report;
 extern int nds_memo __attribute__((weak)); /* dec05 memo (src/core/cpu/irq_memo.h): memo=0|1|2 */
-extern int nds_memo_x __attribute__((weak)); /* dec12-harvest (irq_memo_glue.h): memox=0|1, idle H-blank lines batched */
+extern int nds_memo_x __attribute__((weak)); /* memox bit 0 idle line batching, bit 1 running IRQ replay, bit 2 idle ranges across SPU refills */
 extern uint32_t nds_memo_full __attribute__((weak));
 extern uint32_t nds_memo_cut __attribute__((weak));
+extern int nds_vram_fast __attribute__((weak)); /* vramfast=0 uses the full VRAMCNT rebuild */
 extern uint32_t nds_spu_batch __attribute__((weak)); /* spu2 (spu.cpp): spubatch=N, slice mode's mixing window */
+extern uint32_t nds_spu_batch_hle __attribute__((weak)); /* p60/A3 (spu.cpp): spubatchhle=N, the windows the SND HLE bounds */
 extern int nds_dma_now __attribute__((weak)); /* ev1 (dma.cpp): dmanow=1, slice mode's DMA starts without the +1 */
 extern int nds_loose __attribute__((weak)); /* dec11 (core.cpp): loose=0|1, the calculator's loose timing (default 1) */
 extern uint32_t nds_spu_events __attribute__((weak)); /* ev1 (spu.cpp): spuev=N, slice mode's SPU event every N samples */
@@ -842,6 +854,7 @@ int main(int argc, char **argv)
         else if (!strncmp(a, "jit=", 4)) nds_cpu_jit = atoi(a + 4);
         else if (!strncmp(a, "jitarena=", 9)) nds_jit_arena_kb = (uint32_t) strtoul(a + 9, 0, 0);
         else if (!strncmp(a, "jitla=", 6)) nds_jit_lookaside = atoi(a + 6);
+        else if (!strncmp(a, "jitla0=", 7)) nds_jit_la0 = atoi(a + 7);
         else if (!strncmp(a, "jitla2=", 7)) nds_jit_la2 = atoi(a + 7);   /* cpu-stubs P4: the second-level lookaside */
         else if (!strncmp(a, "jitlink=", 8)) nds_jit_link = atoi(a + 8);
         else if (!strncmp(a, "jitmax=", 7)) nds_jit_max_recs = (uint32_t) strtoul(a + 7, 0, 0);
@@ -852,6 +865,7 @@ int main(int argc, char **argv)
         else if (!strncmp(a, "sdkleaf=", 8)) nds_jit_sdk = (int) strtol(a + 8, 0, 0);   /* sdk-leaf: JSDK_* (0 = off) */
         else if (!strncmp(a, "jitswi7=", 8)) nds_jit_swi7 = atoi(a + 8);   /* dec05 arm7: the table SWIs in line */
         else if (!strncmp(a, "jitcut=", 7)) nds_jit_cut = (int) strtol(a + 7, 0, 0);   /* dec06 cpucuts: JCUT_* */
+        else if (!strncmp(a, "jitmemreg=", 10)) nds_jit_memreg = (int) strtol(a + 10, 0, 0);
         else if (!strncmp(a, "jitfmt=", 7)) nds_jit_fmt = (int) strtol(a + 7, 0, 0);   /* dec06 jitfmt: JF_* */
         else if (!strncmp(a, "jitio7=", 7)) nds_jit_io7 = (int) strtol(a + 7, 0, 0);   /* dec05 arm7-io: JIO7_* */
 #ifdef JIT_IO7_BISECT
@@ -905,7 +919,9 @@ int main(int argc, char **argv)
         else if (!strncmp(a, "memofull=", 9) && &nds_memo_full) nds_memo_full = (uint32_t) atoi(a + 9);
         else if (!strncmp(a, "memocut=", 8) && &nds_memo_cut) nds_memo_cut = (uint32_t) atoi(a + 8);
         else if (!strncmp(a, "geomskip=", 9) && nds_core_set_render_ahead) geom_skip = atoi(a + 9);
+        else if (!strncmp(a, "vramfast=", 9) && &nds_vram_fast) nds_vram_fast = atoi(a + 9) != 0;
         else if (!strncmp(a, "spubatch=", 9) && &nds_spu_batch) nds_spu_batch = (uint32_t) atoi(a + 9);
+        else if (!strncmp(a, "spubatchhle=", 12) && &nds_spu_batch_hle) nds_spu_batch_hle = (uint32_t) atoi(a + 12);
         else if (!strncmp(a, "evprobe=", 8) && &nds_ev_probe) nds_ev_probe = atoi(a + 8);
         else if (!strncmp(a, "spuev=", 6) && &nds_spu_events) nds_spu_events = (uint32_t) atoi(a + 6);
         else if (!strncmp(a, "spudefer=", 9) && &nds_spu_defer) nds_spu_defer = (uint32_t) atoi(a + 9);
@@ -919,6 +935,10 @@ int main(int argc, char **argv)
         else if (!strncmp(a, "spumute=", 8)) spu_mute_at = (uint32_t) atoi(a + 8);
         else if (!strncmp(a, "dmanow=", 7) && &nds_dma_now) nds_dma_now = atoi(a + 7);
         else if (!strncmp(a, "geomfold=", 9)) { extern int nds_geomfold; nds_geomfold = atoi(a + 9); }
+        else if (!strncmp(a, "geomlogs=", 9)) { extern int nds_geomlogs; nds_geomlogs = atoi(a + 9); }
+        else if (!strncmp(a, "dlreclaim=", 10)) { extern int nds_dlreclaim; nds_dlreclaim = atoi(a + 10); }
+        else if (!strncmp(a, "dlquads=", 8)) { extern int nds_dlquads; nds_dlquads = atoi(a + 8); }
+        else if (!strncmp(a, "dlretry=", 8)) { extern int nds_dlretry; nds_dlretry = atoi(a + 8); }
         else if (!strncmp(a, "dlcache=", 8)) { extern int nds_dlcache; nds_dlcache = atoi(a + 8); }
         else if (!strncmp(a, "dlcull=", 7)) { extern int nds_dlcull; nds_dlcull = atoi(a + 7); }
         else if (!strncmp(a, "gx32=", 5)) { extern int nds_gx32; nds_gx32 = atoi(a + 5); }
@@ -934,11 +954,17 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "r3dstats=1")) r3d_stats_on = 1;
         else if (!strncmp(a, "r3dwalk2=", 9)) { if (&r3df_walk2) r3df_walk2 = atoi(a + 9); }
         else if (!strncmp(a, "r3ddirect=", 10)) { if (&r3df_direct) r3df_direct = atoi(a + 10); }
+        else if (!strncmp(a, "scanpalette=", 12)) { if (&r3df_scan_palette) r3df_scan_palette = atoi(a + 12); }
+        else if (!strncmp(a, "scanstream=", 11)) { if (&r3df_scan_stream) r3df_scan_stream = atoi(a + 11); }
+        else if (!strncmp(a, "scancuts=", 9)) { if (&r3df_scan_cuts) r3df_scan_cuts = atoi(a + 9); }
         else if (!strncmp(a, "r3dcuts=", 8)) { if (&r3df_cuts) r3df_cuts = (int)strtol(a + 8, 0, 0); }
         else if (!strcmp(a, "r3dwatch=1")) { r3d_stats_on = 1; if (&nds_r3d_watch) nds_r3d_watch = 1; }
         else if (!strcmp(a, "layer3d=1")) layer3d_on = 1;
         else { fprintf(stderr, "unknown argument %s\n", a); return 2; }
     }
+    /* The census reports counts for the ordinary packed raster kernels,
+     * including touched rows and the old ARM dispatch classes. */
+    if (r3d_stats_on && &r3df_scan_palette) r3df_scan_palette = 0;
 #ifdef NDS_PRESENT_MODEL
     if (!device_present && (device_auto || device_clock_set)) {
         fprintf(stderr, "render=auto and devicehz require lcd=device\n");

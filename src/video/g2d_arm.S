@@ -830,6 +830,43 @@ g2d_turn8_arm:
     pop     {r4-r11, pc}
     .size g2d_turn8_arm, . - g2d_turn8_arm
 
+@ Two portrait columns per iteration. A word holds indices in bits 0..9 and 16..25,
+@ so shifting right 14 gives the high index in bytes (bits 14..15 are zero).
+@ The pair of STM writes has the same pitch, order and extent as g2d_turn8_arm.
+    .section .text.g2d_turn8_tokens,"ax",%progbits
+    .global g2d_turn8_tokens
+    .type g2d_turn8_tokens, %function
+    .balign 32
+g2d_turn8_tokens:
+    add     r12, r0, #512
+    push    {r4-r12, lr}
+    .macro token_pair even, odd, offset
+    ldr     \even, [r0, #(\offset + 512)]
+    ldr     r12, [r0, #\offset]
+    ldr     \odd, [r3, \even, lsr #14]
+    ldr     lr, [r3, r12, lsr #14]
+    mov     \even, \even, lsl #16
+    mov     r12, r12, lsl #16
+    ldr     \even, [r3, \even, lsr #14]
+    ldr     r12, [r3, r12, lsr #14]
+    orr     \odd, \odd, lr, lsl #16
+    orr     \even, \even, r12, lsl #16
+    .endm
+1:  token_pair r4, r8, 3072
+    token_pair r5, r9, 2048
+    token_pair r6, r10, 1024
+    token_pair r7, r11, 0
+    ldr     lr, [sp, #32]
+    stmia   r1, {r4-r7}
+    add     r1, r1, r2
+    add     r0, r0, #4
+    stmia   r1, {r8-r11}
+    add     r1, r1, r2
+    cmp     r0, lr
+    bne     1b
+    pop     {r4-r12, pc}
+    .size g2d_turn8_tokens, . - g2d_turn8_tokens
+
 @ ===============================================================================================================
 @ dec09-2dcache: 16-bit RGB565 tile-strip, 3D, OBJ and turn kernels (C references in g2d_fast.c).
 @ ===============================================================================================================

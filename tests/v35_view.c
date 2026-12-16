@@ -1,0 +1,208 @@
+/* Synthetic packed scan. Check the same image against the uncached renderer
+ * on each hit, including animation, texture invalidation and lease revocation. */
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+static uint8_t lease[1750000] __attribute__((aligned(8)));
+static unsigned ge = 1, filled, requests, limit = sizeof lease;
+unsigned v35_epoch(void) { return ge; }
+void *v35_take(unsigned bytes) {
+    ++requests;
+    bytes = (bytes + 7) & ~7u;
+    if (!ge || bytes > limit - filled) return NULL;
+    uint8_t *p = lease + filled;
+    filled += bytes;
+    memset(p, 0xc5, bytes);
+    return p;
+}
+static void revoke(unsigned generation) {
+    memset(lease, 0xd4, sizeof lease);
+    filled = 0;
+    ge = generation;
+}
+
+#include "r3df_raster.c"
+static unsigned key = 1;
+unsigned v35_key(const void *p, unsigned k) { return k == 49 ? key : 0; }
+static r3d_poly faces[64];
+static r3d_vertex points[256];
+static unsigned fb[49152];
+static uint16_t edges[8], palbuf[8192];
+static uint8_t source[131072];
+static uint8_t *textures[4] = {source}, *pals[6] = {(uint8_t *)palbuf};
+static r3df_out output;
+static r3d_ctx c = {.clearDepth = 32767,
+                    .clearColor = 0x1f0000,
+                    .polys = faces,
+                    .verts = points,
+                    .fb = {fb},
+                    .out = &output,
+                    .edgeColor = edges,
+                    .tex3D = textures,
+                    .pal3D = pals,
+                    .disp3DCnt = 41};
+static void face(int i, int x, int y, int w, int h, int z, int dz, int id, int fmt, int addr, int alpha) {
+    faces[i] = (r3d_poly){.vertices = 4 * i,
+                          .size = 4,
+                          .alpha = alpha,
+                          .id = id,
+                          .textureFmt = fmt,
+                          .textureAddr = addr,
+                          .sizeS = 8,
+                          .sizeT = 8};
+    for (int j = 0; j < 4; j++) {
+        int dx = j >= 2, dy = j == 1 || j == 2;
+        points[4 * i + j] = (r3d_vertex){.x = x + w * dx,
+                                         .y = y + h * dy,
+                                         .z = z + dz * dy,
+                                         .w = 1030,
+                                         .color = 262143,
+                                         .s = dx * 124,
+                                         .t = dy * 124};
+    }
+}
+/* Reject a recording after multiple bands have advanced their tile
+ * walkers. Compare the full retry to a draw with recording disabled. */
+static void check_backoff(void) {
+    static unsigned expected[49152];
+    limit = sizeof lease;
+    revoke(4);
+    r3df_frame(&c, 51, 0);
+    assert(v35_cached(key));
+    unsigned hits = v35_hits;
+    key = 2;
+    faces[19].id = 5;
+    r3df_scan_palette = 2;
+    r3df_frame(&c, 51, 0);
+    r3df_out_unpack(&output, fb);
+    memcpy(expected, fb, sizeof fb);
+    r3df_scan_palette = 3;
+    r3df_frame(&c, 51, 0);
+    assert(holdoff == 8 && !v35_cached(key));
+    r3df_out_unpack(&output, fb);
+    assert(!memcmp(expected, fb, sizeof fb));
+    r3df_frame(&c, 51, 0);
+    assert(holdoff == 7 && !v35_cached(key));
+    key = 1;
+    faces[19].id = 0;
+    r3df_frame(&c, 51, 0);
+    assert(holdoff == 7 && v35_hits == hits + 1);
+
+    /* A generation change clears the shared backoff. A tail beyond
+     * clear depth delays only its own key, leaving other keys eligible. */
+    revoke(5);
+    key = 2;
+    for (int j = 0; j < 4; j++) points[4 * 50 + j].z = 0xffffff;
+    r3df_frame(&c, 51, 0);
+    assert(!holdoff && !penalty && scanDelay[1] == 15);
+    for (int j = 0; j < 4; j++) points[4 * 50 + j].z = 500;
+    r3df_frame(&c, 51, 0);
+    assert(scanDelay[1] == 14 && !v35_cached(key));
+    key = 1;
+    r3df_frame(&c, 51, 0);
+    assert(v35_cached(key) && scanDelay[1] == 14);
+}
+
+/* Traverse more than one batch of reversible edges in both directions.
+ * Exhaust the lease on a tentative edge and verify that rollback preserved
+ * the image and the previous palette. */
+static void check_cursor(void) {
+    static uint16_t frame[256 * 192], image[256 * 192];
+    static uint32_t palette[1024], decoded[1024];
+    revoke(6);
+    limit = sizeof lease;
+    for (unsigned i = 0; i < 1024; i++) palette[i] = i * 2654435769u;
+    for (unsigned id = 1; id <= 36; id++) {
+        for (unsigned i = 0; i < 256 * 192; i++) frame[i] = (i + id * 2) & 511;
+        frame[1023] = 0;
+        assert(v35_store_record(id, frame, palette, 512, 512, 8));
+    }
+    /* Each bad token follows a tentative palette addition and many
+     * changes to the cursor. Cover both lanes, both palette gaps and
+     * the halfword-aligned scalar fallback. */
+    static _Alignas(4) uint16_t bad[256 * 192 + 1];
+    unsigned attempts = requests;
+    for (unsigned offset = 0; offset < 2; offset++) {
+        uint16_t *p = bad + offset;
+        for (unsigned i = 0; i < 256 * 192; i++) p[i] = i & 255;
+        p[0] = 512;
+        for (unsigned lane = 0; lane < 2; lane++) {
+            p[40960 + lane] = lane ? 513 : 256;
+            assert(!v35_store_packed(37, p, palette, 256, 513, 8));
+            assert(!v35_cached(37) && v35_room() && requests == attempts);
+            unsigned count;
+            assert(v35_fetch(36, image, decoded, &count) && count == 512);
+            assert(!memcmp(image, frame, sizeof frame));
+            p[40960 + lane] = lane;
+        }
+        p[1] = 1024;
+        assert(!v35_store_record(37, p, palette, 512, 1024, 8));
+        assert(!v35_cached(37) && v35_room() && requests == attempts);
+    }
+    limit = filled;
+    frame[1023] = 512;
+    assert(!v35_store_record(37, frame, palette, 512, 513, 8));
+    assert(!v35_cached(37));
+    for (unsigned id = 1; id <= 36; id += 35) {
+        unsigned count;
+        assert(v35_fetch(id, image, decoded, &count) && count == 512);
+        for (unsigned i = 0; i < 256 * 192; i++) {
+            unsigned expected = i == 1023 ? 0 : (i + id * 2) & 511;
+            assert(image[i] < count && decoded[image[i]] == palette[expected]);
+        }
+    }
+}
+
+int main(void) {
+    assert(!r3df_open(1 << 20));
+    for (int i = 0; i < 16; i++) palbuf[i] = i * 0x103;
+    for (int i = 0; i < 128; i++) source[i] = i;
+    for (int i = 0; i < 48; i++) face(i, i % 8 * 32, i / 8 * 32, 32, 32, 1000, 0, 0, 3, 0, 63);
+    face(48, 102, 65, 50, 54, 300, 0, 7, 1, 128, 63);
+    face(49, 113, 77, 10, 8, 405, -3, 0, 3, 64, 27);
+    face(50, 111, 73, 17, 17, 500, 0, 0, 3, 32, 63);
+    assert(r3df_scan_palette == 3);
+    for (int j = 0; j < 20; j++) {
+        for (int i = 0; i < 64; i++) source[128 + i] = 0x60 | ((j + i) & 15);
+        for (int i = 32; i < 64; i++) source[i] = j + i;
+        faces[49].alpha = j % 2 ? 63 : 35;
+        face(50, 111 + j % 3, 73, 17 - j % 3, 17, 500, 0, 0, 3, 32, 63);
+        r3df_frame(&c, 51, 0);
+    }
+    assert(v35_admits == 1 && v35_hits == 19);
+    source[0] ^= 3;
+    r3df_frame(&c, 51, 0);
+    assert(v35_hits == 19);
+    source[0] ^= 3;
+    r3df_frame(&c, 51, 0);
+    assert(v35_hits == 20);
+    edges[1] ^= 5;
+    r3df_frame(&c, 51, 0);
+    assert(v35_hits == 20);
+    edges[1] ^= 5;
+    for (int i = 0; i < 64; i++) source[128 + i] = 0xe0 | ((i) & 15);
+    r3df_frame(&c, 51, 0);
+    assert(v35_hits == 20);
+    r3df_invalidate();
+    r3df_frame(&c, 51, 0);
+    assert(v35_hits == 20);
+    revoke(0);
+    r3df_frame(&c, 51, 0);
+    assert(v35_hits == 20);
+    revoke(2);
+    for (int i = 0; i < 64; i++) source[128 + i] = 0x60 | (i & 15);
+    r3df_frame(&c, 51, 0);
+    assert(v35_admits == 2);
+    r3df_frame(&c, 51, 0);
+    assert(v35_hits == 21);
+
+    revoke(3);
+    limit = 32768;
+    r3df_frame(&c, 51, 0);
+    r3df_frame(&c, 51, 0);
+    assert(v35_hits == 21 && v35_admits == 2 && !filled && requests == 3);
+    check_backoff();
+    r3df_close();
+    check_cursor();
+    puts("v35_view ok");
+}

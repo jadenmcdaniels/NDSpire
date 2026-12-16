@@ -14,6 +14,7 @@ const char *v2d_case(int id, long *diff, long *lines, long *fallback);
 void v2d_random(unsigned seed, int nlines, long *diff, long *lines, long *fallback);
 int v2d_defer_nkinds(void);
 int v2d_defer(int kind, unsigned seed, const char **name);
+int v2d_palette(int mode);
 void v2d_batch565_check(long *diff, long *batches, long *lines);
 
 #define ROM NDSPIRE_TESTROMS_DIR "nmap.nds"   /* only to construct the Core */
@@ -300,6 +301,7 @@ void suite_run(void)
         fprintf(stderr, "v2d: batch565: %ld batches (%ld lines): %ld differing pixels; %u 8-line turns\n", bbatches,
                 blines, bdiff, (unsigned) (g2d_turn8_calls - t8));
     }
+    for (int mode = 0; mode < 5; mode++) CHECK(v2d_palette(mode));
     long tot = 0, fb = 0;
     int n = v2d_ncases();
     CHECK(n >= 40);

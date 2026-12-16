@@ -106,6 +106,22 @@ public:
         dueWin[line] = (uint8_t)(winVFlag[0] | (winVFlag[1] << 1));
         dueN++;
     }
+    // Stop just before a window changes. Neither flag needs to be updated in the run.
+    uint32_t idleEnd(uint32_t first, uint32_t end, bool visible, bool draw) const {
+        for (unsigned i = 0; i < 2; i++) {
+            if (winY1[i] >= first && winY1[i] < end) end = winY1[i];
+            if (winY2[i] >= first && winY2[i] < end) end = winY2[i];
+        }
+        if (visible && !draw) {
+            if (dueN || skipPlan) return first;
+            for (uint32_t v = first; v < end; v++) if (fbFlag24[v]) return v;
+        }
+        return end;
+    }
+    void idleDue(uint32_t first, uint32_t count) {
+        __builtin_memset(dueWin + first, winVFlag[0] | (winVFlag[1] << 1), count);
+        dueN += count;
+    }
     void flushDue();
     void flushOwn(int cause);            // this engine's due lines (a register write): Memory::g2dDue kept right
     uint32_t *lateRow(int line);         // the row a late line is drawn into (gpu_2d_g2d.cpp)

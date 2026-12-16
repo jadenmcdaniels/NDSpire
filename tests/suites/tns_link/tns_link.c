@@ -6,6 +6,11 @@
 #include <sys/wait.h>
 #include "check.h"
 
+/* the hot list the calculator link was ordered by: the profiled order when make tns used the committed profile
+ * (mk/pgo.mk: it drops what GCC merges under the profile), else hot_sections.ld */
+#ifndef TNS_HOT_ORDER
+#define TNS_HOT_ORDER "src/core/sram/hot_sections.ld"
+#endif
 #define ELF "build/tns/nds4nspire.elf"
 static int run(const char *cmd) { int r = system(cmd); return r == -1 ? -1 : WEXITSTATUS(r); }
 
@@ -58,7 +63,12 @@ void suite_run(void)
     CHECK(run("arm-none-eabi-nm " ELF " | grep -q '^00000000 T _start$'") == 0);
     unsigned long hb = sym("nds_hot_begin"), he = sym("nds_hot_end");
     CHECK(hb == 0x1000 && he > hb && he - hb <= 0x10400);   /* (M7 level 2: 16 pages = 64 KB, and the end's slack) */
-    CHECK(run("sed -n 's/^  \\*(\\.text\\.\\([A-Za-z0-9_.$]*\\))$/\\1/p' src/core/sram/hot_sections.ld | grep -v '^jit_io_hot$' "
+    /* Keep the idle-line range and its checks in the space between crt0 and the first hot page. */
+    unsigned long range = sym("_ZN3Gpu14rangeIdleLinesEjjRjPKjj");
+    unsigned long check = sym("_ZZN3Gpu14rangeIdleLinesEjjRjPKjjENKUljE_clEj");
+    unsigned long noop = sym("_ZNK13Gpu3DRenderer11canFastNoopEi");
+    CHECK(range && range < check && check < noop && noop < hb);
+    CHECK(run("sed -n 's/^  \\*(\\.text\\.\\([A-Za-z0-9_.$]*\\))$/\\1/p' " TNS_HOT_ORDER " | grep -v '^jit_io_hot$' "
               "> build/tests/tns_link_hot.txt && test -s build/tests/tns_link_hot.txt") == 0);
     /* (nm's 8-digit lower-case addresses compare as strings: mawk has no strtonum) */
     snprintf(cmd, sizeof cmd, "arm-none-eabi-nm " ELF " | awk -v lo=%08lx -v hi=%08lx 'NR == FNR {want[$1] = 1; n++; next} "
@@ -92,6 +102,20 @@ void suite_run(void)
              "\"\" $1 < hi {print \"tns_link: cold code in the stretch:\", $3; bad = 1} END {exit bad}' "
              "build/tests/tns_link_cold.txt -", hb, he);
     CHECK(run(cmd) == 0);
+    /* Check the warm groups in the calculator ELF. A missing input section also fails. */
+    unsigned long replay = sym("_ZN5Gpu3D6replayEii");
+    unsigned long ref = sym("_ZN5Gpu3D11replayDlRefEjiPKhS1_PKj");
+    unsigned long mask = sym("r3df_mask_w4_arm");
+    /* The stream helper fits before the aligned replay, leaving replay alone in its page. */
+    unsigned long stream = sym("_ZN5Gpu3D10skimStreamEPKhRPKjjj");
+    unsigned long raster = sym("r3df_p2b_gour_arm");
+    CHECK(stream > he && stream < replay);
+    CHECK(replay > he && (replay & 0xFFF) == 0);
+    CHECK(raster == replay + 0x1000);
+    CHECK(ref > replay && (ref & 0x3FF) == 0);
+    CHECK(mask > ref && (mask & 0xFFF) == 0);
+    /* Duplicating the chunk loop in replayDlRef pushes this group across another page. */
+    CHECK(mask - ref <= 0x3400);
     /* perf/layout: the cold block (and the data after it) starts at the same offset in its 4 KB page whatever the code
      * before it weighs (src/core/sram/cold_tail_tns.ld): 0x26c */
     CHECK((sym("nds_cold_begin") & 0xFFF) == 0x26c);

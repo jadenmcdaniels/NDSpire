@@ -9,11 +9,9 @@ lines name the heap objects the data-side table splits by: the 3D colour layer, 
 the Core's 3D lists; the heap is a static array, so its objects' addresses hold for any binary whose allocations come
 in the same order).
 
-Classes: every function of the 3draster bucket is given one (CLASS below); r3df_scan_band_arm (the packed path's ARM
-band loop, src/video/r3d/r3df_scan_arm.S) is split by its local labels (assembled again with -Wa,-L, so the offsets are
-the object's own) and, inside the pixel loops, by what each instruction does (ROLE below: the depth word's read, the
-texel, the palette/LUT word, the colour/ID reads and the stores). The 2D side that turns the 3D layer into the LCD
-picture (g2d_turn2_arm et al.) is listed too.
+Classes: the scan and palette ARM band loops are split by local assembly labels (retained with -Wa,-L)
+and by the role of each instruction. The palette path's C fallback and output kernels are listed by function
+class, along with the 2D kernels that turn the 3D layer into the LCD picture.
 
 Columns: insns, cycles (all of them: pipeline + stalls), base (pipeline only), ifetch (fetch-miss stall) imiss,
 dread (data-read-miss stall) dmiss, fwait (the part of the fetch and read stalls spent waiting for the write buffer to
@@ -38,7 +36,14 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 
 CLASS = [
     # (regex on the function name, class)
-    (r'^r3df_scan_band_arm$', 'BAND'),
+    (r'^r3df_pal_frame\b', 'palette: band driver'),
+    (r'^r3df_pal_build\b', 'palette: material build'),
+    (r'^r3df_pal_(intern|blend)\b', 'palette: token interning + blend'),
+    (r'^r3df_pal_(general|quad)\b|^r3df_palette_slow\b', 'palette: C fallback rows'),
+    (r'^r3df_pal_pack_arm$', 'palette: ARM token pack + coverage'),
+    (r'^r3df_pal_pack\b', 'palette: C token pack + coverage'),
+    (r'^r3df_pal_edge_arm$', 'palette: ARM edge marking'),
+    (r'^r3df_pal_edges\b', 'palette: C edge marking'),
     (r'^r3df_scan_(quad|level|general|opaque|slow)\b|^r3df_udiv$', 'rows in C (tile C rows, level/general/opaque, division)'),
     (r'^r3df_scan_(sides|edge|shapes|profile)|^r3df_walk_(line|init)|^r3df_side_make', 'span set-up / edge walk'),
     (r'^r3df_scan_insert', 'binning + front-to-back order'),
@@ -48,6 +53,7 @@ CLASS = [
     (r'^r3df_(tex_|hash_tex|source_hash|build_mod_lut)', 'texture cache (lookup, hash, decode, mod LUT)'),
     (r'^r3df_(frame|frame_setup|classify|init_tables)\b|^Gpu3DRenderer::', 'frame + polygon set-up (order, class)'),
     (r'^r3df_|^r3d_', 'other raster'),
+    (r'^g2d_turn8_tokens$', '2D: 3D palette tokens turned to the LCD'),
     (r'^g2d_turn2_arm$', '2D: 3D layer turned to the LCD (RGB565)'),
     (r'^g2d_', '2D: other'),
 ]
@@ -85,22 +91,106 @@ ROLE = [
 ]
 
 
+PALETTE_REGIONS = [
+    ('r3df_palette_band_arm', 'job dispatch'),
+    ('.Lrow', 'tile row set-up'),
+    ('.Lsample', 'tile sample set-up'),
+    ('@PIX', 'tile leading pixels + pair dispatch'),
+    ('.Lsolid', 'tile opaque pair pixels'),
+    ('.Lcut', 'tile cutout pair pixels'),
+    ('.Lmixed_right', 'tile mixed pair + trailing pixels'),
+    ('.Lend', 'row/job advance'),
+    ('.Lcolumn', 'tile column set-up'),
+    ('.Luniform', 'tile uniform row set-up'),
+    ('.Luniform_loop', 'tile uniform pair + trailing pixels'),
+    ('.Lcuts', 'literal pool'),
+    ('.Lspecial', 'C fallback call (tile/special)'),
+    ('.Lgjob', 'general row set-up'),
+    ('.Llvl', 'general level opaque pixels'),
+    ('.Lpersp_t', 'general perspective set-up'),
+    ('.Lpsp', 'general perspective opaque pixels'),
+    ('.Lsingle', 'general single pixels'),
+    ('.Lgc', 'C fallback call (general)'),
+    ('.Lgnext', 'row/job advance'),
+]
+
+# Objdump uses sl for r10 and spells ldmia/stmia as ldm/stm.
+PALETTE_ROLE = [
+    (r'^ldr\s+ip, \[r0\], #4|^ldm(?:ia)?\s+r0, \{ip, lr\}|^ldr\s+r6, \[r2, r0, lsl #2\]',
+     'packed depth/token read'),
+    (r'^ldrb\w*\s+\w+, \[(sl|r10)\b', 'texel read'),
+    (r'^str\w*\s+\w+, \[(r0|ip)(?:, #(?:-4|4))?\]|^str\w*\s+\w+, \[r2, r0, lsl #2\]'
+     r'|^stm(?:ia)?\s+r0!,', 'packed depth/token write'),
+    (r'^ldrb\w*\s+r3, \[r3, r1\]', 'texture row class read'),
+    (r'^(ldr\w*|ldm\w*|pop)\s', 'job/span/stack/reciprocal read'),
+    (r'^(str\w*|stm\w*|push)\s', 'job/span/stack write'),
+]
+
+UNIFORM_REGIONS = [
+    ('r3df_pal_uniform_arm', 'uniform translucent row set-up'),
+    ('.Lmix', 'uniform translucent blend pixels'),
+    ('.Lmiss', 'uniform translucent blend cache miss'),
+]
+
+UNIFORM_ROLE = [
+    (r'^ldr\s+r3, \[r4', 'packed depth/token read'),
+    (r'^ldr\s+r2, \[r8|^ldrh\s+r0, \[r9', 'blend cache read'),
+    (r'^str\s+r3, \[r4', 'packed depth/token write'),
+    (r'^(ldr|pop)\s', 'stack read'),
+    (r'^push\s', 'stack write'),
+]
+
+BANDS = {
+    'r3df_scan_band_arm': ('r3df_scan_arm.S', 'band loop', REGIONS, ROLE, '.Lfixed'),
+    'r3df_palette_band_arm': ('r3df_palette_arm.S', 'palette band loop', PALETTE_REGIONS, PALETTE_ROLE, '.Lsample'),
+    'r3df_pal_uniform_arm': ('r3df_palette_arm.S', 'palette uniform ARM', UNIFORM_REGIONS, UNIFORM_ROLE, None),
+}
+
+
 def sh(*a):
     return subprocess.run(a, capture_output=True, text=True, check=True).stdout
 
 
-def band_labels():
-    src = os.path.join(ROOT, 'src/video/r3d/r3df_scan_arm.S')
+def band_labels(source, symbol):
+    src = os.path.join(ROOT, 'src/video/r3d', source)
+    section = '.text.' + symbol
     with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as d:
-        o = os.path.join(d, 'scan.o')
+        o = os.path.join(d, 'band.o')
         subprocess.run(['arm-none-eabi-gcc', '-marm', '-march=armv5te', '-mtune=arm926ej-s', '-I' + os.path.join(ROOT, 'build/gen'),
                         '-I' + os.path.join(ROOT, 'src/core/jit'), '-Wa,-L', '-c', src, '-o', o], check=True)
         lab = {}
-        for l in sh('arm-none-eabi-objdump', '-t', o).split('\n'):
+        for l in sh('arm-none-eabi-objdump', '-t', o).splitlines():
             p = l.split()
-            if len(p) >= 5 and p[-2 if len(p) >= 6 else -2] and '.text.r3df_scan_band_arm' in l:
+            if len(p) >= 5 and section in p:
                 lab[p[-1]] = int(p[0], 16)
         return lab
+
+
+def band_decoder(elf, symbol, start):
+    source, _, regions, roles, pixel_anchor = BANDS[symbol]
+    lab = band_labels(source, symbol)
+    dis = sh('arm-none-eabi-objdump', '-d', '--no-show-raw-insn', '--disassemble=' + symbol, elf)
+    insns = {}
+    for line in dis.splitlines():
+        m = re.match(r'\s*([0-9a-f]+):\s*(.*)', line)
+        if m:
+            # Normalize tabs from objdump without changing the operand syntax.
+            insns[int(m.group(1), 16)] = ' '.join(re.sub(r'\s*[;@].*$', '', m.group(2)).split())
+    if pixel_anchor:
+        # The first depth read after setup is the leading edge pixel.
+        lab['@PIX'] = min(pc - start for pc, insn in insns.items()
+                          if pc - start > lab[pixel_anchor] and re.match(roles[0][0], insn))
+    bounds = sorted((start + lab[label], region) for label, region in regions)
+    starts = [pc for pc, _ in bounds]
+    compiled = [(re.compile(rx), role) for rx, role in roles]
+
+    def decode(pc):
+        region = bounds[bisect.bisect_right(starts, pc) - 1][1]
+        insn = insns.get(pc, '')
+        role = next((role for rx, role in compiled if rx.match(insn)), 'arithmetic + control')
+        return region, role
+
+    return decode
 
 
 def main():
@@ -108,12 +198,11 @@ def main():
     memlog = None
     if args and args[0] == '--mem':
         memlog = args[1]; args = args[2:]
-    lab = band_labels()
     for run in args:
-        census(run, lab, memlog)
+        census(run, memlog)
 
 
-def census(run, lab, memlog):
+def census(run, memlog):
     elf = os.path.join(run, 'game_test')
     tlo = thi = 0
     for l in sh('arm-none-eabi-readelf', '-S', '-W', elf).split('\n'):
@@ -141,33 +230,6 @@ def census(run, lab, memlog):
             if re.search(rx, name):
                 return c
         return None
-
-    # the band loop: regions and roles from the ELF's own disassembly
-    band = fnaddr['r3df_scan_band_arm']
-    dis = sh('arm-none-eabi-objdump', '-d', '--no-show-raw-insn', '--disassemble=r3df_scan_band_arm', elf)
-    insn = {}
-    for l in dis.split('\n'):
-        m = re.match(r'\s*([0-9a-f]+):\s*(.*)', l)
-        if m:
-            insn[int(m.group(1), 16)] = re.sub(r'\s*[;@].*$', '', m.group(2)).strip()
-    # the tile pixel loop starts at the first depth read after .Lfixed (the edge pixel) and runs to .Lend
-    pix = min(a for a, t in insn.items() if a - band > lab['.Lfixed'] and re.match(ROLE[0][0], t))
-    bounds = []
-    for name, c in REGIONS:
-        off = 0 if name == 'r3df_scan_band_arm' else (pix - band if name == '@PIX' else lab[name])
-        bounds.append((band + off, c))
-    bounds.sort()
-    bstart = [b[0] for b in bounds]
-
-    def region_of(pc):
-        return bounds[bisect.bisect_right(bstart, pc) - 1][1]
-
-    def role_of(pc):
-        t = insn.get(pc, '')
-        for rx, r in ROLE:
-            if re.match(rx, t):
-                return r
-        return 'arithmetic + control'
 
     def model(path):
         """(header fields, frames, {pc: [count, cycles]}) of one model.out-format file"""
@@ -228,24 +290,25 @@ def census(run, lab, memlog):
     scans = per_pc[fnaddr['r3df_scan_frame']][0]
 
     C = collections.defaultdict(lambda: [0] * 9)
-    R = collections.defaultdict(lambda: [0] * 9)      # band loop by region
+    decoders = {}
     RR = collections.defaultdict(lambda: [0] * 9)     # band loop by role (all regions)
     PR = collections.defaultdict(lambda: [0] * 9)     # pixel regions by role
     F = collections.defaultdict(lambda: [0] * 9)
     for pc, q in per_pc.items():
         n = fn_of(pc)
         c = cls_of(n)
-        if c is None:
+        if c is None and n not in BANDS:
             continue
         F[n] = [a + b for a, b in zip(F[n], q)]
-        if c == 'BAND':
-            reg = region_of(pc)
-            c = 'band loop: ' + reg
-            R[reg] = [a + b for a, b in zip(R[reg], q)]
-            role = role_of(pc)
-            RR[role] = [a + b for a, b in zip(RR[role], q)]
+        if n in BANDS:
+            if n not in decoders:
+                decoders[n] = band_decoder(elf, n, fnaddr[n])
+            prefix = BANDS[n][1]
+            reg, role = decoders[n](pc)
+            c = prefix + ': ' + reg
+            RR[prefix, role] = [a + b for a, b in zip(RR[prefix, role], q)]
             if 'pixels' in reg or 'blend' in reg:
-                PR[role] = [a + b for a, b in zip(PR[role], q)]
+                PR[prefix, role] = [a + b for a, b in zip(PR[prefix, role], q)]
         C[c] = [a + b for a, b in zip(C[c], q)]
 
     def row(name, f, div):
@@ -273,14 +336,16 @@ def census(run, lab, memlog):
             if c.startswith('2D'):
                 print(row(c, C[c], div))
     div = max(pictures, 1)
-    print('\n-- band loop by what the instruction does (all regions), per 3D picture')
-    print(hdr)
-    for r in sorted(RR, key=lambda r: -RR[r][1]):
-        print(row(r, RR[r], div))
-    print('\n-- band loop pixel loops only, by what the instruction does, per 3D picture')
-    print(hdr)
-    for r in sorted(PR, key=lambda r: -PR[r][1]):
-        print(row(r, PR[r], div))
+    for symbol, (_, prefix, _, _, _) in BANDS.items():
+        if symbol not in decoders:
+            continue
+        for title, roles in (('by what the instruction does (all regions)', RR),
+                             ('pixel loops only, by what the instruction does', PR)):
+            print('\n-- %s %s, per 3D picture' % (prefix, title))
+            print(hdr)
+            entries = [(role, totals) for (owner, role), totals in roles.items() if owner == prefix]
+            for role, totals in sorted(entries, key=lambda item: -item[1][1]):
+                print(row(role, totals, div))
     print('\n-- functions, per 3D picture')
     print(hdr)
     for n in sorted(F, key=lambda n: -F[n][1]):

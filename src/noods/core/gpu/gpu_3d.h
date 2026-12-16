@@ -740,6 +740,12 @@ private:
     void snapRestore(const Snap &s);
     enum { REPLAY_IN, REPLAY_OUT, REPLAY_STATE };
     void replay(int slot, int how);
+#ifdef V35_LIVE
+public:
+    void replayPrefix35(const void *vp, uint8_t ws, Vertex *vertDst, _Polygon *polyDst, bool preserveTail);
+    void *saveScratch35() const { return recWord[0]; }
+private:
+#endif
     // dec06-plat60: static DMA3 display-list cache (lazily allocated; zero overhead when unused)
     enum {
         DL_MAX_ENTRIES = 256,
@@ -775,8 +781,22 @@ private:
         uint16_t cmdOff, cmdEnd, wordOff, nVtx;
         int16_t  minX, maxX, minY, maxY, minZ, maxZ;
         uint8_t  flags;
+        uint16_t quad; // 0 = untried, 0xffff = ordinary replay, otherwise bank index + 1
         DlExit   exit;
     };
+    struct DlQuad {
+        int16_t x0, x1, y0, z0, y1, z1;
+        uint32_t normal; // bit 31 = write NORMAL, bit 30 = first edge along Y/Z
+        uint32_t tex[4];
+    };
+    struct DlQuadBank {
+        uint32_t used;
+        DlQuad data[2048];
+        bool exhausted; // retry after the last recording releases its references
+    };
+    DlQuadBank *quadBank();
+    bool compileQuads(DlChunk *ch, const uint8_t *cmd, const uint32_t *word);
+    bool replayQuads(DlChunk *ch, const uint8_t *cmd, const uint32_t *word);
     struct DlEntry {
         uint32_t srcAddr, nWords;
         uint32_t initPacked, endPacked;

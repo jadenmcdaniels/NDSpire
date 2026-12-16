@@ -30,6 +30,13 @@ typedef struct r3df_tex {
     const uint32_t *lut;   /* IDX8: 256 RGBA6 words; IDX16: 4 per palette set */
 } r3df_tex;
 
+#define R3DF_TEX_ENTRIES 512
+#ifdef V35_LIVE
+extern const r3df_tex *const strip_tex_entries;
+extern uint16_t strip_tex_ids[R3DF_TEX_ENTRIES];
+extern int strip_tex_dirty;
+#endif
+
 void r3df_tex_frame_begin(const r3df_out *output);
 int r3df_tex_reset_happened(void);
 const r3df_tex *r3df_tex_get(const r3d_ctx *c, const r3d_poly *p);

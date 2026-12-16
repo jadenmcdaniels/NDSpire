@@ -8,6 +8,12 @@
  *  2 the same for a run extended by a second DMA onto the next 4KB page (the pages are watched as the run grows);
  *  3 a store into a closed, cached list: the next DMA of the same words must not replay the cached copy;
  *  4 a store elsewhere closes nothing.
+ *  5 one invalidation permits rebuilding, two nearby writes retire the page. Reset clears both histories.
+ *  6 the replacement crosses a page boundary and ends mid-strip. A store while
+ *    the retry is open must preserve the old vertices for the following commands.
+ *  7 infrequent replacements keep their watch. A full arena with live references falls back.
+ *  8 recover capacity even when the next recording starts with a hit, and rearm the first watch.
+ *  9 leave the old output unbuilt under pressure while starting a new recording.
  * DLW0=1 in the environment runs the cases with the watch off (nds_dlwatch 0): 1 and 2 fail (4 of 28 checks). */
 extern "C" {
 #include "check.h"
@@ -23,7 +29,8 @@ int fe_vblank(const nds_frame_t *f) { (void) f; return 0; }
 
 int blk_attach(Core *core);
 void blk_detach(Core *core);
-extern "C" int nds_dlwatch;
+extern "C" int nds_dlwatch, nds_dlreclaim;
+extern "C" uint32_t nds_dl_culled;
 
 #define RW NDSPIRE_TESTROMS_DIR "rockwrestler.nds"
 
@@ -84,6 +91,7 @@ static void swap() {
 
 static void cases(bool watch) {
     nds_dlwatch = watch;
+    if (getenv("DLRECLAIM0")) nds_dlreclaim = 0;
     R = make_core();
     C = make_core();
     CHECK(R && C && !R->error && !C->error);
@@ -109,6 +117,7 @@ static void cases(bool watch) {
 
     // 3: a closed, cached list; its words changed; the same DMA again
     n = put_list(Q, 5, -0x100);
+    const uint32_t qWords = n;
     CHECK(dma(Q, n));
     swap();
     CHECK(sameLists());
@@ -116,7 +125,8 @@ static void cases(bool watch) {
     swap();
     CHECK(sameLists());
     store(vtx_word(Q, 2), v16(0x200, -0x200));
-    dma(Q, n); // (C must not replay the cached copy: the page is watched since the close)
+    if (watch) CHECK(dma(Q, n)); // first replacement, with another watch
+    else dma(Q, n);
     swap();
     CHECK(sameLists());
 
@@ -139,6 +149,124 @@ static void cases(bool watch) {
     CHECK(C->gpu3D.dlWatchCloses == w0);
     swap();
     CHECK(sameLists());
+
+    if (watch) {
+        // 5: Q has now lost one watch and been offered again. The first
+        // replacement is cached, the second and later ones use the raw path.
+        CHECK(dma(Q, qWords));
+        swap();
+        CHECK(sameLists());
+        store(vtx_word(Q, 3), v16(-0x400, 0x200));
+        CHECK(!dma(Q, qWords));
+        swap();
+        CHECK(sameLists());
+        C->gpu3D.dlReset();
+        CHECK(dma(Q, qWords));
+        swap();
+        CHECK(sameLists());
+        store(vtx_word(Q, 1), v16(0x200, 0x200));
+        CHECK(dma(Q, qWords));
+        swap();
+        CHECK(sameLists());
+
+        // 6: consume the first replacement as two contiguous DMAs and
+        // continue its triangle strip after rewriting the shared vertex.
+        n = put_list(E, 2, -0x500);
+        CHECK(dma(E, n));
+        swap();
+        CHECK(sameLists());
+        store(E + 4, 2); // BEGIN_VTXS: triangle strip
+        store(vtx_word(E, 1), v16(0x500, -0x200));
+        w0 = C->gpu3D.dlWatchCloses;
+        CHECK(dma(E, 13));
+        CHECK(dma(E + 52, n - 13));
+        store(vtx_word(E, 1) + 12, v16(-0x200, 0x300));
+        CHECK(C->gpu3D.dlWatchCloses == w0 + 1);
+        uint32_t tail[] = { 0x23, v16(0x600, 0x400), 0 };
+        fifo(tail, 3);
+        CHECK(R->gpu3D.readRamCount() == C->gpu3D.readRamCount());
+        swap();
+        CHECK(sameLists());
+        CHECK(!dma(E + 52, n - 13));
+        swap();
+        CHECK(sameLists());
+
+        // 7: Q's age passes the cutoff. Offer more distinct lists than
+        // DL_MAX_ENTRIES in one recording, then check the old lists, the
+        // raw tail and a fresh recording after the cache may reset.
+        for (int i = 0; i < 9; ++i) swap();
+        store(vtx_word(Q, 1), v16(-0x100, 0x300));
+        CHECK(dma(Q, qWords));
+        const uint32_t base = 0x021B0000;
+        for (uint32_t i = 0; i < 260; ++i)
+            put_list(base + i * 64, 1, (int32_t)i - 0x200);
+        for (uint32_t i = 0; i < 260; ++i)
+            CHECK(dma(base + i * 64, 13));
+        CHECK(C->gpu3D.readRamCount() == R->gpu3D.readRamCount());
+        swap();
+        CHECK(sameLists());
+        // Start with an existing entry. An entry miss cannot reset a
+        // pinned arena, so the offscreen list needs the earlier reclaim.
+        const uint32_t D = 0x021D0000;
+        n = put_list(D, 4, 0x1800);
+        uint32_t before = nds_dl_culled;
+        CHECK(dma(base, 13));
+        CHECK(dma(D, n));
+        swap();
+        CHECK(sameLists());
+        CHECK(nds_dl_culled == before + 1);
+        store(vtx_word(base, 0), v16(0x500, -0x100));
+        CHECK(dma(base, 13));
+        swap();
+        CHECK(sameLists());
+
+        CHECK(dma(base + 259 * 64, 13));
+        swap();
+        CHECK(sameLists());
+
+        // 8: consume 48,000 decoded slots with packed END_VTXS. A new
+        // mesh with another 1,200 ENDs must fall back without retiring
+        // this recording. Then start with the same small hit and
+        // check that the mesh reaches the culler.
+        C->gpu3D.dlReset();
+        const uint32_t F = 0x021E0000;
+        for (uint32_t i = 0; i < 12000; ++i) store(F + 4 * i, 0x41414141);
+        for (uint32_t i = 0; i < 300; ++i) store(D + 4 * (n + i), 0x41414141);
+        before = nds_dl_culled;
+        CHECK(dma(base, 13));
+        CHECK(dma(F, 12000));
+        CHECK(dma(D, n + 300));
+        swap();
+        CHECK(sameLists());
+        CHECK(nds_dl_culled == before);
+        CHECK(dma(base, 13));
+        CHECK(dma(D, n + 300));
+        swap();
+        CHECK(sameLists());
+        CHECK(nds_dl_culled == before + 1);
+        store(vtx_word(base, 0), v16(-0x200, 0x300));
+        CHECK(dma(base, 13));
+        swap();
+        CHECK(sameLists());
+
+        // 9: pressure persists across the swap. Close another DMA before
+        // materialising the old output. Reclaim here would reuse entry 0
+        // for an offscreen mesh while it still names the visible triangle.
+        C->gpu3D.geomAuto = true;
+        C->gpu3D.geomPlan(0);
+        C->gpu3D.dlReset();
+        CHECK(dma(base, 13));
+        CHECK(dma(F, 12000));
+        CHECK(dma(D, n + 300));
+        swap();
+        CHECK(C->gpu3D.outPending);
+        CHECK(dma(D, n + 300));
+        CHECK(R->gpu3D.readGxStat() == C->gpu3D.readGxStat());
+        CHECK(C->gpu3D.outPending);
+        CHECK(sameLists());
+        swap();
+        CHECK(sameLists());
+    }
 
     blk_detach(R); blk_detach(C);
     R->~Core(); ::operator delete(R);

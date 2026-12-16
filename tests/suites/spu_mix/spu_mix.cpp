@@ -885,6 +885,92 @@ static void test_defer(Pair &p) {
     CHECK(st[9] > 1000 && st[10] > 1000);
 }
 
+// p60/A3 (spu.cpp startWindow, spuHleWindow): windows bounded by the audible SND HLE's next event (the stub's
+// hleEventAt on the suite's clock: 192 Hz, 170.5 samples apart) and, at full length, up to nds_spu_batch_hle samples.
+// Against NooDS's mixer at every sample as everywhere (outputs, readable registers, capture stores; RAM and the states
+// at the end), with the driver's writes at each event's time, writes at other times (rewinds) and the reverb set-up on
+// half the runs. Each window must be closed after the last sample at or before the event's time (the driver's writes
+// then rewind nothing); without the bound (spubatchhle=0) windows are open there.
+static uint64_t hle_case(Pair &p, uint32_t seed, int samples, uint64_t st[4]) {
+    g_win = 33;
+    pair_new(p, seed);
+    p.label = "hle window";
+    g_clock = 0;
+    p.cb.clock = &g_clock;
+    rng = seed * 31 + 7;
+    master(p, 127, (seed & 2) ? 1 : 0, 0);
+    for (int ch = 0; ch < 12; ch++)
+        chan(p, ch, cnt(60 + 5 * ch, ch & 3, ch * 10, 0, 1 + (ch == 5), ch % 3, 1), 0x2000 + ch * 0x100,
+            periods[(seed + ch) % NPER] | (ch == 1 || ch == 3 ? 0xFE00 : 0), 0, 40 + 3 * ch);
+    if (seed & 1) { // the SDK's reverb (test_reverb): channel 1 / 3 on unit 0 / 1's buffer, in step
+        chan(p, 1, cnt(127, 0, 0, 0, 1, 1, 1), 0x1000, 0xFE00, 0, 64);
+        chan(p, 3, cnt(127, 0, 127, 0, 1, 1, 1), 0x1800, 0xFE00, 0, 64);
+        w(p, 0x110, 0xFFFFFFFF, RAM + 0x1000);
+        w(p, 0x114, 0xFFFF, 64);
+        w(p, 0x118, 0xFFFFFFFF, RAM + 0x1800);
+        w(p, 0x11C, 0xFFFF, 64);
+        w(p, 0x108, 0xFFFF, 0x8080);
+    }
+    uint32_t ev = 1024u * (3 + rndn(40)) + rndn(1024);
+    p.cb.hleEventAt = ev;
+    p.cb.hleEventQueued = true;
+    uint64_t open = 0;
+    for (int s = 0; s < samples; s++) {
+        uint32_t t = 1024u * (uint32_t)(s + 1);
+        g_clock = t;
+        run(p, 1);
+        if (p.b->windowLength() > st[2]) st[2] = p.b->windowLength();
+        if (p.cb.hleEventQueued && t + 1024 > ev) { // the event (never behind t), after the last sample at or before it
+            st[0]++;
+            if (p.b->windowOpen()) open++;
+            g_clock = ev;
+            int writes = 1 + rndn(4);
+            for (int k = 0; k < writes; k++) { // the driver's: volume, pan, timer of a channel playing
+                int ch = rndn(12);
+                if (rndn(2)) w(p, ch * 16, 0x00FF00FF, cnt(rndn(128), 0, rndn(128), 0, 0, 0, 0));
+                else w(p, ch * 16 + 8, 0xFFFF, periods[rndn(NPER)] | (ch == 1 || ch == 3 ? 0xFE00 : 0));
+            }
+            ev += (st[0] & 1) ? 174592 : 174592 + 1024 * rndn(3); // (170.5 samples, and late ones)
+            p.cb.hleEventAt = ev;
+        }
+        if (!rndn(400)) { g_clock = t + 1 + rndn(1023); random_write(p); st[1]++; } // another writer: a rewind
+        if (!rndn(1500)) { // the HLE off (no event, no writes), then on again past the windows opened meanwhile
+            p.cb.hleEventQueued = !p.cb.hleEventQueued;
+            ev = t + 1024 * (34 + rndn(200)) + rndn(1024);
+            p.cb.hleEventAt = ev;
+        }
+    }
+    check_end(p);
+    p.cb.hleEventQueued = false;
+    p.cb.clock = nullptr;
+    g_win = 0;
+    st[3] += p.diffs;
+    return open;
+}
+
+extern "C" uint32_t nds_spu_batch_hle;
+static void test_hle_window(Pair &p) {
+    uint64_t st[4] = {}, open = 0, before = total_samples, inw = in_window;
+    for (int r = 0; r < 40; r++) open += hle_case(p, 0xA3A3u * (r + 1), 3000, st);
+    printf("spu_mix hle windows (p60/A3): %llu samples, %llu events, %llu other writes, longest window %llu, "
+        "%llu events met an open window\n", (unsigned long long)(total_samples - before), (unsigned long long)st[0],
+        (unsigned long long)st[1], (unsigned long long)st[2], (unsigned long long)open);
+    CHECK(st[3] == 0);
+    CHECK(open == 0);                    // the driver's writes find every window closed
+    CHECK(st[0] > 300 && st[1] > 100);
+    CHECK(st[2] > 33 && st[2] <= 256);   // longer than spubatch, at most spubatchhle
+    CHECK(in_window - inw > (total_samples - before) / 2);
+    uint32_t keep = nds_spu_batch_hle;   // without the bound: the same outputs, windows open at the events
+    nds_spu_batch_hle = 0;
+    uint64_t st0[4] = {}, open0 = 0;
+    for (int r = 0; r < 8; r++) open0 += hle_case(p, 0xA3A3u * (r + 1), 3000, st0);
+    nds_spu_batch_hle = keep;
+    printf("spu_mix hle windows off: %llu events, %llu met an open window, longest window %llu\n",
+        (unsigned long long)st0[0], (unsigned long long)open0, (unsigned long long)st0[2]);
+    CHECK(st0[3] == 0);
+    CHECK(open0 > st0[0] / 2 && st0[2] <= 33);
+}
+
 // spu3 (DEVNOTES "No sound device: no mixing"): silent mode 1 against NooDS's mixer, both with the capture stores
 // dropped: every directed case and the random streams, every readable register at every sample, the saved state
 // (positions, timers, ADPCM decoders, loop values, duty and noise, the capture units: Spu::saveState brings them
@@ -1069,6 +1155,7 @@ extern "C" void suite_run(void) {
     window_cases(p);
     test_late(p);
     test_defer(p);
+    test_hle_window(p);
     silent_cases(p);
     test_silent_long(p);
     {

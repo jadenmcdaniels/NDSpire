@@ -1,5 +1,5 @@
 @ Known programs for the ARM926 plugin's tests (tests/suites/plugin_self, plugin_sram). Freestanding: run with
-@ qemu-arm -cpu arm926 and the plugin; _start picks the program from argv[1][0] ('0'..'4'); every program
+@ qemu-arm -cpu arm926 and the plugin; _start picks the program from argv[1][0]; every program
 @ brackets what it measures with calls to `mark` (the plugin's mark= function) and exits with status 0.
 @   0  1000 straight-line ADDs: the plugin must count exactly 1004 instructions between the two marks
 @   1  strided loads, 128 lines of 32 B twice (fits the 8 KB D-cache): 128 data misses
@@ -15,6 +15,7 @@
 @   :  (dec06 dense, wi=) a translated block's shape written into the .jit buffer, inval, then entered at its checked
 @      entry: key word, mov r3, r12, asr #31; add pc, pc, r3, lsl #2; bl (not run); ldr r0, [r11, #52]; add;
 @      str r0, [r11, #52]; sub r12, r12, #4; bx lr. 7 of its 9 words run: 2 head, 2 guest r13, 1 budget sub
+@   ;  one cold data read in each of two marked frames, then a third read after the last mark
 	.syntax unified
 	.arm
 	.text
@@ -28,7 +29,7 @@ _start:
 	subs	r0, r0, #'0'
 	ldr	r1, =table
 	ldr	pc, [r1, r0, lsl #2]
-table:	.word	p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10
+table:	.word	p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11
 exit:
 	mov	r0, #0
 	mov	r7, #1
@@ -194,6 +195,16 @@ blktmpl:
 	str	r0, [r11, #52]
 	sub	r12, r12, #4
 	bx	lr
+
+p11:	ldr	r4, =coldbuf
+	mov	r5, #4096
+	bl	mark
+	ldr	r0, [r4], r5
+	bl	mark
+	ldr	r0, [r4], r5
+	bl	mark
+	ldr	r0, [r4]
+	b	exit
 
 	.ltorg
 	.balign	4096

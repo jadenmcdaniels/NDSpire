@@ -78,9 +78,8 @@
  *   pages=1      FILE.pages: the instruction and data read misses of every 4 KB page while counting ("ipage ADDR
  *                MISSES STALL" / "dpage ADDR MISSES STALL": STALL = the cycles the fills waited and took)
  *   dlines=1     FILE.dlines: the data read misses of every 32-byte line while counting ("ADDR MISSES")
- *   wpages=1     (perf/sram-rank) FILE.pages and FILE.dlines hold the timed window alone: what was counted before the
- *                first frame mark (present_observer.h counts from the state's load to warm the caches) is taken off
- *                at the exit (what runs after the last mark, the exit, stays in)
+ *   wpages=1     (perf/sram-rank) FILE.pages and FILE.dlines count from the first frame mark through exit.
+ *   wpages=2     FILE.pages and FILE.dlines count between the first and last frame marks, as wcauses=1 does.
  *   causes=1     FILE.causes: per instruction address the stall cycles by cause ("pc istall dstall smiss wstall
  *                fwait": fetch-miss and data-read-miss stalls, each with its wait for the bus, fwait being that
  *                part; store misses; cycles waited for a full write buffer) and FILE.slines: store misses per
@@ -232,12 +231,57 @@ static GArray *class_frames[2], *class_frame_insns[2];	/* the frames' cycles / i
 static uint64_t class_stat[2][5];	/* imiss, dmiss, storemiss, wbstall, fillwait */
 static uint64_t fs_stat[5];		/* those five at the last mark */
 static uint32_t *ipage_miss, *dpage_miss;
-static int p_wpages;	/* perf/sram-rank: pages / dlines from the first frame mark on */
+static int p_wpages;
 static uint32_t *ipage_miss0, *dpage_miss0;
 static uint64_t *ipage_stall0, *dpage_stall0;
 static GHashTable *dline_miss0;
 static uint64_t *ipage_stall, *dpage_stall;
 static GHashTable *dline_miss;	/* line address -> misses */
+/* wpages=2: accumulate only the keys touched since the previous mark. */
+static GHashTable *page_interval, *dline_interval;
+struct page_counts {
+    uint32_t imiss, dmiss;
+    uint64_t istall, dstall;
+};
+
+static void page_count(uint32_t pg, uint64_t stall, int insn)
+{
+    if (p_wpages == 2)
+    {
+	gpointer key = GUINT_TO_POINTER(pg);
+	struct page_counts *count = g_hash_table_lookup(page_interval, key);
+	if (!count)
+	{
+	    count = g_new0(struct page_counts, 1);
+	    g_hash_table_insert(page_interval, key, count);
+	}
+	if (insn)
+	{
+	    count->imiss++;
+	    count->istall += stall;
+	}
+	else
+	{
+	    count->dmiss++;
+	    count->dstall += stall;
+	}
+    }
+    else if (insn)
+    {
+	ipage_miss[pg]++;
+	ipage_stall[pg] += stall;
+    }
+    else
+    {
+	dpage_miss[pg]++;
+	dpage_stall[pg] += stall;
+    }
+}
+
+static void line_count(GHashTable *lines, gpointer key, guint count)
+{
+    g_hash_table_insert(lines, key, GUINT_TO_POINTER(GPOINTER_TO_UINT(g_hash_table_lookup(lines, key)) + count));
+}
 #define IS_FAST(a) (fast_line && (fast_line[((uint32_t) (a)) >> 8] >> ((((uint32_t) (a)) >> 5) & 7) & 1))
 static void fast_range(uint64_t lo, uint64_t hi, int on)
 {
@@ -1036,14 +1080,11 @@ static inline void vcpu_mem_access(struct insn *in, int store, uint64_t vaddr)
 	    w = line_fill(in, in_dfast(vaddr) ? p_dfill : fast ? p_fast_fill : p_fill);
 	    in->dstall += w;
 	    if (p_pages)
-	    {
-		dpage_miss[(uint32_t) vaddr >> 12]++;
-		dpage_stall[(uint32_t) vaddr >> 12] += w;
-	    }
+		page_count((uint32_t) vaddr >> 12, w, 0);
 	    if (p_dlines)
 	    {
 		gpointer k = GUINT_TO_POINTER(((uint32_t) vaddr >> LINE_SHIFT) + 1);
-		g_hash_table_insert(dline_miss, k, GUINT_TO_POINTER(GPOINTER_TO_UINT(g_hash_table_lookup(dline_miss, k)) + 1));
+		line_count(p_wpages == 2 ? dline_interval : dline_miss, k, 1);
 	    }
 	    last_dline = ~(uint64_t) 0;	/* (the fill may take out the remembered line) */
 	    if (cache_fill(&dcache, vaddr, set))
@@ -1110,6 +1151,40 @@ static void wpages_snap(void)
 	g_hash_table_iter_init(&it, dline_miss);
 	while (g_hash_table_iter_next(&it, &k, &v))
 	    g_hash_table_insert(dline_miss0, k, v);
+    }
+}
+
+/* Keep complete intervals. Discard warmup at the first mark and leave the trailing interval unmerged. */
+static void wpages_fold(int first)
+{
+    GHashTableIter it;
+    gpointer key, value;
+    if (page_interval)
+    {
+	if (!first)
+	{
+	    g_hash_table_iter_init(&it, page_interval);
+	    while (g_hash_table_iter_next(&it, &key, &value))
+	    {
+		uint32_t pg = GPOINTER_TO_UINT(key);
+		const struct page_counts *count = value;
+		ipage_miss[pg] += count->imiss;
+		dpage_miss[pg] += count->dmiss;
+		ipage_stall[pg] += count->istall;
+		dpage_stall[pg] += count->dstall;
+	    }
+	}
+	g_hash_table_remove_all(page_interval);
+    }
+    if (dline_interval)
+    {
+	if (!first)
+	{
+	    g_hash_table_iter_init(&it, dline_interval);
+	    while (g_hash_table_iter_next(&it, &key, &value))
+		line_count(dline_miss, key, GPOINTER_TO_UINT(value));
+	}
+	g_hash_table_remove_all(dline_interval);
     }
 }
 
@@ -1940,10 +2015,7 @@ static inline void fetch_model(struct insn *in, uint64_t pc, uint64_t ipc)
 	    w = line_fill(in, fast ? p_fast_fill : p_ifill ? p_ifill : p_fill);
 	    in->istall += w;
 	    if (p_pages)
-	    {
-		ipage_miss[(uint32_t) pc >> 12]++;
-		ipage_stall[(uint32_t) pc >> 12] += w;
-	    }
+		page_count((uint32_t) pc >> 12, w, 1);
 	    cache_fill(&icache, ipc, set);
 	}
     }
@@ -1977,7 +2049,9 @@ static inline void insn_model(struct insn *in)
 	    wcauses_snap(frame_insns->len == 0);
 	if (p_rtag)
 	    rtag_mark_copy(frame_insns->len == 0);
-	if (p_wpages && frame_insns->len == 0 && !ipage_miss0)
+	if (p_wpages == 2)
+	    wpages_fold(frame_insns->len == 0);
+	else if (p_wpages && frame_insns->len == 0 && !ipage_miss0)
 	    wpages_snap();
 	if (!counting)
 	{
@@ -3327,9 +3401,15 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
 	dpage_stall = g_new0(uint64_t, 1u << 20);
 	if (p_tlb)
 	    tlb_miss_map = g_hash_table_new(g_direct_hash, g_direct_equal);
+	if (p_wpages == 2)
+	    page_interval = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, g_free);
     }
     if (p_dlines)
+    {
 	dline_miss = g_hash_table_new(g_direct_hash, g_direct_equal);
+	if (p_wpages == 2)
+	    dline_interval = g_hash_table_new(g_direct_hash, g_direct_equal);
+    }
     if (p_causes)
 	sline_miss = g_hash_table_new(g_direct_hash, g_direct_equal);
     if (jit_hi > jit_lo)

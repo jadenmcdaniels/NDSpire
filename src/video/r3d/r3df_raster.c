@@ -84,7 +84,13 @@ static int ringColStale;        /* a direct frame left the ring's colour words a
 
 static r3df_poly pf[2048];
 _Static_assert(sizeof(void *) != 4 || sizeof(r3df_poly) == 40, "r3df_poly: 40 bytes on the calculator (w2 in padding)");
-static uint16_t byBand[2048], active[2048], merged[2048];
+static uint16_t byBand[2048], active[2048];
+/* Packed draws and conversion never run inside the ordinary band merge.
+ * The ordinary walker writes merged[0..m) before its only read. */
+static union {
+    uint16_t merged[2048];
+    uint32_t palette[1024];
+} scanWork;
 static uint16_t bandCount[49];
 static uint32_t rcp32[513];
 static int framePolys; /* floor((2^32 - 1) / d) */
@@ -2337,13 +2343,34 @@ static void r3df_copy_band(const r3d_ctx *c, int L0) {
 }
 
 /* the output state (r3df.h r3df_out) */
+_Static_assert(offsetof(r3df_out, lo) == 1606 && sizeof(r3df_out) == 3144,
+    "palette occupies the old alignment byte");
+#ifdef V35_LIVE
+int r3df_scan_palette = 3;
+#else
+int r3df_scan_palette = 2;
+#endif
+#define scanPalette scanWork.palette
+void r3df_out_unpack(r3df_out *o, uint32_t *fb0) {
+    if (!o->palette) return;
+    /* Expansion crosses the table, so preserve it first. */
+    memcpy(scanPalette, fb0 + R3DF_PALETTE_OFFSET, sizeof scanPalette);
+    for (int i = R3DF_PALETTE_OFFSET; i--;) {
+        uint32_t pair = fb0[i];
+        fb0[2*i+1] = scanPalette[pair >> 16];
+        fb0[2*i] = scanPalette[pair & 1023];
+    }
+    o->palette = 0;
+}
 void r3df_out_reset(r3df_out *o) {
+    o->palette = 0;
     memset(o->uni, 0, sizeof o->uni);
     memset(o->cov, 0, sizeof o->cov);
     memset(o->keyOk, 0, sizeof o->keyOk);
 }
 const r3df_out *r3df_test_last_out(int *dir) { if (dir) *dir = direct; return frameOut; }
 void r3df_out_materialise(r3df_out *o, uint32_t *fb0) {
+    if (o->palette) r3df_out_unpack(o, fb0);
     for (int l = 0; l < 192; l++) {
         if (!o->uni[l]) continue;
         fill_words(fb0 + l * 256, o->u, 256);
@@ -2565,10 +2592,9 @@ static void r3df_init_tables(void) {
 /* the frame's set-up (named for the speed model): the polygons in drawing order, their line ranges, textures,
  * classes and kernels, the counting sort by first band; returns the number of sorted polygons */
 static int frameUses;
-static __attribute__((noinline)) int r3df_frame_setup(const r3d_ctx *c, int count) {
+static __attribute__((noinline)) int r3df_frame_setup(const r3d_ctx *c, int count, int resetAt) {
     uint32_t d3 = c->disp3DCnt;
     if (d3 & R3DF_BIT(5)) {
-        for (int i = 0; i < 8; i++) edge6[i] = R3DF_BIT(26) | rgba5to6((0x1Fu << 15) | c->edgeColor[i]);
         const uint32_t cid = (c->clearColor >> 24) & 0x3F;
         const int32_t cdepth = (c->clearDepth == 0x7FFF) ? 0xFFFFFF : (int32_t)(c->clearDepth << 9);
         if (clrRow.at[0] != cid || clrRow.dp[0] != cdepth) for (int x = 0; x < 256; x++) { clrRow.at[x] = cid; clrRow.dp[x] = cdepth; }
@@ -2600,13 +2626,23 @@ static __attribute__((noinline)) int r3df_frame_setup(const r3d_ctx *c, int coun
     }
     r3df_st.polys += (uint32_t)n;
     framePolys = n;
-    r3df_tex_frame_begin(c->out);
+    /* If a packed attempt emptied the texture arena, resolve the
+     * remaining first-pass lookups in order. The second pass below
+     * then sees exactly the same cache as a normal setup after reset. */
+    if (resetAt >= 0) {
+        int i = 0;
+        while (i < n && pf[i].idx != resetAt) i++;
+        for (++i; i < n; i++) {
+            if (pf[i].p->textureFmt && pf[i].bot > 0 && pf[i].top < 192)
+                r3df_tex_get(c, pf[i].p);
+        }
+    }
     /* textures (in drawing order), classes and the count of polygons by first band in one pass over pf */
     int uses = 0;
     int32_t share = 0;
     uint32_t why0[8];
     memcpy(why0, r3df_st.specialWhy, sizeof why0);
-    for (int attempt = 0; attempt < 2; attempt++) {
+    for (int attempt = (resetAt >= 0); attempt < 2; attempt++) {
         uses = 0;
         memset(bandCount, 0, sizeof(bandCount));
         memcpy(r3df_st.specialWhy, why0, sizeof why0);
@@ -2684,6 +2720,9 @@ static __attribute__((noinline)) void r3df_prep_band(int L0, uint32_t lm, uint32
 }
 
 #include "r3df_scan.h"
+#ifdef V35_LIVE
+#include "v35_view.inc"
+#endif
 
 #if R3DF_COUNTING
 /* (census, counting builds) which packed-path tests a batch and its polygons fail, weighted by pixel visits */
@@ -2821,8 +2860,6 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
     r3df_init_tables();
     r3df_st.frames++;
     uint32_t d3 = c->disp3DCnt;
-    const int nSorted = r3df_frame_setup(c, count);
-    const int uses = frameUses;
     /* the clear values */
     uint32_t cc = c->clearColor;
     uint32_t ccol = R3DF_BIT(26) | rgba5to6(((cc & 0x001F0000) >> 1) | (cc & 0x00007FFF));
@@ -2835,17 +2872,51 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
 
     int firstBand = firstLine / BAND;
     r3df_out *const o = c->out;
+    if (o && o->palette) {
+        if (firstLine) r3df_out_unpack(o, c->fb[0]);
+        else o->palette = 0;
+    }
     sparse = r3df_sparse && o;
     /* (rfin) the colour straight into fb[0]: edge marking (its pass makes the coverage), blending (a translucent
      * write's alpha is then max(old, new) or new over alpha 0: bit 17 kept), no fog (it changes the alpha after the
      * edge pass) */
     direct = r3df_direct && o && (d3 & R3DF_BIT(5)) && (d3 & R3DF_BIT(3)) && !(d3 & R3DF_BIT(7));
     frameOut = o;
+    if (d3 & R3DF_BIT(5)) {
+        for (int i = 0; i < 8; i++) edge6[i] = R3DF_BIT(26) | rgba5to6((0x1Fu << 15) | c->edgeColor[i]);
+    }
+    r3df_tex_frame_begin(c->out);
+    int resetAt = -1;
+    const int fuse = R3DF_CUT_SCAN | R3DF_CUT_FUSE;
+    if (direct && !firstLine && !nds_r3d_watch && (r3df_cuts & fuse) == fuse &&
+        count >= 48 && count <= SCAN_LIMIT && !c->polys->wBuffer) {
+#ifdef V35_LIVE
+        int result = v35_try(c, ccol, cdep, cat, count);
+        V35_COUNT(if (r3df_scan_palette >= 3) v35_line(result));
+#ifdef V35_VERIFY
+        if (result) v35_oracle(c, ccol, cdep, cat, count);
+#endif
+        if (!result) {
+            c->out->palette = 0;
+            result = r3df_scan_frame(c, ccol, cdep, cat, count);
+        }
+#else
+        int result = r3df_scan_frame(c, ccol, cdep, cat, count);
+#endif
+        if (result > 0) {
+            framePolys = 0; /* no watch list */
+            r3df_st.polys += (uint32_t)count;
+            return 0; /* every polygon is textured, cached and mode 0 */
+        }
+        if (result < 0) resetAt = -1 - result;
+    }
+    const int nSorted = r3df_frame_setup(c, count, resetAt);
+    const int uses = frameUses;
 #if R3DF_COUNTING
     scan_census(c, nSorted, firstLine, d3);
 #endif
     if (direct && firstLine == 0 && (r3df_cuts & R3DF_CUT_SCAN) && nSorted >= 48 && nSorted <= 512 &&
-        !pf[byBand[0]].p->wBuffer && r3df_scan_frame(c, ccol, cdep, cat)) return uses;
+        !pf[byBand[0]].p->wBuffer && r3df_scan_frame(c, ccol, cdep, cat, 0)) return uses;
     /* (r3dwalk2's bits 0-1 switch r3d6; bits 4 and up the general walker, R3DF_W3_ONLY: r3d6 off for its tests) */
     const int w2on = (r3df_walk2 & 3) && !(r3df_walk2 & R3DF_W3_ONLY) ? r3df_w2_mask(nSorted) : 0;
     /* the general walker (r3df_walk3.h): W-buffered frames (NooDS sets wBuffer for a whole list at SWAP_BUFFERS) in
@@ -2917,9 +2988,9 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
             uint16_t va = a < nActive ? active[a] : 0xFFFF, vb = b < next ? byBand[b] : 0xFFFF;
             uint16_t v;
             if (va < vb) { v = va; a++; } else { v = vb; b++; }
-            if (pf[v].bot > L0) merged[m++] = v;
+            if (pf[v].bot > L0) scanWork.merged[m++] = v;
         }
-        memcpy(active, merged, (size_t)m * sizeof(uint16_t));
+        memcpy(active, scanWork.merged, (size_t)m * sizeof(uint16_t));
         nActive = m;
 
         /* the band's lines inside some polygon's line range (sparse); every line otherwise */

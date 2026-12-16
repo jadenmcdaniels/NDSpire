@@ -141,6 +141,7 @@ public:
     void gbaScanline308();
     void scanline256();
     void scanline355();
+    uint32_t rangeIdleLines(uint32_t t0, uint32_t duration, uint32_t &last, const uint32_t *pg, uint32_t pgw);
     uint32_t batchIdleLines(uint32_t t0, uint32_t r_c_end, uint32_t &out_last_t0);
     bool lineQuickOff = false; // ev1 (tests/suites/line_quick): true = always the full paths (not state)
     // dec05 memo hook (src/core/cpu/irq_memo.h; read only): the next NDS_SCANLINE355 event takes scanline355()'s quick

@@ -9,6 +9,10 @@
 #include "thumb2arm.h"
 #include "../jit/jit.h"   /* M4 JIT hooks (jit_on_*, jit_run_*) */
 
+#ifdef V35_POOL
+#include "../jit/v35_pool.h"
+#endif
+
 #define CF 0x20000000u
 #define TF 0x20u
 #define MAPB 0x10000000u   /* Memory::MAP_BYTES */
@@ -479,6 +483,9 @@ int interp_init_cpu(interp_cpu_t *st, int arm7, uint32_t maxblocks, uint32_t max
 
 void interp_free_cpu(interp_cpu_t *st)
 {
+#ifdef V35_POOL
+    v35_forget(st);
+#endif
     interp_free(st->blocks); interp_free(st->recs_raw); interp_free(st->page_head); interp_free(st->gmask);
     interp_free(st->tlb);
     st->blocks = 0; st->recs = 0; st->recs_raw = 0; st->page_head = 0; st->gmask = 0; st->tlb = 0; st->tlb_n = 0;
@@ -644,6 +651,9 @@ static interp_blk_t *interp_build_block(interp_cpu_t *st, uint32_t pc, uint32_t 
     static an_rec_t abuf[AN_MAX_INSNS];
     an_block_t ab;
     int n = an_scan_block(&ab, abuf, pc, (int) thumb, !st->arm7, interp_an_fetch, st);
+#ifdef V35_POOL
+    v35_decode(st, (unsigned) n + 1);
+#endif
     uint32_t bi = st->nblocks++;
     interp_blk_t *b = &st->blocks[bi];
     interp_rec_t *x = &st->recs[st->nrecs];

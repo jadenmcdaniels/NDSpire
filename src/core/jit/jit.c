@@ -12,9 +12,14 @@
 #include "../sram/core_stack.h"   /* perf/core-stack: the log hook on the OS's stack */
 #include "../cpu/irq_memo.h"
 
+#ifdef V35_POOL
+#include "v35_pool.inc"
+#endif
+
 int nds_cpu_jit;
 uint32_t nds_jit_arena_kb;
 int nds_jit_lookaside = 1;
+int nds_jit_la0 = 1;
 int nds_jit_la2 = 1;   /* cpu-stubs P4: the second-level lookaside (jitla2=) */
 int nds_jit_link = 1;
 uint32_t nds_jit_max_recs;
@@ -180,6 +185,13 @@ static void jit_stubs_init(void)
     JIT_OFF(JS_BLKWU, stub9_blkwu); JIT_OFF(JS_BLKWU + 1, stub7_blkwu);
     JIT_OFF(JS_ERET, stub_eret); JIT_OFF(JS_HLERET, stub_hleret);
     JIT_OFF(JS_IND_ARM_F, stub_ind_arm_f); JIT_OFF(JS_IND_THUMB_F, stub_ind_thumb_f);
+    JIT_OFF(JS_IND_ARM_F0, stub_ind_arm_f0);
+#define JIT_REG_OFF(r) JIT_OFF(JS_LDREG + r - 4, stub9_ld32_##r); \
+    JIT_OFF(JS_LDREG + 7 + r - 4, stub9_ld16_##r); JIT_OFF(JS_LDREG + 14 + r - 4, stub9_ld8_##r); \
+    JIT_OFF(JS_STREG + r - 4, stub9_st32_##r);
+    JIT_REGS(JIT_REG_OFF)
+#undef JIT_REG_OFF
+    JIT_OFF(JS_LDRET, stub9_ldret);
     JIT_OFF(JS_SPIA, stub9_spia); JIT_OFF(JS_SPDB, stub9_spdb);
 #undef JIT_OFF
 #else
@@ -287,8 +299,9 @@ static inline uint32_t *jit_la2_slot(interp_cpu_t *st, uint32_t raw, uint32_t th
 
 static void jit_la_clear(interp_cpu_t *st)
 {
-    /* an empty entry leads to the miss path whatever value probes it */
+    /* No raw PC can match the key of a neighbouring front slot. Even target 0 tries the normal sets. */
     uint32_t miss = st->jit->stub[JS_IND_EMPTY];
+    for (int i = 0; i < JIT_LA0_N; i++) st->jit_la0[2 * i] = ((uint32_t) i ^ 1u) << 2;
     for (int i = 0; i < JIT_LA_N; i++) { st->jit_la[2 * i] = 0; st->jit_la[2 * i + 1] = miss; }
     if (st->jit_la2)   /* (the same convention: key 0, stub_ind_empty: a "hit" for target 0 goes to the miss path) */
         for (uint32_t i = 0; i < JIT_LA2_N; i++) { st->jit_la2[2 * i] = 0; st->jit_la2[2 * i + 1] = miss; }
@@ -296,6 +309,9 @@ static void jit_la_clear(interp_cpu_t *st)
 
 static void jit_do_flush(struct jit_cpu *j)
 {
+#ifdef V35_POOL
+    v35_revoke();
+#endif
     j->arena_used = j->arena_first;
     j->norder = 0;
     j->nmeta = 0;
@@ -442,6 +458,9 @@ int jit_attach(interp_ctx_t *x)
         j->s.flushes = 0;
     }
     x->jit = 1;
+#ifdef V35_POOL
+    v35_attach(x);
+#endif
     interp_cw_all(x);   /* (stage 3: the ARM7 WRAM code map, kept from now on) */
     jit_logf("jit: on: ARM9 arena %08x (%u KB), ARM7 arena %08x (%u KB), stubs %u B, heap %u B",
              (unsigned) x->cpu[0].jit->arena_base, (unsigned) (x->cpu[0].jit->arena_size >> 10),
@@ -628,6 +647,9 @@ static void jit_map_write(interp_ctx_t *x)
 
 void jit_detach(interp_ctx_t *x)
 {
+#ifdef V35_POOL
+    v35_forget(&x->cpu[0]);
+#endif
 #if JIT_NATIVE && !defined(_TINSPIRE)
     jit_map_write(x);
 #endif
@@ -669,6 +691,9 @@ void jit_detach(interp_ctx_t *x)
 
 void jit_on_flush(interp_cpu_t *st)
 {
+#ifdef V35_POOL
+    v35_revoke();
+#endif
     if (!st->arm7) memo_code_changed();   /* dec05 memo (irq_memo.h): the code a record ran may be gone */
     /* the interpreter's block cache was emptied: the translated blocks describe records that are gone. This can
      * come from inside a fallback call, so the arena itself is reset by the dispatcher (flushes only there) */
@@ -814,7 +839,7 @@ static __attribute__((noinline)) const struct jit_sitec *jit_site_fill(struct ji
     c->tail = s[i].tail;
     /* a load into the PC goes on to its jump in the block: it cannot leave from the load */
     c->noexit = op == OP_LD_PC || op == OP_S_LD_PC || op == OP_LDM_PC || op == OP_S_LDM_PC;
-    c->tk = s[i].rec + 2u < b->count ? 2 : 0;
+    c->tk = (uint8_t) ((s[i].data << 2) | (s[i].rec + 2u < b->count ? 2 : 0));
     return c;
 }
 /* the call site a slow path serves (st->jit_site = the stub call's return address): JIT_SC_N direct-mapped entries in
@@ -874,6 +899,9 @@ static int jit_compile(struct jit_cpu *j, interp_blk_t *b, int zone)
     jb->dead = 0;
     jb->zone = (uint8_t) zone;
     jb->meta = j->nmeta;
+#ifdef V35_POOL
+    v35_metadata(j, 2 * (o.nsites + o.nexits));
+#endif
     memcpy(&j->meta[j->nmeta], o.sites, o.nsites * sizeof(jit_site_t));
     j->nmeta += 2 * o.nsites;
     memcpy(&j->meta[j->nmeta], o.exits, o.nexits * sizeof(jit_exit_t));
@@ -1362,6 +1390,13 @@ static __attribute__((noinline)) void jit_thunk_try(interp_cpu_t *st, const stru
     if (!fn) return;
     /* the site's word must be the bl to this CPU's stub for this kind (not the store log's, not a thunk already) */
     uint32_t at = s->lr - 4, word = *jit_ptr(j, at), stub = j->stub[JS_MEM + 8 * (uint32_t) st->arm7 + kind];
+    int data = s->tk >> 2;
+    if (data) {
+        stub = j->stub[(kind < JM_ST32 ? JS_LDREG + 7 * kind : JS_STREG) + data - 4];
+        /* A word loaded through its destination enters one word early. */
+        if (kind == JM_LD32 && word == jit_enc_b(14, 1, at, stub - 4)) stub -= 4;
+        if (kind < JM_ST32) data = -data;
+    }
     if (word != jit_enc_b(14, 1, at, stub)) return;
     uint32_t t = 0;
     int in_zone = 0;
@@ -1374,8 +1409,8 @@ static __attribute__((noinline)) void jit_thunk_try(interp_cpu_t *st, const stru
     jit_thunk_prof = (uint32_t) (uintptr_t) &jit_prof_thk[st->arm7][j->nthk];
 #endif
     int inl = (nds_jit_x & JX5_IOX) ? jit_io_inline(st, addr, size_of[kind], kind >= JM_ST32) : JIO_NONE;
-    uint32_t n = fnum ? jit_emit_fthunk(st, t, w, fbase, flo, fnum, famask, fruns, (int32_t) s->pend - 1, fn, cls, stub)
-                      : jit_emit_thunk(st, t, w, addr, (int32_t) s->pend - 1, fn, cls, stub, inl);
+    uint32_t n = fnum ? jit_emit_fthunk(st, t, w, fbase, flo, fnum, famask, fruns, (int32_t) s->pend - 1, fn, cls, stub, data)
+                      : jit_emit_thunk(st, t, w, addr, (int32_t) s->pend - 1, fn, cls, stub, inl, data);
     if (!n || !jit_b_reach(at, t)) return;
     jit_thk_commit(j, in_zone, 4 * n);
     j->thk[j->nthk].site = at; j->thk[j->nthk].word = word; j->thk[j->nthk].addr = addr; j->thk[j->nthk].type = 0; j->thk[j->nthk].blk = 0;
@@ -1556,6 +1591,12 @@ uint32_t jit_c_mem(interp_cpu_t *st, uint32_t addr, uint32_t value, uint32_t kin
         jit_thunk_try(st, s, addr, kind, st->jit_ndirect != nd);
 #endif
     jit_after_slow(st, s, c, lim0, out);
+    /* A forced exit already commits r0 via jit_tail. Otherwise route the
+     * result to the pinned destination before resuming at the site. */
+    if (kind < JM_ST32 && (s->tk >> 2) && st->jit_site == s->lr) {
+        st->jit_arg = s->lr;
+        st->jit_site = st->jit->stub[JS_LDRET] + 8u * ((s->tk >> 2) - 4u);
+    }
     return out;
 }
 
@@ -2328,6 +2369,7 @@ void jit_test_la_drop(void *ctx)
         interp_cpu_t *st = &x->cpu[c];
         if (!st->jit) continue;
         uint32_t miss = st->jit->stub[JS_IND_EMPTY];
+        for (int i = 0; i < JIT_LA0_N; i++) st->jit_la0[2 * i] = ((uint32_t) i ^ 1u) << 2;
         for (int i = 0; i < JIT_LA_N; i++) { st->jit_la[2 * i] = 0; st->jit_la[2 * i + 1] = miss; }
     }
 }
@@ -2617,6 +2659,7 @@ static void jit_slice(interp_cpu_t *st, uint32_t c)
  * of a slice whose translated code came back for another reason. Off with jitdrv=0, under lockstep, in JITPROF
  * builds and on the PC build (the C loops below run then). */
 int nds_jit_drv = 1;
+int nds_jit_memreg = JMR_ALL;
 int nds_jit_fmt = JF_ICHK | JF_FWD | JF_SPBLK | JF_BLPFX;   /* jit-dense2: 15, jit-dense's two cuts on; JF_NOKIND off (not
                                                              * kept: DEVNOTES "jit-dense2"); jitfmt=31 */
 int nds_jit_sdk = JSDK_ALL;   /* sdk-leaf (jit.h) */

@@ -69,6 +69,7 @@ uint32_t blk_test_jit_zone_room(void *c, int cpu, uint32_t bytes);   /* set rema
  * lent segment base, end, used; the ARM7's zone base, end, bytes lent; lends, unlends. Returns 1 = lent, -1 no JIT */
 int blk_test_jit_lend(void *c, int want, uint32_t *out);
 int blk_test_jit_regions(void *c, uint32_t *out, int max);   /* zone14: the mover's regions from the JIT, 4 words each */
+uint32_t blk_test_jit_la0(void *c, int cpu);  /* occupied front pairs */
 void blk_test_jit_flush(void *c, int cpu);   /* stage 6: the CPU's arena flushed at its next block */
 /* stage 5: the store logs of a core off / on (both), HleBios::waitFlags (0 also clears the halt bits), the halt bits,
  * the JIT's HLE IRQ return / entry fast-path counts */

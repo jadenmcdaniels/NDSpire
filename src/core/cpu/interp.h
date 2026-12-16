@@ -221,6 +221,7 @@ typedef uint32_t interp_tlbe_t;
                                        * at their event without the task's function (hleret 0); beside spsr_irq */ \
     uint32_t *jit_la2;         /* cpu-stubs P4: the second-level lookaside (JIT_LA2_N pairs; jit.c jit_la2_slot), 0 = none */ \
     uint32_t jit_nla2;         /* cpu-stubs P4: lookaside misses the second level served in assembler (part of jit_nlafast) */ \
+    uint32_t jit_la0[2 * JIT_LA0_N] __attribute__((aligned(32))); /* ARM9 fused ARM probe, {key, checked entry} */ \
     /* Indirect branch lookaside, Thumb sets then ARM sets. */ \
     uint32_t jit_la[4 * JIT_LA_TOT] __attribute__((aligned(32))); \
     /* ---- M4 JIT end ---- */ \

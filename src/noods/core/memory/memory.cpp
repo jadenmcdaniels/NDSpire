@@ -433,7 +433,7 @@ void Memory::updateVram() {
 
         case 2: // Engine A OBJ
             for (int i = 0; i < 8; i++)
-                engAObj[(ofs << 3) + i].add(&vramA[i << 14]);
+                engAObj[((ofs & 1) << 3) + i].add(&vramA[i << 14]);
             break;
 
         case 3: // 3D texture
@@ -458,7 +458,7 @@ void Memory::updateVram() {
 
         case 2: // Engine A OBJ
             for (int i = 0; i < 8; i++)
-                engAObj[(ofs << 3) + i].add(&vramB[i << 14]);
+                engAObj[((ofs & 1) << 3) + i].add(&vramB[i << 14]);
             break;
 
         case 3: // 3D texture
@@ -675,6 +675,48 @@ void Memory::updateVram() {
     core->gpu.invalidate3D();
 }
 
+static inline bool vramOutsideTcm(const Cp15 &cp15) {
+    return (cp15.itcmSize <= 0x6000000ULL) &&
+        (cp15.dtcmSize == 0 || cp15.dtcmAddr >= 0x7000000ULL || (uint64_t)cp15.dtcmAddr + cp15.dtcmSize <= 0x6000000ULL);
+}
+
+// Same-binary ablation for headless speed tests (vramfast=0).
+extern "C" { int nds_vram_fast = 1; }
+
+// A-D each own eight exclusive LCDC slots. Only these slots and one texture
+// binding can change on an LCDC <-> texture transition. Highest bank wins.
+void Memory::updateVramLcdc(int bank) {
+    uint8_t *banks[] = { vramA, vramB, vramC, vramD };
+    memset(tex3D, 0, sizeof(tex3D));
+    for (int b = 0; b < 4; ++b)
+        if ((vramCnt[b] & 0x87) == 0x83)
+            tex3D[(vramCnt[b] >> 3) & 3] = banks[b];
+
+    uint8_t *base = (vramCnt[bank] & 7) ? nullptr : banks[bank];
+    for (int i = 0; i < 8; ++i) {
+        int slot = bank * 8 + i;
+        lcdc[slot].count = base ? 1 : 0;
+        lcdc[slot].mappings[0] = vramSlot9[64 + slot] = base ? base + i * 0x4000 : nullptr;
+    }
+    uint32_t start = 0x6800000u + bank * 0x20000u;
+#ifdef NDS_CPU_BLOCK
+    if (core->blk) blk_on_lcdc_bank(core, start);
+#endif
+    uint8_t *pages[32];
+    for (int i = 0; i < 32; ++i) pages[i] = base ? base + i * 0x1000 : nullptr;
+    for (uint32_t idx = start >> 12; idx < 0x7000; idx += 0x100) {
+        memcpy(readMap9A + idx, pages, sizeof(pages));
+        memcpy(writeMap9A + idx, pages, sizeof(pages));
+        memcpy(readMap9B + idx, pages, sizeof(pages));
+        memcpy(writeMap9B + idx, pages, sizeof(pages));
+    }
+    mapGen++;
+    core->interpreter[0].getOpcode16();
+    core->interpreter[0].getOpcode16();
+    core->interpreter[1].getOpcode16();
+    core->gpu.invalidate3D();
+}
+
 void Memory::updateVramMaps() {
     if (g2dDue) g2dFlushAll(core, G2D_FL_MAP); // v2d3: due 2D lines read the old maps / memory
     // The same maps as updateMap9(0x6000000, 0x7000000) (both passes) and updateMap7(0x6000000, 0x7000000), M2:
@@ -689,8 +731,7 @@ void Memory::updateVramMaps() {
         return;
     }
     Cp15 &cp15 = core->cp15;
-    const bool noTcm = (cp15.itcmSize <= 0x6000000ULL) &&
-        (cp15.dtcmSize == 0 || cp15.dtcmAddr >= 0x7000000ULL || (uint64_t)cp15.dtcmAddr + cp15.dtcmSize <= 0x6000000ULL);
+    const bool noTcm = vramOutsideTcm(cp15);
     struct VramRegion { VramMapping *map; uint32_t count, baseAddr, spanEnd, period; int slotOff; };
     const VramRegion regions[5] = {
         { engABg,  32, 0x6000000u, 0x6200000u, 0x080000u,  0 },
@@ -2350,7 +2391,12 @@ void Memory::writeVramCnt(int index, uint8_t value) {
     if (g2dDue) g2dFlushAll(core, G2D_FL_MAP);
     uint8_t m = vramCnt2dMask(index, oldv) | vramCnt2dMask(index, newv);
     vramCnt[index] = newv;
-    updateVram();
+    uint8_t from = oldv & 0x87, to = newv & 0x87;
+    if (nds_vram_fast && index < 4 && vramSlotsValid && !core->gbaMode &&
+        ((from == 0x80 && to == 0x83) || (from == 0x83 && to == 0x80)) && vramOutsideTcm(core->cp15))
+        updateVramLcdc(index);
+    else
+        updateVram();
     if (m & 1) core->gpuTurn.vram2dMapGen[0]++;
     if (m & 2) core->gpuTurn.vram2dMapGen[1]++;
 }

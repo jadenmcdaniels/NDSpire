@@ -426,7 +426,8 @@ void Gpu2D::flushDue() {
                 bout.d3_was = again ? d3Was : nullptr;
                 bout.d3_now = d3Now;
                 bout.d3_again_cnt = &core->gpuTurn.d3Again;
-                if (g2d_batch_565(&g2d, line, lineEnd - line, &bout)) {
+                uint32_t *packed = engine ? nullptr : core->gpu3DRenderer.packedLayer();
+                if (g2d_batch_565_layer(&g2d, line, lineEnd - line, &bout, packed)) {
                     core->gpu.stripBatchDone(engine, line, lineEnd - line);
                     rawLine = nullptr;
                     line = lineEnd;

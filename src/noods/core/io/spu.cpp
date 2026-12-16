@@ -75,6 +75,10 @@ extern "C" void spu_mix_channels_arm(SpuMixCtx *ctx);
 // spu2: slice mode mixes in batches of up to this many samples (headless `spubatch=N`; 0 or 1 = one mix per event).
 // Read at core construction; exact mode (NooDS's timing) always mixes at every event.
 extern "C" { uint32_t nds_spu_batch = 33; }
+// p60/A3: while the audible SND HLE's next event bounds a window (startWindow, spuHleWindow), windows of up to this many
+// samples once they are back at nds_spu_batch's length (headless `spubatchhle=N`, at most 256; 0 = no bound, the
+// windows of nds_spu_batch alone as before)
+extern "C" { uint32_t nds_spu_batch_hle = 256; }
 // ev1 class S: one SPU event every N samples in slice mode (headless `spuev=N`; 0 or 1 = every sample, the default)
 extern "C" { uint32_t nds_spu_events = 0; }
 // spu3: silent mode (spu.h, "silent mode" below), the mode a core is built with (headless spusilent=N; 0 = mixing)
@@ -103,7 +107,7 @@ extern "C" { uint64_t nds_spu_mixed_samples = 0; }
 #else
 #define SPU_DEFER_OK 0
 #endif
-extern "C" { uint32_t nds_spu_defer = 32; }
+extern "C" { uint32_t nds_spu_defer = 256; } // (p60/A3: 32 before; up to a window's end, which the HLE's event bounds)
 static bool spuQueued(Core *c, uint32_t &t);
 
 Spu::Spu(Core *core): core(core) {
@@ -877,13 +881,43 @@ static inline uint32_t silAdvance(uint32_t p, uint32_t e, uint32_t l, uint32_t s
 
 #if defined(SPU_UNIT_CORE)
 static bool spuQueued(Core *c, uint32_t &t) { t = c->spuEventAt; return c->spuEventQueued; }
+static bool spuHleQueued(Core *c, uint32_t &t, uint32_t &now) {
+    t = c->hleEventAt;
+    now = c->clock ? *c->clock : 0;
+    return c->hleEventQueued;
+}
 #else
 static bool spuQueued(Core *c, uint32_t &t) {
     for (size_t i = 0; i < c->events.size(); i++)
         if (c->events[i].task == NDS_SPU_SAMPLE) { t = c->events[i].cycles; return true; }
     return false;
 }
+// p60/A3: the audible SND HLE's event (snd_hle.h ARM7_SND_HLE = GBA_SPU_SAMPLE's slot; in NDS mode a queued one is the
+// audible driver's: sndHleLoadEnd drops any other) and the time now
+static bool spuHleQueued(Core *c, uint32_t &t, uint32_t &now) {
+    if (!c->sndHle || c->gbaMode) return false;
+    now = c->globalCycles;
+    for (size_t i = 0; i < c->events.size(); i++)
+        if (c->events[i].task == GBA_SPU_SAMPLE) { t = c->events[i].cycles; return true; }
+    return false;
+}
 #endif
+
+// p60/A3: a window's length (n without the HLE, up to cap with it) so that it ends at the audible SND HLE's next event.
+// Its periodic iteration (snd_hle.cpp iterate, 192 Hz: 3.2 a frame) writes the channels' registers after sndHleSpuSync
+// has mixed every sample whose time is <= its time; a window still open then was rewound (its decode thrown away, the
+// samples played decoded again, then windows of 4, 8, ...: 15% of Platinum's decode). A window whose last sample is
+// the last at or before the event's time is closed by then. Only the window's length changes (rule 1 of "Sound mixed
+// in batches": nothing the game sees depends on it); a write the HLE makes at another time (an ARM9 wake word, an
+// event that ran late) or by the ARM7 rewinds as before.
+static inline uint32_t spuHleWindow(Core *core, uint32_t n, uint32_t cap) {
+    uint32_t t, now;
+    if (!spuHleQueued(core, t, now)) return n;
+    uint32_t d = t - now;
+    if ((int32_t)d < 0) return n;
+    d = (d >> 10) + 1; // the samples at now, now + 1024, ... up to the event's time
+    return d < cap ? d : cap;
+}
 
 // A byte of sample data for a decoder brought up to date: through the ARM7's page map only (a read of an unmapped
 // page, the I/O registers among them, could have side effects at a time the mixer would not have read it: 0)
@@ -1453,7 +1487,14 @@ bool Spu::startWindow() {
         lo[i] = l;
         len[i] = n;
     }
+    // The length: batchMax, but after a rewind 4, then doubling (a game writes its registers in bursts that span a
+    // few samples: a full window after each write of a burst would be decoded for nothing); p60/A3: up to the audible
+    // SND HLE's next event (spuHleWindow), and then longer than batchMax once back at it
+    uint32_t n0 = winNext, n = n0;
+    if (nds_spu_batch_hle) // (at most 256: endAt holds a window sample in a byte)
+        n = spuHleWindow(core, n0, n0 < batchMax ? n0 : std::min<uint32_t>(std::max(nds_spu_batch_hle, batchMax), 256));
     if (capturing()) {
+        winNext = n; // (captureLocked's window: this one)
         for (int u = 0; u < 2; u++) { // a capture unit's stores in this window: [cl, ch)
             if (!(sndCapCnt[u] & BIT(7))) continue;
             uint32_t cur = sndCapCurrent[u], end = sndCapDad[u] + sndCapLen[u] * 4;
@@ -1466,13 +1507,12 @@ bool Spu::startWindow() {
                 if (spuMirrorOverlap(cl, ch - cl, lo[i], len[i], SPU_MAIN_MIRROR) && !captureLocked(u, i)) p |= BIT(i);
             }
         }
+        winNext = n0;
     }
     uint32_t a = enabled & ~p;
     if (!a) return false;
-    // The length: batchMax, but after a rewind 4, then doubling (a game writes its registers in bursts that span a
-    // few samples: a full window after each write of a burst would be decoded for nothing)
-    uint32_t n = winNext, sel = mainSoundCnt & 0x0F00, byp = (mainSoundCnt >> 12) & 3;
-    winNext = std::min(n * 2, batchMax);
+    uint32_t sel = mainSoundCnt & 0x0F00, byp = (mainSoundCnt >> 12) & 3;
+    winNext = std::min(n0 * 2, batchMax);
     winA = a;
     winKept = sel ? 3 : byp;
     memset(winMix, 0, n * 8);

@@ -27,6 +27,31 @@ void suite_run(void)
     CHECK(pt_run('2', OUT, "") == 0);
     CHECK(pt_value(OUT, "cycles", "dmiss", 0) == 1024);
 
+    /* Both marked frames count. Only wpages=2 drops the read after the last mark. */
+    {
+	char addr[32], line[32], page[32], args[80];
+	int64_t cycles = -1;
+	CHECK(pt_sym("coldbuf", addr, sizeof addr) == 0);
+	unsigned long base = strtoul(addr, NULL, 16);
+	for (int mode = 0; mode <= 2; mode++)
+	{
+	    snprintf(args, sizeof args, ",dlines=1,pages=1,wpages=%d", mode);
+	    CHECK(pt_run(';', OUT, args) == 0);
+	    for (int i = 0; i < 3; i++)
+	    {
+		unsigned long address = base + 4096 * i;
+		int expected = mode == 2 && i == 2 ? -1 : 1;
+		snprintf(line, sizeof line, "%lx", address);
+		snprintf(page, sizeof page, "dpage %lx", address & ~4095ul);
+		CHECK(pt_value(OUT ".dlines", line, NULL, 0) == expected);
+		CHECK(pt_value(OUT ".pages", page, NULL, 1) == expected);
+	    }
+	    if (mode == 0)
+		cycles = pt_value(OUT, "frames", NULL, 0);
+	    CHECK(cycles > 0 && pt_value(OUT, "frames", NULL, 0) == cycles);
+	}
+    }
+
     /* write 17 instructions and run them without a maintenance call: 17 stale fetches; after inval none
      * new; rewriting word 0 makes line 0's 8 instructions stale again */
     CHECK(pt_sym("jitbuf", jlo, sizeof jlo) == 0);

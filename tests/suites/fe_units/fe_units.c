@@ -1576,6 +1576,17 @@ static void test_sndhle_key(void)
     config_format(buf, sizeof buf);
     CHECK(strstr(buf, "\nsndhle=3\n") != NULL);   /* (a fresh block writes the default) */
 }
+static void check_harvest(int enabled)
+{
+    harvest_apply(cfg.harvest);
+    CHECK_EQ_U32(nds_dlcache, enabled);
+    CHECK_EQ_U32(nds_dlcull, enabled);
+    CHECK_EQ_U32(nds_gx32, enabled);
+    CHECK_EQ_U32(nds_dlcoal, enabled);
+    CHECK_EQ_U32(nds_dlwatch, enabled);
+    CHECK_EQ_U32(nds_memo_x, enabled ? 7 : 0);
+}
+
 static void test_harvest(void)
 {
     /* on by default and in a block without the line (an older build's: the master block below has none) */
@@ -1583,6 +1594,7 @@ static void test_harvest(void)
     CHECK_EQ_U32(cfg.harvest, 1);
     config_parse("nds4nspire settings 1\nlayout=2\n");
     CHECK_EQ_U32(cfg.harvest, 1);
+    check_harvest(1);
     config_parse("harvest=0\n");
     CHECK_EQ_U32(cfg.harvest, 0);
     config_parse("harvest=7\n");   /* out of range: kept */
@@ -1591,10 +1603,9 @@ static void test_harvest(void)
     config_format(buf, sizeof buf);
     CHECK(strstr(buf, "\nharvest=0\n") != NULL);
     /* at a game's start (app.c, before nds_core_open): every switch of the set */
-    harvest_apply(cfg.harvest);
-    CHECK(!nds_dlcache && !nds_dlcull && !nds_gx32 && !nds_dlcoal && !nds_dlwatch && !nds_memo_x);
-    harvest_apply(1);
-    CHECK(nds_dlcache && nds_dlcull && nds_gx32 && nds_dlcoal && nds_dlwatch && nds_memo_x);
+    check_harvest(0);
+    config_parse("harvest=1\n");
+    check_harvest(1);
     config_defaults();
 }
 

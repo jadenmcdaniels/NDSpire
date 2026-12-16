@@ -105,19 +105,22 @@ on the drive are read from it while they play; their battery saves and states ar
 
 The calculator's ARM926 at 396 MHz is far slower than what DS emulators usually run on. Measured with the project's
 speed model (qemu-arm with an ARM926 cache and memory model calibrated against the calculator, 396 MHz, the
-default settings with the sound-driver fast path on), for this release's code:
+default settings with the sound-driver fast path on, sound mixed to a USB audio adapter), for the source in this
+repository as `make tns` builds it (December 2026). Each scene runs from a point inside the game; every frame is
+drawn, and 1.6 ms a frame is added for the OS and the screen:
 
 | Scene | ms per DS frame | DS frames per second (a DS runs 59.8) |
 |---|---:|---:|
-| Pokemon Platinum, walking in town, from boot, sound mixed to an adapter | 39.7 | 25.2 |
-| Pokemon Platinum, same walk, no audio adapter | 37.8 | 26.5 |
-| New Super Mario Bros., World 1-1 | 33.0 (+1.6 OS and screen) | about 29 |
-| Mario Kart DS, a race | 134.1 (+1.6 OS and screen) | about 7.4 |
+| Pokemon Platinum, a long walk in town (1,056 frames) | 23.9 (+1.6) | 39.2 |
+| Pokemon Platinum, standing in town | 30.0 (+1.6) | 31.6 |
+| New Super Mario Bros., World 1-1 | 31.5 (+1.6) | 30.2 |
+| Mario Kart DS, a race | 129.4 (+1.6) | 7.6 |
 
-These are model numbers; a calculator's own numbers depend on the OS, the storage and the game's scene. Other known
-limitations:
+These are model numbers; a calculator's own numbers depend on the OS, the storage and the game's scene. The code
+added since the v1.0 release has been measured only in the model and has not yet been run on a calculator. Other
+known limitations:
 
-- Mario Kart DS and other games with heavy 3D run at a fraction of full speed (7.4 DS frames per second in the table).
+- Mario Kart DS and other games with heavy 3D run at a fraction of full speed (7.6 DS frames per second in the table).
 - A game below full speed runs slower than on a DS: every DS frame is emulated; Frame skip only leaves pictures
   undrawn.
 - No wireless, no microphone, no GBA slot, no DSi mode, no cheats menu.
@@ -132,11 +135,18 @@ arm-none-eabi GCC (14.2 was used), on Linux, both on `PATH` (or set `NSPIRE_TOOL
 there; the scripts source it when `arm-none-eabi-gcc` is not found). The PC build needs gcc/g++ and zlib.
 
 ```
-make tns        # _NDSpire.tns (and build/tns/nds4nspire.elf)
+make tns        # _NDSpire.tns (and build/tns/nds4nspire.elf), profile-guided from pgo/
+make tns PGO=0  # the same without the profile (the walk in the table: about 38 frames per second)
 make pc         # build/pc/nds4nspire (the frontend on the PC, scripted) and build/pc/nds4nspire-headless
 make arm-qemu   # build/arm-qemu/nds4nspire.elf: the calculator's code for qemu-arm -cpu arm926
 make clean
 ```
+
+`make tns` compiles the busiest modules with the GCC profile committed in `pgo/` (`-fprofile-use`, `mk/pgo.mk`)
+and orders their code by `pgo/hot_tns.ld`. The profile was written by arm-none-eabi GCC 14.2 and matches the
+committed sources exactly: with another GCC version, or after editing one of the files `pgo/profile.mk` names, the
+build stops with a missing-profile or coverage-mismatch error; build with `PGO=0` then. `VIEWCACHE=0` builds
+without the 3D view cache (into `build/nocache/`).
 
 ### Tests
 

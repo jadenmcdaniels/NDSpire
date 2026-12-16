@@ -355,7 +355,7 @@ void menu_help(int first_run)
             uk_set_accent(0);
             kp_draw(-1, 1);
             if (first_run) uk_footer(play, 1);
-            else uk_status("THE PAD MOVES THE POINTER; A CLICK TOUCHES.");
+            else uk_status("SLIDE TO MOVE THE POINTER, CLICK TO TAP.");
             ui_present_full();
             dirty = 0;
         }
@@ -575,9 +575,8 @@ static void about_page(void)
 {
     status[0] = 0;   /* what just happened belongs to the screen it happened on */
     static const char *const lines[][2] = {
-        { "NDSPIRE", "DS EMULATOR, TI-NSPIRE CX II" }, { "CORE", "NOODS, BY HYDR8GON; 3D FAST" },   /* (M7: one row
-        for ON-CHIP; clock1: 3D merged into CORE for CPU SPEED's) */
-        { "MENUS", "AFTER GPSP R19, POCKETSNES" }, { "TYPE", "IBM PLEX MONO (OFL)" },
+        { "NDSPIRE", "DS EMULATOR, TI-NSPIRE CX II" }, { "BY", "JADENMCDANIELS" },   /* (credits live in
+        LICENSING.md; the owner, 2026-12-15) */
         { "FILES", "/DOCUMENTS/ZNDS4NSPIRE_FILES" },
     };
     /* then the fast CPU (jitmode.h): its state, and up to two lines of what is known about its last start: what did
@@ -726,7 +725,7 @@ static void tile_help(int t, char *h, size_t n)
         break;
     case T_SOUND: case T_VOLUME: snprintf(h, n, "%s", devices_sound_text()); break;
     case T_HUD: snprintf(h, n, "SPEED IN THE MARGIN: FPS, %%, FRAMES DRAWN."); break;
-    case T_TOUCH: snprintf(h, n, cfg.touch_mode ? "A FINGER ON THE PAD TOUCHES." : "THE PAD MOVES A POINTER; A CLICK TOUCHES."); break;
+    case T_TOUCH: snprintf(h, n, cfg.touch_mode ? "TOUCH THE PAD TO TAP THE SCREEN." : "SLIDE TO MOVE THE POINTER, CLICK TO TAP."); break;
     }
 }
 

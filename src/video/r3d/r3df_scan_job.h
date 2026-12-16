@@ -42,6 +42,11 @@
 #define BAND_COLOUR 16
 #define BAND_TRANS 20
 #define BAND_START 24
+#define BAND_BIAS 28
+#define FLAG_HOLE 2097152
+#define TOKEN_SHIFT 22
+#define FLAG_COLUMN 32768
+#define FLAG_SINGLE 65536
 #define FLAG_TRANS 256
 #define FLAG_TILE 4096
 #define FLAG_FIXED_S 8192
@@ -54,7 +59,7 @@
 #include <stddef.h>
 
 enum { SCAN_EDGE = 64, SCAN_CLEAR = 128, SCAN_TRANS = 256, SCAN_FLIP = 512, SCAN_GOUR = 1024,
-    SCAN_MOD = 2048, SCAN_TILE = 4096, SCAN_FIXED_S = 8192,
+    SCAN_MOD = 2048, SCAN_TILE = 4096, SCAN_FIXED_S = 8192, SCAN_COLUMN = 32768, SCAN_SINGLE = 65536,
     SCAN_LIMIT = 512, SCAN_ACTIVE = 192, SCAN_BAND = 4 };
 typedef struct __attribute__((may_alias)) {
     uint32_t zd;
@@ -139,14 +144,20 @@ typedef struct {
     uint32_t *depth[SCAN_BAND], *colour;
     uint8_t *trans;
     int start;
+    uint32_t bias; /* palette bands only, (-minimum vertex Z) << 8 */
 } scan_band;
 _Static_assert(SCAN_BAND == BAND_LINES && BAND_LINES == 4 && offsetof(scan_band, depth) == 0 &&
     offsetof(scan_band, colour) == BAND_COLOUR && offsetof(scan_band, trans) == BAND_TRANS &&
-    offsetof(scan_band, start) == BAND_START, "packed band row layout");
+    offsetof(scan_band, start) == BAND_START && offsetof(scan_band, bias) == BAND_BIAS, "packed band row layout");
 _Static_assert(SCAN_TRANS == FLAG_TRANS && SCAN_TILE == FLAG_TILE && SCAN_FIXED_S == FLAG_FIXED_S &&
+    SCAN_COLUMN == FLAG_COLUMN && SCAN_SINGLE == FLAG_SINGLE &&
     SCAN_FLIP == FLAG_FLIP && SCAN_GOUR == FLAG_GOUR && SCAN_MOD == FLAG_MOD,
     "packed band flags");
+extern void r3df_palette_band_arm(scan_job *, const uint16_t *, const uint16_t *, const scan_band *);
+int r3df_palette_slow(scan_job *, int, int, const scan_band *);
 extern void r3df_scan_band_arm(scan_job *, const uint16_t *, const uint16_t *, const scan_band *);
+extern uint8_t r3df_scan_finish_arm(const uint32_t *z, const uint32_t *up, const uint32_t *down,
+    uint32_t *co, uint32_t marks, uint32_t candidates, uint32_t clear, const uint32_t *edge6);
 int r3df_scan_slow(scan_job *, int, int, const scan_band *);
 extern uint32_t r3df_scan_cc;
 #endif
