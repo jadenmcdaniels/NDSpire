@@ -144,9 +144,18 @@ make clean
 
 `make tns` compiles the busiest modules with the GCC profile committed in `pgo/` (`-fprofile-use`, `mk/pgo.mk`)
 and orders their code by `pgo/hot_tns.ld`. The profile was written by arm-none-eabi GCC 14.2 and matches the
-committed sources exactly: with another GCC version, or after editing one of the files `pgo/profile.mk` names, the
-build stops with a missing-profile or coverage-mismatch error; build with `PGO=0` then. `VIEWCACHE=0` builds
-without the 3D view cache (into `build/nocache/`).
+committed sources exactly: with another GCC version, or after editing one of the files `pgo/profile.mk` names, GCC
+refuses it (a missing-profile or coverage-mismatch error) and the build compiles that module without the profile, as
+`PGO=0` would, with a warning; at the end `make tns` lists the modules built that way (`tools/pgo_cc.sh`). The link
+order stays the profile's. `make tns RELEASE=1` stops at the error instead, so a release cannot ship a stale
+profile. `VIEWCACHE=0` builds without the 3D view cache (into `build/nocache/`).
+
+The profile is regenerated with `tools/calib/pgo.py --export`, from the root after sourcing the toolchain env: a
+paired run (the calibration build and the calculator build) that writes the calculator's counters, link order and
+`pgo/profile.mk` into `pgo/`. It requires the existing local fixtures `build/ndz-usb/{platinum,nsmb,mkds}.ndz` and
+`build/ckpt/on-{p,n,m}.state`, which are not part of the tree; each run trains afresh under `build/` and publishes only
+after the links it builds pass the layout checks. Without the fixtures, keep the warning (or build with `PGO=0`) and
+leave the retraining to whoever makes the release.
 
 ### Tests
 

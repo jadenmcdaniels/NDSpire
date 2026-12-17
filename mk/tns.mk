@@ -34,7 +34,7 @@ $(TNS_OBJ)/src/app/dev/%.o $(TNS_OBJ)/third_party/%.o: XFLAGS = $(DEV_XFLAGS)
 $(TNS_OBJ)/$(MS_DIR)/%.o: XFLAGS = $(DEV_XFLAGS) -Os -Wno-unused-parameter -Wno-implicit-fallthrough
 $(TNS_OBJ)/%.o: %.c $(BUILD)/tns/.sound
 	@mkdir -p $(dir $@)
-	$(TNS_CC) -std=gnu11 $(TNS_CFLAGS) $(XFLAGS) -MMD -MP -c $< -o $@
+	$(PGO_CC) $(TNS_CC) -std=gnu11 $(TNS_CFLAGS) $(XFLAGS) -MMD -MP -c $< -o $@
 $(TNS_OBJ)/%.o: %.S
 	@mkdir -p $(dir $@)
 	$(TNS_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -c $< -o $@
@@ -43,7 +43,7 @@ $(TNS_OBJ)/src/app/proflog.o: XFLAGS = -I$(BUILD)/gen
 $(TNS_OBJ)/src/core/jit/jit_stubs.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h
 $(TNS_OBJ)/%.o: %.cpp
 	@mkdir -p $(dir $@)
-	$(TNS_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
+	$(PGO_CC) $(TNS_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
 $(TNS_OBJ)/$(BUILD)/gen/%.o: $(BUILD)/gen/%.c
 	@mkdir -p $(dir $@)
 	$(TNS_CC) -std=gnu11 $(ARCH) -O2 -c $< -o $@
