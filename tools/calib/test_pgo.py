@@ -94,6 +94,37 @@ class Paired(unittest.TestCase):
                     pgo.check(tns, [], tns=True)
 
 
+class Export(unittest.TestCase):
+    """The committed pgo/profile.mk is what export_profile writes, and mk/pgo.mk can take its flags off again (the
+    compile without the profile, tools/pgo_cc.sh). Needs no toolchain or fixtures."""
+    def committed(self):
+        text = Path('pgo/profile.mk').read_text()
+        out = Path(re.search(r'^PGO_DUMPDIR := (\S+)/$', text, re.M)[1])
+        commands = {}
+        for obj, variable, name in re.findall(r'^PGO_OBJS \+= \$\(PGO_TNS_OBJ\)/(\S+)\.o\n'
+                                              r'\S+: private (\w+) .*\n\S+: \$\(PGO_DUMPDIR\)(\w+)\.gcda$', text, re.M):
+            src = obj + ('.cpp' if variable == 'ARM_CXXFLAGS' else '.c')
+            commands[name] = ['nspire-gcc', '-c', src, '-o', f'{name}.o']
+        return text, out, commands
+
+    def test_profile_mk(self):
+        text, out, commands = self.committed()
+        self.assertEqual(commands.keys(), pgo.PAIRED)
+        with tempfile.TemporaryDirectory() as dest, patch.object(pgo.shutil, 'copyfile'):
+            pgo.export_profile(out, commands, Path(dest))
+            self.assertEqual((Path(dest) / 'profile.mk').read_text(), text)
+
+    def test_fallback_flags(self):
+        mk = Path('mk/pgo.mk').read_text().replace('\\\n', ' ')
+        strip = set(re.search(r'^export PGO_USE_FLAGS := (.*)$', mk, re.M)[1].split())
+        self.assertEqual(strip, set(pgo.USE + pgo.SMALL))
+        text = self.committed()[0]
+        for flags in re.findall(r'^\S+: private \w+ \+?= (.*)$', text, re.M):
+            rest = [f for f in flags.split() if f not in strip]
+            self.assertIn(rest, (['-dumpdir', '$(PGO_DUMPDIR)'],
+                                 ['$(ARM_CXXFLAGS_BASE)', '-Wno-invalid-offsetof', '-dumpdir', '$(PGO_DUMPDIR)']))
+
+
 if __name__ == '__main__':
     if not os.getenv('CAPMEM_IN'):
         os.execv('tools/capmem.sh', ['tools/capmem.sh', sys.executable, *sys.argv])
