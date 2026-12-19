@@ -13,13 +13,13 @@ platinum  games/platinum.nds 19360 19060 args=tools/speed/games/platinum.keys st
 #   Pokemon Platinum, new game: walking around Twinleaf Town after leaving home (overworld drawn by the 3D
 #   engine, sprites as 3D quads), bottom screen a static 2D background
 # --- scenes added in WI-3 (made on the PC build; each checked by dumping frames from boot) ---
-nsmb-map  nsmb.nds       5100  4800 args=tools/speed/games/nsmb-map.keys state=4790
+nsmb-map  games/nsmb.nds 5100  4800 args=tools/speed/games/nsmb-map.keys state=4790
 #   NSMB: 1-1 finished by the key script, then World 1's 3D map (top) with the world strip (bottom), idle
-mkds-menu-L3 mkds.nds    1700  1400 args=tools/speed/games/mkds-menu-L3.keys state=1390
+mkds-menu-L3 games/mkds.nds 1700  1400 args=tools/speed/games/mkds-menu-L3.keys state=1390
 #   MKDS: the Select Cup menu, idle (top: course list + course preview cycling, bottom: cups); both engines
-plat-bag  platinum.nds  19500 19200 args=tools/speed/games/plat-bag.keys state=19190
+plat-bag  games/platinum.nds 19500 19200 args=tools/speed/games/plat-bag.keys state=19190
 #   Platinum: X menu, Bag open, pockets switched with the d-pad (2D touch menus, no 3D map)
-plat-door platinum.nds  20050 19550 args=tools/speed/games/plat-door.keys state=19540
+plat-door games/platinum.nds 20050 19550 args=tools/speed/games/plat-door.keys state=19540
 #   Platinum: Twinleaf Town, walking into the player's house, standing inside, and back out (overlay and map loads)
 # --- heavy scenes (2026-11-29): the first scenes seen on the calculator; no key script, the game shows them by itself ---
 nsmb-intro  games/nsmb.nds  1600 1300 state=1290
