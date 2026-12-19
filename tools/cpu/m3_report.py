@@ -104,14 +104,17 @@ def main(argv):
     p("")
     p("Loads and stores per frame by region (address top byte; DTCM by host address):")
     p("")
-    p("| game | CPU | loads | stores | " + " | ".join(REGIONS.values()) + " | indirect branches |")
-    p("|---|---|---|---|" + "---|" * (len(REGIONS) + 1))
+    mem = lambda d, c, key: d.get("%s.mem.load.%s" % (c, key), 0) + d.get("%s.mem.store.%s" % (c, key), 0)
+    # regions with no access in any row are left out (top byte 0: the games use ITCM at 0x01xxxxxx, the BIOS is HLE)
+    regions = [key for key in REGIONS if any(mem(d, c, key) for _, d in games for c in ("arm9", "arm7"))]
+    p("| game | CPU | loads | stores | " + " | ".join(REGIONS[k] for k in regions) + " | indirect branches |")
+    p("|---|---|---|---|" + "---|" * (len(regions) + 1))
     for g, d in games:
         f = d["frames"]
         for c in ("arm9", "arm7"):
             cells = []
-            for key in REGIONS:
-                v = d.get("%s.mem.load.%s" % (c, key), 0) + d.get("%s.mem.store.%s" % (c, key), 0)
+            for key in regions:
+                v = mem(d, c, key)
                 cells.append("%d" % (v // f))
             p("| %s | %s | %d | %d | %s | %d |" % (g, c.upper(), d[c + ".loads"] // f, d[c + ".stores"] // f,
                                                    " | ".join(cells), d[c + ".indirect"] // f))
