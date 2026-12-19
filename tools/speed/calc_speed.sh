@@ -62,6 +62,8 @@ fi
 RUN=$B/runs/$NAME
 mkdir -p "$RUN"
 echo "$ENGINE" > "$RUN/engine"
+# the tree's build id as the calculator's log prints it (tools/build_id.sh): tools/calib/drift.py matches the two
+sh tools/build_id.sh | sed 's/.*"\(.*\)".*/\1/' > "$RUN/build"
 cp "$ARMBIN" "$RUN/game_test" || exit 1
 if [ "$ENGINE" != core ]; then cp "$B/game_split" "$RUN/" || exit 1; fi
 # Semihosting splits the command line at spaces: plain names
