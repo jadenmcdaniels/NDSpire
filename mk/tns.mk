@@ -53,3 +53,24 @@ $(TNS_OUT): $(BUILD)/tns/nds4nspire.elf
 	genzehn --input $< --output $(BUILD)/tns/nds4nspire.zehn $(TNS_ZEHN)
 	make-prg $(BUILD)/tns/nds4nspire.zehn $@
 -include $(TNS_OBJS:.o=.d)
+
+# make tns-autotest: _NDSpire_autotest.tns, the headless runner (src/fe/headless_main.c) on the calculator, run by a
+# job file (src/fe/tns_autotest.c; tools/calc_run.sh sends it and fetches the result). The core's objects as make tns
+# has them; none of the frontend's (the runner has its own fe_vblank and rom_read).
+AUTOTEST_OUT  := $(BUILD)/tns/_NDSpire_autotest.tns
+AUTOTEST_OBJS := $(TNS_OBJ)/src/fe/tns_autotest.o $(TNS_OBJ)/autotest/headless_main.o $(TNS_OBJ)/src/fe/rom_flat.o \
+                 $(TNS_OBJ)/src/platform/arm_qemu/atomic_shim.o \
+                 $(TNS_OBJ)/src/core/sram/core_stack_wrap.o \
+                 $(patsubst %.c,$(TNS_OBJ)/%.o,$(filter %.c,$(CORE_SRCS))) $(patsubst %.cpp,$(TNS_OBJ)/%.o,$(TNS_CORE)) \
+                 $(patsubst %.S,$(TNS_OBJ)/%.o,$(filter %.S,$(CORE_SRCS)))
+.PHONY: tns-autotest
+tns-autotest: $(AUTOTEST_OUT)
+$(TNS_OBJ)/autotest/headless_main.o: src/fe/headless_main.c $(BUILD)/tns/.sound
+	@mkdir -p $(dir $@)
+	$(TNS_CC) -std=gnu11 $(TNS_CFLAGS) -Dmain=headless_main -MMD -MP -c $< -o $@
+$(BUILD)/tns/autotest.elf: $(AUTOTEST_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS)
+	$(TNS_LD) $(AUTOTEST_OBJS) -o $@ $(TNS_LDFLAGS)
+$(AUTOTEST_OUT): $(BUILD)/tns/autotest.elf
+	genzehn --input $< --output $(BUILD)/tns/autotest.zehn $(subst "ndspire","ndspire-autotest",$(TNS_ZEHN))
+	make-prg $(BUILD)/tns/autotest.zehn $@
+-include $(TNS_OBJ)/autotest/headless_main.d
