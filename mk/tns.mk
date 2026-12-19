@@ -59,7 +59,7 @@ $(TNS_OUT): $(BUILD)/tns/nds4nspire.elf
 # has them; none of the frontend's (the runner has its own fe_vblank and rom_read).
 AUTOTEST_OUT  := $(BUILD)/tns/_NDSpire_autotest.tns
 AUTOTEST_OBJS := $(TNS_OBJ)/src/fe/tns_autotest.o $(TNS_OBJ)/autotest/headless_main.o $(TNS_OBJ)/src/fe/rom_flat.o \
-                 $(TNS_OBJ)/src/platform/arm_qemu/atomic_shim.o \
+                 $(TNS_OBJ)/src/app/dev/nspire_os.o $(TNS_OBJ)/src/app/ptimer.o $(TNS_OBJ)/src/platform/arm_qemu/atomic_shim.o \
                  $(TNS_OBJ)/src/core/sram/core_stack_wrap.o \
                  $(patsubst %.c,$(TNS_OBJ)/%.o,$(filter %.c,$(CORE_SRCS))) $(patsubst %.cpp,$(TNS_OBJ)/%.o,$(TNS_CORE)) \
                  $(patsubst %.S,$(TNS_OBJ)/%.o,$(filter %.S,$(CORE_SRCS)))
@@ -68,6 +68,9 @@ tns-autotest: $(AUTOTEST_OUT)
 $(TNS_OBJ)/autotest/headless_main.o: src/fe/headless_main.c $(BUILD)/tns/.sound
 	@mkdir -p $(dir $@)
 	$(TNS_CC) -std=gnu11 $(TNS_CFLAGS) -Dmain=headless_main -MMD -MP -c $< -o $@
+	@# its globals in two sections of their own (hl_data, hl_bss), which tns_autotest.c puts back between jobs
+	arm-none-eabi-objcopy $$(arm-none-eabi-objdump -h $@ | awk '$$2 ~ /^\.data\./ {printf " --rename-section %s=hl_data", $$2} $$2 ~ /^\.bss\./ {printf " --rename-section %s=hl_bss", $$2}') $@
+$(TNS_OBJ)/src/fe/tns_autotest.o: XFLAGS = -Isrc/app/dev
 $(BUILD)/tns/autotest.elf: $(AUTOTEST_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS)
 	$(TNS_LD) $(AUTOTEST_OBJS) -o $@ $(TNS_LDFLAGS)
 $(AUTOTEST_OUT): $(BUILD)/tns/autotest.elf

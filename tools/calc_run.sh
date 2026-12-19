@@ -1,65 +1,104 @@
 #!/usr/bin/env bash
-# Runs one headless job on a real calculator over USB (src/fe/tns_autotest.c says what the program does).
+# Runs headless jobs on a real calculator over USB, through the autotest server (src/fe/tns_autotest.c).
 #
-#   tools/calc_run.sh JOB [GOLDEN]
+#   tools/calc_run.sh JOB [GOLDEN]     one job; with GOLDEN, the result (less its "mhz" line) must equal it
+#   tools/calc_run.sh --ping           exit 0 if the server answers
+#   tools/calc_run.sh --quit           ask the server to quit
 #
-# JOB: a text file with the headless runner's arguments (ROM FRAMES key=value ..., as tests use with
-#      build/pc/nds4nspire-headless; relative paths are taken in the calculator folder). The ROM must already be on
-#      the calculator in that folder (as GAME.nds.tns): it is not sent, games are too big to send every run.
-# GOLDEN: optional; the result without its "mhz" line is compared with it, exit 1 on a difference.
+# JOB: a text file with the headless runner's arguments (ROM FRAMES key=value ..., as with
+#      build/pc/nds4nspire-headless; relative paths are taken in the calculator folder), and optionally timeout=SECONDS
+#      (the watchdog's time; default 600). The ROM must already be in the calculator folder (as GAME.nds.tns).
 #
-# It sends build/tns/_NDSpire_autotest.tns (make tns-autotest) and the job, waits while you start the program on the
-# calculator (one keypress; or reboot with it in Ndless's startup folder), then fetches the result into
-# build/calc_run/. While a program runs the OS answers no USB, so the script retries until the result says
-# "autotest_end".
+# If the server is not running, the script sends build/tns/_NDSpire_autotest.tns (make tns-autotest) and asks you to
+# start it once on the calculator; after that jobs need no one. While a job runs the calculator does not answer USB;
+# the script waits. A job that hangs restarts the calculator (the watchdog): the script then says to start the server
+# again, and the server's first result names the job that hung.
 #
-# Environment: NSPIRE_LINK (default ~/nspire/build/tools/nspire-link), CALC_DIR (calculator folder, default /ndspire),
-# TIMEOUT seconds (default 1800), NO_SEND=1 (do not send the program again).
+# Exit: 0 passed, 1 failed (status line, exit not 0, or differs from GOLDEN), 2 usage or USB, 3 timeout or restart.
+# Environment: NSPIRE_LINK (default ~/nspire/build/tools/nspire-link), CALC_DIR (default /nds), START_WAIT seconds to
+# wait for the server to be started (default 600), SLACK seconds past the job's timeout before giving up (default 120).
 set -u
 LINK=${NSPIRE_LINK:-$HOME/nspire/build/tools/nspire-link}
-DIR=${CALC_DIR:-/ndspire}
-TIMEOUT=${TIMEOUT:-1800}
+DIR=${CALC_DIR:-/nds}
+START_WAIT=${START_WAIT:-600}
+SLACK=${SLACK:-120}
 PROG=build/tns/_NDSpire_autotest.tns
 OUT=build/calc_run
+P=ndspire_autotest
 
-[ $# -ge 1 ] && [ -f "$1" ] || { echo "usage: $0 JOB [GOLDEN]" >&2; exit 2; }
-JOB=$1 GOLDEN=${2:-}
 [ -x "$LINK" ] || { echo "nspire-link not found: $LINK (set NSPIRE_LINK)" >&2; exit 2; }
 mkdir -p "$OUT"
 link() { "$LINK" "$@" >/dev/null 2>&1; }
+connected() { link info; }
+has_file() { "$LINK" ls "$DIR" 2>/dev/null | grep -q "^$1  "; }
 
-if [ "${NO_SEND:-0}" != 1 ]; then
-    [ -f "$PROG" ] || { echo "$PROG missing: make tns-autotest" >&2; exit 2; }
-    link put -f "$PROG" "$DIR/_NDSpire_autotest.tns" || { echo "could not send the program (calculator connected? $DIR exists?)" >&2; exit 2; }
+# The server deletes a ping file within about a second while it waits for jobs.
+ping_server() {
+    : > "$OUT/ping"
+    link put -f "$OUT/ping" "$DIR/$P""_ping.tns" || return 1
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        sleep 1
+        has_file "$P""_ping.tns" || return 0
+    done
+    link rm "$DIR/$P""_ping.tns"
+    return 1
+}
+
+case "${1:-}" in
+    --ping) ping_server && { echo "server up"; exit 0; }; echo "no server"; exit 1 ;;
+    --quit) : > "$OUT/quit"; link put -f "$OUT/quit" "$DIR/$P""_quit.tns" && echo "quit sent"; exit 0 ;;
+esac
+[ $# -ge 1 ] && [ -f "$1" ] || { echo "usage: $0 JOB [GOLDEN] | --ping | --quit" >&2; exit 2; }
+JOB=$1 GOLDEN=${2:-}
+connected || { echo "no calculator on USB" >&2; exit 2; }
+
+if ! ping_server; then
+    if [ "${NO_SEND:-0}" != 1 ]; then
+        [ -f "$PROG" ] || { echo "$PROG missing: make tns-autotest" >&2; exit 2; }
+        link put -f "$PROG" "$DIR/_NDSpire_autotest.tns" || { echo "could not send the program ($DIR exists?)" >&2; exit 2; }
+    fi
+    echo "Start _NDSpire_autotest on the calculator (in $DIR), once; it then waits for jobs (Esc quits it)."
+    start=$(date +%s)
+    until ping_server; do
+        [ $(( $(date +%s) - start )) -ge "$START_WAIT" ] && { echo "the server did not start in ${START_WAIT}s" >&2; exit 3; }
+    done
+    echo "server up"
+    # a result left by the start (a job that hung before a restart) is shown, not taken for this job's
+    if link get "$DIR/$P""_result.txt.tns" "$OUT/previous.txt" && grep -q '^status previous_run_did_not_end' "$OUT/previous.txt"; then
+        echo "note: the last job before the restart did not end:"; cat "$OUT/previous.txt"
+    fi
 fi
-link rm "$DIR/ndspire_autotest_result.txt.tns"
-link rm "$DIR/ndspire_autotest_err.txt.tns"
-link put -f "$JOB" "$DIR/ndspire_autotest_job.txt.tns" || { echo "could not send the job" >&2; exit 2; }
 
-echo "Sent. Start _NDSpire_autotest on the calculator (in $DIR). For speed runs unplug USB first, then plug it back."
+timeout_s=$(grep -v '^#' "$JOB" | tr -s ' \t' '\n\n' | sed -n 's/^timeout=//p' | tail -1)
+timeout_s=${timeout_s:-600}
+link rm "$DIR/$P""_result.txt.tns"
+link put -f "$JOB" "$DIR/$P""_job.txt.tns" || { echo "could not send the job" >&2; exit 2; }
+echo "job sent ($(tr -s '\n' ' ' < "$JOB"))"
+
 RES=$OUT/result.txt
-rm -f "$RES"
+rm -f -- "$RES"
 start=$(date +%s)
 while :; do
-    if link get "$DIR/ndspire_autotest_result.txt.tns" "$RES.part" && grep -q '^autotest_end' "$RES.part"; then
-        mv "$RES.part" "$RES"
-        break
-    fi
-    if [ $(( $(date +%s) - start )) -ge "$TIMEOUT" ]; then
-        echo "no finished result after ${TIMEOUT}s" >&2
-        [ -f "$RES.part" ] && { echo "partial result:"; cat "$RES.part"; }
+    if link get "$DIR/$P""_result.txt.tns" "$RES"; then break; fi
+    sleep 2
+    if [ $(( $(date +%s) - start )) -ge $(( timeout_s + SLACK )) ]; then
+        if connected && ! ping_server; then
+            echo "the calculator answers but the server is gone: the job hung and the watchdog restarted it" >&2
+            echo "(start _NDSpire_autotest again; it will report the job)" >&2
+        else
+            echo "no result after $(( timeout_s + SLACK ))s; the calculator does not answer (hung without a restart?)" >&2
+        fi
         exit 3
     fi
-    sleep 3
 done
-link get "$DIR/ndspire_autotest_err.txt.tns" "$OUT/err.txt" || : > "$OUT/err.txt"
-
+link get "$DIR/$P""_err.txt.tns" "$OUT/err.txt" || : > "$OUT/err.txt"
+echo "result after $(( $(date +%s) - start ))s:"
 cat "$RES"
 [ -s "$OUT/err.txt" ] && { echo "--- stderr"; cat "$OUT/err.txt"; }
 grep -q '^status ' "$RES" && { echo "FAIL: $(grep '^status ' "$RES")"; exit 1; }
 grep -q '^exit 0$' "$RES" || { echo "FAIL: the runner did not exit 0"; exit 1; }
 if [ -n "$GOLDEN" ]; then
-    if diff <(grep -v '^mhz ' "$RES") <(grep -v '^mhz ' "$GOLDEN") > "$OUT/diff.txt"; then
+    if diff <(grep -v -e '^mhz ' -e '^note ' "$RES") <(grep -v -e '^mhz ' -e '^note ' "$GOLDEN") > "$OUT/diff.txt"; then
         echo "PASS (matches $GOLDEN)"
     else
         echo "FAIL: differs from $GOLDEN"; cat "$OUT/diff.txt"; exit 1
