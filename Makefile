@@ -361,6 +361,10 @@ test:
 test-games:
 	@tests/run_all.sh --games
 
+.PHONY: docs-check
+docs-check:
+	@python3 tools/exp_index.py --check
+
 clean:
 	$(RM) -r -- $(BUILD) _NDSpire.tns ndspire.tns nds4nspire.tns   # (fe/trim: the two older names, should one be left)
 
