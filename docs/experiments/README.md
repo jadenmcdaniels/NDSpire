@@ -1,0 +1,44 @@
+# Experiment log
+
+Every speed or design experiment, kept or not, with what it measured. The point is that nobody repeats a
+failed experiment without knowing it failed, and every number cited in `docs/` can be checked.
+
+## One file per experiment
+
+`docs/experiments/EXP-NNNN-short-slug.md`, IDs never reused. Cite an entry by its ID (`EXP-0042`) in docs and
+code comments; the ID stays valid if the file is renamed.
+
+Each file starts with this header:
+
+```
+---
+id: EXP-0042
+title: Software TLB in the block interpreter
+status: kept        # kept | dropped | partial | measured (a measurement, nothing to keep or drop)
+area: cpu           # cpu | jit | g2d | r3d | geom | spu | sched | sram | fe | host | prior
+date: 2026-11-28
+branch: m3/cpu2     # optional
+bar: ...            # optional: the gain it had to show to be kept
+result: ...         # one line: the measured outcome
+---
+```
+
+then, in prose: what was asked, how it was measured (command, scenes, model settings), the numbers
+(tables welcome), and why it was kept or dropped.
+
+## Rules
+
+- **Text only, small.** Each file under `docs/experiments/` is at most 256 KB (`make docs-check`). Bench tables
+  and CSVs go here as text. Screenshots, captures, `.tns` logs and dumps go on a GitHub release (a `data-YYYY-MM`
+  release) and are linked by URL with their sha256.
+- **Paths are repository-relative.** No home directories, user names or machine-specific paths.
+- **Only open sources.** Cite open-source emulators and our own measurements; do not quote or describe
+  closed-source code.
+- After adding or changing an entry run `python3 tools/exp_index.py` to rebuild [INDEX.md](INDEX.md);
+  `make docs-check` fails when it is stale.
+
+## Older citations
+
+Comments and docs written before this log cite `FINDINGS Part N` and `DEVNOTES "Section"`, private notes
+that are not in the repository. [INDEX.md](INDEX.md) maps each migrated section to its entry (the `source:`
+header field). Code comments still cite the old sections; they move to EXP IDs as the code around them changes.

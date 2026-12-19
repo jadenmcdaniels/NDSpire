@@ -33,7 +33,7 @@ The judges' first-round findings and their fixes:
 
 | Judge finding (against the base or a graft) | Fix in this design |
 |---|---|
-| The turn stays separate from rendering | Kept separate on purpose: PocketSNES measured 8-line bands turned straight into the portrait buffer slower than whole frames (12.0 vs 9.0 ms drawing, pocketsnes FINDINGS.md:325-345). A fused band is an M5 A/B experiment; SRAM placement of the band or frame is M7 |
+| The turn stays separate from rendering | Kept separate on purpose: PocketSNES measured 8-line bands turned straight into the portrait buffer slower than whole frames (12.0 vs 9.0 ms drawing, PocketSNES notes 325-345, EXP-0057). A fused band is an M5 A/B experiment; SRAM placement of the band or frame is M7 |
 | SMC range invalidation only "if flushes > 2%" | Invalidation per 32 B granule from M4 on, with the old==new filter (§2.1) |
 | No lazy ARM7, no 2D dirty skip, no 3D governor | Added at M6, M5 and M6 |
 | NSMB geometry 0.27M is inconsistent | Recomputed as 0.13M from a stated basis (§5) |
@@ -66,9 +66,9 @@ Real DS games boot and play on a **TI-Nspire CX II** at DraStic-class speed, loo
 | Host instructions per frame | 2.1-2.9M at CPI 2.3-3.2 | an earlier feasibility study (not public) |
 | Model conversion | 1M instructions = 6.515 ms at CPI 2.58 | pocketsnes `tests/calc_speed.sh:18-20` |
 | Fixed frontend/IRQ cost | 0.63 ms per frame | pocketsnes `tests/calc_speed.sh:19-20` |
-| Showing a frame | 2.0 ms per 256×224 shown frame (fitted); 1.7 ms measured at 432 MHz | calc_speed.sh:20; pocketsnes FINDINGS.md:367-369 |
+| Showing a frame | 2.0 ms per 256×224 shown frame (fitted); 1.7 ms measured at 432 MHz | calc_speed.sh:20; PocketSNES notes 367-369 , EXP-0057|
 | Showing a 256×192 frame | **1.71 ms** (2.0 × 49,152 / 57,344 px) | derived from the line above |
-| Same with the frame or band in on-chip SRAM | 0.86 ms target (M7, not counted until measured) | reads 1.8 vs 7.4 cycles/px, pocketsnes FINDINGS.md:224-230 |
+| Same with the frame or band in on-chip SRAM | 0.86 ms target (M7, not counted until measured) | reads 1.8 vs 7.4 cycles/px, PocketSNES notes 224-230 , EXP-0057|
 | Emulation time left at 60 fps | 16.715 − 0.63 − 1.71 = 14.38 ms = **2.21M instructions** at CPI 2.58 | |
 
 The starting point is unmodified NooDS on the ARM926 model (1ee2cbf): NSMB 50.1M, Platinum 71.3M (frames alternate 30.4M / 112.3M) and MKDS 117.3M host instructions per DS frame. That is 17-46× too slow. Every figure below is that measured breakdown with each planned replacement applied. Measured kernel costs are used where they exist and stated targets where they don't. Every milestone re-measures them.
@@ -85,13 +85,13 @@ From `python3 tools/budget.py`. "Speed" is emulated speed (100% = 60 DS frames p
 | Static menus and text screens | ≈ cost of the CPUs only (the 2D dirty skip suppresses redraw and flip) | same | |
 
 Half-line 3D (the "with half-line" figures here and in §5's MKDS options) was built (M5 stage 3) and removed on
-2026-12-06 with the player's 3D detail setting (DEVNOTES "3D detail removed"; decision: exact 3D only). Those cells
+2026-12-06 with the player's 3D detail setting (EXP-0024; decision: exact 3D only). Those cells
 are the plan's history; `tools/budget.py` no longer prints them.
 
 What will not happen:
 - MKDS-class games (3D at 60 Hz, 4-6K vertices and 60-75K pixel writes per frame) will **never** reach 60 shown fps on a CX II.
 - At M6, MKDS spends 2.71M instructions per frame on CPU, geometry and system work before drawing anything: 18.3 ms. Even skipping every frame caps it at 91% speed until geometry-lite or the M7 levers apply.
-- On USB power the calculator runs at 288 MHz, so everything is about 27% slower (pocketsnes FINDINGS.md:67-78): NSMB 34 fps, Platinum 57%.
+- On USB power the calculator runs at 288 MHz, so everything is about 27% slower (PocketSNES notes 67-78, EXP-0057): NSMB 34 fps, Platinum 57%.
 
 Not in these numbers: any CPI gain from code placement or the SRAM window, and the 0.85 ms per shown frame the SRAM output would save. They are reported once measured on the calculator.
 
@@ -164,13 +164,13 @@ The initial pinned set is {r0, r1, r2, r3, r4, r5, sp} in both ARM and Thumb, so
 | LDRD/STRD (ARM9) | ~12 | Split into two word accesses through one stub (memhooks.S:174-190); host LDRD needs 8-byte alignment |
 | LDM/STM | 6 + n | Translated once, checking both the first and the last word's page (DraStic checks only the first, memhooks.S:1357-1369). DTCM transfers skip the SMC check, because the ARM9 never fetches code from DTCM |
 | B/BL direct | 1-3 forward; +2 (flags dead) or +4 (flags live) when the exit carries a cycle check | Linked, 24-bit B, ±32 MB |
-| BX, POP {pc}, LDR pc, MOV pc | ~12-16 on a hit, check included | 256-entry lookaside per CPU (3 KB) probed flag-free with CLZ; a miss goes to a 16K-bucket C hash. gpSP's 256 KB hash missed the 8 KB D-cache on nearly every lookup (gpSP DEVNOTES.md:625-629) |
+| BX, POP {pc}, LDR pc, MOV pc | ~12-16 on a hit, check included | 256-entry lookaside per CPU (3 KB) probed flag-free with CLZ; a miss goes to a 16K-bucket C hash. gpSP's 256 KB hash missed the 8 KB D-cache on nearly every lookup (gpSP notes 625-629, EXP-0058) |
 | MRC p15 | 1-2 | Loads from the state block |
 | MCR p15 | C call (~40-80, rare) | TCM base/size rewrite TLB entries; c7,c0,4 and c7,c8,2 halt; c7,c5,x is used as an SMC hint |
 | SWI | Direct C call into NooDS HLE | LZ77/Huff/RLE/BitUnPack/Diff/CpuSet/CpuFastSet/Div/Sqrt/CRC16 (hle_bios.cpp:111-806). Decompressors write through the page-chunked `bus_write_block()` (§2.2). IntrWait/VBlankIntrWait/Halt halt the CPU |
 | Weighted target | ≤ 8 at M4, ≤ 5.7 at M6, ~4.1 with fastmem (M7) | NooDS measured 91.8-120.1 (ARM9) and 90.9-91.7 (ARM7) host instructions per guest instruction on the three games. 5.7 = the first synthesis's 5.3 + 0.4 for the flag-strip and alignment instructions in the stubs (review items 1, 2) |
 
-**Memory stub** (shared, reached by `bl`). gpSP measured that shared stubs win on the 16 KB I-cache: translated code went from 488 to 315 KB and game time from 5.8 to 5.2 ms (gpSP DEVNOTES.md:557-561). A TLB entry is `(host − guest) | flags` with bit0 = read-slow, bit1 = write-slow, bit2 = ignore byte writes. The flag bits are stripped before the bias is used (DraStic shifts them out, memhooks.S:20-22). The word-load fast path:
+**Memory stub** (shared, reached by `bl`). gpSP measured that shared stubs win on the 16 KB I-cache: translated code went from 488 to 315 KB and game time from 5.8 to 5.2 ms (gpSP notes 557-561, EXP-0058). A TLB entry is `(host − guest) | flags` with bit0 = read-slow, bit1 = write-slow, bit2 = ignore byte writes. The flag bits are stripped before the bias is used (DraStic shifts them out, memhooks.S:20-22). The word-load fast path:
 ```
 ld32:  mov   r2, r0, lsr #14          @ 16 KB page index
        ldr   r2, [r11, r2, lsl #2]    @ entry = (host - guest) | flags
@@ -206,13 +206,13 @@ ld32:  mov   r2, r0, lsr #14          @ 16 KB page index
   - A store to such a page compares the old and new values first and returns if they are equal (memhooks.S:465-470).
   - It then tests a **code bitmap with 1 bit per 32 B granule** (16 KB per CPU for 4 MB of main RAM).
   - On a hit, only the blocks overlapping that granule are invalidated: their entry becomes `bl reenter; .word guest_pc`. Stale links and lookaside hits then fall into the lookup.
-- DraStic instead flushes the whole main-RAM region (cache.c:1296-1319). gpSP measured about 30 ms to retranslate after such a flush (gpSP DEVNOTES.md:479), which would hitch Platinum on every overlay load.
+- DraStic instead flushes the whole main-RAM region (cache.c:1296-1319). gpSP measured about 30 ms to retranslate after such a flush (gpSP notes 479, EXP-0058), which would hitch Platinum on every overlay load.
 - A block that invalidates itself resumes mid-block. The guest PC is found by binary search over the sorted block starts plus the block's resume table; this replaces the AArch64 prologue-marker scan (cache.c:1371-1390).
 - ITCM code keeps up to 16 variants per address (cache.c:57-122).
 - DMA writes, cheat writes and HLE BIOS writes run the same check.
 - The ARM7 code bitmap is written by ARM9 and DMA stores too, because all three games load ARM7 code at 0x02380000 (ROM headers).
 
-**Code arenas.** ~~They live in a nobits `.jit` section of the program image, so `bl` from translated code reaches the stubs (gpSP arm_stub.S:1041-1046).~~ (M4 stage 2: heap memory allocated when the JIT is switched on, each arena starting with a copy of the position-independent stubs, so `bl` reach never depends on placement and a program without the JIT carries no arena; DEVNOTES "CPU track: M4 JIT, stage 2".)
+**Code arenas.** ~~They live in a nobits `.jit` section of the program image, so `bl` from translated code reaches the stubs (gpSP arm_stub.S:1041-1046).~~ (M4 stage 2: heap memory allocated when the JIT is switched on, each arena starting with a copy of the position-independent stubs, so `bl` reach never depends on placement and a program without the JIT carries no arena; EXP-0007.)
 
 | Arena | Standard | Lean | Extra-lean |
 |---|---|---|---|
@@ -264,9 +264,9 @@ ld32:  mov   r2, r0, lsr #14          @ 16 KB page index
 
 **ARM7 map:** BIOS (HLE), main RAM, shared WRAM / ARM7 WRAM mirror, ARM7 WRAM 64 KB at 0x03800000, I/O, Wi-Fi as plain RAM (io7.c:716-719), and VRAM C/D when mapped.
 
-**On-chip SRAM window** (from M7). One fixed virtual range, 64 KB-aligned inside the program image, all in one 1 MB section. PocketSNES's mover remaps its 4 KB pages onto SRAM through an L2 table at 0xA4008000 (platform_nspire.cpp:1302-1576); that mover has never run on hardware (pocketsnes DEVNOTES.md:629-638). If a crash marker exists, or the user turns it off, the same virtual pages stay in SDRAM, so no code differs.
-- SRAM is write-through and about 4× faster on read misses: 1.8 against 7.4 cycles per pixel for 32-bit reads (pocketsnes FINDINGS.md:224-230).
-- **0xA4000000-0xA4007FFF is never touched**: the exception vectors, the OS interrupt entry, its sleep and clock code (0xA4001000) and the MMU L1 table at 0xA4004000-0xA4007FFF (pocketsnes FINDINGS.md:207-220, 286-295). The debug build traps any pointer into it. Virtual address 0 maps the vectors, so a NULL write corrupts them silently; the debug build also traps writes below 0x1000.
+**On-chip SRAM window** (from M7). One fixed virtual range, 64 KB-aligned inside the program image, all in one 1 MB section. PocketSNES's mover remaps its 4 KB pages onto SRAM through an L2 table at 0xA4008000 (platform_nspire.cpp:1302-1576); that mover has never run on hardware (PocketSNES notes 629-638, EXP-0057). If a crash marker exists, or the user turns it off, the same virtual pages stay in SDRAM, so no code differs.
+- SRAM is write-through and about 4× faster on read misses: 1.8 against 7.4 cycles per pixel for 32-bit reads (PocketSNES notes 224-230, EXP-0057).
+- **0xA4000000-0xA4007FFF is never touched**: the exception vectors, the OS interrupt entry, its sleep and clock code (0xA4001000) and the MMU L1 table at 0xA4004000-0xA4007FFF (PocketSNES notes 207-220, 286-295, EXP-0057). The debug build traps any pointer into it. Virtual address 0 maps the vectors, so a NULL write corrupts them silently; the debug build also traps writes below 0x1000.
 - 0xA4035000 is left free for the clock switch.
 
 | Window offset | Physical page | Size | Contents |
@@ -327,7 +327,7 @@ For comparison, NooDS's Core is 49.5 MB and DraStic's `nds_t` is 59.2 MiB (core/
 **Frame flow** (DraStic):
 - Display-register, palette and OAM writes during lines 0-191 are stamped with VCOUNT and queued (deferred.c:5-17, io9.c:298-316, vram.c:31-58).
 - All lines are drawn in one batch at line 192 (gpu.c:309 → line.c:26-127), with the queue replayed between lines.
-- The renderer then stays resident in the I-cache instead of evicting the JIT 192 times per frame; gpSP got the same benefit on this CPU (gpSP DEVNOTES.md:600-612).
+- The renderer then stays resident in the I-cache instead of evicting the JIT 192 times per frame; gpSP got the same benefit on this CPU (gpSP notes 600-612, EXP-0058).
 - Catch-up is forced earlier in these cases: HBlank DMA into VRAM, display modes 2-3 (gpu.c:62-73), the per-game `force_line_finish` flag (gamedb.c:70), a gpSP-style per-game "draw on VRAM write" store hook (nspire_lines.c), and **queue overflow**. DraStic's queue has no bounds check (deferred.c:8-16).
 - The replay artefact at line.c:1068-1072 is reimplemented by intent, not copied.
 - 3D is rasterized whole at line 214 (sched.c:215-226), and only when `render_dirty` is set (workers.c:60-66). Texture VRAM is read as it is at that moment; hardware finishes by line 144 and some games modify texture VRAM afterwards (melonDS GPU.cpp:1283-1288), which the per-game "snapshot textures at swap" flag covers.
@@ -367,7 +367,7 @@ For comparison, NooDS's Core is 49.5 MB and DraStic's `nds_t` is 59.2 MiB (core/
 
 **Output** (M2 plain, M5 tuned):
 - The shown screen is drawn whole into a 256×192 RGB565 frame in SDRAM, then turned into the back portrait buffer in 8-line strips with PocketSNES's method, one 4-register STM per column (rotate.cpp:79-154, `rotate_block`). Budget **1.71 ms** per shown frame, from the measured 2.0 ms per 256×224 shown frame (calc_speed.sh:20).
-- PocketSNES tried drawing in 8-line bands and turning each band straight into the portrait buffer; it was slower (12.0 ms drawing against 9.0 ms for whole frames, pocketsnes FINDINGS.md:325-345). The fused band is therefore an **M5 A/B experiment**, kept only if it measures faster.
+- PocketSNES tried drawing in 8-line bands and turning each band straight into the portrait buffer; it was slower (12.0 ms drawing against 9.0 ms for whole frames, PocketSNES notes 325-345, EXP-0057). The fused band is therefore an **M5 A/B experiment**, kept only if it measures faster.
 - M7 moves the frame strip (or the band) into the SRAM window: modelled at 1.8 (SRAM reads) + 3.0 (32-bit stores to the portrait buffer) + 2.1 (transpose: 8 LDRH + 4 ORR + 1 STM + 4 overhead per 8 px, rotate.cpp:91-97) = 6.9 cycles per pixel = 0.86 ms. Counted only after the calculator measures it.
 - Master brightness is applied in the turn through 32-entry per-EVY channel tables, only on frames where it is non-zero.
 - Flips are triple-buffered and tear-free, with an LCD_CURRENT poll (platform_nspire.cpp:763-853). The LCD refreshes at about 60 Hz against the DS's 59.826 Hz, so a frame repeats now and then. Borders are drawn once per buffer.
@@ -485,7 +485,7 @@ For comparison, NooDS's Core is 49.5 MB and DraStic's `nds_t` is 59.2 MiB (core/
 - NooDS's own detection guessed 512 KB FLASH for MKDS and 64 KB EEPROM for NSMB, which would corrupt both saves. Games not in the DB get 512 KB FLASH (cart.c:479-484), with an override in the menu.
 - The M1 hash runs keep the DB hook off, because the bench states were made with NooDS's guesses (runs/nsmb/boot.state.txt: 65,536 B). M2 regenerates the bench states with DB types under new goldens.
 - The save is a RAM image with 512 B dirty bits, written 60 frames after the last write (spi/memory.c:89-96) and on menu, exit and the power-off hotkey.
-- Writes go to a whole temp file followed by a rename (512 KB in about 0.3 s), because appended files have come back garbled (pocketsnes FINDINGS.md:363-366). In-place sector writes are used only after the probe validates them.
+- Writes go to a whole temp file followed by a rename (512 KB in about 0.3 s), because appended files have come back garbled (PocketSNES notes 363-366, EXP-0057). In-place sector writes are used only after the probe validates them.
 - Formats: raw `.sav`, plus DeSmuME `.dsv` import (spi/memory.c:258-289).
 
 **Game DB:**
@@ -525,14 +525,14 @@ For comparison, NooDS's Core is 49.5 MB and DraStic's `nds_t` is 59.2 MiB (core/
   - Test: a touch at each corner and the centre round-trips through the firmware calibration to the same pixel in a homebrew test ROM.
 - **Transitions need both screens.** In L1 the hidden engine is never drawn. For a swap or layout animation the hidden engine is drawn once at the next VBlank from its end-of-frame state, then both stills are animated. If that frame cannot be drawn (capture in use), the transition is a 6-frame fade.
 - **Files.** Only `.tns` files transfer, and files are written whole. Everything lives under `My Documents/nds4nspire/`:
-  - `roms/*.ndz.tns` (split into parts if the largest-file limit requires; that limit is unmeasured, and nspire-link was tested with files of 478 to 40,000 bytes, pocketsnes FINDINGS.md:414-416);
+  - `roms/*.ndz.tns` (split into parts if the largest-file limit requires; that limit is unmeasured, and nspire-link was tested with files of 478 to 40,000 bytes, PocketSNES notes 414-416, EXP-0057);
   - `saves/<code>.sav.tns`;
   - `states/<code>_<0-9|q|a>.dst.tns`;
   - `cheats/<code>.cht.tns`;
   - `config/global.cfg.tns`, `config/<code>.cfg.tns`;
   - `cache/banners.bin.tns`;
   - `speed.txt.tns`.
-  `ndless.cfg.tns` is written directly, as PocketSNES romtypes.cpp does; `cfg_register_fileext` walks all of My Documents (pocketsnes DEVNOTES.md:279-336).
+  `ndless.cfg.tns` is written directly, as PocketSNES romtypes.cpp does; `cfg_register_fileext` walks all of My Documents (PocketSNES notes 279-336, EXP-0057).
 - **PC tools:** `tools/ndz.py` (trim, verify the secure area, pack, embed banner and save type), `tools/gamedb.py`, `tools/cheats.py` (usrcheat.dat, 42,983,604 B, AGPL-3.0 per its bundled licence note, converted on the PC and never committed), `tools/idle_rank.py`. They write only to paths given on their command line.
 
 ---
@@ -565,7 +565,7 @@ Settings are from SeedlessDS `DsSettings.kt:8-100`. F0-F4 are frontend merges at
 | Interframe blend (DsSettings.kt:19) | Adapted | Optional, ~0.2M instructions per frame | M7 |
 | Game database (cart.c:474-484, gamedb.c) | Kept | 54 KB binary | M1 |
 | Zip/7z/rar, auto-trim, gamecard limit (archive.c; DsSettings.kt:40-42) | Adapted | .ndz and trimming by the PC tool; gamecard limit as an advanced option (cart.c:409-414) | M1 / M6 |
-| Custom clock / per-game timing | Adapted | Per-game extra_cycles and quantum; 432 MHz overclock with a replay check (432 works, 456 sometimes, 480 freezes: pocketsnes FINDINGS.md:131-140) | M6 / M7 |
+| Custom clock / per-game timing | Adapted | Per-game extra_cycles and quantum; 432 MHz overclock with a replay check (432 works, 456 sometimes, 480 freezes: PocketSNES notes 131-140, EXP-0057) | M6 / M7 |
 | Benchmark passes, input record/replay (benchmark.c:10-120, input_record.c) | Kept (developer) | Harness modes + built-in calculator speed test | M1 / M3 |
 | Screenshot | Adapted | Key → BMP of the shown screens | M6 |
 | Sound, volume, latency (DsSettings.kt:20-22) | Dropped | No audio hardware; busy bits still emulated | – |
@@ -716,7 +716,7 @@ PocketSNES (the Nspire port) supplies:
 Every milestone ends the same way:
 - `make test` is green on the PC and on arm-qemu;
 - `tools/speed/bench.sh` runs the game scenes plus the 8 homebrew scenes, and the table goes into `docs/BENCH.md`;
-- the development notes (DEVNOTES, FINDINGS, TESTING) are updated;
+- the experiment log (`docs/experiments/`) has an entry for every change tried, kept or not;
 - a calculator build is produced and tried on hardware by hand (nothing deploys automatically).
 
 Model targets are mean host instructions per DS frame. A subsystem more than 5% over its row fails the gate. Model fps use CPI 2.58, 1.71 ms output and 0.63 ms fixed.
@@ -729,7 +729,7 @@ There are three tracks:
 | Milestone | Work | Exit criteria (numeric) | Model NSMB / MKDS / Plat | Model fps |
 |---|---|---|---|---|
 | **M1 Foundations and first boot** | WI-1 to WI-7 (§13): repo, three builds, test runner, dev notes, `fe_api.h` and headless runner. NooDS imported and shrunk: maps 24 → 1.5 MB, RAM 16 → 4 MB, NWRAM, DSi and GBA paths out, 3D buffers at native size with both AA layers (4.93 → 1.23 MB), ghost static out, exceptions → return codes. rom_read + page cache + .ndz, gamedb.bin, RGB565 output of the shown screen, speed harness + plugin fork, calc_probe.tns, gpSP frontend decoupled (F0) | (a) The game scenes reach their checkpoints on PC and qemu-arm with the DB save-type hook off, with the internal RGB6 framebuffers hash-identical to unmodified NooDS on the same args. (b) sizeof(Core) ≤ 12 MB on arm (expected 10.5). (c) Unmodified-NooDS baseline reproduced within ±0.1% (50.14 / 117.28 / 71.31M). (d) calc_probe.tns and sram_probe.tns build and their host builds pass; they are run by hand on a calculator | ≤ 47.5 / 114.6 / 68.7 | 3.2 / 1.3 / 2.2 |
-| **M2 Free wins + F1** | Entry: heap high-water ≤ 18 MB with Platinum + 4 MB ROM cache (measured with the shim) and calc_probe results from a calculator in FINDINGS. Work: hidden-engine skip with the LCDC capture rule; lazy SPU busy bits; DIV/SQRT on read; integer sqrt (div_sqrt.cpp, hle_bios.cpp:218); per-slot VRAM remap; word bus accesses; frame-queue copies removed; GX FIFO ring + stack params; one reciprocal per vertex with exact correction; exact reciprocal division in interpolateLinear (gpu_3d_renderer.cpp:367-386); NooDS frameskip + pacer; DB save types on, bench states regenerated (new goldens); GPU-state snapshot capture for the video track. F1: banner list, menu, remap, battery saves, L1 + swap, FPS, touch | Each change saves within ±25% of its prediction (SPU 1.4M on NSMB; updateMap 0.96M on Platinum). Shown screen hash-identical to M1 wherever timing is unchanged (both reciprocal changes are exact; tested exhaustively over their operand ranges). Battery saves: a PC-made `.sav` loaded, changed by a homebrew test ROM and written back byte-exact on PC and arm-qemu; on the calculator, a state taken just before an in-game save is loaded, the game saves, and the save is there after a reboot | ≤ 35 / 94 / 56.5 | 4.4 / 1.6 / 2.7 |
+| **M2 Free wins + F1** | Entry: heap high-water ≤ 18 MB with Platinum + 4 MB ROM cache (measured with the shim) and calc_probe results from a calculator in the experiment log. Work: hidden-engine skip with the LCDC capture rule; lazy SPU busy bits; DIV/SQRT on read; integer sqrt (div_sqrt.cpp, hle_bios.cpp:218); per-slot VRAM remap; word bus accesses; frame-queue copies removed; GX FIFO ring + stack params; one reciprocal per vertex with exact correction; exact reciprocal division in interpolateLinear (gpu_3d_renderer.cpp:367-386); NooDS frameskip + pacer; DB save types on, bench states regenerated (new goldens); GPU-state snapshot capture for the video track. F1: banner list, menu, remap, battery saves, L1 + swap, FPS, touch | Each change saves within ±25% of its prediction (SPU 1.4M on NSMB; updateMap 0.96M on Platinum). Shown screen hash-identical to M1 wherever timing is unchanged (both reciprocal changes are exact; tested exhaustively over their operand ranges). Battery saves: a PC-made `.sav` loaded, changed by a homebrew test ROM and written back byte-exact on PC and arm-qemu; on the calculator, a state taken just before an in-game save is loaded, the game saves, and the save is there after a reboot | ≤ 35 / 94 / 56.5 | 4.4 / 1.6 / 2.7 |
 | **M3 DraStic timing skeleton** | **M3a:** Thumb→ARM + analyzer + block interpreter stepped by the NooDS loop with NooDS cycle costs, with page-level invalidation of cached records on every write path (CPU, DMA, card DMA, HLE). **M3b:** TLB replaces the NooDS maps reproducing NooDS exactly (ARM9 byte writes to VRAM/palette/OAM land, memory.cpp:808-845; GBA slot reads 0xFFFFFFFF, memory.cpp:728-729). **M3b′:** hardware behaviour (ignored byte writes, open bus) as separate flagged changes with new goldens. **M3c:** delta-list scheduler + slices + DraStic cycle model + idle loops + HLE halts, each a separate switch: (c1) delta list with per-instruction stepping, (c2) block slices, (c3) DraStic costs | M3a and M3b hash-identical to M2 on all bench scenes. M3c-1 hash-identical (the adapter keeps NooDS's duplicate tasks and FIFO ties). M3b′ and M3c-2/3 reach every checkpoint with re-timed key scripts; new goldens go in docs/GOLDEN.md. Interpreter ≤ 60 host per guest. Per-game report: instruction mix, register histogram, block lengths, guest counts, re-derived JIT projection (including +2 per live-flag check and per slow call) | ≤ 28.5 / 83 / 46.5 | 5.3 / 1.8 / 3.3 |
 | **M4 ARMv5 JIT (both CPUs, correct) + F2** | emit_v5 + stubs_v5, TLB stubs with flag strip and alignment test, linking, lookaside, granule SMC, branch-site checks, dispatcher-only flush, `jit_write_code()`, coroutine switch, ARM7 v4T mode. F2: states with thumbnails, FF, touch modes. calc_selftest.tns built | Frame and state hashes bit-identical to the M3c block interpreter on all bench scenes for 3,000 frames. The same with a 64 KB arena, the lookaside off and state loads at frames 500/1000/2000 (jit_determinism). Lockstep shadow mode shows 0 divergences. Emitter fuzz 0 mismatches. Plugin stale-fetch count 0. ≤ 8 host per guest measured (plugin region split) | ≤ 19.7 / 71 / 36.6 | 7.7 / 2.2 / 4.2 |
 | **M5 DraStic video merge + F3** | 2D (queue, tile-row asm, identity ext-tile kernel, packed compose, SWAR blend, windows, OBJ lists, capture, value-driven dirty skip), strip-turned output and the fused-band A/B, layouts L1-L5, DraStic pacer; 3D raster (bands, classes, fused spans, texture cache, persp9, shadows, flagged fog/edge passes, toon). F3: all layouts, overlay, transitions, per-game settings, turbo | 2D dual-render vs NooDS Gpu2D: 100% equal in RGB555 over 900 frames except listed mid-line cases; blends within ±1 level; ≥ 40 synthetic scenes exact vs melonDS GPU2D_Soft. Dirty skip: every shown frame identical with it on and off. 3D vs melonDS SoftRenderer3D with DISP3DCNT bit 4 masked: mean absolute error ≤ 0.5 per 5-bit channel, ≥ 99% of pixels within ±2, coverage difference ≤ 0.3%, AA-only differences reported separately. Output ≤ 1.71 ms in the model. Rows: 2D NSMB ≤ 1.11, raster MKDS ≤ 2.55, Platinum edge pass ≤ 0.15 | ≤ 5.1 / 17.9 / 9.9 | 28 / 8.4 / 15 |
@@ -745,7 +745,7 @@ There are three tracks:
 2. `arm-qemu`: arm-none-eabi GCC 14.2 with the calculator's flags (`-marm -march=armv5te -mtune=arm926ej-s -O3 -fomit-frame-pointer -fno-strict-aliasing -ffunction-sections -fdata-sections`), newlib `rdimon.specs`, `newlib_shim.c` (`-fno-builtin`), and `arena_shim.c` (448 MB, because qemu's semihosting heap is at most 128 MB). The JIT's arenas are heap memory (M4 stage 2) and the MCR cache ops are compiled out.
    - Correctness runs use plain `qemu-arm` (`$QEMU`), **always with `-cpu arm926`**. Without it qemu runs the `any` CPU (ARMv8 AArch32), where halfwords 0xE800-0xFFFF decode as Thumb-2 and CBZ/IT/REV/SXTB execute instead of being undefined.
    - Speed runs use qemu-arm 10.2.1 built with plugin support (`$QEMU_PLUGIN_DIR/qemu-arm -cpu arm926`) with the plugin at fill=118, write=6, word=6, writeback=60.
-   - **What qemu-arm cannot show.** Unaligned LDR returns the ARMv6 value with every `-cpu` (§2.1); `mrc p15` raises SIGILL in user mode; qemu stores PC+8 for STMFD {PC} where the ARM926 stores PC+12 (pocketsnes DEVNOTES.md:470-471); it keeps its own translations coherent, so a missing cache flush never shows. Hence: loads, stores and STM-with-PC classes are checked against the melonDS interpreter, not native execution; cache maintenance is checked by the plugin's stale-fetch counter; and the A-bit path ships only after calc_selftest.tns.
+   - **What qemu-arm cannot show.** Unaligned LDR returns the ARMv6 value with every `-cpu` (§2.1); `mrc p15` raises SIGILL in user mode; qemu stores PC+8 for STMFD {PC} where the ARM926 stores PC+12 (PocketSNES notes 470-471, EXP-0057); it keeps its own translations coherent, so a missing cache flush never shows. Hence: loads, stores and STM-with-PC classes are checked against the melonDS interpreter, not native execution; cache maintenance is checked by the plugin's stale-fetch counter; and the A-bit path ships only after calc_selftest.tns.
 3. `tns`: Ndless. Run only on a calculator, by hand.
 
 **Calculator-only checks** (built here, run by hand on a calculator): `calc_probe.tns` (M1, measurements), `sram_probe.tns` (M1, opt-in, the SRAM mover with the crash marker), `calc_selftest.tns` (M4: jit_mem and jit_smc with the A bit cleared, and the cache-maintenance path), and the built-in speed test.
@@ -790,7 +790,7 @@ There are three tracks:
 **Calculator loop:** A built-in "Speed test" menu item loads a bench state, replays input for 300 frames per benchmark pass, and writes `nds4nspire/speed.txt.tns`. It records ms per subsystem, MHz, the heap probe, ROM miss times and touchpad cost. It is run on battery, and `calibrate.py` refits CPI and memory timings (pocketsnes TESTING.md:208-221).
 
 **Static checks** (`tools/calc_checks.py` style):
-- memory stubs + dispatcher + coroutine switch ≤ 4 KB contiguous (gpSP's per-interrupt hot code is about 8 KB, gpSP DEVNOTES.md:616; the whole I-cache is 16 KB, pocketsnes FINDINGS.md:200), and the whole hot section ≤ 12 KB;
+- memory stubs + dispatcher + coroutine switch ≤ 4 KB contiguous (gpSP's per-interrupt hot code is about 8 KB, gpSP notes 616, EXP-0058; the whole I-cache is 16 KB, PocketSNES notes 200, EXP-0057), and the whole hot section ≤ 12 KB;
 - no unaligned STM;
 - no MCR in qemu builds;
 - no float or soft-float symbols in core objects (`sqrt`, `sqrtl`, `__aeabi_d*`, `__aeabi_f*`);
@@ -801,7 +801,7 @@ There are three tracks:
 - Start from gpSP's arm926.c fork, which re-decodes JIT code keyed by (pc, word) (arm926.c:560-597); PocketSNES's caches by PC only (arm926.c:564-584), so rewritten JIT code would keep stale timing.
 - Add PocketSNES's imap/ibase/fastlo/fasthi and `.misses` output.
 - New: a data fast region with write-through for the SRAM window, MCR costs, and a **stale-fetch counter** (fetches from lines written since their last I-invalidate).
-- Done when it reproduces FINDINGS' 1.8 vs 7.4 cycles **per pixel** for 32-bit reads from SRAM and SDRAM.
+- Done when it reproduces the 1.8 vs 7.4 cycles **per pixel** for 32-bit reads from SRAM and SDRAM.
 
 ---
 
@@ -852,10 +852,11 @@ nds4nspire tests: 25 suites, 4,943,417 checks, 0 failed (6m12s)
 
 ## 10. Dev notes
 
-The development notes are kept alongside the code but are not part of the public tree. References to them in these documents (DEVNOTES "M7", FINDINGS Part 38) point there.
+Measurements and experiments, kept or dropped, are recorded in [the experiment log](experiments/README.md), one entry
+per experiment with a stable ID (`EXP-NNNN`), and listed in [experiments/INDEX.md](experiments/INDEX.md). Older text
+cites the private notes it was migrated from (`FINDINGS Part N`, `DEVNOTES "Section"`); each entry's `source:` field
+names the section it replaces.
 
-- **DEVNOTES.md**: design decisions with their reasons, what was tried (with before/after instruction tables, kept or reverted, and why), pitfalls with file:line. Seeded from this document, the nine study reports, the review and the NooDS baseline work.
-- **FINDINGS.md**: hardware and speed-model measurements only, each with how it was taken. Seeded with the CX II envelope, the baseline tables and the facts measured about the three games and qemu. Later: calc_probe results and every calculator speed.txt with its calibration fit.
 - **TESTING.md**: how to run every test, bench and oracle, the golden procedure, the calculator procedures, and the wanted test ROMs and games.
 
 ---
@@ -866,11 +867,11 @@ The development notes are kept alongside the code but are not part of the public
 |---|---|---|
 | 1 | MKDS-class 60 Hz 3D cannot reach full speed with every frame shown (2.71M of CPU and geometry per frame at M6) | Said up front. Geometry-lite, frameskip 2-3, 432 MHz, M7 fastmem (half-line 3D was one of them until its removal on 2026-12-06: exact 3D only). Default from the DB: auto frameskip cap 3 |
 | 2 | Heap size unknown (largest malloc never measured) | Probe in M1. Three profiles down to 13.9 MB, picked by the probe (§2.2) |
-| 3 | JIT misses 5.7 host per guest (the mix is assumed; DS working sets overflow the 16 KB I-cache; placement alone moved gpSP's game time between 6.4 and 9.9 ms, gpSP DEVNOTES.md:674) | M3 measures the real mix and re-derives the target. Shared stubs ≤ 4 KB, 64-instruction cap tuned against misses, SRAM placement at M7. Per-class costs gated by plugin regions |
+| 3 | JIT misses 5.7 host per guest (the mix is assumed; DS working sets overflow the 16 KB I-cache; placement alone moved gpSP's game time between 6.4 and 9.9 ms, gpSP notes 674, EXP-0058) | M3 measures the real mix and re-derives the target. Shared stubs ≤ 4 KB, 64-instruction cap tuned against misses, SRAM placement at M7. Per-class costs gated by plugin regions |
 | 4 | JIT bugs and timing divergence | Bit-exact JIT vs block interpreter, branch-site checks with the determinism suite, lockstep shadow mode, 2M-instruction fuzzers per ISA. Per-game interpreter escape hatch (slow but correct) |
 | 5 | qemu-arm is not an ARM926 (unaligned loads, CP15, STM PC+8, self-coherent translations) | `-cpu arm926` always; melonDS as the oracle for memory classes; plugin stale-fetch counter; A-bit only after calc_selftest.tns on the calculator |
 | 6 | The M3c timing switch breaks games | Split into c1/c2/c3 switches, each reversible. Checkpoint scenes on all ROMs. The DraStic hack table plus per-game extra_cycles and quantum |
-| 7 | SRAM or MMU edits freeze the calculator (PocketSNES froze twice, pocketsnes FINDINGS.md:286-295; its mover has never run on hardware) | The window falls back to SDRAM at the same addresses. Crash marker, save/restore, debug guard. sram_probe.tns first (opt-in); the window itself only at M7 |
+| 7 | SRAM or MMU edits freeze the calculator (PocketSNES froze twice, PocketSNES notes 286-295, EXP-0057; its mover has never run on hardware) | The window falls back to SDRAM at the same addresses. Crash marker, save/restore, debug guard. sram_probe.tns first (opt-in); the window itself only at M7 |
 | 8 | SMC storms on overlay loads (Platinum) | 32 B granule invalidation, old==new filter, ITCM variants, flush counters on plat-door |
 | 9 | Mid-frame VRAM changes under VBlank batching | HBlank-DMA catch-up, per-game "draw on VRAM write", queue overflow fallback, counters for display-time VRAM writes |
 | 10 | Capture misdetection disables skipping | LCDC destination rule (DeSmuME GPU.cpp:3474-3480), tested; effective-capture counter in the bench |
@@ -991,7 +992,7 @@ Nothing here deploys to a calculator, copies the game dumps, or modifies a refer
   6. Run the baseline on unmodified NooDS, then on the WI-2 core once it exists. Re-derive §5 with `tools/budget.py` from the new kernel counts.
 - **Unit tests added:**
   - `plugin_self`: known straight-line kernels give exact instruction counts, a strided-load kernel gives the expected misses, a write-then-fetch kernel gives the expected stale fetches;
-  - `plugin_sram`: the SRAM data region reproduces FINDINGS' 1.8 vs 7.4 cycles per pixel for 32-bit reads within ±5%;
+  - `plugin_sram`: the SRAM data region reproduces the 1.8 vs 7.4 cycles per pixel for 32-bit reads within ±5%;
   - `kernels`: each kernel's output equals its C reference, and its count is within ±2% of the count committed with it.
 - **Verify:** `tools/speed/bench.sh baseline` reproduces 50.14 / 117.28 / 71.31M (±0.1%) and the 8 homebrew rows of the baseline fork's `build/speed-arm/table.txt`.
 - **Expected result:** the table is committed to docs/BENCH.md. One bench of the 11 original scenes takes about 30 minutes on 12 cores (6 min for the games, ~25 min for the homebrew, measured).
@@ -1015,7 +1016,7 @@ Nothing here deploys to a calculator, copies the game dumps, or modifies a refer
 - **sram_probe** (opt-in, separate binary, run only deliberately): SRAM data read/write cycles in one window page via the mover at 0xA4009000-0xA4009FFF, with save/restore and a crash marker written before and cleared after. The default probe does not touch SRAM or page tables.
 - Both assert they never touch 0xA4000000-0xA4007FFF.
 - **Unit tests added:** `probe_format` runs the host build against a fake platform with known values and checks the results-file parser and formatter; `probe_math` checks the timer and MB/s arithmetic.
-- **Verify:** the host builds write well-formed files; the Ndless builds link and their sizes are recorded. Run by hand on a calculator; nothing deploys automatically. The result files go into FINDINGS.md.
+- **Verify:** the host builds write well-formed files; the Ndless builds link and their sizes are recorded. Run by hand on a calculator; nothing deploys automatically. The result files go into an experiment log entry.
 - **Expected result:** a ~25-line results file. Expected ranges from the measurements so far: heap ≥ 12 MB (gpSP's ~11-12 MB runs), turn 2.33 ms full / ~1.7 ms for 256×192, read ~2.2 MB/s.
 
 ### WI-5: ROM pipeline: .ndz, gamedb.bin and the page cache
@@ -1028,7 +1029,7 @@ Nothing here deploys to a calculator, copies the game dumps, or modifies a refer
   - `src/rom/ndz.c` (reader using the inflate gpSP's nspire_gbz.c uses);
   - `src/rom/gamedb.c`.
 - **Steps:**
-  1. Write the format spec in DEVNOTES.
+  1. Write the format spec in the experiment log.
   2. Python packer and C reader with shared test vectors.
   3. Binary DB of 8 B entries (code 4 B; type 3 bits + log2 size 5 bits; chip ID 3 B) sorted by game code with a binary-search lookup. Types: none, EEPROM, FLASH, FRAM, NAND.
   4. Banner extraction for the list cache.
@@ -1088,7 +1089,7 @@ The second review raised 38 findings against the first synthesis. Each was check
 | 5 | Geometry-lite applied to the wrong frame | Accepted. Skip committed ~1.1 frames ahead, lite only for skipped images and never without a swap; on/off hash test | §2.3, §9 |
 | 6 | NSMB's BG2/BG3 are extended rotscale BGs; DraStic's identity shortcut is bitmap-only | Accepted; checked (bg_affine.c:257 is in the bitmap sampler). Identity ext-tile kernel; NSMB 2D row 1.11M (1.31M without empty-row skips) | §2.3, §5 |
 | 7 | Fog and edge passes missing; §12 wrong about edge marking | Accepted. Flagged-pixel post-passes with budget rows; Sonic Rush row rewritten | §2.3, §5, §12 |
-| 8 | 0.75 ms fused output unachievable; FINDINGS figures are per pixel | Accepted; per-pixel misreading confirmed (pocketsnes FINDINGS.md:224-230). Further, PocketSNES measured bands slower (pocketsnes FINDINGS.md:325-345), so the plain strip turn at the measured 1.71 ms is the plan and the fused band an M5 A/B; 0.86 ms only at M7 when measured | §1.2, §2.3, §5 |
+| 8 | 0.75 ms fused output unachievable; the measured figures are per pixel | Accepted; per-pixel misreading confirmed (PocketSNES notes 224-230, EXP-0057). Further, PocketSNES measured bands slower (PocketSNES notes 325-345, EXP-0057), so the plain strip turn at the measured 1.71 ms is the plan and the fused band an M5 A/B; 0.86 ms only at M7 when measured | §1.2, §2.3, §5 |
 | 9 | Event timing depends on link state | Accepted, fixed more strongly than proposed: checks moved to branch sites with one block entry, so placement depends only on guest code; determinism suite | §2.1, §9 |
 | 10 | Arena flushes can free running code; cross-arena links go stale | Accepted. Dispatcher-only flush of all arenas of a CPU, lookaside and hash cleared; tiny-arena stress | §2.1, §9 |
 | 11 | Cache maintenance missing for patches; untestable under qemu | Accepted. `jit_write_code()` for every code write; plugin stale-fetch counter must read 0 | §2.1, §8 |
@@ -1118,4 +1119,4 @@ The second review raised 38 findings against the first synthesis. Each was check
 | 35 | The 32-slot adapter may not reproduce NooDS's scheduler | Accepted; checked (core.cpp:370-374 upper_bound). Duplicates and FIFO ties kept | §2.4, §9 |
 | 36 | gamedb gaps: no-save entries, NAND, chip IDs | Accepted; checked (6,775 cartridges, 6,725 saves, 130 NAND). "none" and NAND types, chip ID in the 8 B entry | §2.4, WI-5 |
 | 37 | Arithmetic errors | Accepted. All figures recomputed by `tools/budget.py`; MKDS vertex count unified at 4-6K; raster mix stated; state load 1.2 s | §1.3, §3, §5 |
-| 38 | Citation drift | Accepted; checked. Line = sched.h:14 + gpu.c:30; gpSP DEVNOTES 557-561, 625-629, 674, 479; PocketSNES FINDINGS 363-366 | throughout |
+| 38 | Citation drift | Accepted; checked. Line = sched.h:14 + gpu.c:30; gpSP notes 557-561, 625-629, 674, 479 (EXP-0058); PocketSNES notes 363-366  (EXP-0057)| throughout |

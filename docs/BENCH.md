@@ -107,7 +107,7 @@ platinum         299    54431002   354.6   502.0        0       0 54431002     -
 
 ## M5 2D: g2d (branch m5/v2d, 19939ef), 2026-11-28: `ENGINE=core JOBS=3 tools/speed/bench.sh g2d_final3 mkds nsmb platinum`
 
-The 2D renderer replaced (src/video, DEVNOTES "2D renderer (g2d)"), both screens drawn, pictures identical to NooDS's (dual render: 0 differing pixels). Against the merged-core baseline above: 2D NSMB 22.85M → 2.00M, MKDS 17.11M → 2.87M, Platinum 8.99M → 1.03M per frame.
+The 2D renderer replaced (src/video, EXP-0035), both screens drawn, pictures identical to NooDS's (dual render: 0 differing pixels). Against the merged-core baseline above: 2D NSMB 22.85M → 2.00M, MKDS 17.11M → 2.87M, Platinum 8.99M → 1.03M per frame.
 
 ```
 scene           frms  host/frame  ms@CPI msModel   guest9  guest7   h/g  ARM9  ARM7 |   jit9   jit7  stubs interp  sched     2d  3dras 3dpost   geom gxfifo    dma     io    spu    div   libc     fe | other
@@ -116,7 +116,7 @@ nsmb             299    27373703   178.3   196.9        0       0 27373703     -
 platinum         299    60889836   396.7   417.4        0       0 60889836     -     - |   0.0%   0.0%   0.0%  35.0%   1.1%   1.7%  35.3%   0.0%   5.6%   0.0%   1.0%   5.3%   1.8%   9.1%   3.5%   0.0% |  0.6%
 ```
 
-2D per frame: NSMB 1,999,375 (g2d_run4f_arm 480K, g2d_run8f_arm 480K, g2d_draw_line 234K, g2d_obj_paint 224K, g2d_bg_text 139K), MKDS 2,872,977 (g2d_bg_ext 1.27M, g2d_draw_line 615K, g2d_obj_paint 373K), Platinum 1,027,796 (g2d_run4f_arm 469K). g2d kernels: `tools/bench/g2d_bench.sh` (FINDINGS Part 8).
+2D per frame: NSMB 1,999,375 (g2d_run4f_arm 480K, g2d_run8f_arm 480K, g2d_draw_line 234K, g2d_obj_paint 224K, g2d_bg_text 139K), MKDS 2,872,977 (g2d_bg_ext 1.27M, g2d_draw_line 615K, g2d_obj_paint 373K), Platinum 1,027,796 (g2d_run4f_arm 469K). g2d kernels: `tools/bench/g2d_bench.sh` (EXP-0036).
 
 ## Master 11acb27 (g2d merged on top of the block interpreter and the M2 wins), 2026-11-28: `ENGINE=core JOBS=3 tools/speed/bench.sh merged2 mkds nsmb platinum`
 
@@ -149,7 +149,7 @@ platinum         299    32870561   214.2   385.2        0       0 32870561     -
 
 ## CPU M3b: software TLB (branch m3/cpu2 on master dd739af), 2026-11-28: `FUNCS=40 ENGINE=core JOBS=3 tools/speed/bench.sh m3b mkds nsmb platinum`
 
-Exact mode (lockstep 0 divergences, goldens identical). Totals against master 11acb27/dd739af (77,395,894 / 16,635,790 / 45,870,461; model 621.4 / 215.8 / 467.1 ms): -1.6% / -5.0% / -1.5% instructions, -3.2% / -6.5% / -0.9% model ms. "base" is bd50072 (master c64af8a's CPU) benched in this branch's tree (build/base, git archive), same harness; m3b-tlb / m3b-dtcm are the A/B variants before the master merge and the record alignment (DEVNOTES "CPU track: M3b").
+Exact mode (lockstep 0 divergences, goldens identical). Totals against master 11acb27/dd739af (77,395,894 / 16,635,790 / 45,870,461; model 621.4 / 215.8 / 467.1 ms): -1.6% / -5.0% / -1.5% instructions, -3.2% / -6.5% / -0.9% model ms. "base" is bd50072 (master c64af8a's CPU) benched in this branch's tree (build/base, git archive), same harness; m3b-tlb / m3b-dtcm are the A/B variants before the master merge and the record alignment (EXP-0002).
 
 ```
 scene           frms  host/frame  ms@CPI msModel   guest9  guest7   h/g  ARM9  ARM7 |   jit9   jit7  stubs interp  sched     2d  3dras 3dpost   geom gxfifo    dma     io    spu    div   libc     fe | other
@@ -177,7 +177,7 @@ platinum         299    45177848   294.3   462.8        0       0 45177848     -
 
 ## CPU M3c-1: one driver for both CPUs (branch m3/cpu2 on master 8bd7681), 2026-11-28: `FUNCS=40 ENGINE=core JOBS=3 tools/speed/bench.sh m3c1 mkds nsmb platinum`
 
-Exact mode (lockstep 0 divergences; the 11 runs hash alike under the driver; goldens identical). Totals against master 11acb27/dd739af: -1.8% / -6.6% / -1.6%. Per-CPU host/guest is not separable in the merged function (DEVNOTES "M3c-1"); the bucket's host per guest instruction covers both CPUs.
+Exact mode (lockstep 0 divergences; the 11 runs hash alike under the driver; goldens identical). Totals against master 11acb27/dd739af: -1.8% / -6.6% / -1.6%. Per-CPU host/guest is not separable in the merged function (EXP-0003); the bucket's host per guest instruction covers both CPUs.
 
 ```
 scene           frms  host/frame  ms@CPI msModel   guest9  guest7   h/g  ARM9  ARM7 |   jit9   jit7  stubs interp  sched     2d  3dras 3dpost   geom gxfifo    dma     io    spu    div   libc     fe | other
@@ -195,7 +195,7 @@ platinum         299    45114228   293.9   461.1        0       0 45114228     -
 
 ## CPU M3c-2: block slices (`slices=1`, quantum 128) and exact mode after the change, 2026-11-28
 
-`FUNCS=40 ENGINE=core JOBS=3 tools/speed/bench.sh m3c2-exact mkds nsmb platinum`, then `SCENES=FILE` with the games.txt lines + ` slices=1` (`m3c2-slices`). host/guest of the slice rows divides by the exact-mode guest counts (CPU-M3-REPORT): slice mode runs about the same guest code, not measured per window. Exact mode got +0.8 / +0.7 / +1.2% instructions and +9.5 / +8.1 / +2.5% interp model ms against M3c-1 (I-misses +30K on MKDS: the 13 slice handler copies sit inside the function's hot code); see DEVNOTES "M3c-2".
+`FUNCS=40 ENGINE=core JOBS=3 tools/speed/bench.sh m3c2-exact mkds nsmb platinum`, then `SCENES=FILE` with the games.txt lines + ` slices=1` (`m3c2-slices`). host/guest of the slice rows divides by the exact-mode guest counts (CPU-M3-REPORT): slice mode runs about the same guest code, not measured per window. Exact mode got +0.8 / +0.7 / +1.2% instructions and +9.5 / +8.1 / +2.5% interp model ms against M3c-1 (I-misses +30K on MKDS: the 13 slice handler copies sit inside the function's hot code); see EXP-0004.
 
 ```
 scene           frms  host/frame  ms@CPI msModel   guest9  guest7   h/g  ARM9  ARM7 |   jit9   jit7  stubs interp  sched     2d  3dras 3dpost   geom gxfifo    dma     io    spu    div   libc     fe | other
@@ -222,7 +222,7 @@ platinum         299    44244198   288.3   464.5        0       0 44244198     -
 
 ## SPU fast mixer (branch m6/spu on b1e5365), 2026-11-28: `ENGINE=core JOBS=3 tools/speed/bench.sh spu_after mkds nsmb platinum`
 
-Ring off. Against the same base measured the same day (spu_before, = the Master 11acb27 table): NSMB 16,635,790 -> 15,983,380 (-3.9%), MKDS -1.0%, Platinum -1.2%; the spu bucket 1,460,480 -> 822,623 / 1,619,980 -> 909,848 / 1,084,411 -> 542,697. With `audio=1` (SCENES with audio=1 appended): 15,997,129 / 76,671,208 / 45,321,176 (before: 16,651,727 / 77,412,103 / 45,886,398). FINDINGS Part 14 has the per-sample kernel counts.
+Ring off. Against the same base measured the same day (spu_before, = the Master 11acb27 table): NSMB 16,635,790 -> 15,983,380 (-3.9%), MKDS -1.0%, Platinum -1.2%; the spu bucket 1,460,480 -> 822,623 / 1,619,980 -> 909,848 / 1,084,411 -> 542,697. With `audio=1` (SCENES with audio=1 appended): 15,997,129 / 76,671,208 / 45,321,176 (before: 16,651,727 / 77,412,103 / 45,886,398). EXP-0002 has the per-sample kernel counts.
 
 ```
 scene           frms  host/frame  ms@CPI msModel   guest9  guest7   h/g  ARM9  ARM7 |   jit9   jit7  stubs interp  sched     2d  3dras 3dpost   geom gxfifo    dma     io    spu    div   libc     fe | other
@@ -234,7 +234,7 @@ platinum         299    45307426   295.2   465.6        0       0 45307426     -
 
 Baseline measured on the starting commit (master c64af8a, CPU=block) as `r3d-base`. Dual render (make pc R3D=check):
 0 differing pixels over the three games from boot through these windows. 3dras: 44.79M -> 27.39M (MKDS), 2.17M ->
-1.78M (NSMB), 23.32M -> 13.03M (Platinum); details and per-class costs in FINDINGS Part 13.
+1.78M (NSMB), 23.32M -> 13.03M (Platinum); details and per-class costs in EXP-0035.
 
 ```
 scene           frms  host/frame  ms@CPI msModel   guest9  guest7   h/g  ARM9  ARM7 |   jit9   jit7  stubs interp  sched     2d  3dras 3dpost   geom gxfifo    dma     io    spu    div   libc     fe | other
@@ -261,7 +261,7 @@ Cache model per frame (I-misses / D-read misses / model ms), against master 11ac
 
 ## CPU stage 2 fix-up, defect 1: exact mode (branch m3/cpu3 on master 33bca11), 2026-11-28: `FUNCS=40 ENGINE=core JOBS=3 tools/speed/bench.sh c3fix3 mkds nsmb platinum`
 
-Exact mode (lockstep 11 runs 0 divergences; LOCK=0 driver runs hash alike; goldens identical). drv_after's phase switch back to three cases (no jump table) and the dispatch / condition tables read from the CPU state instead of literal pools (DEVNOTES "CPU track: stage 2 fix-up"). c3base = the merge before the fix; c3m3c1 = M3c-1's interpreter code (623b244) on the same merge.
+Exact mode (lockstep 11 runs 0 divergences; LOCK=0 driver runs hash alike; goldens identical). drv_after's phase switch back to three cases (no jump table) and the dispatch / condition tables read from the CPU state instead of literal pools (EXP-0005). c3base = the merge before the fix; c3m3c1 = M3c-1's interpreter code (623b244) on the same merge.
 
 ```
 scene           frms  host/frame  ms@CPI msModel   guest9  guest7   h/g  ARM9  ARM7 |   jit9   jit7  stubs interp  sched     2d  3dras 3dpost   geom gxfifo    dma     io    spu    div   libc     fe | other
@@ -282,7 +282,7 @@ platinum         299    34059538   221.9   418.4        0       0 34059538     -
 | nsmb c3fix3 | 14,429,133 | 7.12M | 102.1 (46.4) | 215K / 280K | 87K / 163K | 42.1 | 16,053 / 2.0K |
 | platinum c3fix3 | 34,059,538 | 11.26M | 203.9 (73.4) | 480K / 479K | 243K / 293K | 59.7 | 8,609 / 2.7K |
 
-Gate (M3c-1 on master 8bd7681: 194.6 / 102.5 / 209.4 ms, Platinum <= 60 host per guest): 193.6 / 102.1 / 203.9 ms, 59.7. The experiments between (c3heat, c3fix1, c3fix2) are in DEVNOTES.
+Gate (M3c-1 on master 8bd7681: 194.6 / 102.5 / 209.4 ms, Platinum <= 60 host per guest): 193.6 / 102.1 / 203.9 ms, 59.7. The experiments between (c3heat, c3fix1, c3fix2) are in EXP-0005.
 
 ## CPU stage 2 fix-up, defect 2: slice mode with every check point, quantum 128 vs 512 (branch m3/cpu3), 2026-11-28
 
@@ -340,7 +340,7 @@ build's pictures match the PC build's in both modes. 3D raster bucket (instructi
 MKDS 27.38M / 220.9 ms -> 15.12M / 85.3 ms; NSMB 1.78M / 22.4 -> 1.12M / 12.7; Platinum 13.02M / 83.6 -> 6.20M / 35.4.
 Misses per frame (whole frame) exact -> fast: MKDS I 584,497 -> 324,685, D read 656,032 -> 549,132, stores
 1,119,214 -> 1,025,742; NSMB I 206,982 -> 177,869, D 268,836 -> 266,307; Platinum I 462,926 -> 399,650, D 467,976 ->
-423,800. Targets (MKDS <= 4M, Platinum <= 2.5M) not reached: DEVNOTES "3D rasteriser fast mode (r3df)".
+423,800. Targets (MKDS <= 4M, Platinum <= 2.5M) not reached: EXP-0021.
 
 ```
 scene           frms  host/frame  ms@CPI msModel   guest9  guest7   h/g  ARM9  ARM7 |   jit9   jit7  stubs interp  sched     2d  3dras 3dpost   geom gxfifo    dma     io    spu    div   libc     fe | other
@@ -399,7 +399,7 @@ jit_step 0.93M -> 0.74M, interp_drive 0.21M -> gone from the top 40.
 **After the merge with the stage 2 fix-up (master 21b61bd: quantum 512, every check point an S record)**, baseline and
 JIT in one build (`m4-base2`, `m4-jit-c`; guest instructions per frame of these windows: MKDS 191,097 + 42,704, NSMB
 133,216 + 35,485, Platinum 165,048 + 23,914). The `m4-jit-e` rows are the M4 result (the final code: Core::globalCycles
-written exactly where the interpreter writes it, DEVNOTES; `m4-jit-c` is the run before that fix: its C paths were
+written exactly where the interpreter writes it, EXP-0006; `m4-jit-c` is the run before that fix: its C paths were
 0.14M / 0.04M / 0.26M a frame cheaper, GCC having inlined jit_mem_access into its three callers then):
 
 | scene, run | total | jit9 | jit7 | stubs | jitc | interp | CPU sum | CPU model ms | CPU I / D misses | frame I / D misses | stale | host per guest |
@@ -425,7 +425,7 @@ NSMB 21K / 1K, 8.2; 10K / 0K, 3.6; 3K / 4K, 3.1; 24K / 15K, 15.6; 17K / 10K, 10.
   is fetched cold on every I/O access and slice end (jitc + interp: 91K I-misses).
 - Against the design's gate (<= 8 host per guest at M4): **not met**: 20.0 / 12.4 / 34.7 with everything the CPU
   buckets hold; 4.5 / 3.9 / 5.6 for the translated code and its stubs alone (jit9 + jit7 + stubs). The difference is
-  the dispatcher and the C paths (DEVNOTES "CPU track: M4 JIT", "Left").
+  the dispatcher and the C paths (EXP-0006, "Left").
 - Compile cost: 13-20 blocks a frame were decoded in these windows by the interpreter (M3 report); in a window every
   block is compiled once after the state load (MKDS 3,413 + 674 blocks, 648 KB of code, 1 flush at the load);
   jit_compile and the emitter are not in the 40 busiest functions of any scene.
@@ -464,7 +464,7 @@ platinum         299    32079027   209.0   404.6        0       0 32079027     -
 Replay bench (tools/geombench, engine incl. helpers, per swap): MKDS 9.10M -> 5.40M (29.5 model ms replayed), NSMB
 0.82M, Platinum 5.21M per swap (it swaps every other frame). MKDS per frame: 7,290 vertices submitted, 2,924 vertices
 and 1,076 polygons out: 962 -> 725 geom-bucket instructions per submitted vertex. Targets (MKDS <= 2.0M, Platinum <=
-1.0M) not reached: DEVNOTES "3D geometry speed".
+1.0M) not reached: EXP-0025.
 
 ## M5 stage 3: fast 3D rasteriser r3df (branch m5/r3d3, master 7344141 merged), 2026-11-28
 `SCENES=build/scenes-fast.txt|build/scenes-half.txt ENGINE=core JOBS=3 tools/speed/bench.sh s3-final|s3-final-half
@@ -483,7 +483,7 @@ cache-model ms per DS frame), stage 2 (s3-base, master ba5e353) -> each step -> 
 Whole frame (master 7344141): MKDS 36.38M / 423.0 ms (I 330,025, D 586,942, stores 955,935 misses per frame),
 NSMB 13.60M / 198.7 ms, Platinum 23.97M / 358.6 ms; half-line: 32.22M / 398.4, 13.13M / 194.1, 21.86M / 345.7.
 Targets (stage 3, full resolution): MKDS <= 8M and <= 45 ms, Platinum <= 3M and <= 18 ms: not reached; with half-line
-MKDS <= 4.5M: not reached (DEVNOTES "3D rasteriser fast mode, stage 3").
+MKDS <= 4.5M: not reached (EXP-0022).
 
 ```
 -- s3-final (r3d=fast)
@@ -539,7 +539,7 @@ The kept result (j2-drv2) by bucket, accounting (B): instructions, model ms, I /
 (stubs includes stub_run, the slice driver: 0.41M / 6.4 ms MKDS, 0.30M Platinum; it took jit_step / jit_run_* 1.05M -> 0.20M
 + jit_step_post 0.14M on MKDS.) Unchanged by stage 2: code density 14.8 / 15.3 (MKDS ARM9 / ARM7), 14.7 / 15.4 (NSMB), 16.8 /
 15.2 (Platinum) host bytes per compiled record; lookaside hit rate 84.7% / 83.6% / 86.8% (JITPROF, both CPUs); the per-frame
-working set (FINDINGS Part 20). Stale fetches 0 in every run.
+working set (EXP-0007). Stale fetches 0 in every run.
 
 Against the stage-2 targets: CPU model ms 45 / 22 / 70 (half of the brief's 92.6 / 41.7 / 141.1): **not reached** (A: 90.6 /
 40.9 / 139.9; B: 102.0 / 46.4 / 149.3); host per guest <= 10 / 10 / 16: **not reached** (A: 18.4 / 11.7 / 32.0); I-misses down
@@ -548,7 +548,7 @@ io bucket (Memory's layers, which the direct I/O calls skip).
 
 ## gx1: device traffic and the scheduler (branch m6/gx1 on master 2a2cefa), 2026-11-29: `FUNCS=60 SCENES=build/bench/games_CONFIG.txt ENGINE=core JOBS=3 tools/speed/bench.sh LABEL mkds nsmb platinum`
 
-Bit-identical to master (frames, PCM, state files; DEVNOTES "Device traffic and the scheduler"). Baseline: master
+Bit-identical to master (frames, PCM, state files; EXP-0038). Baseline: master
 2a2cefa in the same configurations (notes/bench-calc-2a2cefa.md). Per DS frame: host instructions / model ms /
 I-cache misses / D-cache read misses. calcjitskip = `r3d=fast slices=1 jit=1 render=100000` (JIT, nothing drawn),
 calcjit = `r3d=fast slices=1 jit=1`, calc = `r3d=fast` (exact interpreter).
@@ -565,7 +565,7 @@ calcjit = `r3d=fast slices=1 jit=1`, calc = `r3d=fast` (exact interpreter).
 | calc | nsmb | 13,612,368 / 188.9 / 176,362 / 264,753 | 12,792,145 / 180.8 / 169,607 / 255,768 | -6.0% / -4.3% |
 | calc | platinum | 23,973,095 / 349.5 / 416,557 / 425,419 | 21,504,624 / 323.5 / 383,198 / 405,742 | -10.3% / -7.4% |
 
-Per step (calcjitskip; labels gx-base, gx-s1c, gx-s4, gx-s5b): DEVNOTES "Device traffic and the scheduler".
+Per step (calcjitskip; labels gx-base, gx-s1c, gx-s4, gx-s5b): EXP-0038.
 Subsystems, MKDS calcjitskip, master -> phase 1: dma 1.97M -> 0.12M, io 0.95M+ -> 0.12M, sched 0.60M (step 4) ->
 0.19M, division 0.19M -> 0.05M; geom 41.7% of the frame now (4.74M, mostly writeGxFifoRun 0.87M, runCommands and the
 vertex path).
@@ -621,11 +621,10 @@ than calcjitskip's 71.7 / 32.6 / 98.8).
 
 ## spu2: the SPU's channels decoded in windows (branch m6/spu2 on master e6e01cd), 2026-11-29: `FUNCS=60 SCENES=build/bench/games_CONFIG.txt ENGINE=core JOBS=3 tools/speed/bench.sh LABEL mkds nsmb platinum`
 
-Slice mode only (calcjitskip, calcjit); frames, PCM and state files identical to master (DEVNOTES "Sound mixed in
-batches"). Master in the same configurations built from e6e01cd (labels spu2-base, m-calcjit, m-calc); this branch
+Slice mode only (calcjitskip, calcjit); frames, PCM and state files identical to master (EXP-0039). Master in the same configurations built from e6e01cd (labels spu2-base, m-calcjit, m-calc); this branch
 spu2-s5 (step 2, e3f0adf), spu2-calcjit, spu2-calc. Per DS frame: host instructions / model ms / I-cache misses /
 D-cache read misses. Scheduler events a frame: unchanged (547 NDS_SPU_SAMPLE; MKDS 3,568, NSMB 1,702, Platinum 3,446
-in all, FINDINGS Part 21): the state files, which hold the event list, are byte-identical.
+in all, EXP-0038): the state files, which hold the event list, are byte-identical.
 
 | config | scene | master e6e01cd | spu2 | change |
 |---|---|---|---|---|
@@ -643,7 +642,7 @@ The spu bucket, calcjitskip, instructions / model ms: MKDS 857,989 / 11.43 -> 72
 720,330 / 6.48; Platinum 539,087 / 8.98 -> 436,446 / 5.39. Exact mode runs the same mixer as master; its +3
 instructions a sample are Spu::runSample's test of the window switch, the rest moved between runSample and
 Core::schedule (+3.6K / +1.7K a frame in Core::schedule's own count); its model ms move with the layout (NSMB: the spu
-bucket's own model ms 13.01 -> 14.65 at the same instructions, I-cache misses +4.1K). Per step: DEVNOTES.
+bucket's own model ms 13.01 -> 14.65 at the same instructions, I-cache misses +4.1K). Per step: EXP-0039.
 
 ## Master bbe9a41 (gx1 + JIT stage 3 + spu2 merged), 2026-11-29: `FUNCS=60 SCENES=build/bench/games_CONFIG.txt ENGINE=core JOBS=3 tools/speed/bench.sh mm-CONFIG mkds nsmb platinum`
 The three tracks were measured apart on master 2a2cefa; this is their sum on one tree. calcjitskip =
@@ -691,7 +690,7 @@ calcjit draws every frame: the HBlank quick path does not apply on drawn lines (
 path), so only the line ends and the SPU sample path gain there. Exact mode is not slower (-7.2 / -7.2 / -3.8 ms; the
 same instructions within 0.1%; master measured in the same run with CORE_ARMBIN/CORE_PCBIN on build/basetree).
 
-Class S, one build (ev-s-*; calcjitskip with the switch against ev-s-base; model ms; DEVNOTES "The event diet" has
+Class S, one build (ev-s-*; calcjitskip with the switch against ev-s-base; model ms; EXP-0040 has
 events, pictures and sound):
 
 | switches | MKDS | NSMB | Platinum |
@@ -709,7 +708,7 @@ events, pictures and sound):
 `FUNCS=60 SCENES=build/bench/games_calcjitskip.txt ENGINE=core JOBS=3 tools/speed/bench.sh LABEL mkds nsmb platinum`
 (calcjitskip: nothing drawn). CPU = jit9 + jit7 + stubs + jitc + interp (tools/cpu/jit_table.py), model ms a frame, their I /
 D misses; frame = the whole frame's model ms. From step 1 on MKDS's window starts from another boot state (same race).
-Rows tried and not kept in FINDINGS Part 25.
+Rows tried and not kept in EXP-0009.
 
 | run (commit) | MKDS CPU | MKDS frame | NSMB CPU | NSMB frame | Platinum CPU | Platinum frame |
 |---|---|---|---|---|---|---|
@@ -724,7 +723,7 @@ Rows tried and not kept in FINDINGS Part 25.
 Host instructions a frame: 9.51M / 3.69M / 7.49M -> 8.74M / 3.52M / 6.66M. Against the brief's targets (CPU NSMB 32.6 -> 24,
 the same proportion: MKDS 71.2 -> 52.4, Platinum 93.2 -> 68.6): **not reached**: MKDS 62.6 (-12.1%), NSMB 29.6 (-8.9%),
 Platinum 73.6 (-21.0%); the whole frame 134.0 -> 119.7 (-10.7%), 53.1 -> 49.1 (-7.5%), 136.8 -> 115.6 (-15.5%). Stale
-fetches 0 in every run. What stands in the way: DEVNOTES "CPU track: M4 JIT, stage 4", FINDINGS Part 25.
+fetches 0 in every run. What stands in the way: EXP-0009.
 
 calcjit (`r3d=fast slices=1 jit=1`, both screens drawn), final tree (bench j4-final2-cj) against master bbe9a41's mm-calcjit,
 host instructions / model ms a frame: MKDS 23.17M / 251.6 -> 22.68M / 238.7, NSMB 7.28M / 108.2 -> 7.11M / 104.3, Platinum
@@ -732,8 +731,7 @@ host instructions / model ms a frame: MKDS 23.17M / 251.6 -> 22.68M / 238.7, NSM
 
 ## geom2: 3D geometry, second pass (branch m6/geom2 on master e39f9ca), 2026-11-29
 
-`FUNCS=60 SCENES=tools/geom/geom2-ref.txt ENGINE=core JOBS=3 tools/speed/bench.sh LABEL` (DEVNOTES "3D geometry, second
-pass"): nsmb-intro (frames 1300-1599, no key script), mkds, nsmb, platinum (their games.txt windows), `r3d=fast shown=top
+`FUNCS=60 SCENES=tools/geom/geom2-ref.txt ENGINE=core JOBS=3 tools/speed/bench.sh LABEL` (EXP-0026): nsmb-intro (frames 1300-1599, no key script), mkds, nsmb, platinum (their games.txt windows), `r3d=fast shown=top
 slices=1 jit=1` with `render=3` (-3: one frame in three drawn) or `render=100000` (-n: nothing drawn). Per DS frame:
 whole frame host instructions / model ms / I-cache misses / D-cache read misses; the geom bucket's instructions / model ms
 (tools/geom/gsum.py; Matrix::operator*, 0.67M on the intro, is in "other").
@@ -847,7 +845,7 @@ Model ms a frame (I-cache / D-cache read misses a frame):
 
 Final tree 20c7db7. Host instructions a frame (calcjitskip): 8.71M / 3.48M / 6.65M (master 8.70M / 3.48M / 6.65M); calcjit
 22.67M / 7.09M / 12.79M. Stale fetches 0; every run's pictures match the PC build's. The mixes measured on the
-way (sramplan=): DEVNOTES "M7 on-chip SRAM, level 1"; the ranking that chose the pages: FINDINGS Part 28.
+way (sramplan=): EXP-0051; the ranking that chose the pages: EXP-0051.
 
 ### After the hardware review (m7/sram1 fe6b522 on master e907a40), 2026-11-29
 Same commands (JOBS=2); master e907a40 benched from its own build (`CORE_ARMBIN` / `CORE_PCBIN` of a snapshot of the
@@ -894,7 +892,7 @@ master's code (frames, PCM and states identical).
 | nsmb-intro | 17,396,334 / 238.7 / 381,816 / 176,535; spu 912,627 / 9.67 | 17,400,977 / 232.0 / 374,631 / 163,666; spu 914,048 / 9.49 | 16,493,467 / 217.5 / 348,981 / 151,708; spu 17,703 / 0.86 | 16,378,294 / 218.0 / 352,996 / 151,112; spu 6,494 / 0.20 |
 
 MKDS's race differs with the switch on (mode 1: the capture effect's timing; mode 2 also the events), so its GPU3D
-work differs (mode 2: 2,111 geometry events a frame against 1,966 off). DEVNOTES "No sound device: no mixing".
+work differs (mode 2: 2,111 geometry events a frame against 1,966 off). EXP-0041.
 
 ### spu3 after the merge of master 863c637 (4270d4e, FE_API 7; the same four scenes, one build: off / NDS_OPT_SPU_SILENT)
 
@@ -944,7 +942,7 @@ nsmb-intro 1300-1600) and from boot; each build from a `git archive` of its comm
 | with a sound device: master / Off / On / On 2 | 127.1 / 128.5 / 114.2 / 103.1 | 57.9 / 58.5 / 51.9 / 45.9 | 136.4 / 137.5 / 110.8 / 92.8 | 182.5 / 176.0 / 148.7 / 130.7 |
 
 On 2 against On: -10.4 / -5.2 / -17.0 / -16.9 ms a frame (from boot -10.5 / -5.0 / -12.1); against Off -20% / -23% /
--33% / -27%. FINDINGS Part 38 has the ranking, the estimate and the stack's figure.
+-33% / -27%. EXP-0054 has the ranking, the estimate and the stack's figure.
 
 ## CPU M4 stage 5 (branch m4/jit5 on master 3ee1b1f), 2026-11-29
 
@@ -974,7 +972,7 @@ brief's rows (tools/cpu/jit_rows.py, model ms a frame, CPU buckets + io), base -
 Against the brief's targets: CPU side of the cutscene 94.8 -> 64.0 (target 68: reached), Platinum's 78.9 -> 59.0 (-25%,
 target -20%: reached), nsmb 30.3 -> 25.6 (not slower: reached), the cutscene's I/O 24.4 -> 7.3 (target 12: reached);
 its interrupt path 16.2 -> 4.3 (target 3: **not reached**) and its slices 15.3 -> 11.7 (target 9: **not reached**). What
-stands in the way: DEVNOTES "CPU track: M4 JIT, stage 5", FINDINGS Part 33. Stale fetches 0 in every run.
+stands in the way: EXP-0010. Stale fetches 0 in every run.
 
 ## v2d2: the 2D renderer on the scenes shown on the calculator (branch m5/v2d2 on master 5d251a8), 2026-11-30
 
@@ -982,7 +980,7 @@ stands in the way: DEVNOTES "CPU track: M4 JIT, stage 5", FINDINGS Part 33. Stal
 configuration: `r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1 spusilent=1`; nsmb-intro 1300-1599 from 1290,
 nsmb-intro2 800-1099 from 790, mkds, nsmb, platinum their games.txt windows and key scripts). 2D = the `2d` bucket
 (g2d_* + Gpu2D::) host instructions a game frame / model ms; frame = the whole frame's host instructions / model ms.
-Every step's table: DEVNOTES (the v2d2 section).
+Every step's table: EXP-0042.
 
 | scene | 2D master 5d251a8 | 2D step 2 (s2os) | frame master | frame step 2 |
 |---|---|---|---|---|
@@ -1032,7 +1030,7 @@ without / with counts. CPU (jit_table) / frame model ms, then the stream row:
 | r4 | 45.5 / 128.0, 24.9 | 45.5 / 104.4, 25.0 | 22.2 / 44.2, 10.4 | 44.7 / 99.7, 18.0 |
 
 Host instructions a frame: within 0.2% between the runs of a scene, but NSMB r4 +1.7% (3.22M -> 3.28M: its count and the
-relinks after it in the window). The size curve: DEVNOTES "The hot zone".
+relinks after it in the window). The size curve: EXP-0011.
 
 ## r3d4: the fast 3D mode when little is drawn (branch m5/r3d4 on master 7060cbb), 2026-11-30
 
@@ -1040,8 +1038,7 @@ relinks after it in the window). The size curve: DEVNOTES "The hot zone".
 (build/snap/LABEL). r3d4-calc.txt = calc-now.txt (nsmb-intro, nsmb, mkds) + platinum, all with `r3d=fast shown=top
 render=3 slices=1 jit=1 geomskip=1 spusilent=1`; r3d4-all.txt the same with render=1 (every frame drawn). 3D = the
 `3draster` bucket, 2D = the `2d` bucket (host instructions a game frame / model ms); frame = whole frame instructions /
-model ms; misses = I / D-read / store a frame. Every step's table and the categories: DEVNOTES "3D drawing when little
-is drawn", FINDINGS Part 36.
+model ms; misses = I / D-read / store a frame. Every step's table and the categories: EXP-0023, EXP-0023.
 
 Calculator's configuration (one frame in three drawn), master (r3d4-base) -> step 2 (r3d4-s2) -> step 3 (r3d4-s3):
 
@@ -1062,7 +1059,7 @@ Every frame drawn (render=1), master (r3d4-base-all) -> step 3 (r3d4-s3-all):
 | platinum | 4,779,824 / 30.56 -> 4,800,886 / 29.85 | 524,200 / 12.45 -> 534,952 / 13.21 | 11,252,877 / 144.6 -> 11,199,841 / 146.3 | 219.9K / 107.9K / 393.6K -> 227.7K / 106.9K / 379.7K |
 
 Reading it: NSMB's 3D raster 4.19 -> 2.00 model ms a game frame (target 1.5: not reached; what is left is per polygon,
-DEVNOTES r3d4 step 3), its whole frame 45.3 -> 41.4 (-8.6%) and 72.7 -> 61.4 with every frame drawn; the cutscene's
+EXP-0023 step 3), its whole frame 45.3 -> 41.4 (-8.6%) and 72.7 -> 61.4 with every frame drawn; the cutscene's
 127.2 -> 118.8. mkds and platinum draw every line: their 3D work is the same, their buckets within the layout noise.
 Platinum's whole frame with every frame drawn is 1.7 ms slower in the model (+1.2%) with 53K fewer instructions: its
 I-misses 219.9K -> 227.7K a frame (the 2D bucket +0.76 ms for +10.8K instructions: g2d_draw_line's uniform-line test,
@@ -1073,7 +1070,7 @@ compiled at -Os, ~55 more instructions a line, and the layout); in the calculato
 `FUNCS=80 SCENES=build/bench/v2d2-calc.txt ENGINE=core JOBS=1 tools/speed/bench.sh LABEL` (the calculator's
 configuration) and `SCENES=build/bench/v2d2-both.txt` (`r3d=fast slices=1 jit=1`, both screens every frame). 2D = the
 `2d` bucket, host instructions / model ms a game frame; frame = whole frame host instructions / model ms; misses I / D
-/ store a frame. Every step: DEVNOTES "2D lines drawn late".
+/ store a frame. Every step: EXP-0043.
 
 | scene | 2D master 3293c47 | 2D v2d3 (s3) | frame master | frame v2d3 | misses master -> v2d3 |
 |---|---|---|---|---|---|
@@ -1126,7 +1123,7 @@ frame, model without TLB.
 | **m7/sram2, On 2** | 9,406,117 / **88.4** | 3,281,112 / **37.7** | 8,693,290 / **80.9** | 10,300,016 / **93.0** |
 | NSMB from boot, Off / On / On 2 | | 47.2 / 41.9 / 37.1 | | |
 
-On 2 against Off -19% / -19% / -28% / -25%. FINDINGS Part 38 has the budget.
+On 2 against Off -19% / -19% / -28% / -25%. EXP-0054 has the budget.
 
 ## M7 level 2 on master e7e4a7b, ranked again, with the second review's fixes (m7/sram2 at 5a18b20), 2026-11-30
 As the section above: the calculator's configuration without a sound device, the four scenes from their states and
@@ -1143,7 +1140,7 @@ without TLB.
 | **m7/sram2, On 2** | 9,393,422 / **88.0** | 3,034,819 / **33.3** | 8,654,660 / **78.3** | 9,980,596 / **88.1** |
 | NSMB from boot, Off / On / On 2 | | 42.3 / 37.6 / 32.8 | | |
 
-On 2 against Off -19% / -20% / -29% / -28%. FINDINGS Part 38 has the ranking and the budget.
+On 2 against Off -19% / -20% / -29% / -28%. EXP-0054 has the ranking and the budget.
 
 ## M7 level 2 on master fbe1bc7, ranked again (m7/sram2 at 0615207), 2026-11-30
 As the sections above (snapshots build/snap/s9, build/snap/mfb; `TIMINGS=fill=118,write=6,word=6,writeback=60,fastfill=34`).
@@ -1164,7 +1161,7 @@ On 2 against Off -19% / -21% / -28% / -27%.
 
 `FUNCS=60 SCENES=build/bench/c4-calc.txt ENGINE=core JOBS=1 tools/speed/bench.sh LABEL` (nsmb-intro, nsmb, mkds, platinum
 with `r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1 spusilent=1`). c4-base = master e7e4a7b; c4-s1 = the site /
-exit tables at 11/8 word a record, ARM9 61,440 records, ARM7 20,480 (DEVNOTES "CPU track: cpu4"). Whole frame host
+exit tables at 11/8 word a record, ARM9 61,440 records, ARM7 20,480 (EXP-0012). Whole frame host
 instructions / model ms, the jitc bucket, the worst frame's instructions, misses I / D-read a frame:
 
 | scene | frame c4-base | frame c4-s1 | jitc | worst frame | misses |
@@ -1176,7 +1173,7 @@ instructions / model ms, the jitc bucket, the worst frame's instructions, misses
 
 The windows hold 2 (nsmb), 1 (mkds), 0 and 0 arena flushes on c4-base and none on c4-s1. From boot (PC, the bench keys;
 ARM9 records compiled / arena flushes): nsmb to 3,700 372,827 / 9 -> 165,227 / 2, mkds to 2,460 386,886 / 10 ->
-266,131 / 4, platinum to 19,360 416,421 / 12 -> 300,885 / 5. The sweep over cache sizes: FINDINGS Part 39.
+266,131 / 4, platinum to 19,360 416,421 / 12 -> 300,885 / 5. The sweep over cache sizes: EXP-0012.
 
 ### cpu4: literal folding (branch m4/cpu4-lit on 2612b70), 2026-11-30
 
@@ -1250,12 +1247,12 @@ build/snap/s10 and build/snap/m39. Host instructions a frame / model ms a frame,
 | **m7/sram2, On 2** | 9,309,342 / **81.9** | 2,887,075 / **28.3** | 8,650,268 / **71.6** | 9,918,059 / **83.1** |
 | NSMB from boot, Off / On / On 2 | | 35.8 / 31.7 / 28.0 | | |
 
-On 2 against Off -19% / -20% / -28% / -26%. FINDINGS Part 38 has the ranking and the budget.
+On 2 against Off -19% / -20% / -28% / -26%. EXP-0054 has the ranking and the budget.
 ### cpu4 io: Platinum's thread switches (branch m4/cpu4-io on master 339e327), 2026-11-30
 
 `FUNCS=60 SCENES=build/bench/calc4.txt ENGINE=core JOBS=1 tools/speed/bench.sh LABEL` (the four scenes, calculator's
 configuration). m1 = master 339e327; io1 = a DIVCNT read does not divide; io2 = + the divider's write functions inline
-and LDM / STM runs over the operand registers moved as memory (DEVNOTES "The io row"). Whole frame host instructions /
+and LDM / STM runs over the operand registers moved as memory (EXP-0013). Whole frame host instructions /
 model ms; platinum's I-misses, io row and division bucket:
 
 | scene | m1 | io1 | io2 |
