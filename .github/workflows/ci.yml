@@ -1,0 +1,74 @@
+# Public CI (issue #16): the calculator and PC builds and the unit suites on every push to main and every PR. No ROMs
+# are needed: the suites that read them (and those that need the plugin qemu or the NooDS reference tree) are skipped,
+# each with one line, as on a machine without them. The bench runs separately, on a self-hosted runner (bench.yml).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    # ci/toolchain.Dockerfile, published by toolchain-image.yml. Its tag is set there too: change both together.
+    container:
+      image: ghcr.io/${{ github.repository_owner }}/ndspire-toolchain:1
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    env:
+      CAPMEM: "off"                          # tools/capmem.sh: no systemd user session here; the runner is the sandbox
+      CCACHE_DIR: ${{ github.workspace }}/../ccache
+      CCACHE_MAXSIZE: 2G
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/../ccache
+          key: ccache-1-${{ github.sha }}
+          restore-keys: ccache-1-
+
+      - name: Toolchain
+        run: |
+          arm-none-eabi-gcc --version | head -1
+          qemu-arm --version | head -1
+          ccache -z >/dev/null
+
+      - name: make tns
+        shell: bash
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" tns 2>&1 | tee build-tns.log
+          # The modules built without the stale PGO profile (tools/pgo_cc.sh) as annotations on the run
+          grep -h '^warning: PGO' build-tns.log | sort -u | sed 's/^warning: /::warning title=PGO::/' || true
+
+      - name: make pc
+        run: make -j"$(nproc)" pc
+
+      - name: make test
+        run: make -j"$(nproc)" test
+
+      - name: ccache stats
+        if: always()
+        run: ccache -s || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NDSpire-${{ github.sha }}
+          path: |
+            _NDSpire.tns
+            build/tns/nds4nspire.elf
+          if-no-files-found: error
+          retention-days: 14

@@ -179,6 +179,15 @@ The development tools under `tools/` (the speed model and bench, lockstep checks
 variables through `tools/romdir.sh`; the speed-model scripts take the plugin-enabled qemu-arm in `QEMU=`. Every script
 that runs a test, the emulator or qemu re-runs itself under `tools/capmem.sh` (a systemd scope with a memory cap).
 
+### Continuous integration
+
+`.github/workflows/ci.yml` runs `make tns`, `make pc` and `make test` on every push to `main` and every pull request,
+in the toolchain image built from `ci/toolchain.Dockerfile` (Ubuntu 24.04, the Ndless SDK with its GCC 14.2, qemu-arm
+10.2; published to GHCR by `toolchain-image.yml`). No ROMs are needed there: the suites that read them are skipped.
+A pull request from a branch of this repository is also benched (`bench.yml`) on a self-hosted runner that holds the
+bench ROMs: `tools/speed/bench.sh` on the base and on the head, the change posted as one comment by
+`ci/bench_compare.py`. A fork's pull request is benched only when a maintainer starts `bench.yml` by hand with its number.
+
 The design and its measurements are in `docs/` (`DESIGN.md` the plan, `BASELINE.md` the NooDS starting point,
 `BENCH.md` the speed tables, `GOLDEN.md` the frame hashes). The development notes they cite (DEVNOTES, FINDINGS,
 TESTING and the review notes) are not part of the public tree.

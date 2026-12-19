@@ -1,0 +1,124 @@
+# The speed bench on each PR (issue #16), on a self-hosted runner that has the bench ROMs, which cannot be published.
+# tools/speed/bench.sh (ENGINE=core: the qemu ARM926 cache model, every scene of tools/speed/games.txt and scenes.txt)
+# runs on the PR's base and on its head, and ci/bench_compare.py posts the change as one PR comment, updated in place.
+# The base's table is kept on the runner by commit, so main is benched once per commit, not once per PR.
+#
+# The runner (labels: self-hosted, linux, ndspire-bench) supplies in its environment (the runner's .env file):
+#   NSPIRE_TOOLS      a script that puts the Ndless toolchain on PATH (README "Building from source")
+#   NDSPIRE_TESTROMS  the homebrew test ROMs;  NDSPIRE_GAMES  the bench game dumps (mkds, nsmb, platinum)
+#   QEMU              the plugin-enabled qemu-arm 10.2.1 (README "Tests": QEMU_PLUGIN_DIR)
+#   BENCH_CACHE       optional: where base tables are kept (default ~/ndspire-bench-cache)
+#   BENCH_JOBS        optional: scenes at a time (default 3)
+#   CAPMEM=off        if the runner's service has no systemd user session (tools/capmem.sh)
+#
+# Code from a PR runs on that machine, beside the ROMs. So only branches of this repository are benched
+# automatically; a PR from a fork is benched only when a maintainer starts this workflow by hand with its number,
+# after reading it.
+name: Bench
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR number to bench (read a fork's PR before running it here)
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: bench-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, linux, ndspire-bench]
+    timeout-minutes: 600
+    steps:
+      - name: Find the PR
+        id: pr
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const number = Number(context.eventName === 'workflow_dispatch'
+              ? context.payload.inputs.pr : context.payload.pull_request.number);
+            if (!Number.isInteger(number) || number <= 0) core.setFailed(`not a PR number: ${context.payload.inputs.pr}`);
+            const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
+            core.setOutput('number', String(number));
+            core.setOutput('head', pr.head.sha);
+            core.setOutput('base', pr.base.sha);
+            core.setOutput('base_ref', pr.base.ref);
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.base }}
+          path: base
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.head }}
+          path: pr
+
+      - name: Bench the base (${{ steps.pr.outputs.base_ref }})
+        env:
+          SHA: ${{ steps.pr.outputs.base }}
+        run: |
+          cache=${BENCH_CACHE:-$HOME/ndspire-bench-cache}
+          mkdir -p "$cache" results
+          if [ -s "$cache/$SHA.txt" ]; then
+            echo "base $SHA: benched before ($cache/$SHA.txt)"
+          else
+            (cd base && ENGINE=core JOBS=${BENCH_JOBS:-3} tools/speed/bench.sh ci-base)
+            cp base/build/bench/ci-base.txt "$cache/$SHA.txt.new" && mv "$cache/$SHA.txt.new" "$cache/$SHA.txt"
+          fi
+          cp "$cache/$SHA.txt" results/base.txt
+
+      - name: Bench the PR
+        run: |
+          (cd pr && ENGINE=core JOBS=${BENCH_JOBS:-3} tools/speed/bench.sh ci-pr)
+          cp pr/build/bench/ci-pr.txt results/pr.txt
+
+      - name: Compare
+        env:
+          NUMBER: ${{ steps.pr.outputs.number }}
+          BASE: ${{ steps.pr.outputs.base }}
+          HEAD: ${{ steps.pr.outputs.head }}
+          BASE_REF: ${{ steps.pr.outputs.base_ref }}
+        run: |
+          {
+            echo '<!-- ndspire-bench -->'
+            echo "### Bench: ${HEAD:0:7} against $BASE_REF ${BASE:0:7}"
+            echo
+            python3 pr/ci/bench_compare.py results/base.txt results/pr.txt --base-name "$BASE_REF" --pr-name "#$NUMBER"
+            echo
+            echo "<sub>tools/speed/bench.sh, ENGINE=core: host instructions per DS frame and the ARM926 model's ms per" \
+                 "frame at 396 MHz (docs/BENCH.md). [Run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)</sub>"
+          } > results/comment.md
+          cat results/comment.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-${{ steps.pr.outputs.number }}-${{ steps.pr.outputs.head }}
+          path: |
+            results/
+            pr/build/speed-arm/runs/ci-pr/*.log
+          if-no-files-found: ignore
+
+      - name: Post the comment
+        uses: actions/github-script@v7
+        env:
+          NUMBER: ${{ steps.pr.outputs.number }}
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('results/comment.md', 'utf8');
+            const issue_number = Number(process.env.NUMBER);
+            const comments = await github.paginate(github.rest.issues.listComments, { ...context.repo, issue_number });
+            const mine = comments.find(c => c.user.type === 'Bot' && c.body.startsWith('<!-- ndspire-bench -->'));
+            if (mine) await github.rest.issues.updateComment({ ...context.repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ ...context.repo, issue_number, body });
