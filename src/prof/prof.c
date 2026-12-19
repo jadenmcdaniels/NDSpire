@@ -7,6 +7,7 @@ prof_clock_fn prof_clock;
 int prof_detail;
 void prof_set_detail(int enable) { prof_detail = prof_clock && enable; }
 uint32_t prof_n[PC_COUNT];
+uint32_t prof_ends[PB_COUNT];
 static uint32_t t_acc[PB_COUNT];
 static uint32_t last, hz;
 static int cur;
@@ -31,6 +32,8 @@ int prof_switch_on(int bucket)
     int old = cur;
     if (bucket != old) {
         sample_current();
+        prof_ends[old]++;
+        prof_ends[bucket]++;
         cur = bucket;
     }
     return old;
@@ -40,6 +43,7 @@ void prof_start(prof_clock_fn clock, uint32_t clock_hz, int bucket)
 {
     memset(t_acc, 0, sizeof t_acc);
     memset(prof_n, 0, sizeof prof_n);
+    memset(prof_ends, 0, sizeof prof_ends);
     hz = clock ? clock_hz : 0;
     cur = bucket;
     last = clock ? clock() : 0;
@@ -58,6 +62,7 @@ uint32_t prof_take(uint32_t *t, uint32_t *n)
         return 0;
     }
     sample_current();
+    prof_ends[cur] += 2;
     if (t) memcpy(t, t_acc, sizeof t_acc);
     if (n) memcpy(n, prof_n, sizeof prof_n);
     memset(t_acc, 0, sizeof t_acc);
@@ -65,9 +70,17 @@ uint32_t prof_take(uint32_t *t, uint32_t *n)
     return last;
 }
 
+void prof_take_ends(uint32_t *e)
+{
+    if (e) memcpy(e, prof_ends, sizeof prof_ends);
+    memset(prof_ends, 0, sizeof prof_ends);
+}
+
 uint32_t prof_measure_switch(uint32_t reps)
 {
     if (!prof_clock || !reps) return 0;
+    uint32_t ends[PB_COUNT];
+    memcpy(ends, prof_ends, sizeof ends);   /* (the pairs below are no game's switches) */
     /* Time actual transitions even when calibration starts in the menu bucket. */
     int original = cur, other = original == PB_MENU ? PB_CPU : PB_MENU;
     uint32_t before = t_acc[other];
@@ -79,5 +92,6 @@ uint32_t prof_measure_switch(uint32_t reps)
     uint32_t d = prof_clock() - t0;
     t_acc[original] += t_acc[other] - before;
     t_acc[other] = before;
+    memcpy(prof_ends, ends, sizeof ends);
     return (uint32_t) ((uint64_t) d * 1000u / (2u * reps));
 }

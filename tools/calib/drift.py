@@ -13,7 +13,8 @@ save state. The newest speed test of SCENE's game whose way 1 (every frame drawn
 frames with the model's timed ones and ran the model's build and settings is taken; one LOG can hold several scenes' tests. Its figure is the buckets the
 model runs (MODELLED below: not the ROM reads, the presentation, the audio output, the input or the pacing) of the
 interval lines inside the model's timed frames, less the time of the bucket switches themselves (the header's ns a
-switch), which the model's run does not make. Not taken off: the speed test's task wrapper (an extra call and a counter
+switch, times the switches' share of ends in those buckets: way 1's "T switch ends" line), which the model's run does
+not make. Not taken off: the speed test's task wrapper (an extra call and a counter
 for each scheduler task, src/prof/prof_core.cpp), whose cost a task the log does not give; it makes the calculator's
 figure a little high, the error a little low.
 Both figures are means over the same frames: those of the calculator's intervals that lie whole inside the model's
@@ -27,8 +28,10 @@ A scene gives no row, and the exit status is 1 (before 2: a missing scene is nev
   - the scene's key script presses something between the state and the last compared frame: the speed test replays no
     input (the bench .tns of issue #10 will);
   - the builds differ (the log's "build", the run's RUN/build that tools/speed/calc_speed.sh writes), the CPU clocks
-    differ by more than 2% (the log's measured MHz, the report's), or the CPU mode (jit=), the 3D mode (r3d=) or the
-    sound (audio=, spusilent=) differ from the log's "H settings" and "H sound" lines.
+    differ by more than 2% (the clock way 1 ran at, the report's MHz), or the CPU mode (jit=), the 3D mode (r3d=) or
+    the sound (audio=, spusilent=) differ from what way 1 ran: its "T settings" lines at its start and end, which must
+    agree (Sound, an adapter or a JIT that gave up can change them after the H lines). A log from before the speed
+    test wrote those lines and "T switch ends" gives no row.
 
 --record FILE (default docs/DRIFT.md): append one row per scene to its table, so the error is tracked across merges.
 --threshold PCT (default 10): exit status 2 when any scene's error is beyond +-PCT: time to recalibrate
@@ -171,44 +174,68 @@ def header(run, pattern):
     return None
 
 
+SETTINGS = re.compile(r"T settings: cpu (.*?), 3d (.*?), sound (mixing|silent mode|not mixed), clock (\d+) MHz$")
+
+
 def speed_tests(run):
-    """The run's speed tests with a finished way 1, in order: (way 1's first frame, its interval lines)."""
-    out, start = [], None
+    """The run's speed tests with a finished way 1, in order: {first: way 1's first frame, ivs: its interval lines,
+    settings: the "T settings" lines at its start and end, ends: its "T switch ends" by bucket} (a log from before the
+    speed test wrote them: no settings, no ends)."""
+    out, start, done = [], None, None
     for line, at in zip(run["tests"], run["tests_at"]):
         m = re.match(r"T speed test way 1 \(.*\): from frame (\d+)", line)
         if m:
-            start = (int(m.group(1)), at)
+            start, done = {"first": int(m.group(1)), "at": at, "settings": []}, None
         elif line.startswith("T speed test"):   # a new test or a stop ends the way; another way's start does not
+            done = None
             if not re.match(r"T speed test way [23] ", line):
                 start = None
         elif re.match(r"T way 1: \d+ frames", line) and start:
-            out.append((start[0], run["intervals"][start[1]:at]))
+            done = {"first": start["first"], "ivs": run["intervals"][start["at"]:at], "settings": start["settings"],
+                    "ends": None}
+            out.append(done)
             start = None
+        elif line.startswith("T settings: ") and (start or done):
+            (start or done)["settings"].append(line)
+            done = None   # (way 1's last line)
+        elif line.startswith("T switch ends:") and done:
+            v = line[len("T switch ends:"):].split()
+            if len(v) == len(proflog.BUCKETS) and all(x.isdecimal() for x in v):
+                done["ends"] = dict(zip(proflog.BUCKETS, map(int, v)))
+        elif line.startswith("T way "):
+            done = None
     return out
 
 
-def calc_settings(run):
-    """What the calculator ran: build, MHz, ns a bucket switch, JIT, 3D mode, sound. None: the log does not say."""
+def calc_settings(run, test):
+    """What the calculator ran in TEST's way 1: build, MHz, ns a bucket switch, JIT, 3D mode, sound (from the test's
+    own T settings lines: a setting can change after the H lines). None: the log does not say."""
     build = header(run, r"^H game .*; build (\S+)\s*$") or re.search(r"run: build ([^,\s]+),", run["run"])
     speed = header(run, r"^H cpu speed: .*measured (\d+) MHz")
     machine = header(run, r"^H machine: .*; cpu (\d+) MHz; .*; switch (\d+) ns")
-    mhz = int(speed.group(1)) if speed and int(speed.group(1)) else int(machine.group(1)) if machine else 0
-    s = header(run, r"^H settings: .*, cpu (.*?), 3d (.*?), flags ")
-    snd = header(run, r"^H sound: (mixing|silent mode|not mixed)")
+    at_open = int(speed.group(1)) if speed and int(speed.group(1)) else int(machine.group(1)) if machine else 0
+    seen = [SETTINGS.match(x) for x in test["settings"]]
+    s = seen[0] if len(seen) == 2 and all(seen) and seen[0].groups() == seen[1].groups() else None
     r3d = {"FAST": "fast", "EXACT": "exact", "FAST (NO ARENA: EXACT)": "exact", "ORACLE": "oracle"}
+    mhz = (int(s.group(4)) or at_open) if s else 0   # (clock 0: no clock register; the open's measured MHz)
     return {
         "build": build.group(1) if build else None, "mhz": mhz or None,
         "switch_ns": int(machine.group(2)) if machine else None,
         "jit": s.group(1).startswith("FAST") if s else None, "r3d": r3d.get(s.group(2)) if s else None,
-        "sound": {"mixing": "mixing", "silent mode": "silent", "not mixed": "not mixed"}[snd.group(1)] if snd else None,
+        "sound": {"mixing": "mixing", "silent mode": "silent", "not mixed": "not mixed"}[s.group(3)] if s else None,
+        "switch ends": test["ends"],
+        "changed": len(seen) == 2 and all(seen) and seen[0].groups() != seen[1].groups(),
     }
 
 
 def mismatch(calc, model):
     """Why the calculator's run and the model's did not run the same thing, or None."""
+    if calc["changed"]:
+        return "the calculator's settings changed during the speed test's way 1 (its T settings lines differ)"
     missing = [k for k, v in calc.items() if v is None]
     if missing:
-        return "the log's header does not give: " + ", ".join(missing)
+        return "the log does not give: %s (a speed test from before it wrote its T settings and T switch ends lines: " \
+               "run it again on a build that does)" % ", ".join(missing)
     if calc["build"] != model["build"]:
         return "the calculator ran build %s, the model run is build %s" % (calc["build"], model["build"])
     if abs(calc["mhz"] - model["mhz"]) > 0.02 * model["mhz"]:
@@ -232,17 +259,17 @@ def compare(run_dir, log):
             game.append(r)
     if not game:
         raise Skip("no run of %s \"%s\" (the model run's rom.nds) in %s" % (model["rom"] + (log,)))
-    tests = [(r, first, ivs) for r in game for first, ivs in speed_tests(r)]
+    tests = [(r, t) for r in game for t in speed_tests(r)]
     if not tests:
         raise Skip("no speed test with a finished way 1 for %s in %s" % (model["rom"][0], log))
     # the newest test on the model's frames that ran the model's build and settings: an older matching test in the
     # same LOG is not hidden by a newer one of another build or other settings
     best, why = None, None
-    for r, first, ivs in reversed(tests):
-        inside = [iv for iv in ivs if lo <= iv["frame0"] and iv["frame0"] + iv["frames"] - 1 <= hi]
+    for r, t in reversed(tests):
+        inside = [iv for iv in t["ivs"] if lo <= iv["frame0"] and iv["frame0"] + iv["frames"] - 1 <= hi]
         if sum(iv["frames"] for iv in inside) < MIN_FRAMES:
             continue
-        calc = calc_settings(r)
+        calc = calc_settings(r, t)
         differs = mismatch(calc, model)
         if differs is None:
             best = (calc, inside)
@@ -251,7 +278,7 @@ def compare(run_dir, log):
     if best is None:
         if why:
             raise Skip(why)
-        r, first, ivs = tests[-1]
+        first, ivs = tests[-1][1]["first"], tests[-1][1]["ivs"]
         end = ivs[-1]["frame0"] + ivs[-1]["frames"] - 1 if ivs else first
         raise Skip("the speed test timed frames %d-%d, the model %d-%d: fewer than %d frames in common (start the test "
                    "at the scene's bench save state)" % (first, end, lo, hi, MIN_FRAMES))
@@ -267,7 +294,11 @@ def compare(run_dir, log):
     frames = sum(iv["frames"] for iv in ivs)
     cycles = sum(sum(model["cycles"][iv["frame0"] - lo:iv["frame0"] - lo + iv["frames"]]) for iv in ivs)
     ms = sum(sum(iv["ms"][x] for x in MODELLED) * iv["frames"] for iv in ivs)
-    ms -= sum(iv["n"]["swch"] for iv in ivs) * calc["switch_ns"] / 1e6
+    # a switch's own time falls partly in the bucket it leaves and partly in the one it enters (about half each): the
+    # compared buckets hold their share of the switch ends (way 1's, the same share for the frames compared)
+    ends = calc["switch ends"]
+    share = sum(ends[x] for x in MODELLED) / sum(ends.values()) if sum(ends.values()) else 0.0
+    ms -= sum(iv["n"]["swch"] for iv in ivs) * share * calc["switch_ns"] / 1e6
     if ms <= 0:
         raise Skip("the log's buckets are empty in frames %d-%d" % (a, b))
     return a, b, frames, cycles / frames / (model["mhz"] * 1000.0), ms / frames, calc["build"]

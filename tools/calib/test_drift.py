@@ -60,20 +60,30 @@ def game(code="A2DE", name="NEW MARIO", build="abc1234", cpu="FAST (JIT)", r3d="
             "C   wall  frame0 frms drwn  top  bot  3d spd% | ... | ... | n lay snd"]
 
 
-def test(first=1292, finished=True, cpu=(15.0, 17.0)):
+def settings(cpu="FAST (JIT)", r3d="FAST", sound="silent mode", clock=MHZ):
+    return f"T settings: cpu {cpu}, 3d {r3d}, sound {sound}, clock {clock} MHz"
+
+
+def test(first=1292, finished=True, cpu=(15.0, 17.0), start=None, end=None, ends=None, old=False):
     """A speed test: way 1 from frame FIRST in 100-frame intervals. Only the intervals whole inside the model's frames
     count; with first=1292 those are frames 1392-1491 (cpu[0] + 3 ms of 2d) and 1492-1591 (cpu[1] + 3), each with
-    2 ms of presentation and 0.5 ms a frame of bucket switches (1000 switches at 500 ns)."""
+    2 ms of presentation and 0.5 ms a frame of bucket switches (1000 switches at 500 ns), every switch end in a
+    compared bucket unless ENDS ({bucket: count}) says otherwise. START, END: way 1's T settings lines; OLD: a log from
+    before the speed test wrote T settings and T switch ends."""
+    start, end = start or settings(), end or settings()
+    ends = ends or {"cpu": 600000, "2d": 600000}
     out = ["T speed test: 600 game frames in each of 3 ways, unpaced",
-           f"T speed test way 1 (all frames drawn, both screens): from frame {first}"]
+           f"T speed test way 1 (all frames drawn, both screens): from frame {first}"] + ([] if old else [start])
     for k in range(6 if finished else 3):
         c = cpu[0] if k < 2 else cpu[1]
         out.append(i_line(first + 100 * k, 100, {"cpu": c, "2d": 3.0, "pres": 2.0}, swch=100000))
     if not finished:
         return out + ["T speed test stopped: a menu opened"]
-    return out + ["T way 1: 600 frames, 12000 ms, 20.00 ms per game frame, largest cpu | ... |",
-                  f"T speed test way 2 (the layout, 1 frame in 6 drawn): from frame {first + 600}",
-                  i_line(first + 600, 600, {"cpu": 5.0}),
+    out.append("T way 1: 600 frames, 12000 ms, 20.00 ms per game frame, largest cpu | ... |")
+    if not old:
+        out += ["T switch ends: " + " ".join(str(ends.get(b, 0)) for b in proflog.BUCKETS), end]
+    return out + [f"T speed test way 2 (the layout, 1 frame in 6 drawn): from frame {first + 600}",
+                  settings(), i_line(first + 600, 600, {"cpu": 5.0}),
                   "T way 2: 600 frames, 3000 ms, 5.00 ms per game frame, largest cpu | ... |"]
 
 
@@ -99,6 +109,14 @@ class Drift(unittest.TestCase):
         self.assertEqual((a, b, frames, build), (1392, 1591, 200, "abc1234"))
         self.assertAlmostEqual(model, (58 * 10 + 142 * 20) / 200)   # the model's frames 1392-1591, not all 300
         self.assertAlmostEqual(calc, (18.0 + 20.0) / 2 - 0.5)       # cpu + 2d, no presentation, less the switches
+
+    def test_only_the_compared_buckets_share_of_the_switches_is_taken_off(self):
+        run = make_run(self.root)
+        # half the switch ends in presentation (cpu <-> pres): 0.25 ms a frame off, not 0.5
+        log = self.log(game(), test(ends={"cpu": 600000, "pres": 600000}))
+        self.assertAlmostEqual(drift.compare(str(run), log)[4], 19.0 - 0.25)
+        log = self.log(game(), test(ends={"pres": 600000, "aud": 600000}))
+        self.assertAlmostEqual(drift.compare(str(run), log)[4], 19.0)
 
     def test_report_of_the_other_engine_is_refused(self):
         run = make_run(self.root, engine="noods")
@@ -153,10 +171,19 @@ class Drift(unittest.TestCase):
     def test_build_clock_and_settings_must_match(self):
         run = make_run(self.root)
         self.skip(run, self.log(game(build="def5678"), test()), "calculator ran build def5678")
-        self.skip(run, self.log(game(mhz=432), test()), "432 MHz")
-        self.skip(run, self.log(game(cpu="exact"), test()), "CPU mode")
-        self.skip(run, self.log(game(r3d="EXACT"), test()), "3D mode")
-        self.skip(run, self.log(game(sound="mixing"), test()), "sound")
+        self.skip(run, self.log(game(), test(start=settings(clock=432), end=settings(clock=432))), "432 MHz")
+        # no clock register (0): the open's measured MHz
+        self.skip(run, self.log(game(mhz=432), test(start=settings(clock=0), end=settings(clock=0))), "432 MHz")
+        self.assertEqual(drift.compare(str(run), self.log(game(), test(start=settings(clock=0),
+                                                                      end=settings(clock=0))))[2], 200)
+        # what way 1 ran, not the H lines: the header's settings are those of the open
+        self.assertEqual(drift.compare(str(run), self.log(game(cpu="exact", sound="mixing"), test()))[2], 200)
+        self.skip(run, self.log(game(), test(start=settings(cpu="exact"), end=settings(cpu="exact"))), "CPU mode")
+        self.skip(run, self.log(game(), test(start=settings(r3d="EXACT"), end=settings(r3d="EXACT"))), "3D mode")
+        self.skip(run, self.log(game(), test(start=settings(sound="mixing"), end=settings(sound="mixing"))), "sound")
+        # Sound turned on, or an adapter plugged in, during way 1
+        self.skip(run, self.log(game(), test(end=settings(sound="mixing"))), "changed during the speed test")
+        self.skip(run, self.log(game(), test(old=True)), "run it again on a build that does")
         self.skip(make_run(self.root, label="old", build=None), self.log(game(), test()), "bench again")
         self.skip(make_run(self.root, label="dirty", build="abc1234+"), self.log(game(build="abc1234+"), test()),
                   "uncommitted changes")

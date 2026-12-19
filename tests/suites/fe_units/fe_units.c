@@ -2138,6 +2138,30 @@ static void test_proflog(void)
         }
         CHECK(seen);
     }
+    {   /* tools/calib/drift.py: each way's start and end say what the core ran then, and way 1 its switch ends by
+         * bucket (16 numbers, adding up to an even count: two ends a sample) */
+        int starts = 0, ends = 0, after_way1 = 0;
+        for (unsigned k = 0; k + 1 < proflog_lines(); k++) {
+            const char *l = proflog_line(k), *next = proflog_line(k + 1);
+            if (!l || !next) continue;
+            int settings = !strncmp(next, "T settings: cpu exact, 3d FAST, sound not mixed, clock ", 55);
+            if (!strncmp(l, "T speed test way ", 17)) starts += settings;
+            if (!strncmp(l, "T switch ends:", 14)) {
+                ends += settings;
+                unsigned v[17], sum = 0;
+                int got = sscanf(l + 14, "%u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u", &v[0], &v[1], &v[2],
+                                 &v[3], &v[4], &v[5], &v[6], &v[7], &v[8], &v[9], &v[10], &v[11], &v[12], &v[13],
+                                 &v[14], &v[15], &v[16]);
+                CHECK_EQ_U32((uint32_t) got, PB_COUNT);
+                for (int i = 0; i < got; i++) sum += v[i];
+                CHECK(sum % 2 == 0);
+            }
+            if (!strncmp(l, "T way 1: ", 9)) after_way1 = !strncmp(next, "T switch ends:", 14);
+        }
+        CHECK_EQ_U32((uint32_t) starts, 3);
+        CHECK_EQ_U32((uint32_t) ends, 3);
+        CHECK(after_way1);
+    }
 
     /* the ring: 500 one-frame intervals and a menu; the oldest dropped, the header written again in front */
     pl_run("Ring", 500, 250);

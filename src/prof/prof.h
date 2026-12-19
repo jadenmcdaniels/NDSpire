@@ -50,6 +50,10 @@ enum {
 typedef uint32_t (*prof_clock_fn)(void);
 extern prof_clock_fn prof_clock;   /* NULL = off */
 extern uint32_t prof_n[PC_COUNT];
+/* Each counted clock sample's two ends by bucket: a switch adds one to the bucket left and one to the bucket entered,
+ * a snapshot two to the running one (so they add up to 2 x PC_SWITCHES). A sample's own time falls partly in each
+ * end's bucket: tools/calib/drift.py takes from the buckets it compares only their share of the switches' cost. */
+extern uint32_t prof_ends[PB_COUNT];
 /* Game mode folds non-audio scheduler tasks and CPU FIFO words into the
  * calling bucket. Their counters, bulk geometry, raster and frontend stay live.
  * prof_start starts detailed, the app requests it during its speed test only. */
@@ -90,6 +94,8 @@ int prof_current(void);
 /* Charges the running bucket up to now, then copies the times (clock counts) and counters since the last take into
  * t[PB_COUNT] / n[PC_COUNT] (either may be NULL) and zeroes them; returns the clock now. */
 uint32_t prof_take(uint32_t *t, uint32_t *n);
+/* prof_ends since the last call (copied to e, then zeroed); call it right after prof_take to keep them in step */
+void prof_take_ends(uint32_t *e);
 /* The clock's counts taken by one prof_switch, in 1/1000 counts (the cost the log's header states), measured with
  * reps switch pairs; 0 when off. Leaves the buckets as they were (the time it takes is charged to the running one). */
 uint32_t prof_measure_switch(uint32_t reps);

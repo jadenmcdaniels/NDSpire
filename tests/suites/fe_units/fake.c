@@ -173,4 +173,5 @@ void noods_geom_stats(noods_geom_stats_t *out)
 uint32_t noods_heap_highwater(void) { return 0; }
 uint32_t nds_core_frame_count(void) { return 0; }
 const char *app_r3d_text(void) { return "FAST"; }
+uint32_t app_core_flags(void) { return 0; }
 void nds_core_set_shown(uint32_t mask) { (void) mask; }

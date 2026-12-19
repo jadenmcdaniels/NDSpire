@@ -36,6 +36,7 @@
 #endif
 
 const char *app_r3d_text(void);   /* app.c */
+uint32_t app_core_flags(void);     /* app.c: the options the core runs with now (its sound mode follows the setting) */
 
 #define HDR_MAX 12
 static char ring[PROFLOG_LINES][PROFLOG_LINE_LEN];
@@ -71,6 +72,7 @@ static int iv_n, iv_layout, iv_sound;
 /* the speed test: armed (started in the menu: the next frame is its first), active (way 0..2), its totals */
 static int st_armed, st_active, st_way, st_frames;
 static uint32_t st_mask, st_t0;
+static uint32_t st_ends[PB_COUNT];   /* the way's switch ends by bucket (prof.h prof_ends) */
 static uint64_t st_t[PB_COUNT];
 static uint32_t st_ms100[3];
 static int st_top[3];
@@ -259,10 +261,16 @@ int proflog_buckets_on(void) { return prof_clock != NULL; }
 /* part B: the diagnostic lines (diag.h) on or off (app.c: the same settings key); only with a clock */
 void proflog_diag(int on) { diag_on = on && log_clock; }
 
-/* the clock now; with the buckets on, also their take (t, n zeroed when off) */
+/* the clock now; with the buckets on, also their take (t, n zeroed when off) and the switch ends (take_ends) */
+static uint32_t take_ends[PB_COUNT];
 static uint32_t take_now(uint32_t *t, uint32_t *n)
 {
-    if (prof_clock) return prof_take(t, n);
+    if (prof_clock) {
+        uint32_t now = prof_take(t, n);
+        prof_take_ends(take_ends);
+        return now;
+    }
+    memset(take_ends, 0, sizeof take_ends);
     if (t) memset(t, 0, sizeof(uint32_t) * PB_COUNT);
     if (n) memset(n, 0, sizeof(uint32_t) * PC_COUNT);
     return log_clock ? log_clock() : 0;
@@ -525,7 +533,10 @@ static void iv_close(void)
     }
     for (int i = 0; i < PC_COUNT; i++) tot_n[i] += n[i];
     if (st_active)
-        for (int i = 0; i < PB_COUNT; i++) st_t[i] += t[i];
+        for (int i = 0; i < PB_COUNT; i++) {
+            st_t[i] += t[i];
+            st_ends[i] += take_ends[i];
+        }
     uint32_t spd10 = speed10(iv_frames, wall);
     romsrc_drive_stats ds;
     romsrc_drive_stats_get(&ds);
@@ -560,13 +571,28 @@ static void iv_close(void)
     iv_3dlines0 = vs.lines_3d;
 }
 
+/* what the core runs now: a setting changed after the game opened (Sound, an adapter, a JIT that gave up) is not in
+ * the H lines. At each way's start and end, so tools/calib/drift.py can tell a way that ran one way throughout */
+static void st_settings(void)
+{
+    nds_jit_info_t ji;
+    memset(&ji, 0, sizeof ji);
+    int ji_ok = nds_jit_info(&ji) == 0;
+    uint32_t f = app_core_flags();
+    add_line("T settings: cpu %s, 3d %s, sound %s, clock %u MHz", ji_ok && ji.on ? "FAST (JIT)" : "exact", app_r3d_text(),
+             (f & NDS_OPT_AUDIO) ? "mixing" : (f & NDS_OPT_SPU_SILENT) ? "silent mode" : "not mixed",
+             clock_mode_register_mhz());
+}
+
 static void st_way_start(int w)
 {
     st_way = w;
     st_frames = 0;
     memset(st_t, 0, sizeof st_t);
+    memset(st_ends, 0, sizeof st_ends);
     st_t0 = iv_t0;
     add_line("T speed test way %d (%s): from frame %u", w + 1, st_names[w], (unsigned) (iv_last_frame + 1));
+    st_settings();
 }
 
 static void st_way_end(void)
@@ -584,6 +610,10 @@ static void st_way_end(void)
     st_top[st_way] = top;
     add_line("T way %d: %d frames, %u ms, %u.%02u ms per game frame, largest %s |%s |", st_way + 1, st_frames,
              (unsigned) to_ms(wall), (unsigned) (ms / 100), (unsigned) (ms % 100), prof_bucket_names[top], b);
+    k = 0;
+    for (int i = 0; i < PB_COUNT; i++) k += snprintf(b + k, sizeof b - (size_t) k, " %u", (unsigned) st_ends[i]);
+    add_line("T switch ends:%s", b);   /* (prof.h prof_ends, by bucket in the I lines' order) */
+    st_settings();
 }
 
 /* logger-off: the speed test's buckets when the game runs without them: on (the clock, the core's tasks wrapped) at
