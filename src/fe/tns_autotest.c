@@ -148,19 +148,19 @@ int main(int argc, char **argv)
     if (file_exists(mark)) {
         remove(mark);
         printf("status previous_run_did_not_end\nautotest_end\n");
-        fclose(stdout);
+        fflush(stdout);
         return 0;
     }
     if (!is_cx2) {
         printf("status not_cx2\nautotest_end\n");
-        fclose(stdout);
+        fflush(stdout);
         return 0;
     }
     printf("mhz %u\n", (unsigned) (((REG(0x90140030) >> 24) & 0x3F) * 12));   /* as tns_main.c's measure_mhz */
     int jargc = read_job(job, jargv);
     if (jargc < 3) {
         printf("status bad_job\nautotest_end\n");
-        fclose(stdout);
+        fflush(stdout);
         return 0;
     }
     FILE *m = fopen(mark, "wb");
@@ -174,8 +174,8 @@ int main(int argc, char **argv)
 
     printf("exit %d\nautotest_end\n", rc);
     fflush(stdout);
-    fclose(stdout);
-    fclose(stderr);
-    remove(mark);
+    fflush(stderr);
+    remove(mark);   /* stdout and stderr stay open: closing them hung the quit on the calculator (the C library's
+                     * exit still uses them) */
     return 0;
 }
