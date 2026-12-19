@@ -16,6 +16,10 @@
 # automatically; a PR from a fork is benched only when a maintainer starts this workflow by hand with its number and
 # the head commit they read, and only while the PR is still at that commit. The saved base tables are writable by the
 # job's user, so a PR's own code could alter them: if one looks wrong, delete BENCH_CACHE and the base is benched again.
+#
+# The job that runs the PR's code (bench) has a read-only token and its checkouts do not keep it on disk. The comment
+# is posted by a second job (comment) on a GitHub-hosted runner, which alone may write to PRs and runs no PR code: it
+# gets the comment's text from the bench job as an artifact.
 name: Bench
 
 on:
@@ -32,7 +36,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 concurrency:
   group: bench-${{ github.event.pull_request.number || inputs.pr }}
@@ -43,7 +46,18 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, linux, ndspire-bench]
     timeout-minutes: 600
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+      head: ${{ steps.pr.outputs.head }}
     steps:
+      # The runner's workspace outlives the job: without this a run that fails early would upload the results and logs
+      # the run before it left there, another PR's, as its own.
+      - name: Clear the last run's results
+        run: rm -rf results pr/build/speed-arm/runs/ci-pr
+
       # What is benched: the PR's merge commit (refs/pull/N/merge) against its first parent, the base branch's tip it
       # was merged onto, so the change shown is the PR's own even when the base has moved on since it branched.
       - name: Find the PR
@@ -77,6 +91,7 @@ jobs:
           ref: ${{ steps.pr.outputs.merge }}
           path: pr
           fetch-depth: 2
+          persist-credentials: false   # the PR's code runs in this job: leave no token in .git for it to read
 
       - name: Check the merge commit
         id: base
@@ -90,6 +105,7 @@ jobs:
         with:
           ref: ${{ steps.base.outputs.sha }}
           path: base
+          persist-credentials: false
 
       # The runner's setup that the numbers depend on besides the commit: the base table saved for a commit is reused
       # only while these are the same, so a qemu, toolchain or ROM change benches the base again.
@@ -158,16 +174,39 @@ jobs:
             pr/build/speed-arm/runs/ci-pr/*.log
           if-no-files-found: ignore
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bench-comment-${{ steps.pr.outputs.number }}-${{ steps.pr.outputs.head }}
+          path: results/comment.md
+          if-no-files-found: error
+          retention-days: 1
+
+  # Apart from the bench job, so the token that may write to PRs never reaches the machine that ran the PR's code.
+  # The comment's text was written there, so it is only ever posted as text, and only if it is the bench's comment.
+  comment:
+    needs: bench
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: bench-comment-${{ needs.bench.outputs.number }}-${{ needs.bench.outputs.head }}
+          path: comment
+
       - name: Post the comment
         uses: actions/github-script@v9
         env:
-          NUMBER: ${{ steps.pr.outputs.number }}
+          NUMBER: ${{ needs.bench.outputs.number }}
         with:
           script: |
             const fs = require('fs');
-            const body = fs.readFileSync('results/comment.md', 'utf8');
+            const marker = '<!-- ndspire-bench -->';
+            const body = fs.readFileSync('comment/comment.md', 'utf8');
+            if (!body.startsWith(marker)) return core.setFailed('comment.md is not the bench comment');
             const issue_number = Number(process.env.NUMBER);
             const comments = await github.paginate(github.rest.issues.listComments, { ...context.repo, issue_number });
-            const mine = comments.find(c => c.user.type === 'Bot' && c.body.startsWith('<!-- ndspire-bench -->'));
+            const mine = comments.find(c => c.user.type === 'Bot' && c.body.startsWith(marker));
             if (mine) await github.rest.issues.updateComment({ ...context.repo, comment_id: mine.id, body });
             else await github.rest.issues.createComment({ ...context.repo, issue_number, body });
