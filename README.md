@@ -186,7 +186,8 @@ in the toolchain image built from `ci/toolchain.Dockerfile` (Ubuntu 24.04, the N
 10.2; published to GHCR by `toolchain-image.yml`). No ROMs are needed there: the suites that read them are skipped.
 A pull request from a branch of this repository is also benched (`bench.yml`) on a self-hosted runner that holds the
 bench ROMs: `tools/speed/bench.sh` on the base and on the head, the change posted as one comment by
-`ci/bench_compare.py`. A fork's pull request is benched only when a maintainer starts `bench.yml` by hand with its number.
+`ci/bench_compare.py`. A fork's pull request is benched only when a maintainer starts `bench.yml` by hand with its number
+and the head commit they read.
 
 The design and its measurements are in `docs/` (`DESIGN.md` the plan, `BASELINE.md` the NooDS starting point,
 `BENCH.md` the speed tables, `GOLDEN.md` the frame hashes). The development notes they cite (DEVNOTES, FINDINGS,
