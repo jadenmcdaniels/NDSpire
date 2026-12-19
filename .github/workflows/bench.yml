@@ -48,7 +48,7 @@ jobs:
       # was merged onto, so the change shown is the PR's own even when the base has moved on since it branched.
       - name: Find the PR
         id: pr
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const dispatch = context.eventName === 'workflow_dispatch';
@@ -72,7 +72,7 @@ jobs:
             core.setOutput('merge', merge);
             core.setOutput('base_ref', pr.base.ref);
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ steps.pr.outputs.merge }}
           path: pr
@@ -86,7 +86,7 @@ jobs:
           [ "$(git -C pr rev-parse HEAD^2)" = "$HEAD_SHA" ] || { echo "the merge commit's PR parent is not $HEAD_SHA"; exit 1; }
           echo "sha=$(git -C pr rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ steps.base.outputs.sha }}
           path: base
@@ -149,7 +149,7 @@ jobs:
           } > results/comment.md
           cat results/comment.md >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: bench-${{ steps.pr.outputs.number }}-${{ steps.pr.outputs.head }}
@@ -159,7 +159,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Post the comment
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         env:
           NUMBER: ${{ steps.pr.outputs.number }}
         with:
