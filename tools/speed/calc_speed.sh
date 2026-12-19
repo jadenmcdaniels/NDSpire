@@ -61,9 +61,16 @@ fi
 
 RUN=$B/runs/$NAME
 mkdir -p "$RUN"
+# a run that fails part way leaves no results of an earlier run in RUN for tools/calib/drift.py to take as its own
+rm -f "$RUN/build" "$RUN/model.out" "$RUN/report.txt" "$RUN/args_state.txt"
 echo "$ENGINE" > "$RUN/engine"
-# the tree's build id as the calculator's log prints it (tools/build_id.sh): tools/calib/drift.py matches the two
-sh tools/build_id.sh | sed 's/.*"\(.*\)".*/\1/' > "$RUN/build"
+# the build id as the calculator's log prints it (tools/build_id.sh): tools/calib/drift.py matches the two. Only the
+# binary make just built from this tree is known to be that build; a prebuilt or another one is "unknown"
+if [ "${NDS_BENCH_PREBUILT:-0}" = 1 ] || [ -n "${CORE_ARMBIN:-}" ]; then
+    BUILD_ID=unknown
+else
+    BUILD_ID=$(sh tools/build_id.sh | sed 's/.*"\(.*\)".*/\1/')
+fi
 cp "$ARMBIN" "$RUN/game_test" || exit 1
 if [ "$ENGINE" != core ]; then cp "$B/game_split" "$RUN/" || exit 1; fi
 # Semihosting splits the command line at spaces: plain names
@@ -295,6 +302,7 @@ python3 -c 'import sys
 from PIL import Image
 for f in sys.argv[1:]: Image.open(f).save(f[:-4] + ".png")' "$RUN"/arm_f*.ppm 2>/dev/null || true
 python3 tools/speed/speed_report.py "$RUN" "$FUNCS" | tee "$RUN/report.txt" || exit 1
+echo "$BUILD_ID" > "$RUN/build"   # (written last: the run's results are all there)
 if (( LCD_RUN )); then
     read -r every mhz < <(sed -n 's/^device_hud divisor=\([0-9]*\) mhz=\([0-9]*\) .*/\1 \2/p' "$RUN/run.txt")
     build/present-model/check-pacer "$RUN/model.out.pictures" "$every" || exit 1

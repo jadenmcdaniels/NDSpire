@@ -9,8 +9,8 @@ Model: the run build/speed-arm/runs/LABEL/SCENE (--runs: another runs folder) th
 made (or tools/speed/calc_speed.sh LABEL/SCENE ... with more harness arguments: jit=1 r3d=fast spusilent=1 ...). Its
 figure is the cache model's cycles of each timed frame (model.out's "frames" line) at the report's MHz.
 Calculator: LOG is the logger file (nds4nspire_log.txt.tns) after SETTINGS > MORE > SPEED TEST ran on SCENE's bench
-save state. The newest speed test of SCENE's game whose way 1 (every frame drawn, both screens) finished and shares
-frames with the model's timed ones is taken; one LOG can hold several scenes' tests. Its figure is the buckets the
+save state. The newest speed test of SCENE's game whose way 1 (every frame drawn, both screens) finished, shares
+frames with the model's timed ones and ran the model's build and settings is taken; one LOG can hold several scenes' tests. Its figure is the buckets the
 model runs (MODELLED below: not the ROM reads, the presentation, the audio output, the input or the pacing) of the
 interval lines inside the model's timed frames, less the time of the bucket switches themselves (the header's ns a
 switch), which the model's run does not make. Not taken off: the speed test's task wrapper (an extra call and a counter
@@ -143,15 +143,17 @@ def read_model(run):
     mhz = re.search(r"at (\d+(?:\.\d+)?) MHz, CPI", text("report.txt"))
     if not mhz:
         raise Skip("no \"at N MHz\" line in %s/report.txt" % run)
-    build = text("build", " (a run from before tools/speed/calc_speed.sh wrote it: bench again)").strip()
-    # the frame the run's state was saved at (calc_speed.sh's state=S: args_state.txt; with a checkpoint given, the
-    # frame before the timed ones stands in), -1: the run booted
+    build = text("build", " (a run from before tools/speed/calc_speed.sh wrote it, or one that failed: bench again)"
+                 ).strip()
+    if build == "unknown" or build.endswith("+"):
+        raise Skip("the run's build is %s: %s" % (build, "a prebuilt or another binary (NDS_BENCH_PREBUILT, CORE_ARMBIN)"
+                   if build == "unknown" else "uncommitted changes, which no build id tells apart (commit, then bench)"))
+    # the frame the run's state was saved at (calc_speed.sh's state=S: args_state.txt), -1: the run booted, or its
+    # state came from a checkpoint whose frame is not known (every key then counts)
     state = -1
-    if last(args, "loadstate"):
-        saved = ""
-        if os.path.exists(os.path.join(run, "args_state.txt")):
-            saved = (last(words(os.path.join(run, "args_state.txt"), run), "savestate") or "").split(":")[0]
-        state = int(saved) if saved.isdecimal() else int(measure) - 1
+    if last(args, "loadstate") and os.path.exists(os.path.join(run, "args_state.txt")):
+        saved = (last(words(os.path.join(run, "args_state.txt"), run), "savestate") or "").split(":")[0]
+        state = int(saved) if saved.isdecimal() else -1
     audio = any(on(a[6:]) for a in args if a.startswith("audio=")) or last(args, "wav") is not None
     return {
         "first": int(measure), "cycles": list(map(int, cycles[0])), "mhz": float(mhz.group(1)), "state": state,
@@ -202,6 +204,21 @@ def calc_settings(run):
     }
 
 
+def mismatch(calc, model):
+    """Why the calculator's run and the model's did not run the same thing, or None."""
+    missing = [k for k, v in calc.items() if v is None]
+    if missing:
+        return "the log's header does not give: " + ", ".join(missing)
+    if calc["build"] != model["build"]:
+        return "the calculator ran build %s, the model run is build %s" % (calc["build"], model["build"])
+    if abs(calc["mhz"] - model["mhz"]) > 0.02 * model["mhz"]:
+        return "the calculator ran at %d MHz, the model's report is at %g MHz" % (calc["mhz"], model["mhz"])
+    for key, what in (("jit", "CPU mode (jit=)"), ("r3d", "3D mode (r3d=)"), ("sound", "sound (audio=, spusilent=)")):
+        if calc[key] != model[key]:
+            return "the %s differs: calculator %s, model %s" % (what, calc[key], model[key])
+    return None
+
+
 def compare(run_dir, log):
     """One scene: (first frame, last frame, frames, model ms, calculator ms, the calculator's build), or Skip."""
     model = read_model(run_dir)
@@ -218,34 +235,34 @@ def compare(run_dir, log):
     tests = [(r, first, ivs) for r in game for first, ivs in speed_tests(r)]
     if not tests:
         raise Skip("no speed test with a finished way 1 for %s in %s" % (model["rom"][0], log))
-    best = None
+    # the newest test on the model's frames that ran the model's build and settings: an older matching test in the
+    # same LOG is not hidden by a newer one of another build or other settings
+    best, why = None, None
     for r, first, ivs in reversed(tests):
         inside = [iv for iv in ivs if lo <= iv["frame0"] and iv["frame0"] + iv["frames"] - 1 <= hi]
-        if sum(iv["frames"] for iv in inside) >= MIN_FRAMES:
-            best = (r, inside)
+        if sum(iv["frames"] for iv in inside) < MIN_FRAMES:
+            continue
+        calc = calc_settings(r)
+        differs = mismatch(calc, model)
+        if differs is None:
+            best = (calc, inside)
             break
+        why = why or differs   # (the newest test's reason)
     if best is None:
+        if why:
+            raise Skip(why)
         r, first, ivs = tests[-1]
         end = ivs[-1]["frame0"] + ivs[-1]["frames"] - 1 if ivs else first
         raise Skip("the speed test timed frames %d-%d, the model %d-%d: fewer than %d frames in common (start the test "
                    "at the scene's bench save state)" % (first, end, lo, hi, MIN_FRAMES))
-    r, ivs = best
+    calc, ivs = best
     a, b = ivs[0]["frame0"], max(iv["frame0"] + iv["frames"] - 1 for iv in ivs)
     held = [k for k in model["keys"] if k[1] > model["state"] and k[0] <= b]
     if held:
-        raise Skip("the scene's key script presses keys in frames %d-%d, after its state (frame %d): the speed test "
-                   "replays no input" % (min(k[0] for k in held), max(k[1] for k in held), model["state"]))
-    calc = calc_settings(r)
-    missing = [k for k, v in calc.items() if v is None]
-    if missing:
-        raise Skip("the log's header does not give: " + ", ".join(missing))
-    if calc["build"] != model["build"]:
-        raise Skip("the calculator ran build %s, the model run is build %s" % (calc["build"], model["build"]))
-    if abs(calc["mhz"] - model["mhz"]) > 0.02 * model["mhz"]:
-        raise Skip("the calculator ran at %d MHz, the model's report is at %g MHz" % (calc["mhz"], model["mhz"]))
-    for key, what in (("jit", "CPU mode (jit=)"), ("r3d", "3D mode (r3d=)"), ("sound", "sound (audio=, spusilent=)")):
-        if calc[key] != model[key]:
-            raise Skip("the %s differs: calculator %s, model %s" % (what, calc[key], model[key]))
+        raise Skip("the scene's key script presses keys in frames %d-%d, after its state (%s): the speed test "
+                   "replays no input" % (min(k[0] for k in held), max(k[1] for k in held),
+                                         "frame %d" % model["state"] if model["state"] >= 0 else
+                                         "a boot, or a checkpoint whose frame is not known"))
 
     frames = sum(iv["frames"] for iv in ivs)
     cycles = sum(sum(model["cycles"][iv["frame0"] - lo:iv["frame0"] - lo + iv["frames"]]) for iv in ivs)

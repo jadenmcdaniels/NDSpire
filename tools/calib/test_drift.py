@@ -124,6 +124,12 @@ class Drift(unittest.TestCase):
         # a later test of the same game on another scene's frames does not hide it
         self.assertAlmostEqual(drift.compare(str(run), self.log(game(), new, game(), test(first=3400)))[4], 18.5)
 
+    def test_an_older_matching_test_is_not_hidden_by_another_build(self):
+        run = make_run(self.root)
+        log = self.log(game(), test(), game(build="def5678"), test(cpu=(30.0, 30.0)))
+        self.assertAlmostEqual(drift.compare(str(run), log)[4], 18.5)
+        self.skip(run, self.log(game(build="def5678"), test()), "calculator ran build def5678")
+
     def test_frames_not_in_common(self):
         self.skip(make_run(self.root), self.log(game(), test(first=1550)), "fewer than 100 frames in common")
 
@@ -139,6 +145,10 @@ class Drift(unittest.TestCase):
         self.skip(make_run(self.root, label="c", args=ARGS + ["args=" + str(keys)]), log, "frames 1295-1295")
         booted = [a for a in ARGS if not a.startswith("loadstate=")] + ["keys=5-9:start"]
         self.skip(make_run(self.root, label="d", args=booted, state=None), log, "replays no input")
+        # a checkpoint (loadstate=, no args_state.txt): its frame is not known, so a key before the timed frames counts
+        self.skip(make_run(self.root, label="e", args=ARGS + ["keys=900-1000:a"], state=None), log,
+                  "a checkpoint whose frame is not known")
+        self.assertEqual(drift.compare(str(make_run(self.root, label="f", state=None)), log)[2], 200)
 
     def test_build_clock_and_settings_must_match(self):
         run = make_run(self.root)
@@ -148,6 +158,10 @@ class Drift(unittest.TestCase):
         self.skip(run, self.log(game(r3d="EXACT"), test()), "3D mode")
         self.skip(run, self.log(game(sound="mixing"), test()), "sound")
         self.skip(make_run(self.root, label="old", build=None), self.log(game(), test()), "bench again")
+        self.skip(make_run(self.root, label="dirty", build="abc1234+"), self.log(game(build="abc1234+"), test()),
+                  "uncommitted changes")
+        self.skip(make_run(self.root, label="pre", build="unknown"), self.log(game(build="unknown"), test()),
+                  "prebuilt")
         plain = [a for a in ARGS if a.split("=")[0] not in ("jit", "r3d", "spusilent")]   # bench.sh's own arguments
         self.skip(make_run(self.root, label="plain", args=plain), self.log(game(), test()), "CPU mode")
 
