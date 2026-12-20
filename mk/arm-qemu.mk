@@ -55,6 +55,23 @@ $(BUILD)/arm-qemu/shim/arena_shim_test.o: $(SHIM_DIR)/arena_shim.c
 	$(ARM_CC) $(ARCH) -O2 -DARENA_MB=16 -c $< -o $@
 # perf/core-stack: the C library's OS calls from the core's stack go back to the OS's (core_stack_wrap.c, CS_WRAP_LD)
 CS_WRAP_OBJ := $(ARM_OBJ)/src/core/sram/core_stack_wrap.o
-$(BUILD)/arm-qemu/nds4nspire.elf: $(ARM_OBJS) $(CS_WRAP_OBJ) $(SHIMS) $(BUILD)/arm-qemu/cpu.txt $(HOT_LD_ARM)
-	$(ARM_LINK) $(ARM_OBJS) $(CS_WRAP_OBJ) $(SHIMS) $(ARM_LDFLAGS) -Wl,--wrap=fwrite,--wrap=fread $(CS_WRAP_LD) -o $@   # (M7 L2-1: sram_io_check)
+# Issue #11: LAYOUT_SEED=N (N > 0) links the same objects in another order, a shuffle seeded with N, for the bench's
+# noise band (tools/speed/noise_band.sh): what moves is what the ordering file leaves to the default script, so the
+# same source gets another code and data placement. The cold SND objects stay last (Makefile SND_COLD_SRCS). Empty or
+# 0: the normal order. The program is relinked when the seed changes (build/arm-qemu/layout.txt).
+LAYOUT_SEED ?=
+ARM_COLD_OBJS := $(filter $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(SND_COLD_SRCS))),$(ARM_OBJS))
+ifneq ($(filter-out 0,$(LAYOUT_SEED)),)
+ifneq ($(shell echo '$(LAYOUT_SEED)' | grep -Ex '[0-9]+'),$(LAYOUT_SEED))
+$(error LAYOUT_SEED must be a non-negative integer)
+endif
+ARM_LINK_OBJS := $(shell python3 -c 'import random, sys; a = sys.argv[2:]; random.Random(int(sys.argv[1])).shuffle(a); print(" ".join(a))' \
+                   $(LAYOUT_SEED) $(filter-out $(ARM_COLD_OBJS),$(ARM_OBJS))) $(ARM_COLD_OBJS)
+else
+ARM_LINK_OBJS := $(ARM_OBJS)
+endif
+$(shell mkdir -p $(BUILD)/arm-qemu; echo '$(filter-out 0,$(LAYOUT_SEED))' | cmp -s - $(BUILD)/arm-qemu/layout.txt || \
+        echo '$(filter-out 0,$(LAYOUT_SEED))' > $(BUILD)/arm-qemu/layout.txt)
+$(BUILD)/arm-qemu/nds4nspire.elf: $(ARM_OBJS) $(CS_WRAP_OBJ) $(SHIMS) $(BUILD)/arm-qemu/cpu.txt $(BUILD)/arm-qemu/layout.txt $(HOT_LD_ARM)
+	$(ARM_LINK) $(ARM_LINK_OBJS) $(CS_WRAP_OBJ) $(SHIMS) $(ARM_LDFLAGS) -Wl,--wrap=fwrite,--wrap=fread $(CS_WRAP_LD) -o $@   # (M7 L2-1: sram_io_check)
 -include $(ARM_OBJS:.o=.d)

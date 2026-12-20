@@ -159,7 +159,7 @@ jobs:
             echo '<!-- ndspire-bench -->'
             echo "### Bench: #$NUMBER (${HEAD:0:7}) merged onto $BASE_REF ${BASE:0:7}"
             echo
-            python3 pr/ci/bench_compare.py results/base.txt results/pr.txt --base-name "$BASE_REF" --pr-name "#$NUMBER"
+            python3 pr/ci/bench_compare.py results/base.txt results/pr.txt --base-name "$BASE_REF" --pr-name "#$NUMBER" --engine core
             echo
             echo "<sub>tools/speed/bench.sh, ENGINE=core: host instructions per DS frame and the ARM926 model's ms per" \
                  "frame at 396 MHz (docs/BENCH.md). [Run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)</sub>"

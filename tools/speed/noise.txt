@@ -1,0 +1,31 @@
+# The bench's noise band per scene (issue #11), from tools/speed/noise_band.sh: this tree's core linked in
+# 5 orders (LAYOUT_SEED 0 1 2 3 4), the spread (max - min) of host/frame and of msModel over them in percent
+# of the median, and msModel's spread in ms. An A/B change of msModel inside its scene's band is noise.
+# Measured at 2d7f552, 2026-12-19.
+# scene         host%    ms%  ms_spread  layouts  (tools/speed/noise_band.sh; noise-s0.txt noise-s1.txt noise-s2.txt noise-s3.txt noise-s4.txt)
+# engine: core
+mkds              0.00   1.72       8.40        5
+nsmb              0.00   1.93       3.30        5
+platinum          0.00   0.98       3.30        5
+nsmb-map          0.00   2.15      11.30        5
+mkds-menu-L3      0.00   1.80       1.60        5
+plat-bag          0.00   1.48       1.30        5
+plat-door         0.00   0.67       1.90        5
+nsmb-intro        0.00   1.89       8.40        5
+nsmb-intro2       0.00   1.71       4.70        5
+mkds-boot         0.00   3.36       3.40        5
+nsmb-boot         0.00   1.76       3.00        5
+platinum-boot     0.00   1.67       1.40        5
+rockwrestler      0.00  24.55      57.50        5
+jamclown          0.00   1.62       4.60        5
+delve             0.00   3.39      15.00        5
+spirits_ds        0.00   2.73       1.50        5
+speedtrap         0.00   2.74       2.40        5
+nmap              0.00   3.06       8.10        5
+minecraftds       0.00   3.75       6.70        5
+traffic_escape    0.00   1.68       3.10        5
+cvdos             0.00   2.74      12.50        5
+zeldaph           0.00   1.72       9.30        5
+mph               0.00   2.70       7.20        5
+sm64ds            0.00   1.28       3.00        5
+acww              0.00   2.34      10.20        5

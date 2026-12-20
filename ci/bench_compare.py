@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
 """Compares two tools/speed/bench.sh tables (build/bench/LABEL.txt) and prints a Markdown table for a PR comment.
 
-    ci/bench_compare.py BASE.txt PR.txt [--base-name NAME] [--pr-name NAME]
+    ci/bench_compare.py BASE.txt PR.txt [--base-name NAME] [--pr-name NAME] [--engine NAME]
 
 Per scene: host instructions per DS frame and the ARM926 model's ms per frame, before and after, and the change.
 A scene whose model time grew by more than THRESHOLD percent (environment, default 1.0) is marked. The bench is
-deterministic (instruction counts from qemu and the cache model, not wall time), so small changes are real.
+deterministic (instruction counts from qemu and the cache model, not wall time), but code placement alone moves model
+ms: each scene's change is judged against its noise band (tools/speed/noise.txt, tools/speed/noise_band.sh; issue
+#11), and only a change beyond it counts as faster or slower. The bands hold for the engine they were measured with
+(bench.sh's ENGINE): tables of another engine are not judged. --engine names the engine of a table that does not
+state its own (one from before bench.sh's tables did).
 """
 import argparse
 import os
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'speed'))
+from speed_report import bands_for, table_engine, verdict  # noqa: E402
 
 THRESHOLD = float(os.environ.get('THRESHOLD', '1.0'))
 
@@ -37,19 +44,21 @@ def main():
     ap.add_argument('pr')
     ap.add_argument('--base-name', default='base')
     ap.add_argument('--pr-name', default='PR')
+    ap.add_argument('--engine')
     a = ap.parse_args()
     base_name, pr_name = a.base_name, a.pr_name
     base, pr = read_table(a.base), read_table(a.pr)
     if not base or not pr:
         sys.exit('bench_compare: no scene rows in %s' % (a.base if not base else a.pr))
-    out = ['| scene | host/frame %s | host/frame %s | change | ms/frame %s | ms/frame %s | change |'
+    bands, why = bands_for([table_engine(a.base) or a.engine, table_engine(a.pr) or a.engine])
+    out = ['| scene | host/frame %s | host/frame %s | change | ms/frame %s | ms/frame %s | change | noise band |'
            % (base_name, pr_name, base_name, pr_name),
-           '|---|---:|---:|---:|---:|---:|---:|']
-    worse = []
+           '|---|---:|---:|---:|---:|---:|---:|---|']
+    worse, faster, slower, unbanded = [], [], [], []
     for scene in list(base) + [s for s in pr if s not in base]:
         if scene not in base or scene not in pr:
             b, p = base.get(scene), pr.get(scene)
-            out.append('| %s | %s | %s | | %s | %s | |' % (
+            out.append('| %s | %s | %s | | %s | %s | | |' % (
                 scene, '%.0f' % b[0] if b else '-', '%.0f' % p[0] if p else '-',
                 '%.1f' % b[1] if b else '-', '%.1f' % p[1] if p else '-'))
             continue
@@ -58,14 +67,29 @@ def main():
         mark = ' :warning:' if dm > THRESHOLD else ''
         if mark:
             worse.append(scene)
-        out.append('| %s | %.0f | %.0f | %+.2f%% | %.1f | %.1f | %+.2f%%%s |'
-                   % (scene, bi, pi, pct(bi, pi), bm, pm, dm, mark))
+        band = bands[scene][1] if scene in bands else None
+        v = verdict(dm, band)
+        {'faster': faster, 'slower': slower, 'no band': unbanded}.get(v, []).append(scene)
+        out.append('| %s | %.0f | %.0f | %+.2f%% | %.1f | %.1f | %+.2f%%%s | %s |'
+                   % (scene, bi, pi, pct(bi, pi), bm, pm, dm, mark,
+                      '-' if band is None else '&plusmn;%.2f%%: %s' % (band, v)))
     print('\n'.join(out))
     print()
     if worse:
         print('Model time up by more than %.1f%% on: %s.' % (THRESHOLD, ', '.join(worse)))
     else:
         print('No scene\'s model time grew by more than %.1f%%.' % THRESHOLD)
+    print()
+    if bands:
+        print('Beyond the layout noise band (tools/speed/noise.txt): faster on %s; slower on %s. Changes inside a '
+              'scene\'s band can be code placement alone.' % (', '.join(faster) or 'none', ', '.join(slower) or 'none'))
+        if unbanded:
+            print()
+            print('No band measured, so not judged: %s.' % ', '.join(unbanded))
+    elif why:
+        print('%s%s. A small change can be code placement alone.' % (why[0].upper(), why[1:]))
+    else:
+        print('No noise bands measured (tools/speed/noise_band.sh): a small change can be code placement alone.')
 
 
 if __name__ == '__main__':
