@@ -91,6 +91,14 @@ PARTS = [
 PART_RE = [(n, re.compile(r)) for n, r in PARTS]
 
 
+def run_engine(run):
+    """The engine a run measured (RUN/engine, tools/speed/calc_speed.sh); None if the run does not say"""
+    try:
+        return open(os.path.join(run, 'engine')).read().strip() or None
+    except OSError:
+        return None
+
+
 def use_engine(run):
     """ENGINE=core runs (RUN/engine says so) bucket functions by symbol prefix (tools/speed/buckets.txt)"""
     global PART_RE, TABLE_PARTS
@@ -250,6 +258,9 @@ def print_table(runs):
           'ARM926 cache model\'s cycles; guest9/7: guest instructions per frame; h/g: host per guest instruction '
           '(whole frame); ARM9/ARM7: share of host instructions inside that CPU\'s opcodes (split builds); then '
           'shares by function' % (CPI, MHZ))
+    # the engine measured (calc_speed.sh's RUN/engine): the noise bands hold for the engine they were measured with
+    if run_engine(runs[0]):
+        print('engine: %s' % run_engine(runs[0]))
 
 
 def read_table(path):
@@ -261,6 +272,15 @@ def read_table(path):
     return rows
 
 
+def table_engine(path):
+    """The engine a bench.sh table states (its "engine: NAME" line, print_table); None for a table from before it did"""
+    for line in open(path):
+        f = line.split()
+        if len(f) == 2 and f[0] == 'engine:':
+            return f[1]
+    return None
+
+
 NOISE_TXT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'noise.txt')
 
 
@@ -268,8 +288,13 @@ def noise(tables):
     """The noise band (issue #11) from bench.sh tables of one source linked in several orders (noise_band.sh): per
     scene in all of them, the spread (max - min) of host/frame and of msModel, in percent of the median"""
     runs = [read_table(t) for t in tables]
+    engines = sorted({table_engine(t) or 'not stated' for t in tables})
+    if len(engines) > 1:
+        sys.exit('speed_report --noise: the tables are of different engines (%s)' % ', '.join(engines))
     print('# scene         host%%    ms%%  ms_spread  layouts  (tools/speed/noise_band.sh; %s)'
           % ' '.join(os.path.basename(t) for t in tables))
+    if engines[0] != 'not stated':
+        print('# engine: %s' % engines[0])
     for name in runs[0]:
         if not all(name in r for r in runs):
             continue
@@ -293,6 +318,36 @@ def read_noise(path=NOISE_TXT):
     return bands
 
 
+def noise_engine(path=NOISE_TXT):
+    """The engine noise.txt's bands were measured with (its "# engine: NAME" line); None if it does not say"""
+    try:
+        for line in open(path):
+            f = line.split()
+            if len(f) == 3 and f[:2] == ['#', 'engine:']:
+                return f[2]
+    except OSError:
+        pass
+    return None
+
+
+def bands_for(engines, path=NOISE_TXT):
+    """(bands, why): noise.txt's bands if each of engines (the two sides of a compare; None: not known) is the engine
+    they were measured with. Else no bands and the reason: another binary's layout noise is not this one's."""
+    bands = read_noise(path)
+    if not bands:
+        return {}, None
+    name = 'tools/speed/noise.txt' if path == NOISE_TXT else path
+    measured = noise_engine(path)
+    if measured is None:
+        return {}, ('%s does not state its engine: measure again (tools/speed/noise_band.sh)'
+                    % name)
+    if all(e == measured for e in engines):
+        return bands, None
+    return {}, ('the noise bands (%s) were measured with ENGINE=%s, and this compares %s: not judged'
+                % (name, measured, ' with '.join('ENGINE=%s' % e if e else 'a table that does not '
+                                                                  'state its engine' for e in engines)))
+
+
 def verdict(dm, band):
     """An A/B change of msModel (percent) against the scene's noise band (percent; None: not measured)"""
     if band is None:
@@ -304,9 +359,10 @@ def verdict(dm, band):
     return 'noise'
 
 
-def compare(base_path, new_path, pct):
+def compare(base_path, new_path, pct, engine=None):
+    """engine: the engine of a table that does not state its own (one from before bench.sh's tables did)"""
     base, new = read_table(base_path), read_table(new_path)
-    bands = read_noise()
+    bands, why = bands_for([table_engine(base_path) or engine, table_engine(new_path) or engine])
     bad = 0
     faster, unbanded = [], []
     print('%-15s %11s %11s %7s %8s %8s %7s %6s  %s' % ('scene', 'base host', 'new host', 'delta', 'base ms', 'new ms',
@@ -332,6 +388,7 @@ def compare(base_path, new_path, pct):
     print('%d scene(s) slower than base by more than %.2f%%' % (bad, pct) if bad else
           'no scene slower than base by more than %.2f%%' % pct)
     print('faster beyond the noise band (tools/speed/noise.txt): %s' % (', '.join(faster) or 'none') if bands else
+          why or
           'no noise bands (tools/speed/noise.txt): run tools/speed/noise_band.sh before counting a gain as a win')
     if bands and unbanded:
         print('no band, so not judged: %s (tools/speed/noise_band.sh %s)' % (', '.join(unbanded), ' '.join(unbanded)))
@@ -343,7 +400,13 @@ def main():
         noise(sys.argv[2:])
         return
     if sys.argv[1] == '--compare':
-        sys.exit(compare(sys.argv[2], sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else 1.0))
+        # --compare BASE.txt NEW.txt [PCT] [--engine NAME]
+        args, engine = sys.argv[2:], None
+        if '--engine' in args:
+            i = args.index('--engine')
+            engine = args[i + 1]
+            del args[i:i + 2]
+        sys.exit(compare(args[0], args[1], float(args[2]) if len(args) > 2 else 1.0, engine))
     if sys.argv[1] == '--table':
         print_table(sys.argv[2:])
         return

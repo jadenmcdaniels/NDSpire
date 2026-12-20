@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """Compares two tools/speed/bench.sh tables (build/bench/LABEL.txt) and prints a Markdown table for a PR comment.
 
-    ci/bench_compare.py BASE.txt PR.txt [--base-name NAME] [--pr-name NAME]
+    ci/bench_compare.py BASE.txt PR.txt [--base-name NAME] [--pr-name NAME] [--engine NAME]
 
 Per scene: host instructions per DS frame and the ARM926 model's ms per frame, before and after, and the change.
 A scene whose model time grew by more than THRESHOLD percent (environment, default 1.0) is marked. The bench is
 deterministic (instruction counts from qemu and the cache model, not wall time), but code placement alone moves model
 ms: each scene's change is judged against its noise band (tools/speed/noise.txt, tools/speed/noise_band.sh; issue
-#11), and only a change beyond it counts as faster or slower.
+#11), and only a change beyond it counts as faster or slower. The bands hold for the engine they were measured with
+(bench.sh's ENGINE): tables of another engine are not judged. --engine names the engine of a table that does not
+state its own (one from before bench.sh's tables did).
 """
 import argparse
 import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'speed'))
-from speed_report import read_noise, verdict  # noqa: E402
+from speed_report import bands_for, table_engine, verdict  # noqa: E402
 
 THRESHOLD = float(os.environ.get('THRESHOLD', '1.0'))
 
@@ -42,12 +44,13 @@ def main():
     ap.add_argument('pr')
     ap.add_argument('--base-name', default='base')
     ap.add_argument('--pr-name', default='PR')
+    ap.add_argument('--engine')
     a = ap.parse_args()
     base_name, pr_name = a.base_name, a.pr_name
     base, pr = read_table(a.base), read_table(a.pr)
     if not base or not pr:
         sys.exit('bench_compare: no scene rows in %s' % (a.base if not base else a.pr))
-    bands = read_noise()
+    bands, why = bands_for([table_engine(a.base) or a.engine, table_engine(a.pr) or a.engine])
     out = ['| scene | host/frame %s | host/frame %s | change | ms/frame %s | ms/frame %s | change | noise band |'
            % (base_name, pr_name, base_name, pr_name),
            '|---|---:|---:|---:|---:|---:|---:|---|']
@@ -83,6 +86,8 @@ def main():
         if unbanded:
             print()
             print('No band measured, so not judged: %s.' % ', '.join(unbanded))
+    elif why:
+        print('%s%s. A small change can be code placement alone.' % (why[0].upper(), why[1:]))
     else:
         print('No noise bands measured (tools/speed/noise_band.sh): a small change can be code placement alone.')
 

@@ -4,7 +4,8 @@ if [ -z "$CAPMEM_IN" ]; then d=$(cd "$(dirname "$0")" && pwd); while [ ! -x "$d/
 # benches this tree's own core (ENGINE=core) linked in several orders (mk/arm-qemu.mk LAYOUT_SEED: the same objects,
 # shuffled), and writes per scene the spread of host/frame and msModel over them, in percent of the median, to
 # tools/speed/noise.txt. speed_report.py --compare, ci/bench_compare.py and tools/calib/cmp_runs.py read it: a
-# change counts as a win only if it beats its scene's band.
+# change counts as a win only if it beats its scene's band, and only for tables of this engine (noise.txt's
+# "# engine:" line, from speed_report.py --noise).
 #   tools/speed/noise_band.sh [NAME...]
 # NAMEs: only those scenes (the others' lines in noise.txt are kept). SEEDS="0 1 2 3 4" (default; 0 is the normal
 # link order), OUT=FILE (default tools/speed/noise.txt), JOBS, QEMU, ROMS as in tools/speed/bench.sh. SCENES: the

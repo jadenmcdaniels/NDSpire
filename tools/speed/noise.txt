@@ -3,6 +3,7 @@
 # of the median, and msModel's spread in ms. An A/B change of msModel inside its scene's band is noise.
 # Measured at 2d7f552, 2026-12-19.
 # scene         host%    ms%  ms_spread  layouts  (tools/speed/noise_band.sh; noise-s0.txt noise-s1.txt noise-s2.txt noise-s3.txt noise-s4.txt)
+# engine: core
 mkds              0.00   1.72       8.40        5
 nsmb              0.00   1.93       3.30        5
 platinum          0.00   0.98       3.30        5

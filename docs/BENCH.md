@@ -18,6 +18,12 @@ tools/calib/cmp_runs.py read noise.txt and judge each scene's msModel change aga
 "within the noise band (±x%)" with the number rather than "within the layout noise". The merge check's 1% slowdown
 limit (PCT) is unchanged.
 
+The bands hold for the engine they were measured with, which noise.txt states (`# engine: core`). A bench.sh table
+states its own in its last line (`engine: core`, or `noods` for bench.sh's default, unmodified NooDS), and a run in
+RUN/engine. The compare tools judge only when both sides are noise.txt's engine: otherwise every scene is "no band"
+and the summary says why. `--engine NAME` (speed_report.py --compare, ci/bench_compare.py) names the engine of a table
+from before tables stated it; heldout_check.sh and the PR bench pass the engine they benched with.
+
 ## M1 baseline: unmodified NooDS (tools/speed/bench.sh baseline)
 
 Host ARM instructions per DS frame (columns as in the bench output). Games: committed run 2026-11-11, re-run (gatecheck) nsmb 50,137,721 and platinum 71,310,589, within 0.01% of 50,137,713 / 71,311,076. Homebrew rows are within 0.06% of nds-nspire table.txt.

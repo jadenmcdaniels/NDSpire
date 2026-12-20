@@ -29,5 +29,5 @@ echo "== base $(git rev-parse --short "$rev")"
 mkdir -p build/bench && cp "$bt/build/bench/heldout-base.txt" build/bench/ || exit 1
 echo "== this tree $(git rev-parse --short HEAD)$(git diff --quiet HEAD || echo ' (uncommitted changes)')"
 SCENES="$lists" tools/speed/bench.sh heldout-new || { echo "Bench failed" >&2; exit 1; }
-python3 tools/speed/speed_report.py --compare build/bench/heldout-base.txt build/bench/heldout-new.txt "$PCT"
+python3 tools/speed/speed_report.py --compare build/bench/heldout-base.txt build/bench/heldout-new.txt "$PCT" --engine "$ENGINE"
 }
