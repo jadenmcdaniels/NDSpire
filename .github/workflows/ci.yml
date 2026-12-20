@@ -1,0 +1,112 @@
+# Public CI (issue #16): the calculator and PC builds and the unit suites on every push to main and every PR. No ROMs
+# are needed: the suites that read them (and those that need the plugin qemu or the NooDS reference tree) are skipped,
+# each with one line, as on a machine without them. The bench runs separately, on a self-hosted runner (bench.yml).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  TAG: "1"   # the toolchain image's tag. It is set in toolchain-image.yml too: change both together.
+
+jobs:
+  # The image build-test runs in: ci/toolchain.Dockerfile, published by toolchain-image.yml from main. The push to main
+  # that changes TAG starts this workflow and the image's build together, so the image is not there yet: this job waits
+  # for it while a Toolchain image run on main is queued or running, and fails within minutes if none is. The package is
+  # public, so it is read without a login, which is also what lets a fork's PR pull it.
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      actions: read
+    outputs:
+      ref: ${{ steps.wait.outputs.ref }}
+    steps:
+      - name: Wait for the toolchain image
+        id: wait
+        env:
+          OWNER: ${{ github.repository_owner }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${OWNER,,}/ndspire-toolchain:$TAG"
+          echo "ref=$image" >> "$GITHUB_OUTPUT"
+          # Given up only when the image is missing and no run is building it on three passes in a row: the image's run
+          # may not be listed in the first minutes, one failed answer from gh or GHCR is not a verdict, and a run that
+          # ends between the two checks of one pass has just published the image.
+          idle=0
+          for try in $(seq 1 110); do
+            if docker manifest inspect "$image" >/dev/null 2>&1; then echo "$image is published"; exit 0; fi
+            building=$(gh run list -R "$GITHUB_REPOSITORY" --workflow toolchain-image.yml --branch main --limit 20 \
+                         --json status --jq '[.[] | select(.status != "completed")] | length') || building=unknown
+            if [ "$building" = 0 ]; then idle=$((idle + 1)); else idle=0; fi
+            if [ "$idle" -ge 3 ]; then
+              echo "::error::$image is not published (or not public) and no Toolchain image run on main is building it"
+              exit 1
+            fi
+            echo "$image is not published yet (Toolchain image runs on main in progress: $building); waiting"
+            sleep 60
+          done
+          echo "::error::$image was still not published after $try minutes"
+          exit 1
+
+  build-test:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      image: ${{ needs.image.outputs.ref }}
+    env:
+      CAPMEM: "off"                          # tools/capmem.sh: no systemd user session here; the runner is the sandbox
+      CCACHE_DIR: ${{ github.workspace }}/../ccache
+      CCACHE_MAXSIZE: 2G
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/../ccache
+          key: ccache-1-${{ github.sha }}
+          restore-keys: ccache-1-
+
+      - name: Toolchain
+        run: |
+          arm-none-eabi-gcc --version | head -1
+          qemu-arm --version | head -1
+          ccache -z >/dev/null
+
+      - name: make tns
+        shell: bash
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" tns 2>&1 | tee build-tns.log
+          # The modules built without the stale PGO profile (tools/pgo_cc.sh) as annotations on the run
+          grep -h '^warning: PGO' build-tns.log | sort -u | sed 's/^warning: /::warning title=PGO::/' || true
+
+      - name: make pc
+        run: make -j"$(nproc)" pc
+
+      - name: make test
+        run: make -j"$(nproc)" test
+
+      - name: ccache stats
+        if: always()
+        run: ccache -s || true
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: NDSpire-${{ github.sha }}
+          path: |
+            _NDSpire.tns
+            build/tns/nds4nspire.elf
+          if-no-files-found: error
+          retention-days: 14

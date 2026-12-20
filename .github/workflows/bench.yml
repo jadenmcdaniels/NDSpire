@@ -1,0 +1,213 @@
+# The speed bench on each PR (issue #16), on a self-hosted runner that has the bench ROMs, which cannot be published.
+# tools/speed/bench.sh (ENGINE=core: the qemu ARM926 cache model, every scene of tools/speed/games.txt and scenes.txt)
+# runs on the PR's base and on its head, and ci/bench_compare.py posts the change as one PR comment, updated in place.
+# What is benched is the PR merged onto its base (refs/pull/N/merge) against that base. The base's table is kept on the
+# runner by commit and runner setup (qemu, toolchain, ROMs), so main is benched once per commit, not once per PR.
+#
+# The runner (labels: self-hosted, linux, ndspire-bench) supplies in its environment (the runner's .env file):
+#   NSPIRE_TOOLS      a script that puts the Ndless toolchain on PATH (README "Building from source")
+#   NDSPIRE_TESTROMS  the homebrew test ROMs;  NDSPIRE_GAMES  the bench game dumps (mkds, nsmb, platinum)
+#   QEMU              the plugin-enabled qemu-arm 10.2.1 (README "Tests": QEMU_PLUGIN_DIR)
+#   BENCH_CACHE       optional: where base tables are kept (default ~/ndspire-bench-cache)
+#   BENCH_JOBS        optional: scenes at a time (default 3)
+#   CAPMEM=off        if the runner's service has no systemd user session (tools/capmem.sh)
+#
+# Code from a PR runs on that machine, beside the ROMs. So only branches of this repository are benched
+# automatically; a PR from a fork is benched only when a maintainer starts this workflow by hand with its number and
+# the head commit they read, and only while the PR is still at that commit. The saved base tables are writable by the
+# job's user, so a PR's own code could alter them: if one looks wrong, delete BENCH_CACHE and the base is benched again.
+#
+# The job that runs the PR's code (bench) has a read-only token and its checkouts do not keep it on disk. The comment
+# is posted by a second job (comment) on a GitHub-hosted runner, which alone may write to PRs and runs no PR code: it
+# gets the comment's text from the bench job as an artifact.
+name: Bench
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR number to bench
+        required: true
+      sha:
+        description: The PR head commit you read (full SHA); the run stops if the PR has moved past it
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, linux, ndspire-bench]
+    timeout-minutes: 600
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+      head: ${{ steps.pr.outputs.head }}
+    steps:
+      # The runner's workspace outlives the job. Without this a run that fails early would upload the results and logs
+      # the run before it left there, another PR's, as its own; and the checkouts would reuse pr/.git and base/.git,
+      # where the code of the PR benched before could have left git config or hooks to run in this one.
+      - name: Clear the last run
+        run: rm -rf results pr base
+
+      # What is benched: the PR's merge commit (refs/pull/N/merge) against its first parent, the base branch's tip it
+      # was merged onto, so the change shown is the PR's own even when the base has moved on since it branched.
+      - name: Find the PR
+        id: pr
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const dispatch = context.eventName === 'workflow_dispatch';
+            const number = Number(dispatch ? context.payload.inputs.pr : context.payload.pull_request.number);
+            if (!Number.isInteger(number) || number <= 0) return core.setFailed(`not a PR number: ${context.payload.inputs.pr}`);
+            const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
+            let head, merge;
+            if (dispatch) {
+              // Only the commit the maintainer read is run: a fork can push between the review and the run.
+              head = context.payload.inputs.sha.trim();
+              if (pr.head.sha !== head)
+                return core.setFailed(`PR #${number} is at ${pr.head.sha}, not ${head}: read the new commits, then run again with that SHA`);
+              merge = pr.merge_commit_sha;
+              if (!pr.mergeable || !merge) return core.setFailed(`PR #${number} has no merge commit (conflicts, or GitHub is still computing it)`);
+            } else {
+              head = context.payload.pull_request.head.sha;
+              merge = context.sha;
+            }
+            core.setOutput('number', String(number));
+            core.setOutput('head', head);
+            core.setOutput('merge', merge);
+            core.setOutput('base_ref', pr.base.ref);
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.pr.outputs.merge }}
+          path: pr
+          fetch-depth: 2
+          persist-credentials: false   # the PR's code runs in this job: leave no token in .git for it to read
+
+      - name: Check the merge commit
+        id: base
+        env:
+          HEAD_SHA: ${{ steps.pr.outputs.head }}
+        run: |
+          [ "$(git -C pr rev-parse HEAD^2)" = "$HEAD_SHA" ] || { echo "the merge commit's PR parent is not $HEAD_SHA"; exit 1; }
+          echo "sha=$(git -C pr rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.base.outputs.sha }}
+          path: base
+          persist-credentials: false
+
+      # The runner's setup that the numbers depend on besides the commit: the base table saved for a commit is reused
+      # only while these are the same, so a qemu, toolchain or ROM change benches the base again.
+      - name: Fingerprint the runner
+        id: env
+        run: |
+          # shellcheck source=/dev/null
+          command -v arm-none-eabi-gcc >/dev/null || . "$NSPIRE_TOOLS"
+          fp=$( {
+            "$QEMU" --version | head -1; sha256sum "$QEMU" | cut -d' ' -f1
+            arm-none-eabi-gcc --version | head -1
+            find -L "$NDSPIRE_TESTROMS" "$NDSPIRE_GAMES" -maxdepth 1 -name '*.nds' -printf '%f %s %T@\n' 2>/dev/null | sort
+          } | sha256sum | cut -c1-12)
+          echo "fp=$fp" >> "$GITHUB_OUTPUT"
+          echo "runner fingerprint $fp"
+
+      - name: Bench the base (${{ steps.pr.outputs.base_ref }})
+        env:
+          SHA: ${{ steps.base.outputs.sha }}
+          FP: ${{ steps.env.outputs.fp }}
+        run: |
+          # shellcheck source=/dev/null
+          command -v arm-none-eabi-gcc >/dev/null || . "$NSPIRE_TOOLS"
+          cache=${BENCH_CACHE:-$HOME/ndspire-bench-cache}
+          key="$cache/$SHA-$FP.txt"
+          mkdir -p "$cache" results
+          if [ -s "$key" ]; then
+            echo "base $SHA: benched before on this runner setup ($key)"
+          else
+            (cd base && ENGINE=core JOBS=${BENCH_JOBS:-3} tools/speed/bench.sh ci-base)
+            cp base/build/bench/ci-base.txt "$key.new" && mv "$key.new" "$key"
+          fi
+          cp "$key" results/base.txt
+
+      - name: Bench the PR
+        run: |
+          # shellcheck source=/dev/null
+          command -v arm-none-eabi-gcc >/dev/null || . "$NSPIRE_TOOLS"
+          (cd pr && ENGINE=core JOBS=${BENCH_JOBS:-3} tools/speed/bench.sh ci-pr)
+          cp pr/build/bench/ci-pr.txt results/pr.txt
+
+      - name: Compare
+        env:
+          NUMBER: ${{ steps.pr.outputs.number }}
+          BASE: ${{ steps.base.outputs.sha }}
+          HEAD: ${{ steps.pr.outputs.head }}
+          BASE_REF: ${{ steps.pr.outputs.base_ref }}
+        run: |
+          {
+            echo '<!-- ndspire-bench -->'
+            echo "### Bench: #$NUMBER (${HEAD:0:7}) merged onto $BASE_REF ${BASE:0:7}"
+            echo
+            python3 pr/ci/bench_compare.py results/base.txt results/pr.txt --base-name "$BASE_REF" --pr-name "#$NUMBER"
+            echo
+            echo "<sub>tools/speed/bench.sh, ENGINE=core: host instructions per DS frame and the ARM926 model's ms per" \
+                 "frame at 396 MHz (docs/BENCH.md). [Run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)</sub>"
+          } > results/comment.md
+          cat results/comment.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bench-${{ steps.pr.outputs.number }}-${{ steps.pr.outputs.head }}
+          path: |
+            results/
+            pr/build/speed-arm/runs/ci-pr/*.log
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bench-comment-${{ steps.pr.outputs.number }}-${{ steps.pr.outputs.head }}
+          path: results/comment.md
+          if-no-files-found: error
+          retention-days: 1
+
+  # Apart from the bench job, so the token that may write to PRs never reaches the machine that ran the PR's code.
+  # The comment's text was written there, so it is only ever posted as text, and only if it is the bench's comment.
+  comment:
+    needs: bench
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: bench-comment-${{ needs.bench.outputs.number }}-${{ needs.bench.outputs.head }}
+          path: comment
+
+      - name: Post the comment
+        uses: actions/github-script@v9
+        env:
+          NUMBER: ${{ needs.bench.outputs.number }}
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- ndspire-bench -->';
+            const body = fs.readFileSync('comment/comment.md', 'utf8');
+            if (!body.startsWith(marker)) return core.setFailed('comment.md is not the bench comment');
+            const issue_number = Number(process.env.NUMBER);
+            const comments = await github.paginate(github.rest.issues.listComments, { ...context.repo, issue_number });
+            const mine = comments.find(c => c.user.type === 'Bot' && c.body.startsWith(marker));
+            if (mine) await github.rest.issues.updateComment({ ...context.repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ ...context.repo, issue_number, body });

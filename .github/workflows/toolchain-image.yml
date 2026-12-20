@@ -1,0 +1,66 @@
+# Builds ci/toolchain.Dockerfile (Ndless SDK + arm-none-eabi GCC 14.2 + qemu-arm) and publishes it to GHCR as
+# ghcr.io/OWNER/ndspire-toolchain:TAG, the image ci.yml runs in. Building the GCC toolchain takes most of an hour, so it
+# runs only when the Dockerfile or this file changes, or by hand. Only main publishes TAG; a push from another branch
+# of this repository publishes TAG-BRANCH (e.g. 1-my-branch) instead, so trying an image never replaces the one every
+# other run uses: to test against it, point that branch's ci.yml at the TAG-BRANCH image. Change TAG here and in
+# ci.yml together: after that merge ci.yml waits for this workflow's run on main to publish the new TAG. The package
+# must stay public: ci.yml pulls it without a login.
+name: Toolchain image
+
+on:
+  push:
+    paths:
+      - ci/toolchain.Dockerfile
+      - .github/workflows/toolchain-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+# One build per branch at a time: a newer push stops the build before it, which would publish the same tag.
+concurrency:
+  group: toolchain-image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TAG: "1"
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag
+        id: tag
+        env:
+          BRANCH: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          image="ghcr.io/${OWNER,,}/ndspire-toolchain"
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            echo "tag=$image:$TAG" >> "$GITHUB_OUTPUT"
+          else
+            safe=$(printf '%s' "$BRANCH" | tr -c 'A-Za-z0-9_.-' '-' | cut -c1-100)
+            echo "tag=$image:$TAG-$safe" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: ci
+          file: ci/toolchain.Dockerfile
+          push: true
+          tags: ${{ steps.tag.outputs.tag }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
