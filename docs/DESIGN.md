@@ -154,21 +154,29 @@ This is needed because `rd_ptr`/`wr_ptr` copy 8 bytes (`mem_access.h:15-16, 23, 
 
 The initial pinned set is {r0, r1, r2, r3, r4, r5, sp} in both ARM and Thumb, so interworking needs no register reshuffle. M3 replaces it with the set from an execution-weighted register histogram of the three games. Per-mode maps, as in gpSP (arm_emit.h:170-243), are used only if the histogram gains more than interworking costs. For reference, gpSP's GBA data has r0-r7 at 95.4% of Thumb register references (arm_emit.h:127-166).
 
-**Emission costs** (fast paths, executed host instructions per guest instruction):
+**Emission costs** (fast paths, executed host instructions per guest instruction). "Design" is the estimate this
+plan was written with, and the CPU-M3-REPORT projection used it. "As built" is what M4 emitted, measured: the
+translated words per record come from `tools/cpu/jit_dense.py` and its stage-1 counters (EXP-0007 MKDS, EXP-0009
+NSMB, ARM9 code), and the stub fast paths are counted from `src/core/jit/jit_stubs.S`. qemu counts a conditional
+instruction whose condition fails, so the counts include those. Start a projection from the "as built" column and
+add the I-misses: they decided every M4 stage (docs/BENCH.md, "Predicted and measured"). After a JIT change that
+moves a class, update its row with the new measurement.
 
-| Class | Host cost | Notes |
-|---|---|---|
-| ALU, MUL/MLA/long multiply, CLZ, QADD/QSUB/QDADD/QDSUB, SMULxy/SMLAxy/SMULWy/SMLAWy/SMLALxy (DSP ops ARM9 only) | 1, condition field kept | +1 LDR per memory-resident source, +1 STR per memory-resident destination; a PC operand becomes a 1-2 instruction constant (gpSP arm_disect_imm_32bit, arm_emit.h:247-339). DraStic's AArch64 overheads all disappear: the b.cond skip (emit_alu_imm.c:41-56), carry merges (121-133) and shift helpers (memhooks.S:3328-3416) |
-| PC-relative literal load | 1-2 | Folded to MOV/MVN/MOV+ORR or a per-block host literal pool (emit.c:951-982, 1485-1545). The literal's granule is marked as code; `main_ram_written_words` stops folding words that are written as data |
-| LDR/STR/LDRH/LDRB/LDRSx to RAM | ~10 load, ~11 store | Call site `add r0,Rn,#imm; bl ld32; mov Rd,r0` (stores also `mov r1,Rs`) plus a shared stub (below). The flags-live stub variant adds mrs/msr (+2) |
-| LDRD/STRD (ARM9) | ~12 | Split into two word accesses through one stub (memhooks.S:174-190); host LDRD needs 8-byte alignment |
-| LDM/STM | 6 + n | Translated once, checking both the first and the last word's page (DraStic checks only the first, memhooks.S:1357-1369). DTCM transfers skip the SMC check, because the ARM9 never fetches code from DTCM |
-| B/BL direct | 1-3 forward; +2 (flags dead) or +4 (flags live) when the exit carries a cycle check | Linked, 24-bit B, ±32 MB |
-| BX, POP {pc}, LDR pc, MOV pc | ~12-16 on a hit, check included | 256-entry lookaside per CPU (3 KB) probed flag-free with CLZ; a miss goes to a 16K-bucket C hash. gpSP's 256 KB hash missed the 8 KB D-cache on nearly every lookup (gpSP notes 625-629, EXP-0058) |
-| MRC p15 | 1-2 | Loads from the state block |
-| MCR p15 | C call (~40-80, rare) | TCM base/size rewrite TLB entries; c7,c0,4 and c7,c8,2 halt; c7,c5,x is used as an SMC hint |
-| SWI | Direct C call into NooDS HLE | LZ77/Huff/RLE/BitUnPack/Diff/CpuSet/CpuFastSet/Div/Sqrt/CRC16 (hle_bios.cpp:111-806). Decompressors write through the page-chunked `bus_write_block()` (§2.2). IntrWait/VBlankIntrWait/Halt halt the CPU |
-| Weighted target | ≤ 8 at M4, ≤ 5.7 at M6, ~4.1 with fastmem (M7) | NooDS measured 91.8-120.1 (ARM9) and 90.9-91.7 (ARM7) host instructions per guest instruction on the three games. 5.7 = the first synthesis's 5.3 + 0.4 for the flag-strip and alignment instructions in the stubs (review items 1, 2) |
+| Class | Design | As built (M4, measured) | Notes |
+|---|---|---|---|
+| ALU, MUL/MLA/long multiply, CLZ, QADD/QSUB/QDADD/QDSUB, SMULxy/SMLAxy/SMULWy/SMLAWy/SMLALxy (DSP ops ARM9 only) | 1, condition field kept | 1.45-1.5 words a record (unpinned guest registers through the state block included) | +1 LDR per memory-resident source, +1 STR per memory-resident destination; a PC operand becomes a 1-2 instruction constant (gpSP arm_disect_imm_32bit, arm_emit.h:247-339). DraStic's AArch64 overheads all disappear: the b.cond skip (emit_alu_imm.c:41-56), carry merges (121-133) and shift helpers (memhooks.S:3328-3416) |
+| PC-relative literal load | 1-2 | Since cpu4's literal folding (BENCH "cpu4: literal folding"): emit_const's MOV/ORR sequence, +1 STR when rd is not pinned. Before that, a stub9_ld32 call like any load | Folded to MOV/MVN/MOV+ORR or a per-block host literal pool (emit.c:951-982, 1485-1545). The literal's granule is marked as code; `main_ram_written_words` stops folding words that are written as data |
+| LDR/STR/LDRH/LDRB/LDRSx to RAM | ~10 load, ~11 store | Call site 3.9-4.1 words, plus the stub. ARM9 stub: LDRB/LDRSB 8, LDRH/LDRSH 9, LDR 11 (it tests alignment with `tst`, so it saves and restores the flags), STR/STRH 9 (11 from a pinned source above guest r3), STRB 8. ARM7 stub: loads 11, stores 14-15 (flags saved, 256 MB range guard). About 12-15 in all on the ARM9 and 15-19 on the ARM7 | Every stub loads the TLB pointer (+1, CPU-M4-PLAN 9: the state block is not below the TLB). The ARM9 byte and halfword stubs branch through the pc on the flag bit, so they change no flags (CPU-M4-PLAN 9) |
+| LDRD/STRD (ARM9) | ~12 | not measured separately | Split into two word accesses through one stub (memhooks.S:174-190); host LDRD needs 8-byte alignment |
+| LDM/STM | 6 + n | LDM 11.5 words in the block (MKDS; NSMB 18.8), STM 10.4 (NSMB 10.7), plus 14 in stub9_blkr/blkw's page check; ARM9 push/pop through stub9_spia/spdb +4 (EXP-0089/0090). About 25 an LDM on MKDS (11.5 + 14) | Translated once, checking both the first and the last word's page (DraStic checks only the first, memhooks.S:1357-1369). DTCM transfers skip the SMC check, because the ARM9 never fetches code from DTCM |
+| B/BL direct | 1-3 forward; +2 (flags dead) or +4 (flags live) when the exit carries a cycle check | Exit 2 words, check point or not; the check is the target's 3-word checked entry. BL 5.0 words. Block head + exits 7.5-7.9 words a block (MKDS 4 + 3.5) | Flags-dead `subs r12; blmi` is not used anywhere (CPU-M4-PLAN 9). Linked, 24-bit B, ±32 MB |
+| BX, POP {pc}, LDR pc, MOV pc | ~12-16 on a hit, check included | ARM probe 12-13 on a first-way hit, 16-17 on the second way (Thumb +1), plus the call site. 1024 sets, 2 ways: 84-87% hit (stage 2) | 256 entries missed 16-36% (CPU-M4-PLAN 9). Originally: a 256-entry lookaside per CPU (3 KB) probed flag-free with CLZ, a miss going to a 16K-bucket C hash. gpSP's 256 KB hash missed the 8 KB D-cache on nearly every lookup (gpSP notes 625-629, EXP-0058) |
+| MRC p15 | 1-2 | C case (jit_sys) | Loads from the state block |
+| MCR p15 | C call (~40-80, rare) | C case (jit_sys); c7 MCRs keep the slice since M4 stage 3 | TCM base/size rewrite TLB entries; c7,c0,4 and c7,c8,2 halt; c7,c5,x is used as an SMC hint |
+| SWI | Direct C call into NooDS HLE | as designed | LZ77/Huff/RLE/BitUnPack/Diff/CpuSet/CpuFastSet/Div/Sqrt/CRC16 (hle_bios.cpp:111-806). Decompressors write through the page-chunked `bus_write_block()` (§2.2). IntrWait/VBlankIntrWait/Halt halt the CPU |
+| Not in the design: slow (I/O) access | - | ~115-200 before the device's handler (M4 stage 1; per-site I/O thunks since stage 3) | MKDS 8.6K a frame at stage 1, the largest cost outside the translated code (EXP-0007) |
+| Not in the design: slice switch | ~12 (coroutine) | 60-70 (stub_hit + stub_leave + stub_run's loop + the entry) | CPU-M4-PLAN 10 |
+| Weighted target | ≤ 8 at M4, ≤ 5.7 at M6, ~4.1 with fastmem (M7) | M4 stage 1, translated code + stubs: 8.1 / 6.8 / 9.0 (MKDS / NSMB / Platinum; projected 6.37 / 5.46 / 6.35). All CPU buckets: 20.0 / 12.4 / 34.7 at stage 1, 18.4 / 11.7 / 32.0 at stage 2 (accounting A). Later stages were measured in model ms | NooDS measured 91.8-120.1 (ARM9) and 90.9-91.7 (ARM7) host instructions per guest instruction on the three games. 5.7 = the first synthesis's 5.3 + 0.4 for the flag-strip and alignment instructions in the stubs (review items 1, 2) |
 
 **Memory stub** (shared, reached by `bl`). gpSP measured that shared stubs win on the 16 KB I-cache: translated code went from 488 to 315 KB and game time from 5.8 to 5.2 ms (gpSP notes 557-561, EXP-0058). A TLB entry is `(host − guest) | flags` with bit0 = read-slow, bit1 = write-slow, bit2 = ignore byte writes. The flag bits are stripped before the bias is used (DraStic shifts them out, memhooks.S:20-22). The word-load fast path:
 ```

@@ -24,6 +24,40 @@ RUN/engine. The compare tools judge only when both sides are noise.txt's engine:
 and the summary says why. `--engine NAME` (speed_report.py --compare, ci/bench_compare.py) names the engine of a table
 from before tables stated it; heldout_check.sh and the PR bench pass the engine they benched with.
 
+## Predicted and measured (issue #13)
+
+Plans set targets from cost models (DESIGN.md 2.1's per-class costs, a what-if, a miss-weighted estimate). Nobody
+compared those predictions with the results afterwards, so the models never improved: the ledger below shows that
+the per-class model and the stage targets came in short, again and again. So for every speed change:
+
+- **Before**: the section, or its EXP entry's `predicted:` header, states the expected gain per scene in the unit
+  that will be measured (model ms, host instructions, host per guest). It also says what the number rests on: which
+  DESIGN 2.1 rows, which counters, which run.
+- **After**: one line in the same section, `Predicted / measured:`, gives each prediction beside its measurement and
+  the ratio measured gain / predicted gain. A gain inside the noise band counts as 0.
+- **A miss outside 0.8-1.25x** gets one more line naming the assumption that failed. If that assumption was a DESIGN
+  2.1 cost, correct the row in the same change, with the value measured from the JIT's counters
+  (`tools/cpu/jit_prof.py` for stubs and C paths, `tools/cpu/jit_dense.py` for host words by guest class,
+  `tools/cpu/jit_table.py` for host per guest). The next projection then starts from measured numbers.
+
+Ledger of the CPU predictions so far. A ratio is the measured gain over the predicted gain, or the predicted cost
+over the measured cost for an absolute figure. Below 1 means the plan was too optimistic.
+
+| change | predicted, and from what | measured | ratio | why it missed |
+|---|---|---|---|---|
+| M4 JIT, translated code + stubs (CPU-M3-REPORT) | 6.37 / 5.46 / 6.35 host per guest (MKDS / NSMB / Platinum), DESIGN 2.1 fast paths | 8.1 / 6.8 / 9.0 (stage-1 code, stubs counted; CPU-M4-PLAN 10) | 0.79 / 0.80 / 0.71 | no flag-dead checks, +1 TLB pointer load per access, 1024-set lookaside still missing 13-16%; CPU-M4-PLAN 9-10 |
+| M4 gate, all CPU buckets (DESIGN 2.1) | <= 8 host per guest | 20.0 / 12.4 / 34.7 (m4-jit-e, accounting A) | 0.40 / 0.65 / 0.23 | the model had no row for the dispatcher, slow I/O accesses (~115-200 each) or slice switches (60-70, not 12) |
+| M4 stage 2: CPU model ms (accounting A) | 92.6 / 41.7 / 141.1 -> 45 / 22 / 70 (-47.6 / -19.7 / -71.1) | 93.5 / 41.9 / 137.7 -> 90.6 / 40.9 / 139.9 (-2.9 / -1.0 / +2.2) | 0.06 / 0.05 / -0.03 | I-misses set the cost, not instruction counts. The plan cut instructions, and I-misses moved -6% / -1% / +6% |
+| M4 stage 3: CPU model ms | 95.5 / 43.3 / 145.3 -> 60 / 28 / 90 | 71.7 / 32.6 / 98.8 | 0.67 / 0.70 / 0.84 | |
+| M4 stage 4: CPU model ms | 71.2 / 32.5 / 93.2 -> 52.4 / 24 / 68.6 | 62.6 / 29.6 / 73.6 | 0.46 / 0.34 / 0.80 | EXP-0009 |
+| M4 stage 5: nsmb-intro CPU / I/O / irq / slices, Platinum CPU | 94.8 -> 68; 24.4 -> 12; 16.2 -> 3; 15.3 -> 9; -20% | 64.0; 7.3; 4.3; 11.7; -25% | 1.15; 1.38; 0.90; 0.57; 1.25 | slices: EXP-0010 |
+| jit-dense, push / pop stubs (EXP-0089) | per-item ms from the words' share of their lines' misses | every cell faster | 0.85-1.09 (estimates 0.92-1.18x the measured gains) | |
+
+Only EXP-0089's miss-weighted estimate landed inside 0.8-1.25x on every scene. The projection from instruction counts
+alone (first row) came in 20-30% short. The stage targets were mostly short, often by half or more. On the ARM926,
+I-misses decide the cost, and the per-class table did not count them. DESIGN 2.1's table now has an "as built"
+column of measured costs. A projection should start from that column and then add the misses.
+
 ## M1 baseline: unmodified NooDS (tools/speed/bench.sh baseline)
 
 Host ARM instructions per DS frame (columns as in the bench output). Games: committed run 2026-11-11, re-run (gatecheck) nsmb 50,137,721 and platinum 71,310,589, within 0.01% of 50,137,713 / 71,311,076. Homebrew rows are within 0.06% of nds-nspire table.txt.
@@ -448,6 +482,10 @@ NSMB 21K / 1K, 8.2; 10K / 0K, 3.6; 3K / 4K, 3.1; 24K / 15K, 15.6; 17K / 10K, 10.
 - Against the design's gate (<= 8 host per guest at M4): **not met**: 20.0 / 12.4 / 34.7 with everything the CPU
   buckets hold; 4.5 / 3.9 / 5.6 for the translated code and its stubs alone (jit9 + jit7 + stubs). The difference is
   the dispatcher and the C paths (EXP-0006, "Left").
+- Predicted / measured: the CPU-M3-REPORT projection said 6.37 / 5.46 / 6.35 host per guest (translated code + stubs,
+  DESIGN 2.1 fast paths), and stage 2 measured 8.1 / 6.8 / 9.0 with the memory stubs counted (0.79 / 0.80 / 0.71).
+  The gate said <= 8 all in, and the measurement was 20.0 / 12.4 / 34.7. Per-class corrections: DESIGN 2.1,
+  "as built" column.
 - Compile cost: 13-20 blocks a frame were decoded in these windows by the interpreter (M3 report); in a window every
   block is compiled once after the state load (MKDS 3,413 + 674 blocks, 648 KB of code, 1 flush at the load);
   jit_compile and the emitter are not in the 40 busiest functions of any scene.
@@ -567,6 +605,8 @@ Against the stage-2 targets: CPU model ms 45 / 22 / 70 (half of the brief's 92.6
 40.9 / 139.9; B: 102.0 / 46.4 / 149.3); host per guest <= 10 / 10 / 16: **not reached** (A: 18.4 / 11.7 / 32.0); I-misses down
 by a third: not reached (-6% MKDS, -1% NSMB, +6% Platinum). The frame's model ms went down 1.2% / 3.4% / 4.8%, most of it in the
 io bucket (Memory's layers, which the direct I/O calls skip).
+Predicted / measured (CPU model ms, accounting A): -47.6 / -19.7 / -71.1 predicted, -2.9 / -1.0 / +2.2 measured from
+j2-base (0.06 / 0.05 / -0.03). The plan cut instructions, but the I-misses that cost the time barely moved.
 
 ## gx1: device traffic and the scheduler (branch m6/gx1 on master 2a2cefa), 2026-11-29: `FUNCS=60 SCENES=build/bench/games_CONFIG.txt ENGINE=core JOBS=3 tools/speed/bench.sh LABEL mkds nsmb platinum`
 
@@ -634,6 +674,8 @@ Against the brief's targets (CPU buckets with the stubs, model ms: MKDS 93 -> 60
 in them down by a third), from j3-base: MKDS 95.5 -> 71.7 (-25%), NSMB 43.3 -> 32.6 (-25%), Platinum 145.3 -> 98.8 (-32%):
 **not reached** (11.7 / 4.6 / 8.8 ms short); I+D misses 245K -> 191K (-22%), 109K -> 82K (-25%), 391K -> 270K (-31%). The whole
 frame: 181.9 -> 156.5 (-14%), 70.6 -> 58.0 (-18%), 213.9 -> 160.2 (-25%). Stale fetches 0 in every run.
+Predicted / measured (CPU model ms from j3-base): -35.5 / -15.3 / -55.3 predicted, -23.8 / -10.7 / -46.5 measured
+(0.67 / 0.70 / 0.84).
 
 calcjit (the same + rendering: `r3d=fast slices=1 jit=1`), final tree against master 2a2cefa's run
 (notes/bench-calc-2a2cefa.md), host instructions / model ms a frame: MKDS 29.28M / 301.7 -> 27.75M / 278.0, NSMB 8.85M /
@@ -746,6 +788,7 @@ Host instructions a frame: 9.51M / 3.69M / 7.49M -> 8.74M / 3.52M / 6.66M. Again
 the same proportion: MKDS 71.2 -> 52.4, Platinum 93.2 -> 68.6): **not reached**: MKDS 62.6 (-12.1%), NSMB 29.6 (-8.9%),
 Platinum 73.6 (-21.0%); the whole frame 134.0 -> 119.7 (-10.7%), 53.1 -> 49.1 (-7.5%), 136.8 -> 115.6 (-15.5%). Stale
 fetches 0 in every run. What stands in the way: EXP-0009.
+Predicted / measured (CPU model ms): -18.8 / -8.5 / -24.6 predicted, -8.6 / -2.9 / -19.6 measured (0.46 / 0.34 / 0.80).
 
 calcjit (`r3d=fast slices=1 jit=1`, both screens drawn), final tree (bench j4-final2-cj) against master bbe9a41's mm-calcjit,
 host instructions / model ms a frame: MKDS 23.17M / 251.6 -> 22.68M / 238.7, NSMB 7.28M / 108.2 -> 7.11M / 104.3, Platinum
@@ -995,6 +1038,8 @@ Against the brief's targets: CPU side of the cutscene 94.8 -> 64.0 (target 68: r
 target -20%: reached), nsmb 30.3 -> 25.6 (not slower: reached), the cutscene's I/O 24.4 -> 7.3 (target 12: reached);
 its interrupt path 16.2 -> 4.3 (target 3: **not reached**) and its slices 15.3 -> 11.7 (target 9: **not reached**). What
 stands in the way: EXP-0010. Stale fetches 0 in every run.
+Predicted / measured (model ms): nsmb-intro CPU -26.8 / -30.8 (1.15), its I/O -12.4 / -17.1 (1.38), interrupt path
+-13.2 / -11.9 (0.90), slices -6.3 / -3.6 (0.57); Platinum CPU -20% / -25% (1.25).
 
 ## v2d2: the 2D renderer on the scenes shown on the calculator (branch m5/v2d2 on master 5d251a8), 2026-11-30
 

@@ -19,7 +19,8 @@ area: cpu           # cpu | jit | g2d | r3d | geom | spu | sched | sram | fe | h
 date: 2026-11-28
 branch: m3/cpu2     # optional
 bar: ...            # optional: the gain it had to show to be kept
-result: ...         # one line: the measured outcome
+predicted: ...      # speed work: the expected gain per scene, and what it rests on (DESIGN 2.1 rows, counters)
+result: ...         # one line: the measured outcome; with `predicted`, the ratio measured / predicted
 ---
 ```
 

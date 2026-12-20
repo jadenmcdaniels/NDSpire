@@ -185,8 +185,9 @@ Why (docs/CPU-M4-PLAN.md sections 9-10):
 - a slice switch costs about 60-70 instructions, not about 12;
 - a 256-entry lookaside missed 16-36% of the indirect branches.
 
-DESIGN.md 2.1's per-class costs, which this projection used, predate these measurements. Measurements: docs/BENCH.md
-"CPU M4" and "CPU M4 stage 2".
+This projection used DESIGN.md 2.1's per-class costs, which predate these measurements. That table now has a column
+of measured costs ("as built"), and docs/BENCH.md "Predicted and measured" sets the rule for projections that
+follow. Measurements: docs/BENCH.md "CPU M4" and "CPU M4 stage 2".
 
 ## Reproducing this report
 
