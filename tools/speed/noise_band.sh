@@ -7,7 +7,8 @@ if [ -z "$CAPMEM_IN" ]; then d=$(cd "$(dirname "$0")" && pwd); while [ ! -x "$d/
 # change counts as a win only if it beats its scene's band.
 #   tools/speed/noise_band.sh [NAME...]
 # NAMEs: only those scenes (the others' lines in noise.txt are kept). SEEDS="0 1 2 3 4" (default; 0 is the normal
-# link order), OUT=FILE (default tools/speed/noise.txt), SCENES, JOBS, QEMU, ROMS as in tools/speed/bench.sh. Tables:
+# link order), OUT=FILE (default tools/speed/noise.txt), JOBS, QEMU, ROMS as in tools/speed/bench.sh. SCENES: the
+# scene lists (default bench.sh's and tools/speed/heldout.txt, so it needs the held-out dumps as well). Tables:
 # build/bench/noise-sSEED.txt. Measure again when the code changes much (a new subsystem, the ordering file).
 set -uo pipefail
 {
@@ -15,6 +16,8 @@ cd "$(dirname "$0")/../.."
 SEEDS=${SEEDS:-0 1 2 3 4}
 OUT=${OUT:-tools/speed/noise.txt}
 export ENGINE=core
+# bench.sh's lists and the held-out scenes, which tools/speed/heldout_check.sh judges against their bands too
+export SCENES=${SCENES:-tools/speed/games.txt tools/speed/boot.txt tools/speed/scenes.txt tools/speed/heldout.txt}
 tables=()
 for s in $SEEDS; do
     [[ "$s" =~ ^[0-9]+$ ]] || { echo "SEEDS must be non-negative integers" >&2; exit 1; }
@@ -35,10 +38,11 @@ new=$(python3 tools/speed/speed_report.py --noise "${tables[@]}") || exit 1
     printf '%s\n' "$new" | sed '1d'
     # scenes measured before and not this time
     if [ -r "$OUT" ]; then
-        grep -v '^#' "$OUT" | while read -r line; do
+        while read -r line; do
             name=${line%% *}
-            [ -n "$name" ] && ! printf '%s\n' "$new" | grep -q "^$name " && printf '%s\n' "$line"
-        done
+            case "$name" in ''|'#'*) continue;; esac
+            if ! grep -q "^$name " <<< "$new"; then printf '%s\n' "$line"; fi
+        done < "$OUT"
     fi
 } > "$OUT.new" && mv "$OUT.new" "$OUT" || exit 1
 cat "$OUT"

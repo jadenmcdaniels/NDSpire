@@ -51,7 +51,7 @@ def main():
     out = ['| scene | host/frame %s | host/frame %s | change | ms/frame %s | ms/frame %s | change | noise band |'
            % (base_name, pr_name, base_name, pr_name),
            '|---|---:|---:|---:|---:|---:|---:|---|']
-    worse, faster, slower = [], [], []
+    worse, faster, slower, unbanded = [], [], [], []
     for scene in list(base) + [s for s in pr if s not in base]:
         if scene not in base or scene not in pr:
             b, p = base.get(scene), pr.get(scene)
@@ -66,7 +66,7 @@ def main():
             worse.append(scene)
         band = bands[scene][1] if scene in bands else None
         v = verdict(dm, band)
-        {'faster': faster, 'slower': slower}.get(v, []).append(scene)
+        {'faster': faster, 'slower': slower, 'no band': unbanded}.get(v, []).append(scene)
         out.append('| %s | %.0f | %.0f | %+.2f%% | %.1f | %.1f | %+.2f%%%s | %s |'
                    % (scene, bi, pi, pct(bi, pi), bm, pm, dm, mark,
                       '-' if band is None else '&plusmn;%.2f%%: %s' % (band, v)))
@@ -80,6 +80,9 @@ def main():
     if bands:
         print('Beyond the layout noise band (tools/speed/noise.txt): faster on %s; slower on %s. Changes inside a '
               'scene\'s band can be code placement alone.' % (', '.join(faster) or 'none', ', '.join(slower) or 'none'))
+        if unbanded:
+            print()
+            print('No band measured, so not judged: %s.' % ', '.join(unbanded))
     else:
         print('No noise bands measured (tools/speed/noise_band.sh): a small change can be code placement alone.')
 

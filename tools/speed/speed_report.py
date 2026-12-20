@@ -308,7 +308,7 @@ def compare(base_path, new_path, pct):
     base, new = read_table(base_path), read_table(new_path)
     bands = read_noise()
     bad = 0
-    faster = []
+    faster, unbanded = [], []
     print('%-15s %11s %11s %7s %8s %8s %7s %6s  %s' % ('scene', 'base host', 'new host', 'delta', 'base ms', 'new ms',
                                                        'delta', 'band', 'ms verdict'))
     for name, (bh, bm) in base.items():
@@ -322,6 +322,8 @@ def compare(base_path, new_path, pct):
         v = verdict(dm, band)
         if v == 'faster':
             faster.append(name)
+        if band is None:
+            unbanded.append(name)
         slow = dh > pct or dm > pct
         bad += slow
         print('%-15s %11d %11d %+6.2f%% %8.1f %8.1f %+6.2f%% %6s  %s%s'
@@ -331,6 +333,8 @@ def compare(base_path, new_path, pct):
           'no scene slower than base by more than %.2f%%' % pct)
     print('faster beyond the noise band (tools/speed/noise.txt): %s' % (', '.join(faster) or 'none') if bands else
           'no noise bands (tools/speed/noise.txt): run tools/speed/noise_band.sh before counting a gain as a win')
+    if bands and unbanded:
+        print('no band, so not judged: %s (tools/speed/noise_band.sh %s)' % (', '.join(unbanded), ' '.join(unbanded)))
     return 1 if bad else 0
 
 
