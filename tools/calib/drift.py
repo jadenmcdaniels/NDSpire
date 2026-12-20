@@ -6,8 +6,11 @@ same frames of the same build with the same settings.
 
 Model: the run build/speed-arm/runs/LABEL/SCENE (--runs: another runs folder) that
   ENGINE=core tools/speed/bench.sh LABEL SCENE
-made (or tools/speed/calc_speed.sh LABEL/SCENE ... with more harness arguments: jit=1 r3d=fast spusilent=1 ...). Its
-figure is the cache model's cycles of each timed frame (model.out's "frames" line) at the report's MHz.
+made (or tools/speed/calc_speed.sh LABEL/SCENE ...), with the calculator's configuration among the scene's harness
+arguments: slices=1 jit=1 r3d=fast spusilent=1 out565=1 sram=2 (bench.sh: a SCENES= list whose lines end with them).
+Its figure is the cache model's cycles of each timed frame at the report's MHz: model.out's "frames" line, one entry
+for each frame after measure=M's (frame M + 1 first: the plugin counts between the marks at the frames' ends, and
+frame M's is the first mark).
 Calculator: LOG is the logger file (nds4nspire_log.txt.tns) after SETTINGS > MORE > SPEED TEST ran on SCENE's bench
 save state. The newest speed test of SCENE's game whose way 1 (every frame drawn, both screens) finished, shares
 frames with the model's timed ones and ran the model's build and settings is taken; one LOG can hold several scenes' tests. Its figure is the buckets the
@@ -28,10 +31,13 @@ A scene gives no row, and the exit status is 1 (before 2: a missing scene is nev
   - the scene's key script presses something between the state and the last compared frame: the speed test replays no
     input (the bench .tns of issue #10 will);
   - the builds differ (the log's "build", the run's RUN/build that tools/speed/calc_speed.sh writes), the CPU clocks
-    differ by more than 2% (the clock way 1 ran at, the report's MHz), or the CPU mode (jit=), the 3D mode (r3d=) or
-    the sound (audio=, spusilent=) differ from what way 1 ran: its "T settings" lines at its start and end, which must
-    agree (Sound, an adapter or a JIT that gave up can change them after the H lines). A log from before the speed
-    test wrote those lines and "T switch ends" gives no row.
+    differ by more than 2% (the clock way 1 ran at, the report's MHz), or the CPU mode (slices= and jit=: the JIT
+    runs only with both, and the calculator has no slices=1 without it), the 3D mode (r3d=) or the sound (audio=,
+    spusilent=) differ from what way 1 ran: its "T settings" lines at its start and end, which must agree (Sound, an
+    adapter or a JIT that gave up can change them after the H lines). A log from before the speed test wrote those
+    lines and "T switch ends" gives no row;
+  - the run's picture is not RGB565 (out565=1: the calculator's every open), or its on-chip memory (sram=) is not the
+    log's ("H on-chip memory": the setting, and the level 2 it may have been refused).
 
 --record FILE (default docs/DRIFT.md): append one row per scene to its table, so the error is tracked across merges.
 --threshold PCT (default 10): exit status 2 when any scene's error is beyond +-PCT: time to recalibrate
@@ -86,8 +92,13 @@ def last(args, key, default=None):
 
 def on(value):
     """A harness argument's value as atoi reads it: on unless 0 or no number."""
+    return number(value) != 0
+
+
+def number(value):
+    """A harness argument's value as atoi reads it."""
     m = re.match(r"\s*[-+]?\d+", value or "")
-    return bool(m) and int(m.group()) != 0
+    return int(m.group()) if m else 0
 
 
 def key_frames(args):
@@ -158,11 +169,24 @@ def read_model(run):
         saved = (last(words(os.path.join(run, "args_state.txt"), run), "savestate") or "").split(":")[0]
         state = int(saved) if saved.isdecimal() else -1
     audio = any(on(a[6:]) for a in args if a.startswith("audio=")) or last(args, "wav") is not None
+    # the JIT runs the slices: jit=1 alone leaves the plain interpreter running (src/core/jit/jit.c jit_attach), and
+    # slices=1 alone is the slice interpreter, which no setting of the calculator runs
+    slices, jit = on(last(args, "slices")), on(last(args, "jit"))
+    if slices != jit:
+        raise Skip("the run has %s: %s" % (
+            "jit=1 without slices=1" if jit else "slices=1 without jit=1",
+            "the JIT needs both, so the plain interpreter ran" if jit else
+            "the slice interpreter, which the calculator never runs"))
+    if not on(last(args, "out565")):
+        raise Skip("the run has no out565=1: the calculator's picture leaves the core as RGB565")
     return {
-        "first": int(measure), "cycles": list(map(int, cycles[0])), "mhz": float(mhz.group(1)), "state": state,
+        # model.out's first entry is the frame after measure='s: the frames' ends are marked from measure='s on
+        # (src/fe/headless_main.c timing_frame_mark), and the plugin lists the cycles between the marks
+        "first": int(measure) + 1, "cycles": list(map(int, cycles[0])), "mhz": float(mhz.group(1)), "state": state,
         "keys": key_frames(args), "build": build, "rom": rom_id(os.path.join(run, "rom.nds")),
-        "jit": on(last(args, "jit")), "r3d": last(args, "r3d", "exact"),
+        "jit": jit, "r3d": last(args, "r3d", "exact"),
         "sound": "silent" if on(last(args, "spusilent")) else "mixing" if audio else "not mixed",
+        "sram": number(last(args, "sram")),
     }
 
 
@@ -174,6 +198,8 @@ def header(run, pattern):
     return None
 
 
+# the log's on-chip memory setting (src/app/srammode.c) as the runner's sram= (src/fe/headless_main.c)
+SRAM = {"Off": 0, "On": 1, "On 2": 2, "Test": 3, "Test 2": 4}
 SETTINGS = re.compile(r"T settings: cpu (.*?), 3d (.*?), sound (mixing|silent mode|not mixed), clock (\d+) MHz$")
 
 
@@ -209,7 +235,8 @@ def speed_tests(run):
 
 def calc_settings(run, test):
     """What the calculator ran in TEST's way 1: build, MHz, ns a bucket switch, JIT, 3D mode, sound (from the test's
-    own T settings lines: a setting can change after the H lines). None: the log does not say."""
+    own T settings lines: a setting can change after the H lines), on-chip memory (the H line: set when the program
+    starts; nothing moved is off, a refused level 2 is level 1). None: the log does not say."""
     build = header(run, r"^H game .*; build (\S+)\s*$") or re.search(r"run: build ([^,\s]+),", run["run"])
     speed = header(run, r"^H cpu speed: .*measured (\d+) MHz")
     machine = header(run, r"^H machine: .*; cpu (\d+) MHz; .*; switch (\d+) ns")
@@ -218,12 +245,18 @@ def calc_settings(run, test):
     s = seen[0] if len(seen) == 2 and all(seen) and seen[0].groups() == seen[1].groups() else None
     r3d = {"FAST": "fast", "EXACT": "exact", "FAST (NO ARENA: EXACT)": "exact", "ORACLE": "oracle"}
     mhz = (int(s.group(4)) or at_open) if s else 0   # (clock 0: no clock register; the open's measured MHz)
+    moved = header(run, r"^H on-chip memory: setting (.*?), (\d+) pages moved \(.*?\); (.*)$")
+    sram = SRAM.get(moved.group(1)) if moved else None
+    if sram in (1, 2) and not int(moved.group(2)):
+        sram = 0
+    elif sram in (2, 4) and "level 2: " in moved.group(3):
+        sram -= 1   # (On 2 -> On, Test 2 -> Test)
     return {
         "build": build.group(1) if build else None, "mhz": mhz or None,
         "switch_ns": int(machine.group(2)) if machine else None,
         "jit": s.group(1).startswith("FAST") if s else None, "r3d": r3d.get(s.group(2)) if s else None,
         "sound": {"mixing": "mixing", "silent mode": "silent", "not mixed": "not mixed"}[s.group(3)] if s else None,
-        "switch ends": test["ends"],
+        "switch ends": test["ends"], "sram": sram,
         "changed": len(seen) == 2 and all(seen) and seen[0].groups() != seen[1].groups(),
     }
 
@@ -234,13 +267,14 @@ def mismatch(calc, model):
         return "the calculator's settings changed during the speed test's way 1 (its T settings lines differ)"
     missing = [k for k, v in calc.items() if v is None]
     if missing:
-        return "the log does not give: %s (a speed test from before it wrote its T settings and T switch ends lines: " \
-               "run it again on a build that does)" % ", ".join(missing)
+        return "the log does not give: %s (a speed test from before it wrote its T settings and T switch ends lines, " \
+               "or a log without its H lines: run it again on a build that does)" % ", ".join(missing)
     if calc["build"] != model["build"]:
         return "the calculator ran build %s, the model run is build %s" % (calc["build"], model["build"])
     if abs(calc["mhz"] - model["mhz"]) > 0.02 * model["mhz"]:
         return "the calculator ran at %d MHz, the model's report is at %g MHz" % (calc["mhz"], model["mhz"])
-    for key, what in (("jit", "CPU mode (jit=)"), ("r3d", "3D mode (r3d=)"), ("sound", "sound (audio=, spusilent=)")):
+    for key, what in (("jit", "CPU mode (slices=, jit=)"), ("r3d", "3D mode (r3d=)"),
+                      ("sound", "sound (audio=, spusilent=)"), ("sram", "on-chip memory (sram=)")):
         if calc[key] != model[key]:
             return "the %s differs: calculator %s, model %s" % (what, calc[key], model[key])
     return None

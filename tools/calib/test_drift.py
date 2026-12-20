@@ -17,22 +17,24 @@ from drift import proflog  # noqa: E402
 
 MHZ = 396
 ROM = b"NEW MARIO\0\0\0A2DE"   # the header's name (12 bytes) and game code
-ARGS = ["measure=1300", "quiet=0", "dump=1299+1599", "jit=1", "r3d=fast", "spusilent=1", "loadstate=RUN/boot.state"]
+CALC = ["slices=1", "jit=1", "r3d=fast", "spusilent=1", "out565=1", "sram=2"]   # the calculator's configuration
+ARGS = ["measure=1300", "quiet=0", "dump=1299+1599"] + CALC + ["loadstate=RUN/boot.state"]
 
 
 def make_run(root, label="base", scene="nsmb-intro", engine="core", args=ARGS, build="abc1234", state=1290,
              mhz=MHZ, rom=ROM):
-    """A run as tools/speed/calc_speed.sh leaves it: frames 1300-1599 timed, 10 ms each before frame 1450, then 20."""
+    """A run as tools/speed/calc_speed.sh leaves it: measure=1300 of 1600 frames, so model.out lists the 299 frames
+    1301-1599 (the first mark is frame 1300's end), 10 ms each before frame 1450, then 20."""
     run = Path(root) / "runs" / label / scene
     run.mkdir(parents=True)
     (run / "engine").write_text(engine + "\n")
     (run / "args.txt").write_text("\n".join(args) + "\n")
     if state is not None:
         (run / "args_state.txt").write_text("quiet=1\nsavestate=%d:RUN/boot.state\n" % state)
-    cycles = [MHZ * 1000 * (10 if f < 1450 else 20) for f in range(1300, 1600)]
+    cycles = [MHZ * 1000 * (10 if f < 1450 else 20) for f in range(1301, 1600)]
     (run / "model.out").write_text("model x\nframes %s\nframe_insns %s\npcs\n"
-                                   % (" ".join(map(str, cycles)), " ".join(["1"] * 300)))
-    (run / "report.txt").write_text("300 frames measured; host ARM instructions per DS frame: mean 1\n"
+                                   % (" ".join(map(str, cycles)), " ".join(["1"] * 299)))
+    (run / "report.txt").write_text("299 frames measured; host ARM instructions per DS frame: mean 1\n"
                                     "  at %d MHz, CPI 2.58: 1.0 ms per frame (mean)\n" % mhz)
     if build is not None:
         (run / "build").write_text(build + "\n")
@@ -49,7 +51,7 @@ def i_line(frame0, frames, ms, swch=0):
 
 
 def game(code="A2DE", name="NEW MARIO", build="abc1234", cpu="FAST (JIT)", r3d="FAST", sound="silent mode (x)",
-         mhz=MHZ):
+         mhz=MHZ, sram="setting On 2, 35 pages moved (hot stretch 33, arena 2); sram: on; on"):
     return [f"==== nds4nspire run: build {build}, 2026-12-18 10:00:00, the time buckets on ====",
             f'H game {code} "{name}" (New Mario), file nsmb.nds.tns, 1 bytes; opened 2026-12-18 10:00:01; build {build}',
             f"H machine: OS 6.2; cpu {mhz} MHz; clock 32768 Hz; switch 500 ns",
@@ -57,6 +59,7 @@ def game(code="A2DE", name="NEW MARIO", build="abc1234", cpu="FAST (JIT)", r3d="
             f"H settings: layout L1 swap 0, frameskip auto (max 3), hud 0, sound 0 (none) volume 5, cpu {cpu}, "
             f"3d {r3d}, flags 0x1",
             f"H sound: {sound}",
+            f"H on-chip memory: {sram}",
             "C   wall  frame0 frms drwn  top  bot  3d spd% | ... | ... | n lay snd"]
 
 
@@ -109,6 +112,17 @@ class Drift(unittest.TestCase):
         self.assertEqual((a, b, frames, build), (1392, 1591, 200, "abc1234"))
         self.assertAlmostEqual(model, (58 * 10 + 142 * 20) / 200)   # the model's frames 1392-1591, not all 300
         self.assertAlmostEqual(calc, (18.0 + 20.0) / 2 - 0.5)       # cpu + 2d, no presentation, less the switches
+
+    def test_the_models_first_entry_is_the_frame_after_measure(self):
+        run = make_run(self.root)
+        # frame 1300 itself is not timed: the interval 1300-1399 is not inside, and the one that ends at the last
+        # frame (1599) is; frames 1400-1599 are 50 at 10 ms and 150 at 20
+        a, b, frames, model, _, _ = drift.compare(str(run), self.log(game(), test(first=1300)))
+        self.assertEqual((a, b, frames), (1400, 1599, 200))
+        self.assertAlmostEqual(model, (50 * 10 + 150 * 20) / 200)
+        a, b, frames, model, _, _ = drift.compare(str(run), self.log(game(), test(first=1301)))
+        self.assertEqual((a, b, frames), (1301, 1500, 200))
+        self.assertAlmostEqual(model, (149 * 10 + 51 * 20) / 200)
 
     def test_only_the_compared_buckets_share_of_the_switches_is_taken_off(self):
         run = make_run(self.root)
@@ -189,8 +203,37 @@ class Drift(unittest.TestCase):
                   "uncommitted changes")
         self.skip(make_run(self.root, label="pre", build="unknown"), self.log(game(build="unknown"), test()),
                   "prebuilt")
-        plain = [a for a in ARGS if a.split("=")[0] not in ("jit", "r3d", "spusilent")]   # bench.sh's own arguments
-        self.skip(make_run(self.root, label="plain", args=plain), self.log(game(), test()), "CPU mode")
+        plain = [a for a in ARGS if a not in CALC]   # bench.sh's own arguments: the plain interpreter
+        exact = settings(cpu="exact", r3d="EXACT", sound="not mixed")
+        self.skip(make_run(self.root, label="plain", args=plain), self.log(game(), test(start=exact, end=exact)),
+                  "no out565=1")
+        self.skip(make_run(self.root, label="plain2", args=plain + ["out565=1", "sram=2"]), self.log(game(), test()),
+                  "CPU mode")
+
+    def test_the_model_ran_the_calculators_core(self):
+        log = self.log(game(), test())   # (self.log writes one file: the other logs come after its last use)
+
+        def without(*keys, more=()):
+            return [a for a in ARGS if a.split("=")[0] not in keys] + list(more)
+        # jit=1 alone does not start the JIT, and slices=1 alone is a mode the calculator does not have
+        self.skip(make_run(self.root, label="a", args=without("slices")), log, "jit=1 without slices=1")
+        self.skip(make_run(self.root, label="b", args=without("slices", more=["slices=0"])), log, "jit=1 without")
+        self.skip(make_run(self.root, label="c", args=without("jit")), log, "slices=1 without jit=1")
+        self.skip(make_run(self.root, label="e", args=without("out565")), log, "no out565=1")
+        # on-chip memory: the log's setting, nothing moved, level 2 refused
+        self.skip(make_run(self.root, label="f", args=without("sram")), log, "on-chip memory (sram=)")
+        self.skip(make_run(self.root, label="g", args=without("sram", more=["sram=1"])), log, "calculator 2, model 1")
+        exact = settings(cpu="exact")
+        run = make_run(self.root, label="d", args=without("slices", "jit"))
+        self.assertEqual(drift.compare(str(run), self.log(game(), test(start=exact, end=exact)))[2], 200)
+        run = make_run(self.root, label="h")
+        off = "setting On 2, 0 pages moved (hot stretch 0, arena 0); sram: not mapped; off"
+        self.skip(run, self.log(game(sram=off), test()), "calculator 0, model 2")
+        self.assertEqual(drift.compare(str(make_run(self.root, label="i", args=without("sram"))),
+                                       self.log(game(sram=off), test()))[2], 200)
+        refused = "setting On 2, 9 pages moved (hot stretch 7, arena 2); sram: on; on; level 2: no room"
+        self.skip(run, self.log(game(sram=refused), test()), "calculator 1, model 2")
+        self.skip(run, self.log([h for h in game() if "on-chip" not in h], test()), "does not give: sram")
 
     def main(self, *argv):
         out = io.StringIO()
