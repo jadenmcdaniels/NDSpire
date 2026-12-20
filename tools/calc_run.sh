@@ -7,7 +7,8 @@
 #
 # JOB: a text file with the headless runner's arguments (ROM FRAMES key=value ..., as with
 #      build/pc/nds4nspire-headless; relative paths are taken in the calculator folder), and optionally timeout=SECONDS
-#      (the watchdog's time; default 600). The ROM must already be in the calculator folder (as GAME.nds.tns).
+#      (the watchdog's time, 1 or more; default 600). The ROM must already be in the calculator folder (as
+#      GAME.nds.tns). The script sends the job with a last line "job_end", which tells the server it has all of it.
 #
 # If the server is not running, the script sends build/tns/_NDSpire_autotest.tns (make tns-autotest) and asks you to
 # start it once on the calculator; after that jobs need no one. While a job runs the calculator does not answer USB;
@@ -18,7 +19,9 @@
 #
 # While the server runs the OS lists folders and takes files but never finishes sending one (a download hangs, and
 # every upload after it, until the server quits): so nothing here downloads. The server gives the result as the names
-# of empty files (ndspire_autotest_oSEQ_NNN_HEX.tns ... _end_COUNT), read from a listing and deleted. The runner's
+# of empty files (ndspire_autotest_oSEQ_NNN_HEX.tns ... _end_COUNT), read from a listing and deleted. Of a result
+# over 1536 bytes only the first and last lines come this way (a "note truncated" line between them): enough to pass
+# or fail the job, not to compare with GOLDEN (that fails, saying so; keep such a job's output short). The runner's
 # standard error stays on the calculator (ndspire_autotest_err.txt.tns: fetch it after --quit). One nspire-link at a
 # time: a second one running finds no device.
 #
@@ -41,7 +44,8 @@ link() { timeout "$LINK_T" "$LINK" "$@" >/dev/null 2>&1; }
 listing() { timeout "$LINK_T" "$LINK" ls "$DIR" 2>/dev/null; }
 connected() { link info; }
 on_bus() { lsusb -d "${CALC_USB_ID:-0451:e022}" >/dev/null 2>&1; }
-has_file() { listing | grep -q "^$1  "; }
+# 0 only when a listing was read and the file is not in it (a listing that fails or times out says nothing)
+gone() { local l; l=$(listing) || return 1; ! grep -q "^$1  " <<< "$l"; }
 # A file for the server: it may take (and delete) the file before nspire-link has checked its size there, which
 # nspire-link reports as a failure ("size on the calculator doesn't match"): that is a delivery.
 give() {
@@ -75,7 +79,7 @@ ping_server() {
     give "$OUT/ping" "$DIR/$P""_ping.tns" || return 1
     for _ in 1 2 3 4 5 6 7 8 9 10; do
         sleep 1
-        has_file "$P""_ping.tns" || return 0
+        gone "$P""_ping.tns" && return 0
     done
     link rm "$DIR/$P""_ping.tns"
     return 1
@@ -108,8 +112,15 @@ fi
 
 timeout_s=$(grep -v '^#' "$JOB" | tr -s ' \t' '\n\n' | sed -n 's/^timeout=//p' | tail -1)
 timeout_s=${timeout_s:-600}
+case $timeout_s in
+    ''|*[!0-9]*) echo "bad timeout=$timeout_s in $JOB (whole seconds, 1 or more)" >&2; exit 2 ;;
+esac
+[ "$((10#$timeout_s))" -ge 1 ] || { echo "bad timeout=$timeout_s in $JOB (whole seconds, 1 or more)" >&2; exit 2; }
+timeout_s=$((10#$timeout_s))
 drop_results
-give "$JOB" "$DIR/$P""_job.txt.tns" || { echo "could not send the job" >&2; exit 2; }
+# the job as sent: with the last line the server waits for before it takes the file (so never half of it)
+{ cat "$JOB"; printf '\njob_end\n'; } > "$OUT/job.txt"
+give "$OUT/job.txt" "$DIR/$P""_job.txt.tns" || { echo "could not send the job" >&2; exit 2; }
 echo "job sent ($(tr -s '\n' ' ' < "$JOB"))"
 
 RES=$OUT/result.txt
@@ -139,12 +150,16 @@ echo "result after $(( $(date +%s) - start ))s:"
 cat "$RES"
 grep -q '^status ' "$RES" && { echo "FAIL: $(grep '^status ' "$RES")"; exit 1; }
 grep -q '^exit 0$' "$RES" || { echo "FAIL: the runner did not exit 0"; exit 1; }
-if [ -n "$GOLDEN" ]; then
+if [ -n "$GOLDEN" ] && grep -q '^note truncated ' "$RES"; then
+    echo "FAIL: the result is too long to come whole ($(grep '^note truncated ' "$RES")): it cannot be compared with $GOLDEN"
+    exit 1
+elif [ -n "$GOLDEN" ]; then
     if diff <(grep -v -e '^mhz ' -e '^note ' "$RES") <(grep -v -e '^mhz ' -e '^note ' "$GOLDEN") > "$OUT/diff.txt"; then
         echo "PASS (matches $GOLDEN)"
     else
         echo "FAIL: differs from $GOLDEN"; cat "$OUT/diff.txt"; exit 1
     fi
 else
+    grep -q '^note truncated ' "$RES" && echo "(the result above is not whole: $(grep '^note truncated ' "$RES"))"
     echo "PASS (no golden given)"
 fi

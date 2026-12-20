@@ -12,11 +12,19 @@
  *   ndspire_autotest_job.txt.tns      sent by the PC: the headless runner's arguments, ROM first, then FRAMES, then
  *                                     key=value (headless_main.c's list). White space separates them; a line starting
  *                                     with # is a comment. Relative paths (the ROM, args=, out=, loadstate=,
- *                                     savestate=N:, wav=, cpustats=) are taken from this folder. timeout=SECONDS is
- *                                     the program's own (the watchdog's time, default 600), not passed on. The server
- *                                     deletes the job when it takes it.
+ *                                     savestate=N:, wav=, cpustats=, jitmap=, evlog=, also inside an args= file,
+ *                                     and dump='s pictures when there is no out=) are taken from this folder.
+ *                                     timeout=SECONDS (1 or more) is the program's own (the watchdog's time,
+ *                                     default 600), not passed on. The last line must be "job_end" (calc_run.sh
+ *                                     adds it): the server takes the file, and deletes it, only when that line is
+ *                                     there, so never a half-arrived one; without it after 10 s the answer is
+ *                                     "status job_incomplete", over 2046 bytes "status job_too_long", arguments it
+ *                                     cannot use (fewer than ROM FRAMES, a bad timeout=, an args= file it cannot
+ *                                     read, too many) "status bad_job".
  *   ndspire_autotest_oSEQ_NNN_HEX.tns the result again as the names of empty files (result_names): the way the PC
- *                                     reads it while the server runs, when the OS sends no file
+ *                                     reads it while the server runs, when the OS sends no file. A result over
+ *                                     1536 bytes goes out as its first lines, "note truncated N of M bytes left
+ *                                     out", and its last lines (with "exit N"); all of it is in the result file.
  *   ndspire_autotest_result.txt.tns   written whole when the job ends (written as ..._part first, then renamed, so a
  *                                     PC never reads half of one): "autotest_begin", "mhz N", the runner's standard
  *                                     output, "exit N", "autotest_end".
@@ -47,8 +55,14 @@
 #include "ptimer.h"
 #include "nspire_os.h"
 #include "draw.h"
+#include "fe_api.h"
+#include "rom_flat.h"
+#include "../core/cpu/cpu_select.h"   /* the core's paths set from a job's arguments (run_job) */
 
 int headless_main(int argc, char **argv);   /* headless_main.c, compiled with -Dmain=headless_main */
+extern int nds_sram __attribute__((weak));   /* the on-chip SRAM's quit, as headless_main.c's end (src/core/sram/sram.c) */
+int sram_active(void) __attribute__((weak));
+void sram_quit(void) __attribute__((weak));
 
 #define REG(a) (*(volatile uint32_t *) (a))
 #define JOB_NAME    "ndspire_autotest_job.txt.tns"
@@ -64,7 +78,11 @@ int headless_main(int argc, char **argv);   /* headless_main.c, compiled with -D
 #define SAY_PREFIX  "ndspire_autotest_say_"
 #define OUT_PREFIX  "ndspire_autotest_o"
 #define OUT_BYTES   24            /* of the result in one file's name (as hex) */
-#define OUT_MOST    1536          /* bytes of a result sent this way */
+#define OUT_MOST    1536          /* bytes of a result sent this way (a longer one: its head and tail, result_names) */
+#define OUT_TAIL    320           /* of them the result's end, when it is longer */
+#define OUT_NOTE    64            /* room for the "note truncated" line */
+#define JOB_END     "job_end"     /* the job file's last line */
+#define JOB_WAIT_S  10u           /* a job file without that line is given this long to finish arriving */
 #define MAX_ARGS    128
 #define DEFAULT_TIMEOUT_S 600
 #define SLEEPS_PER_CHECK  50          /* OS ticks (10 ms) between looks at the files */
@@ -446,7 +464,7 @@ static char *abs_path(const char *s)
 {
     size_t n = strlen(dir) + strlen(s) + 1;
     char *p = malloc(n);
-    if (p) snprintf(p, n, "%s%s", s[0] == '/' ? "" : dir, s);
+    if (p) { strcpy(p, s[0] == '/' ? "" : dir); strcat(p, s); }
     return p;
 }
 
@@ -461,7 +479,7 @@ static char *with_abs(const char *a, size_t k)   /* a's first k characters kept,
 /* key=value arguments whose value is a path, and savestate=N:PATH */
 static char *resolve_arg(const char *a)
 {
-    static const char *const keys[] = { "args=", "out=", "loadstate=", "wav=", "cpustats=", NULL };
+    static const char *const keys[] = { "out=", "loadstate=", "wav=", "cpustats=", "jitmap=", "evlog=", NULL };
     for (int i = 0; keys[i]; i++)
         if (!strncmp(a, keys[i], strlen(keys[i]))) return with_abs(a, strlen(keys[i]));
     if (!strncmp(a, "savestate=", 10)) {
@@ -482,32 +500,91 @@ static int read_text(const char *path, char *text, size_t size)
     return 1;
 }
 
-/* The job's arguments (argv[0] = "headless"; *timeout_s from timeout=); argc, or -1. */
-static int parse_job(char *text, char **argv, uint32_t *timeout_s)
+/* ---- the job's arguments: jargv[0] = "headless", the rest allocated (job_free) ---- */
+static char *jargv[MAX_ARGS];
+static int jargc, job_has_out;
+static uint32_t job_timeout;
+
+static void job_free(void)
 {
-    int argc = 0;
-    argv[argc++] = "headless";
-    *timeout_s = DEFAULT_TIMEOUT_S;
+    for (int i = 1; i < jargc; i++) free(jargv[i]);
+    jargc = 0;
+}
+
+static int job_word(const char *t, int depth);
+
+/* args=FILE: the file's words in its place, as the runner's own expand_push reads them (a # ends the file; nested up
+ * to 8 deep). Done here, not left to the runner, so the paths among those words are made absolute like the job's. */
+static int job_args_file(const char *name, int depth)
+{
+    if (depth >= 8) return -1;
+    char *path = abs_path(name), *buf = NULL;
+    FILE *f = path ? fopen(path, "rb") : NULL;
+    free(path);
+    if (!f) return -1;
+    long len = fseek(f, 0, SEEK_END) ? -1 : ftell(f);
+    rewind(f);
+    if (len >= 0 && (buf = malloc((size_t) len + 1))) buf[fread(buf, 1, (size_t) len, f)] = 0;
+    fclose(f);
+    if (!buf) return -1;
+    int rc = 0;
+    for (char *q = buf; !rc && *q;) {
+        while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') q++;
+        if (!*q || *q == '#') break;
+        char *w = q;
+        while (*q && *q != ' ' && *q != '\t' && *q != '\r' && *q != '\n') q++;
+        if (*q) *q++ = 0;
+        rc = job_word(w, depth + 1);
+    }
+    free(buf);
+    return rc;
+}
+
+static int job_push(char *owned)
+{
+    if (!owned) return -1;
+    if (jargc >= MAX_ARGS - 1) { free(owned); return -1; }
+    jargv[jargc++] = owned;
+    return 0;
+}
+
+static int job_word(const char *t, int depth)
+{
+    if (!strncmp(t, "args=", 5)) return job_args_file(t + 5, depth);
+    if (!strncmp(t, "timeout=", 8)) {   /* whole seconds, not 0: with 0 (or a word strtoul reads as 0) the watchdog is never fed */
+        char *end;
+        unsigned long v = strtoul(t + 8, &end, 10);
+        if (t[8] < '0' || t[8] > '9' || *end || !v || v > 0xFFFFFFFFul) return -1;
+        job_timeout = (uint32_t) v;
+        return 0;
+    }
+    if (!strncmp(t, "out=", 4)) job_has_out = 1;
+    return job_push(jargc == 1 ? abs_path(t) : resolve_arg(t));   /* argv[1] is the ROM */
+}
+
+/* The job's arguments into jargv (job_timeout from timeout=); jargc, or -1. */
+static int parse_job(char *text)
+{
+    jargc = 0;
+    jargv[jargc++] = "headless";
+    job_has_out = 0;
+    job_timeout = DEFAULT_TIMEOUT_S;
     for (char *line = strtok(text, "\n"); line; line = strtok(NULL, "\n")) {
         while (*line == ' ' || *line == '\t') line++;
         if (*line == '#') continue;
         char *save = NULL;
-        for (char *t = strtok_r(line, " \t\r", &save); t; t = strtok_r(NULL, " \t\r", &save)) {
-            if (!strncmp(t, "timeout=", 8)) { *timeout_s = (uint32_t) strtoul(t + 8, NULL, 10); continue; }
-            if (argc == MAX_ARGS - 1) return -1;
-            argv[argc] = argc == 1 ? abs_path(t) : resolve_arg(t);   /* argv[1] is the ROM */
-            if (!argv[argc]) return -1;
-            argc++;
-        }
+        for (char *t = strtok_r(line, " \t\r", &save); t; t = strtok_r(NULL, " \t\r", &save))
+            if (job_word(t, 0)) return -1;
     }
-    argv[argc] = NULL;
-    return argc;
+    /* the runner's own out prefix ("headless", for dump=) is relative: an absolute one unless the job names its own */
+    if (jargc >= 3 && !job_has_out && job_push(with_abs("out=headless", 4))) return -1;
+    jargv[jargc] = NULL;
+    return jargc;
 }
 
 /* The result made visible whole: stdout and stderr moved off the files (closing them, not the streams: closing
  * stdout itself hung the quit on the calculator), the part renamed. */
 static uint32_t out_seq;
-static int read_text(const char *path, char *text, size_t size);
 
 /* The result to the PC without a download: while the server runs, the OS never finishes sending a file (any file:
  * the transfer hangs, and uploads after it too, until the server quits), but folder listings and uploads work. So
@@ -516,10 +593,33 @@ static int read_text(const char *path, char *text, size_t size);
  * pieces together and deletes them (tools/calc_run.sh). The whole result stays in the result file as before. */
 static void result_names(void)
 {
-    static char text[OUT_MOST + 1], name[420];
+    static char text[OUT_MOST + 1], tail[OUT_TAIL], name[420];
     static const char hex[] = "0123456789abcdef";
-    if (!read_text(p_result, text, sizeof text)) return;
-    size_t n = strlen(text), count = 0;
+    FILE *r = fopen(p_result, "rb");
+    if (!r) return;
+    long size = fseek(r, 0, SEEK_END) ? -1 : ftell(r);
+    size_t n = 0, count = 0;
+    if (size < 0) { fclose(r); return; }
+    rewind(r);
+    if (size <= OUT_MOST) n = fread(text, 1, (size_t) size, r);
+    else {
+        /* Longer than goes out this way: its first whole lines, a "note truncated" line, and its last whole lines
+         * (the runner's "exit N" and "autotest_end" are there: the PC still sees how the job ended, and from the note
+         * that what it has is not all of it). */
+        size_t t = 0, skip = 0, head;
+        if (!fseek(r, size - OUT_TAIL, SEEK_SET)) t = fread(tail, 1, OUT_TAIL, r);
+        char *nl = memchr(tail, '\n', t);
+        if (nl) skip = (size_t) (nl + 1 - tail);   /* (the tail from a line's start) */
+        t -= skip;
+        rewind(r);
+        head = fread(text, 1, OUT_MOST - OUT_NOTE - t, r);
+        while (head && text[head - 1] != '\n') head--;
+        n = head + (size_t) snprintf(text + head, OUT_NOTE, "note truncated %lu of %lu bytes left out\n",
+                                     (unsigned long) ((size_t) size - head - t), (unsigned long) size);
+        memcpy(text + n, tail + skip, t);
+        n += t;
+    }
+    fclose(r);
     out_seq++;
     for (size_t at = 0; at < n; at += OUT_BYTES, count++) {
         char h[2 * OUT_BYTES + 1];
@@ -582,27 +682,50 @@ void __wrap_abort(void)
 uint32_t __real_nspire_os_backstop_arm(uint32_t ms);
 uint32_t __wrap_nspire_os_backstop_arm(uint32_t ms) { return __real_nspire_os_backstop_arm(ms); }
 
-static void run_job(void)
+/* 1 when the job file's text ends with the JOB_END line (cut off here): all of it has arrived */
+static int job_whole(char *text)
+{
+    size_t n = strlen(text), k = strlen(JOB_END);
+    while (n && (text[n - 1] == ' ' || text[n - 1] == '\t' || text[n - 1] == '\r' || text[n - 1] == '\n')) n--;
+    if (n < k || memcmp(text + n - k, JOB_END, k)) return 0;
+    if (n > k && text[n - k - 1] != '\n') return 0;
+    text[n - k] = 0;
+    return 1;
+}
+
+/* last_chance: a job file without its JOB_END line is not waited for (there is no next look) */
+static void run_job(int last_chance)
 {
     static char text[2048], copy[2048];
-    static char *jargv[MAX_ARGS];
-    uint32_t timeout_s;
+    static uint32_t partial_s;
+    static int partial;
 
     if (!read_text(p_job, text, sizeof text)) return;
+    /* The file is there as soon as the OS has made it, before its bytes are: only a text that ends with the JOB_END
+     * line is taken. Without it the file is left for the next look, JOB_WAIT_S at most; then, and when it fills the
+     * buffer (it would be cut), it is answered and not run. */
+    int too_long = strlen(text) == sizeof text - 1;
+    int whole = !too_long && job_whole(text);
+    if (!whole && !too_long && !last_chance) {
+        if (!partial) { partial = 1; partial_s = RTC_S; }
+        if (RTC_S - partial_s < JOB_WAIT_S) return;
+    }
+    partial = 0;
     remove(p_job);
     memcpy(copy, text, sizeof copy);
     for (char *c = copy; *c; c++) if (*c == '\n' || *c == '\r') *c = ' ';
-    int jargc = parse_job(text, jargv, &timeout_s);
-    if (jargc < 3) { result_status("bad_job", copy); return; }
+    if (!whole) { result_status(too_long ? "job_too_long" : "job_incomplete", copy); return; }
+    if (parse_job(text) < 3) { job_free(); result_status("bad_job", copy); return; }
     care_bright();
     bat_poll();
     if (low_mv && bat_mv >= 0 && (uint32_t) bat_mv < low_mv) {
         snprintf(scr_last, sizeof scr_last, "refused: battery about %d mV, under %lu", bat_mv, (unsigned long) low_mv);
+        job_free();
         result_status("battery_low", copy);
         return;
     }
 
-    snprintf(scr_job, sizeof scr_job, "%s", copy);
+    snprintf(scr_job, sizeof scr_job, "%.79s", copy);
     job_frames = (uint32_t) strtoul(jargv[2], NULL, 10);
     frames_seen = 0;
     scr_set("RUNNING", COLOR_ACCENT);
@@ -610,18 +733,28 @@ static void run_job(void)
     if (!wd_calibrated) wd_calibrate();   /* (2 s, once; at the first job, not at start: the wait before it untouched) */
     FILE *m = fopen(p_mark, "wb");
     if (m) { fputs(copy, m); fclose(m); }
-    if (!freopen(p_part, "wb", stdout)) { remove(p_mark); return; }
+    if (!freopen(p_part, "wb", stdout)) { remove(p_mark); job_free(); return; }
     freopen(p_err, "wb", stderr);
     printf("autotest_begin\nmhz %u\n", (unsigned) cpu_mhz());
     fflush(stdout);
     runner_reset();
-    job_timeout_s = timeout_s;
+    job_timeout_s = job_timeout;
     frames_seen = 0;
     job_s0 = RTC_S;
     int off = usb_detach();   /* (the marker and the result's first lines are written: nothing more for the PC till the end) */
     wd_arm();
     in_job = 1;
     int rc = headless_main(jargc, jargv);
+    /* The runner's early returns (a state that does not load, a wav it cannot write) leave the core and the ROM open,
+     * and rom_flat.c's and the core's globals are not among those runner_reset puts back: closed here whatever the
+     * end was, in the runner's own order (all three do nothing after an end that closed them). */
+    nds_core_close();
+    if (&nds_sram && sram_active()) sram_quit();
+    rom_flat_close();
+    /* the core's paths that point into this job's arguments, which are freed below */
+    nds_cpu_stats_path = NULL;
+    nds_jit_map_path = NULL;
+    nds_cpu_evlog_path = NULL;
     in_job = 0;
     wd_off();
     printf("exit %d\n", rc);
@@ -633,7 +766,7 @@ static void run_job(void)
     usb_attach();   /* the result is all there: back on the bus */
     jobs_done++;
     snprintf(scr_last, sizeof scr_last, "exit %d, %lu frames, %lu s", rc, (unsigned long) frames_seen, (unsigned long) (RTC_S - job_s0));
-    for (int i = 1; i < jargc; i++) free(jargv[i]);
+    job_free();
 }
 
 /* Tests from the PC (ndspire_autotest_cmd.txt.tns, one word), answered with say(): what the wait is like after each
@@ -736,13 +869,13 @@ int main(int argc, char **argv)
     }
 
     if (!nspire_os_ready()) {   /* no OS sleep: no USB while waiting; one job (if there is one), then quit */
-        if (file_exists(p_job)) run_job();
+        if (file_exists(p_job)) run_job(1);
         else result_status("no_os_sleep", NULL);
         return 0;
     }
     uint32_t pings = 0, shown_s = 0, key_s = RTC_S;
     for (;;) {
-        if (file_exists(p_job)) { run_job(); contact_s = RTC_S; }
+        if (file_exists(p_job)) { run_job(0); contact_s = RTC_S; }
         if (file_exists(p_ping)) { remove(p_ping); pings++; contact_s = RTC_S; }
         if (file_exists(p_cmd)) { run_cmd(); contact_s = RTC_S; }
         if (file_exists(p_quit)) { remove(p_quit); break; }
