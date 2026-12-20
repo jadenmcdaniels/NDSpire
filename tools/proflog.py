@@ -137,7 +137,7 @@ def read_runs(path):
             kind = line[:1]
             if kind == "H" and line.startswith("H game "):
                 cur = {"run": run_line, "header": [], "intervals": [], "states": [], "menus": [],
-                       "summary": [], "tests": [], "bad": [], "buckets_off": False}
+                       "summary": [], "tests": [], "tests_at": [], "bad": [], "buckets_off": False}
                 runs.append(cur)
                 pending_states.clear()
             if cur is None:
@@ -180,6 +180,7 @@ def read_runs(path):
                 cur["summary"].append(line)
             elif kind == "T":
                 cur["tests"].append(line)
+                cur["tests_at"].append(len(cur["intervals"]))   # (tools/calib/drift.py: a way's intervals lie between its T lines)
     return runs
 
 

@@ -61,7 +61,21 @@ fi
 
 RUN=$B/runs/$NAME
 mkdir -p "$RUN"
+# a run that fails part way leaves no results of an earlier run in RUN for tools/calib/drift.py to take as its own.
+# args_state.txt says which frame boot.state was saved after: it goes where this run's state stops being that one (below)
+rm -f "$RUN/build" "$RUN/model.out" "$RUN/report.txt"
 echo "$ENGINE" > "$RUN/engine"
+# the build id as the calculator's log prints it (tools/build_id.sh): tools/calib/drift.py matches the two. Only the
+# binary make just built from this tree is known to be that build: here, or by tools/speed/bench.sh, which builds once
+# for all its scenes and says which build (NDS_BENCH_BUILD). Another prebuilt binary, or another one (CORE_ARMBIN),
+# is "unknown"
+if [ -n "${CORE_ARMBIN:-}" ]; then
+    BUILD_ID=unknown
+elif [ "${NDS_BENCH_PREBUILT:-0}" = 1 ]; then
+    BUILD_ID=${NDS_BENCH_BUILD:-unknown}
+else
+    BUILD_ID=$(sh tools/build_id.sh | sed 's/.*"\(.*\)".*/\1/')
+fi
 cp "$ARMBIN" "$RUN/game_test" || exit 1
 if [ "$ENGINE" != core ]; then cp "$B/game_split" "$RUN/" || exit 1; fi
 # Semihosting splits the command line at spaces: plain names
@@ -129,7 +143,9 @@ if [ -n "$STATE" ]; then
     [ -x "$PCBIN" ] || { echo "state= needs the PC build ($PCBIN): make -f tools/speed/Makefile pc"; exit 1; }
     if [ -n "${NDS_BENCH_CHECKPOINT:-}" ]; then
         [ -r "$NDS_BENCH_CHECKPOINT" ] || { echo "unreadable checkpoint: $NDS_BENCH_CHECKPOINT" >&2; exit 1; }
+        # the run's own boot.state as the checkpoint is still the state args_state.txt describes; another file is not
         if ! [ "$NDS_BENCH_CHECKPOINT" -ef "$RUN/boot.state" ]; then
+            rm -f "$RUN/args_state.txt"
             ln -sfn "$(realpath "$NDS_BENCH_CHECKPOINT")" "$RUN/boot.state" || exit 1
         fi
     else
@@ -141,6 +157,8 @@ if [ -n "$STATE" ]; then
         grep -h "saved" "$RUN/state_run.txt"
     fi
     HARNESS+=(loadstate="$RUN/boot.state")
+else
+    rm -f "$RUN/args_state.txt"   # from boot: no state of an earlier run
 fi
 # fast-model (2026-12-12): the modeled program sees the same strings in every run, whatever the worktree's path, the
 # run's NAME or the caller's environment: qemu-arm copies its environment, argv and the program's path onto the
@@ -293,6 +311,7 @@ python3 -c 'import sys
 from PIL import Image
 for f in sys.argv[1:]: Image.open(f).save(f[:-4] + ".png")' "$RUN"/arm_f*.ppm 2>/dev/null || true
 python3 tools/speed/speed_report.py "$RUN" "$FUNCS" | tee "$RUN/report.txt" || exit 1
+echo "$BUILD_ID" > "$RUN/build"   # (written last: the run's results are all there)
 if (( LCD_RUN )); then
     read -r every mhz < <(sed -n 's/^device_hud divisor=\([0-9]*\) mhz=\([0-9]*\) .*/\1 \2/p' "$RUN/run.txt")
     build/present-model/check-pacer "$RUN/model.out.pictures" "$every" || exit 1

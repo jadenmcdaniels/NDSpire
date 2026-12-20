@@ -723,6 +723,9 @@ const char *app_r3d_text(void)
     return nds_r3d_mode == R3D_MODE_EXACT ? "EXACT" : "ORACLE";
 }
 
+/* the options the core runs with now (proflog.c's speed test: core_sound changes the sound mode in a game) */
+uint32_t app_core_flags(void) { return opened_flags; }
+
 static void game_reset(void)
 {
     saves_flush_wait();

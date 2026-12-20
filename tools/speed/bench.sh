@@ -31,6 +31,9 @@ else
     make -s -f tools/speed/Makefile -j4 pc arm plugin QEMU="$QEMU" 2>&1 |
         sed -E '/__sync_synchronize|sync-\{none|specify exactly|note: the message|in function/d' || exit 1
 fi
+# the build id of the binaries make just built from this tree (tools/build_id.sh, as the calculator's log prints it):
+# calc_speed.sh writes it to each RUN/build for tools/calib/drift.py, which it cannot tell of a prebuilt binary itself
+BENCH_BUILD=$(sh tools/build_id.sh | sed 's/.*"\(.*\)".*/\1/')
 mkdir -p "build/speed-arm/runs/$LABEL" build/bench || exit 1
 runs=()
 pids=()
@@ -50,7 +53,7 @@ while read -r name rom frames measure args; do
     if (( ${#pids[@]} - next >= JOBS )); then wait_scene; fi
     echo "$name: $frames frames, timing $measure-$((frames - 1))"
     # shellcheck disable=SC2086
-    NDS_BENCH_PREBUILT=1 tools/speed/calc_speed.sh "$LABEL/$name" "$ROMS/$rom" "$frames" "$measure" $args > "build/speed-arm/runs/$LABEL/$name.log" 2>&1 &
+    NDS_BENCH_PREBUILT=1 NDS_BENCH_BUILD="$BENCH_BUILD" tools/speed/calc_speed.sh "$LABEL/$name" "$ROMS/$rom" "$frames" "$measure" $args > "build/speed-arm/runs/$LABEL/$name.log" 2>&1 &
     pids+=("$!")
     runs+=("build/speed-arm/runs/$LABEL/$name")
 done < <(cat $SCENES)
