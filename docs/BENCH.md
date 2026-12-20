@@ -45,8 +45,8 @@ over the measured cost for an absolute figure. Below 1 means the plan was too op
 
 | change | predicted, and from what | measured | ratio | why it missed |
 |---|---|---|---|---|
-| M4 JIT, translated code + stubs (CPU-M3-REPORT) | 6.37 / 5.46 / 6.35 host per guest (MKDS / NSMB / Platinum), DESIGN 2.1 fast paths | 8.1 / 6.8 / 9.0 (stage-1 code, stubs counted; CPU-M4-PLAN 10) | 0.79 / 0.80 / 0.71 | no flag-dead checks, +1 TLB pointer load per access, 1024-set lookaside still missing 13-16%; CPU-M4-PLAN 9-10 |
-| M4 gate, all CPU buckets (DESIGN 2.1) | <= 8 host per guest | 20.0 / 12.4 / 34.7 (m4-jit-e, accounting A) | 0.40 / 0.65 / 0.23 | the model had no row for the dispatcher, slow I/O accesses (~115-200 each) or slice switches (60-70, not 12) |
+| M4 JIT, translated code + stubs (CPU-M3-REPORT) | 6.37 / 5.46 / 6.35 host per guest (MKDS / NSMB / Platinum), DESIGN 2.1 fast paths | 8.1 / 6.8 / 9.0 (stage-1 code, stubs counted; CPU-M4-PLAN 10) | 0.79 / 0.80 / 0.71 | no flag-dead checks, +1 TLB pointer load per access, the 1024-slot one-way lookaside still missing 13-16%; CPU-M4-PLAN 9-10 |
+| M4 gate, all CPU buckets (DESIGN 2.1) | <= 8 host per guest | 23.7 / 15.3 / 38.1 (stage-1 code, memory stubs counted: accounting B of stage 2; 20.0 / 12.4 / 34.7 without them) | 0.34 / 0.52 / 0.21 | the model had no row for the dispatcher, slow I/O accesses (~115-200 each) or slice switches (60-70, not 12) |
 | M4 stage 2: CPU model ms (accounting A) | 92.6 / 41.7 / 141.1 -> 45 / 22 / 70 (-47.6 / -19.7 / -71.1) | 93.5 / 41.9 / 137.7 -> 90.6 / 40.9 / 139.9 (-2.9 / -1.0 / +2.2) | 0.06 / 0.05 / -0.03 | I-misses set the cost, not instruction counts. The plan cut instructions, and I-misses moved -6% / -1% / +6% |
 | M4 stage 3: CPU model ms | 95.5 / 43.3 / 145.3 -> 60 / 28 / 90 | 71.7 / 32.6 / 98.8 | 0.67 / 0.70 / 0.84 | |
 | M4 stage 4: CPU model ms | 71.2 / 32.5 / 93.2 -> 52.4 / 24 / 68.6 | 62.6 / 29.6 / 73.6 | 0.46 / 0.34 / 0.80 | EXP-0009 |
@@ -484,7 +484,8 @@ NSMB 21K / 1K, 8.2; 10K / 0K, 3.6; 3K / 4K, 3.1; 24K / 15K, 15.6; 17K / 10K, 10.
   the dispatcher and the C paths (EXP-0006, "Left").
 - Predicted / measured: the CPU-M3-REPORT projection said 6.37 / 5.46 / 6.35 host per guest (translated code + stubs,
   DESIGN 2.1 fast paths), and stage 2 measured 8.1 / 6.8 / 9.0 with the memory stubs counted (0.79 / 0.80 / 0.71).
-  The gate said <= 8 all in, and the measurement was 20.0 / 12.4 / 34.7. Per-class corrections: DESIGN 2.1,
+  The gate said <= 8 all in, and the measurement was 23.7 / 15.3 / 38.1 with the memory stubs counted (stage 2,
+  accounting B; the 20.0 / 12.4 / 34.7 above leaves them in "other"). Per-class corrections: DESIGN 2.1,
   "as built" column.
 - Compile cost: 13-20 blocks a frame were decoded in these windows by the interpreter (M3 report); in a window every
   block is compiled once after the state load (MKDS 3,413 + 674 blocks, 648 KB of code, 1 flush at the load);
