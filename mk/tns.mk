@@ -68,8 +68,10 @@ tns-autotest: $(AUTOTEST_OUT)
 $(TNS_OBJ)/autotest/headless_main.o: src/fe/headless_main.c $(BUILD)/tns/.sound
 	@mkdir -p $(dir $@)
 	$(TNS_CC) -std=gnu11 $(TNS_CFLAGS) -Dmain=headless_main -MMD -MP -c $< -o $@
-	@# its globals in two sections of their own (hl_data, hl_bss), which tns_autotest.c puts back between jobs
-	arm-none-eabi-objcopy $$(arm-none-eabi-objdump -h $@ | awk '$$2 ~ /^\.data\./ {printf " --rename-section %s=hl_data", $$2} $$2 ~ /^\.bss\./ {printf " --rename-section %s=hl_bss", $$2}') $@
+	@# its globals in two sections of their own (hl_data, hl_bss), which tns_autotest.c puts back between jobs.
+	@# hl_bss is made PROGBITS (its zeros in the file): genzehn keeps room for one NOBITS section only, the last one
+	@# (skipped_nobits = size, not +=), so a second NOBITS section after .bss leaves .bss's room out at load
+	arm-none-eabi-objcopy $$(arm-none-eabi-objdump -h $@ | awk '$$2 ~ /^\.data\./ {printf " --rename-section %s=hl_data", $$2} $$2 ~ /^\.bss\./ {printf " --rename-section %s=hl_bss,alloc,load,contents,data", $$2}') $@
 $(TNS_OBJ)/src/fe/tns_autotest.o: XFLAGS = -Isrc/app/dev
 $(BUILD)/tns/autotest.elf: $(AUTOTEST_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS)
 	$(TNS_LD) $(AUTOTEST_OBJS) -o $@ $(TNS_LDFLAGS)

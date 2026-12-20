@@ -60,6 +60,23 @@ static char dir[256];
 static char p_job[300], p_result[300], p_part[300], p_idle[300], p_idle2[300], p_err[300], p_mark[300], p_ping[300], p_quit[300];
 static int in_job;
 
+/* The watchdog during a job: armed for WATCHDOG_MS (nspire_os_backstop_arm caps its load at 32 bits, a few minutes
+ * at the watchdog's rate, so a long timeout can't be set in one go) and fed at every frame (headless_frame_hook)
+ * while the job is inside its own timeout. A job that stops making frames for WATCHDOG_MS, or runs past its timeout,
+ * restarts the calculator. */
+#define WATCHDOG_MS 60000u
+uint32_t nspire_ticks(void);   /* below: the timer (32768 a second) */
+static uint32_t job_t0, job_ticks, frames_seen;
+
+void headless_frame_hook(uint32_t frame)
+{
+    frames_seen = frame + 1;
+    if (nspire_ticks() - job_t0 >= job_ticks) return;   /* past its time: no more feeding */
+    REG(0x90060C00) = 0x1ACCE551u;   /* SP805: unlock, a write to the interrupt clear reloads the count, lock */
+    REG(0x9006000C) = 1;
+    REG(0x90060C00) = 0;
+}
+
 /* ---- the timer nspire_os.c times its sleeps by: platform_nspire.c's timer_init, timer_restore and platform_ticks
  * (the SP804 at 0x900C0000: borrowed when the OS runs it in a mode that can be followed, else run free by us and put
  * back at the end; without one the ticks only move when asked) ---- */
@@ -224,7 +241,7 @@ static void result_status(const char *status, const char *job)
 static void at_exit(void)
 {
     if (in_job) {
-        printf("exit via_exit\nautotest_end\n");
+        printf("exit via_exit\nnote frames %lu\nautotest_end\n", (unsigned long) frames_seen);
         result_publish();
         remove(p_mark);
         nspire_os_backstop_disarm();
@@ -263,13 +280,17 @@ static void run_job(void)
     printf("autotest_begin\nmhz %u\n", (unsigned) cpu_mhz());
     fflush(stdout);
     runner_reset();
-    uint32_t rate = nspire_os_backstop_arm(timeout_s * 1000u);
+    job_ticks = timeout_s > 100000u ? 100000u * 32768u : timeout_s * 32768u;
+    frames_seen = 0;
+    job_t0 = nspire_ticks();
+    uint32_t rate = nspire_os_backstop_arm(WATCHDOG_MS);
     in_job = 1;
     int rc = headless_main(jargc, jargv);
     in_job = 0;
     nspire_os_backstop_disarm();
     printf("exit %d\n", rc);
-    if (!rate) printf("note watchdog_not_armed\n");
+    printf(rate ? "note watchdog_counts_per_ms %lu\n" : "note watchdog_not_armed\n", (unsigned long) rate);
+    printf("note seconds %lu\n", (unsigned long) ((nspire_ticks() - job_t0) / 32768u));
     printf("autotest_end\n");
     result_publish();
     remove(p_mark);

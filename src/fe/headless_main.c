@@ -656,10 +656,15 @@ static void latch_input(uint32_t n)
     nds_core_touch(tx, ty, touch);
 }
 
+/* The calculator autotest's (src/fe/tns_autotest.c) per-frame call: it keeps its watchdog fed while the job is in its
+ * time. Not defined in the PC and qemu builds. */
+void headless_frame_hook(uint32_t frame) __attribute__((weak));
+
 int fe_vblank(const nds_frame_t *f)
 {
     uint32_t n = f->frame_no;
     last_frame_no = n;
+    if (headless_frame_hook) headless_frame_hook(n);
     /* perf/core-stack: csmark=N, the core's stack painted again after frame N (between frames, on the OS's stack): the
      * close's "core stack: deepest" line then counts the frames after N only */
     if (cs_mark && n == cs_mark && cs_len) cs_set((void *) cs_lo, cs_len);
