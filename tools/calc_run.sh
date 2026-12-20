@@ -13,6 +13,14 @@
 # start it once on the calculator; after that jobs need no one. While a job runs the calculator does not answer USB;
 # the script waits. A job that hangs restarts the calculator (the watchdog): the script then says to start the server
 # again, and the server's first result names the job that hung.
+# The server quits by itself after 5 minutes without a job, ping or command (so it cannot sit on the calculator
+# unseen and drain it), and refuses a job (status battery_low) when its battery reading is low.
+#
+# While the server runs the OS lists folders and takes files but never finishes sending one (a download hangs, and
+# every upload after it, until the server quits): so nothing here downloads. The server gives the result as the names
+# of empty files (ndspire_autotest_oSEQ_NNN_HEX.tns ... _end_COUNT), read from a listing and deleted. The runner's
+# standard error stays on the calculator (ndspire_autotest_err.txt.tns: fetch it after --quit). One nspire-link at a
+# time: a second one running finds no device.
 #
 # Exit: 0 passed, 1 failed (status line, exit not 0, or differs from GOLDEN), 2 usage or USB, 3 timeout or restart.
 # Environment: NSPIRE_LINK (default ~/nspire/build/tools/nspire-link), CALC_DIR (default /nds), START_WAIT seconds to
@@ -28,14 +36,43 @@ P=ndspire_autotest
 
 [ -x "$LINK" ] || { echo "nspire-link not found: $LINK (set NSPIRE_LINK)" >&2; exit 2; }
 mkdir -p "$OUT"
-link() { "$LINK" "$@" >/dev/null 2>&1; }
+LINK_T=${LINK_T:-40}   # seconds one nspire-link call may take
+link() { timeout "$LINK_T" "$LINK" "$@" >/dev/null 2>&1; }
+listing() { timeout "$LINK_T" "$LINK" ls "$DIR" 2>/dev/null; }
 connected() { link info; }
-has_file() { "$LINK" ls "$DIR" 2>/dev/null | grep -q "^$1  "; }
+on_bus() { lsusb -d "${CALC_USB_ID:-0451:e022}" >/dev/null 2>&1; }
+has_file() { listing | grep -q "^$1  "; }
+# A file for the server: it may take (and delete) the file before nspire-link has checked its size there, which
+# nspire-link reports as a failure ("size on the calculator doesn't match"): that is a delivery.
+give() {
+    local out
+    out=$(timeout "$LINK_T" "$LINK" put -f "$1" "$2" 2>&1) && return 0
+    case $out in *"size on the calculator doesn't match"*) return 0 ;; esac
+    return 1
+}
+# The result from the file names, into $1: 0 when a whole one is there (its pieces then deleted), 1 not yet.
+take_result() {
+    local names end seq count n i f hex=""
+    names=$(listing | awk '{print $1}' | grep "^${P}_o[0-9]") || return 1
+    end=$(printf '%s\n' "$names" | grep "^${P}_o[0-9]*_end_[0-9]*\.tns$" | sort -t o -k 3 -n | tail -1)
+    [ -n "$end" ] || return 1
+    seq=${end#"${P}_o"}; seq=${seq%%_*}
+    count=${end##*_end_}; count=${count%.tns}
+    for (( i = 0; i < count; i++ )); do
+        f=$(printf '%s\n' "$names" | grep "^${P}_o${seq}_$(printf '%03d' "$i")_[0-9a-f]*\.tns$" | head -1)
+        [ -n "$f" ] || return 1
+        n=${f##*_}; hex+=${n%.tns}
+    done
+    printf '%s' "$hex" | xxd -r -p > "$1"
+    for f in $names; do link rm "$DIR/$f"; done
+    return 0
+}
+drop_results() { local f; for f in $(listing | awk '{print $1}' | grep "^${P}_o[0-9]"); do link rm "$DIR/$f"; done; }
 
 # The server deletes a ping file within about a second while it waits for jobs.
 ping_server() {
     : > "$OUT/ping"
-    link put -f "$OUT/ping" "$DIR/$P""_ping.tns" || return 1
+    give "$OUT/ping" "$DIR/$P""_ping.tns" || return 1
     for _ in 1 2 3 4 5 6 7 8 9 10; do
         sleep 1
         has_file "$P""_ping.tns" || return 0
@@ -46,7 +83,7 @@ ping_server() {
 
 case "${1:-}" in
     --ping) ping_server && { echo "server up"; exit 0; }; echo "no server"; exit 1 ;;
-    --quit) : > "$OUT/quit"; link put -f "$OUT/quit" "$DIR/$P""_quit.tns" && echo "quit sent"; exit 0 ;;
+    --quit) : > "$OUT/quit"; give "$OUT/quit" "$DIR/$P""_quit.tns" && echo "quit sent"; exit 0 ;;
 esac
 [ $# -ge 1 ] && [ -f "$1" ] || { echo "usage: $0 JOB [GOLDEN] | --ping | --quit" >&2; exit 2; }
 JOB=$1 GOLDEN=${2:-}
@@ -64,25 +101,32 @@ if ! ping_server; then
     done
     echo "server up"
     # a result left by the start (a job that hung before a restart) is shown, not taken for this job's
-    if link get "$DIR/$P""_result.txt.tns" "$OUT/previous.txt" && grep -q '^status previous_run_did_not_end' "$OUT/previous.txt"; then
+    if take_result "$OUT/previous.txt" && grep -q '^status previous_run_did_not_end' "$OUT/previous.txt"; then
         echo "note: the last job before the restart did not end:"; cat "$OUT/previous.txt"
     fi
 fi
 
 timeout_s=$(grep -v '^#' "$JOB" | tr -s ' \t' '\n\n' | sed -n 's/^timeout=//p' | tail -1)
 timeout_s=${timeout_s:-600}
-link rm "$DIR/$P""_result.txt.tns"
-link put -f "$JOB" "$DIR/$P""_job.txt.tns" || { echo "could not send the job" >&2; exit 2; }
+drop_results
+give "$JOB" "$DIR/$P""_job.txt.tns" || { echo "could not send the job" >&2; exit 2; }
 echo "job sent ($(tr -s '\n' ' ' < "$JOB"))"
 
 RES=$OUT/result.txt
 rm -f -- "$RES"
 start=$(date +%s)
 while :; do
-    if link get "$DIR/$P""_result.txt.tns" "$RES"; then break; fi
-    sleep 2
+    # The server takes the calculator off the USB bus for the job and puts it back when the result is there: while
+    # it is gone nothing is sent (a transfer would hang; a port reset then loses the calculator until the cable is
+    # pulled: never reset it from here).
+    if on_bus; then
+        if take_result "$RES"; then break; fi
+        sleep 3
+    else
+        sleep 1
+    fi
     if [ $(( $(date +%s) - start )) -ge $(( timeout_s + SLACK )) ]; then
-        if connected && ! ping_server; then
+        if on_bus && connected && ! ping_server; then
             echo "the calculator answers but the server is gone: the job hung and the watchdog restarted it" >&2
             echo "(start _NDSpire_autotest again; it will report the job)" >&2
         else
@@ -91,10 +135,8 @@ while :; do
         exit 3
     fi
 done
-link get "$DIR/$P""_err.txt.tns" "$OUT/err.txt" || : > "$OUT/err.txt"
 echo "result after $(( $(date +%s) - start ))s:"
 cat "$RES"
-[ -s "$OUT/err.txt" ] && { echo "--- stderr"; cat "$OUT/err.txt"; }
 grep -q '^status ' "$RES" && { echo "FAIL: $(grep '^status ' "$RES")"; exit 1; }
 grep -q '^exit 0$' "$RES" || { echo "FAIL: the runner did not exit 0"; exit 1; }
 if [ -n "$GOLDEN" ]; then
