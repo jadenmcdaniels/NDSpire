@@ -22,7 +22,7 @@ env:
 jobs:
   # The image build-test runs in: ci/toolchain.Dockerfile, published by toolchain-image.yml from main. The push to main
   # that changes TAG starts this workflow and the image's build together, so the image is not there yet: this job waits
-  # for it while a Toolchain image run on main is queued or running, and fails at once if none is. The package is
+  # for it while a Toolchain image run on main is queued or running, and fails within minutes if none is. The package is
   # public, so it is read without a login, which is also what lets a fork's PR pull it.
   image:
     runs-on: ubuntu-24.04
@@ -40,16 +40,20 @@ jobs:
         run: |
           image="ghcr.io/${OWNER,,}/ndspire-toolchain:$TAG"
           echo "ref=$image" >> "$GITHUB_OUTPUT"
+          # Given up only when the image is missing and no run is building it on three passes in a row: the image's run
+          # may not be listed in the first minutes, one failed answer from gh or GHCR is not a verdict, and a run that
+          # ends between the two checks of one pass has just published the image.
+          idle=0
           for try in $(seq 1 110); do
             if docker manifest inspect "$image" >/dev/null 2>&1; then echo "$image is published"; exit 0; fi
             building=$(gh run list -R "$GITHUB_REPOSITORY" --workflow toolchain-image.yml --branch main --limit 20 \
-                         --json status --jq '[.[] | select(.status != "completed")] | length' || echo 0)
-            # The first minutes pass without a verdict: the image's run may not be listed yet.
-            if [ "$try" -gt 3 ] && [ "$building" = 0 ]; then
+                         --json status --jq '[.[] | select(.status != "completed")] | length') || building=unknown
+            if [ "$building" = 0 ]; then idle=$((idle + 1)); else idle=0; fi
+            if [ "$idle" -ge 3 ]; then
               echo "::error::$image is not published (or not public) and no Toolchain image run on main is building it"
               exit 1
             fi
-            echo "$image is not published yet ($building Toolchain image run(s) on main in progress); waiting"
+            echo "$image is not published yet (Toolchain image runs on main in progress: $building); waiting"
             sleep 60
           done
           echo "::error::$image was still not published after $try minutes"

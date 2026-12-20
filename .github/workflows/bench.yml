@@ -53,10 +53,11 @@ jobs:
       number: ${{ steps.pr.outputs.number }}
       head: ${{ steps.pr.outputs.head }}
     steps:
-      # The runner's workspace outlives the job: without this a run that fails early would upload the results and logs
-      # the run before it left there, another PR's, as its own.
-      - name: Clear the last run's results
-        run: rm -rf results pr/build/speed-arm/runs/ci-pr
+      # The runner's workspace outlives the job. Without this a run that fails early would upload the results and logs
+      # the run before it left there, another PR's, as its own; and the checkouts would reuse pr/.git and base/.git,
+      # where the code of the PR benched before could have left git config or hooks to run in this one.
+      - name: Clear the last run
+        run: rm -rf results pr base
 
       # What is benched: the PR's merge commit (refs/pull/N/merge) against its first parent, the base branch's tip it
       # was merged onto, so the change shown is the PR's own even when the base has moved on since it branched.
