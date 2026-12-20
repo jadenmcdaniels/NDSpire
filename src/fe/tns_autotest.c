@@ -5,7 +5,7 @@
  * Between jobs the program sleeps in the OS (nspire_os_sleep, gpSP's and ND Screen Mirror's TCC_Sleep), so the OS's
  * own USB link keeps working and nspire-link can put and get files while it waits. During a job the OS gets no time:
  * the calculator does not answer USB until the job ends. Each job runs under the SP805 watchdog
- * (nspire_os_backstop_arm, the frontend's exit backstop): a job that hangs restarts the calculator after its timeout.
+ * (measured against the real-time clock; see wd_calibrate): a job that hangs restarts the calculator.
  *
  * Files, all in the folder the program is in (the OS adds .tns to every name):
  *   ndspire_autotest_job.txt.tns      sent by the PC: the headless runner's arguments, ROM first, then FRAMES, then
@@ -60,21 +60,72 @@ static char dir[256];
 static char p_job[300], p_result[300], p_part[300], p_idle[300], p_idle2[300], p_err[300], p_mark[300], p_ping[300], p_quit[300];
 static int in_job;
 
-/* The watchdog during a job: armed for WATCHDOG_MS (nspire_os_backstop_arm caps its load at 32 bits, a few minutes
- * at the watchdog's rate, so a long timeout can't be set in one go) and fed at every frame (headless_frame_hook)
- * while the job is inside its own timeout. A job that stops making frames for WATCHDOG_MS, or runs past its timeout,
- * restarts the calculator. */
-#define WATCHDOG_MS 60000u
-uint32_t nspire_ticks(void);   /* below: the timer (32768 a second) */
-static uint32_t job_t0, job_ticks, frames_seen;
+/* The watchdog during a job (the SP805 at 0x90060000; nspire_os.c's names). Its speed is measured once, at start,
+ * against the real-time clock's seconds (0x90090000, its own 32 kHz crystal): the SP804 timer nspire_ticks follows
+ * may not be ours to read (then its ticks only count calls, and nspire_os_backstop_arm's measure against them made a
+ * "60 s" watchdog fire within a frame, restarting the calculator in a healthy job). Armed for WATCHDOG_S (reset at the
+ * second time-out, so the load is half of it), fed at every frame (headless_frame_hook) while the job is inside its
+ * timeout by the same clock. A job that makes no frame for WATCHDOG_S, or runs past its timeout, restarts the
+ * calculator. */
+#define WATCHDOG_S 60u
+#define RTC_S      (*(volatile uint32_t *) 0x90090000)
+#define WD_LOAD    0x90060000u
+#define WD_VALUE   0x90060004u
+#define WD_CONTROL 0x90060008u
+#define WD_INTCLR  0x9006000Cu
+#define WD_LOCK    0x90060C00u
+#define WD_KEY     0x1ACCE551u
+static uint32_t wd_per_s, job_s0, job_timeout_s, frames_seen;
+
+static int rtc_next_second(void)   /* waits for the RTC's next second (bounded); 1 when it came */
+{
+    uint32_t s0 = RTC_S;
+    for (uint32_t i = 0; i < 400000000u; i++)
+        if (RTC_S != s0) return 1;
+    return 0;
+}
+
+static void wd_calibrate(void)
+{
+    REG(WD_LOCK) = WD_KEY;
+    REG(WD_CONTROL) = 0;
+    REG(WD_LOAD) = 0xFFFFFFFFu;
+    REG(WD_INTCLR) = 1;
+    REG(WD_CONTROL) = 1;   /* counting, no reset */
+    uint32_t v0 = 0, v1 = 0;
+    if (rtc_next_second()) { v0 = REG(WD_VALUE); if (rtc_next_second()) v1 = REG(WD_VALUE); }
+    REG(WD_CONTROL) = 0;
+    REG(WD_LOCK) = 0;
+    wd_per_s = v0 > v1 && v1 ? v0 - v1 : 0;
+}
+
+static void wd_arm(void)
+{
+    if (!wd_per_s) return;
+    uint64_t load = (uint64_t) wd_per_s * WATCHDOG_S / 2;
+    REG(WD_LOCK) = WD_KEY;
+    REG(WD_CONTROL) = 0;
+    REG(WD_LOAD) = load > 0xFFFFFFF0u ? 0xFFFFFFF0u : (uint32_t) load;
+    REG(WD_INTCLR) = 1;
+    REG(WD_CONTROL) = 3;   /* interrupt at the first time-out, reset at the second */
+    REG(WD_LOCK) = 0;
+}
+
+static void wd_off(void)
+{
+    REG(WD_LOCK) = WD_KEY;
+    REG(WD_CONTROL) = 0;
+    REG(WD_INTCLR) = 1;
+    REG(WD_LOCK) = 0;
+}
 
 void headless_frame_hook(uint32_t frame)
 {
     frames_seen = frame + 1;
-    if (nspire_ticks() - job_t0 >= job_ticks) return;   /* past its time: no more feeding */
-    REG(0x90060C00) = 0x1ACCE551u;   /* SP805: unlock, a write to the interrupt clear reloads the count, lock */
-    REG(0x9006000C) = 1;
-    REG(0x90060C00) = 0;
+    if (RTC_S - job_s0 >= job_timeout_s) return;   /* past its time: no more feeding */
+    REG(WD_LOCK) = WD_KEY;   /* a write to the interrupt clear reloads the count */
+    REG(WD_INTCLR) = 1;
+    REG(WD_LOCK) = 0;
 }
 
 /* ---- the timer nspire_os.c times its sleeps by: platform_nspire.c's timer_init, timer_restore and platform_ticks
@@ -244,7 +295,7 @@ static void at_exit(void)
         printf("exit via_exit\nnote frames %lu\nautotest_end\n", (unsigned long) frames_seen);
         result_publish();
         remove(p_mark);
-        nspire_os_backstop_disarm();
+        wd_off();
     }
     timer_restore();
 }
@@ -256,7 +307,8 @@ void __wrap_abort(void)
     exit(1);
 }
 
-/* make tns links with --wrap=nspire_os_backstop_arm (the frontend's dev_exit_wraps.c logs the arming): passed on */
+/* make tns links with --wrap=nspire_os_backstop_arm (the frontend's dev_exit_wraps.c logs the arming): passed on
+ * (nspire_os.c's own exit paths may call it; the server does not) */
 uint32_t __real_nspire_os_backstop_arm(uint32_t ms);
 uint32_t __wrap_nspire_os_backstop_arm(uint32_t ms) { return __real_nspire_os_backstop_arm(ms); }
 
@@ -280,17 +332,17 @@ static void run_job(void)
     printf("autotest_begin\nmhz %u\n", (unsigned) cpu_mhz());
     fflush(stdout);
     runner_reset();
-    job_ticks = timeout_s > 100000u ? 100000u * 32768u : timeout_s * 32768u;
+    job_timeout_s = timeout_s;
     frames_seen = 0;
-    job_t0 = nspire_ticks();
-    uint32_t rate = nspire_os_backstop_arm(WATCHDOG_MS);
+    job_s0 = RTC_S;
+    wd_arm();
     in_job = 1;
     int rc = headless_main(jargc, jargv);
     in_job = 0;
-    nspire_os_backstop_disarm();
+    wd_off();
     printf("exit %d\n", rc);
-    printf(rate ? "note watchdog_counts_per_ms %lu\n" : "note watchdog_not_armed\n", (unsigned long) rate);
-    printf("note seconds %lu\n", (unsigned long) ((nspire_ticks() - job_t0) / 32768u));
+    printf(wd_per_s ? "note watchdog_counts_per_s %lu\n" : "note watchdog_not_armed\n", (unsigned long) wd_per_s);
+    printf("note seconds %lu timer_mode %d\n", (unsigned long) (RTC_S - job_s0), timer_mode);
     printf("autotest_end\n");
     result_publish();
     remove(p_mark);
@@ -313,6 +365,7 @@ int main(int argc, char **argv)
     freopen(p_idle2, "wb", stderr);
     runner_snapshot();
     timer_init();
+    wd_calibrate();
     atexit(at_exit);
     remove(p_quit);
     remove(p_ping);
