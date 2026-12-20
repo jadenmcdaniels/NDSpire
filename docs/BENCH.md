@@ -2,6 +2,22 @@
 
 One table per milestone, from `tools/speed/bench.sh LABEL` (host instructions per DS frame per scene and subsystem, model ms; see TESTING.md section 4). Model ms are comparable only within one build. The unmodified-NooDS baseline is below and in docs/BASELINE.md.
 
+## The noise band: when a gain counts (issue #11)
+
+Code placement alone moves model ms (EXP-0005: -2.5 to +2.0% for the same interpreter code), so an A/B "win" smaller
+than that can be layout luck. `tools/speed/noise_band.sh [NAME...]` benches this tree's core (`ENGINE=core`) linked in
+five orders: `LAYOUT_SEED=0` (the normal link) and 1-4 (mk/arm-qemu.mk: the same objects, shuffled with that seed;
+what moves is what src/core/sram/hot_sections.ld leaves to the default script, and the cold SND objects stay last).
+Per scene it writes to tools/speed/noise.txt the spread (max - min) of host/frame and of msModel over the five, in
+percent of the median. `SEEDS="0 1 2 ..."` picks other layouts; measure again when the code or the ordering file
+changes much.
+
+`tools/speed/speed_report.py --compare` (so tools/speed/heldout_check.sh), ci/bench_compare.py (the PR comment) and
+tools/calib/cmp_runs.py read noise.txt and judge each scene's msModel change against its band: **faster** or
+**slower** only beyond it, otherwise **noise**. Count a result as a win only when it is faster beyond the band; write
+"within the noise band (±x%)" with the number rather than "within the layout noise". The merge check's 1% slowdown
+limit (PCT) is unchanged.
+
 ## M1 baseline: unmodified NooDS (tools/speed/bench.sh baseline)
 
 Host ARM instructions per DS frame (columns as in the bench output). Games: committed run 2026-11-11, re-run (gatecheck) nsmb 50,137,721 and platinum 71,310,589, within 0.01% of 50,137,713 / 71,311,076. Homebrew rows are within 0.06% of nds-nspire table.txt.

@@ -5,11 +5,16 @@
 
 Per scene: host instructions per DS frame and the ARM926 model's ms per frame, before and after, and the change.
 A scene whose model time grew by more than THRESHOLD percent (environment, default 1.0) is marked. The bench is
-deterministic (instruction counts from qemu and the cache model, not wall time), so small changes are real.
+deterministic (instruction counts from qemu and the cache model, not wall time), but code placement alone moves model
+ms: each scene's change is judged against its noise band (tools/speed/noise.txt, tools/speed/noise_band.sh; issue
+#11), and only a change beyond it counts as faster or slower.
 """
 import argparse
 import os
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'speed'))
+from speed_report import read_noise, verdict  # noqa: E402
 
 THRESHOLD = float(os.environ.get('THRESHOLD', '1.0'))
 
@@ -42,14 +47,15 @@ def main():
     base, pr = read_table(a.base), read_table(a.pr)
     if not base or not pr:
         sys.exit('bench_compare: no scene rows in %s' % (a.base if not base else a.pr))
-    out = ['| scene | host/frame %s | host/frame %s | change | ms/frame %s | ms/frame %s | change |'
+    bands = read_noise()
+    out = ['| scene | host/frame %s | host/frame %s | change | ms/frame %s | ms/frame %s | change | noise band |'
            % (base_name, pr_name, base_name, pr_name),
-           '|---|---:|---:|---:|---:|---:|---:|']
-    worse = []
+           '|---|---:|---:|---:|---:|---:|---:|---|']
+    worse, faster, slower = [], [], []
     for scene in list(base) + [s for s in pr if s not in base]:
         if scene not in base or scene not in pr:
             b, p = base.get(scene), pr.get(scene)
-            out.append('| %s | %s | %s | | %s | %s | |' % (
+            out.append('| %s | %s | %s | | %s | %s | | |' % (
                 scene, '%.0f' % b[0] if b else '-', '%.0f' % p[0] if p else '-',
                 '%.1f' % b[1] if b else '-', '%.1f' % p[1] if p else '-'))
             continue
@@ -58,14 +64,24 @@ def main():
         mark = ' :warning:' if dm > THRESHOLD else ''
         if mark:
             worse.append(scene)
-        out.append('| %s | %.0f | %.0f | %+.2f%% | %.1f | %.1f | %+.2f%%%s |'
-                   % (scene, bi, pi, pct(bi, pi), bm, pm, dm, mark))
+        band = bands[scene][1] if scene in bands else None
+        v = verdict(dm, band)
+        {'faster': faster, 'slower': slower}.get(v, []).append(scene)
+        out.append('| %s | %.0f | %.0f | %+.2f%% | %.1f | %.1f | %+.2f%%%s | %s |'
+                   % (scene, bi, pi, pct(bi, pi), bm, pm, dm, mark,
+                      '-' if band is None else '&plusmn;%.2f%%: %s' % (band, v)))
     print('\n'.join(out))
     print()
     if worse:
         print('Model time up by more than %.1f%% on: %s.' % (THRESHOLD, ', '.join(worse)))
     else:
         print('No scene\'s model time grew by more than %.1f%%.' % THRESHOLD)
+    print()
+    if bands:
+        print('Beyond the layout noise band (tools/speed/noise.txt): faster on %s; slower on %s. Changes inside a '
+              'scene\'s band can be code placement alone.' % (', '.join(faster) or 'none', ', '.join(slower) or 'none'))
+    else:
+        print('No noise bands measured (tools/speed/noise_band.sh): a small change can be code placement alone.')
 
 
 if __name__ == '__main__':

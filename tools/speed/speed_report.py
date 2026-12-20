@@ -7,7 +7,10 @@ frame, by subsystem, by CPU and by function.
     speed_report.py --table RUN_DIR...    one line per run
     speed_report.py --compare BASE.txt NEW.txt [PCT]   two bench.sh tables (build/bench/LABEL.txt): host/frame and
         msModel per scene, new against base; exit 1 if a scene is in base but not new, or either number is more
-        than PCT percent (default 1.0) higher in new (tools/speed/heldout_check.sh)
+        than PCT percent (default 1.0) higher in new (tools/speed/heldout_check.sh). Each scene's msModel change is
+        also judged against its noise band (tools/speed/noise.txt): "faster" / "slower" only beyond it, else "noise"
+    speed_report.py --noise TABLE...      the noise band from bench.sh tables of one source linked in several orders
+        (tools/speed/noise_band.sh writes tools/speed/noise.txt with it)
 
 RUN_DIR (tools/speed/calc_speed.sh makes it) holds model.out and symbols.txt (the
 plain build, game_test) and, if the split runs ran, split7.out/split9.out and
@@ -258,10 +261,56 @@ def read_table(path):
     return rows
 
 
+NOISE_TXT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'noise.txt')
+
+
+def noise(tables):
+    """The noise band (issue #11) from bench.sh tables of one source linked in several orders (noise_band.sh): per
+    scene in all of them, the spread (max - min) of host/frame and of msModel, in percent of the median"""
+    runs = [read_table(t) for t in tables]
+    print('# scene         host%%    ms%%  ms_spread  layouts  (tools/speed/noise_band.sh; %s)'
+          % ' '.join(os.path.basename(t) for t in tables))
+    for name in runs[0]:
+        if not all(name in r for r in runs):
+            continue
+        hs, ms_ = sorted(r[name][0] for r in runs), sorted(r[name][1] for r in runs)
+        mh, mm = hs[len(hs) // 2], ms_[len(ms_) // 2]
+        print('%-15s %6.2f %6.2f %10.2f %8d' % (name, 100.0 * (hs[-1] - hs[0]) / max(1, mh),
+                                                 100.0 * (ms_[-1] - ms_[0]) / max(1e-9, mm), ms_[-1] - ms_[0], len(runs)))
+
+
+def read_noise(path=NOISE_TXT):
+    """tools/speed/noise.txt: {scene: (host band %, msModel band %)}; {} if there is none"""
+    bands = {}
+    try:
+        lines = open(path).read().split('\n')
+    except OSError:
+        return bands
+    for line in lines:
+        f = line.split()
+        if len(f) >= 3 and not f[0].startswith('#'):
+            bands[f[0]] = (float(f[1]), float(f[2]))
+    return bands
+
+
+def verdict(dm, band):
+    """An A/B change of msModel (percent) against the scene's noise band (percent; None: not measured)"""
+    if band is None:
+        return 'no band'
+    if dm < -band:
+        return 'faster'
+    if dm > band:
+        return 'slower'
+    return 'noise'
+
+
 def compare(base_path, new_path, pct):
     base, new = read_table(base_path), read_table(new_path)
+    bands = read_noise()
     bad = 0
-    print('%-15s %11s %11s %7s %8s %8s %7s' % ('scene', 'base host', 'new host', 'delta', 'base ms', 'new ms', 'delta'))
+    faster = []
+    print('%-15s %11s %11s %7s %8s %8s %7s %6s  %s' % ('scene', 'base host', 'new host', 'delta', 'base ms', 'new ms',
+                                                       'delta', 'band', 'ms verdict'))
     for name, (bh, bm) in base.items():
         if name not in new:
             print('%-15s missing from %s' % (name, new_path))
@@ -269,16 +318,26 @@ def compare(base_path, new_path, pct):
             continue
         nh, nm = new[name]
         dh, dm = 100.0 * (nh - bh) / max(1, bh), 100.0 * (nm - bm) / max(1e-9, bm)
+        band = bands[name][1] if name in bands else None
+        v = verdict(dm, band)
+        if v == 'faster':
+            faster.append(name)
         slow = dh > pct or dm > pct
         bad += slow
-        print('%-15s %11d %11d %+6.2f%% %8.1f %8.1f %+6.2f%%%s' % (name, bh, nh, dh, bm, nm, dm,
-                                                              '  SLOWER' if slow else ''))
+        print('%-15s %11d %11d %+6.2f%% %8.1f %8.1f %+6.2f%% %6s  %s%s'
+              % (name, bh, nh, dh, bm, nm, dm, '-' if band is None else '%.2f%%' % band, v,
+                 '  SLOWER' if slow else ''))
     print('%d scene(s) slower than base by more than %.2f%%' % (bad, pct) if bad else
           'no scene slower than base by more than %.2f%%' % pct)
+    print('faster beyond the noise band (tools/speed/noise.txt): %s' % (', '.join(faster) or 'none') if bands else
+          'no noise bands (tools/speed/noise.txt): run tools/speed/noise_band.sh before counting a gain as a win')
     return 1 if bad else 0
 
 
 def main():
+    if sys.argv[1] == '--noise':
+        noise(sys.argv[2:])
+        return
     if sys.argv[1] == '--compare':
         sys.exit(compare(sys.argv[2], sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else 1.0))
     if sys.argv[1] == '--table':
