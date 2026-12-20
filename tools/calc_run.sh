@@ -42,6 +42,7 @@ OUT=build/calc_run
 P=ndspire_autotest
 
 [ -x "$LINK" ] || { echo "nspire-link not found: $LINK (set NSPIRE_LINK)" >&2; exit 2; }
+command -v lsusb > /dev/null || { echo "lsusb not found (usbutils): the script tells by it when the calculator is on the bus" >&2; exit 2; }
 mkdir -p "$OUT"
 LINK_T=${LINK_T:-40}   # seconds one nspire-link call may take
 link() { timeout "$LINK_T" "$LINK" "$@" >/dev/null 2>&1; }
@@ -61,7 +62,8 @@ give() {
 # After a job's put failed: 0 if the job arrived all the same. The server takes the calculator off the bus as soon
 # as it has the job, which can be before nspire-link's check after the upload: that check then fails with a device
 # error or runs out of time. Arrived: the calculator is off the bus, or a listing shows the job file (the server will
-# take it), the server's marker of a running job, or a result.
+# take it), the server's marker of a running job, or a result. (Off the bus counts only because the calculator was
+# seen on it just before the put: a cable that is out is "could not send".)
 job_arrived() {
     local l
     for _ in 1 2 3; do
@@ -146,6 +148,7 @@ drop_results
 ID=$(date +%s)x$$
 { printf 'job_id=%s\n' "$ID"; cat "$JOB"; printf '\njob_end\n'; } > "$OUT/job.txt"
 [ "$(wc -c < "$OUT/job.txt")" -le 2046 ] || { echo "$JOB is too long (2046 bytes at most with the script's two lines)" >&2; exit 2; }
+on_bus || { echo "could not send the job: the calculator is not on USB" >&2; exit 2; }
 give "$OUT/job.txt" "$DIR/$P""_job.txt.tns" || job_arrived || { echo "could not send the job" >&2; exit 2; }
 echo "job sent ($(tr -s '\n' ' ' < "$JOB"))"
 

@@ -28,7 +28,8 @@
  *                                     1536 bytes goes out as its first lines, "note truncated N of M bytes left
  *                                     out", and its last lines (with "exit N"); all of it is in the result file.
  *                                     SEQ starts at the clock's seconds, so it grows over restarts too. When the
- *                                     result file cannot be written the job is not run: "status no_result_file".
+ *                                     result file cannot be written the job is not run: "status no_result_file";
+ *                                     nor when the job file cannot be deleted: "status job_file_stuck".
  *   ndspire_autotest_result.txt.tns   written whole when the job ends (written as ..._part first, then renamed, so a
  *                                     PC never reads half of one): "autotest_begin", "mhz N", the runner's standard
  *                                     output, "exit N", "autotest_end".
@@ -71,6 +72,8 @@ int sram_active(void) __attribute__((weak));
 void sram_quit(void) __attribute__((weak));
 
 #define REG(a) (*(volatile uint32_t *) (a))
+#define STR_(x) #x
+#define STR(x) STR_(x)
 #define JOB_NAME    "ndspire_autotest_job.txt.tns"
 #define RESULT_NAME "ndspire_autotest_result.txt.tns"
 #define PART_NAME   "ndspire_autotest_result_part.txt.tns"
@@ -409,20 +412,20 @@ static void timer_restore(void)
 
 /* ---- the runner's globals put back between jobs (hl_data, hl_bss: mk/tns.mk renames headless_main.o's sections;
  * ld makes __start_ and __stop_ symbols for them) ---- */
-extern char __start_hl_data[] __attribute__((weak)), __stop_hl_data[] __attribute__((weak));
-extern char __start_hl_bss[] __attribute__((weak)), __stop_hl_bss[] __attribute__((weak));
+/* (not weak: a build whose rename did not happen must not link, rather than run jobs with the last one's globals) */
+extern char __start_hl_data[], __stop_hl_data[], __start_hl_bss[], __stop_hl_bss[];
 static char *hl_data_copy;
 
 static void runner_snapshot(void)
 {
     size_t n = (size_t) (__stop_hl_data - __start_hl_data);
-    if (__start_hl_data && n && (hl_data_copy = malloc(n))) memcpy(hl_data_copy, __start_hl_data, n);
+    if (n && (hl_data_copy = malloc(n))) memcpy(hl_data_copy, __start_hl_data, n);
 }
 
 static void runner_reset(void)
 {
     if (hl_data_copy) memcpy(__start_hl_data, hl_data_copy, (size_t) (__stop_hl_data - __start_hl_data));
-    if (__start_hl_bss) memset(__start_hl_bss, 0, (size_t) (__stop_hl_bss - __start_hl_bss));
+    memset(__start_hl_bss, 0, (size_t) (__stop_hl_bss - __start_hl_bss));
 }
 
 /* ---- off the USB bus for a job ----
@@ -682,23 +685,58 @@ static int part_ok(void)
 
 /* A status for the PC when no result file can be written (the folder full, the file held): as file names only, so
  * the PC is told at once and does not wait out the job's time. */
+/* A status result's text: the job's job_id on a line of its own (taken from the job's text: a status may come
+ * before the arguments are read) and STATUS_JOB_MOST characters of the job, so the whole is always short enough to
+ * reach the PC uncut (OUT_MOST) and the PC can tell whose it is. */
+#define STATUS_JOB_MOST 900
+static size_t status_text(char *t, size_t size, const char *status, const char *job)
+{
+    int n = snprintf(t, size, "autotest_begin\nstatus %s\n", status);
+    for (const char *w = job; w && *w;) {   /* the job's words */
+        while (*w == ' ') w++;
+        if (!strncmp(w, "job_id=", 7)) {
+            n += snprintf(t + n, size - (size_t) n, "job_id %.*s\n", (int) strcspn(w + 7, " ") > 32 ? 32 : (int) strcspn(w + 7, " "), w + 7);
+            break;
+        }
+        w += strcspn(w, " ");
+    }
+    if (job && *job) n += snprintf(t + n, size - (size_t) n, "job %." STR(STATUS_JOB_MOST) "s\n", job);
+    n += snprintf(t + n, size - (size_t) n, "autotest_end\n");
+    return (size_t) n;
+}
+
 static void result_direct(const char *status, const char *job)
 {
-    static char t[1200];
-    int n = snprintf(t, sizeof t, "autotest_begin\nstatus %s\n", status);
-    if (job && *job) n += snprintf(t + n, sizeof t - (size_t) n, "job %.900s\n", job);
-    n += snprintf(t + n, sizeof t - (size_t) n, "autotest_end\n");
-    names_put(t, (size_t) n);
+    static char t[STATUS_JOB_MOST + 200];
+    names_put(t, status_text(t, sizeof t, status, job));
     snprintf(scr_last, sizeof scr_last, "%s", status);
 }
 
 static void result_status(const char *status, const char *job)
 {
+    static char t[STATUS_JOB_MOST + 200];
     if (!part_ok() || !freopen(p_part, "wb", stdout)) { result_direct("no_result_file", job); return; }
-    printf("autotest_begin\nstatus %s\n", status);
-    if (job && *job) printf("job %s\n", job);
-    printf("autotest_end\n");
+    fwrite(t, 1, status_text(t, sizeof t, status, job), stdout);
     result_publish();
+}
+
+/* The OS's keypad interrupt, off at its controller while the server has the calculator (nspire_os.h R6, as the
+ * frontend's nspire_exit_start): the server waits in OS sleeps, where the OS would queue an event for every key
+ * pressed (one to light the screen, Esc), and nothing takes them in its main task, which the server has: the file
+ * browser got them all after the quit and acted on the file under its cursor. The server's own key reads are of the
+ * keypad's words, not events. Back on at the exit, with every key up (3 s at most), so the release is not an event. */
+static int keys_taken, keys_was;
+static void keys_take(void)
+{
+    keys_was = nspire_os_keypad_irq(0);
+    keys_taken = 1;
+}
+static void keys_back(void)
+{
+    if (!keys_taken) return;
+    keys_taken = 0;
+    for (uint32_t s0 = RTC_S, n = 0; any_key_pressed() && RTC_S - s0 < 3 && n < 200000000u; n++) { }
+    if (keys_was) nspire_os_keypad_irq(1);
 }
 
 /* the runner's exit() on a few errors, and abort(): the result still ends, the marker goes, the server is over */
@@ -712,6 +750,7 @@ static void at_exit(void)
     }
     usb_attach();
     care_bright();
+    keys_back();
     timer_restore();
     scr_end();
 }
@@ -763,9 +802,20 @@ static void run_job(int last_chance)
         if (RTC_S - partial_s < JOB_WAIT_S) return;
     }
     partial = 0;
-    remove(p_job);
     memcpy(copy, text, sizeof copy);
     for (char *c = copy; *c; c++) if (*c == '\n' || *c == '\r') *c = ' ';
+    /* Never run with its file still there: the next look would run it again, and so on, off the bus each time. The
+     * OS may hold the file a moment yet (nspire-link's check after the upload): tried again at each look; after
+     * JOB_WAIT_S the PC is told once (job_file_stuck), and the job is dropped, not run, when the file does go. */
+    static uint32_t stuck_s;
+    static int stuck;
+    if (remove(p_job) && file_exists(p_job)) {
+        if (!stuck) { stuck = 1; stuck_s = RTC_S; }
+        if (stuck == 1 && RTC_S - stuck_s >= JOB_WAIT_S) { stuck = 2; result_direct("job_file_stuck", copy); }
+        return;
+    }
+    if (stuck == 2) { stuck = 0; return; }
+    stuck = 0;
     if (!whole) { result_status(too_long ? "job_too_long" : "job_incomplete", copy); return; }
     if (parse_job(text) < 3) { job_free(); result_status("bad_job", copy); return; }
     care_bright();
@@ -800,6 +850,8 @@ static void run_job(int last_chance)
     /* the core's own switches a job before this one may have left set, and no argument puts back */
     nds_core_set_strips(NULL);
     nds_core_set_shown(NDS_SHOW_BOTH);
+    nds_core_set_render(1);   /* (render=N leaves it as its last frame had it) */
+    nds_core_set_render_ahead(NDS_RENDER_AHEAD_OFF);
     job_timeout_s = job_timeout;
     frames_seen = 0;
     job_s0 = RTC_S;
@@ -942,6 +994,7 @@ int main(int argc, char **argv)
     runner_snapshot();
     timer_init();
     atexit(at_exit);
+    keys_take();
     scr_start_s = contact_s = RTC_S;
     care_begin();
     bat_poll();
