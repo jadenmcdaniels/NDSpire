@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # Runs headless jobs on a real calculator over USB, through the autotest server (src/fe/tns_autotest.c).
 #
-#   tools/calc_run.sh JOB [GOLDEN]     one job; with GOLDEN, the result (less its "mhz" line) must equal it
+#   tools/calc_run.sh JOB [GOLDEN]     one job; with GOLDEN, the result (less its "mhz", "job_id" and "note" lines)
+#                                      must equal it
 #   tools/calc_run.sh --ping           exit 0 if the server answers
 #   tools/calc_run.sh --quit           ask the server to quit
 #
 # JOB: a text file with the headless runner's arguments (ROM FRAMES key=value ..., as with
 #      build/pc/nds4nspire-headless; relative paths are taken in the calculator folder), and optionally timeout=SECONDS
 #      (the watchdog's time, 1 or more; default 600). The ROM must already be in the calculator folder (as
-#      GAME.nds.tns). The script sends the job with a last line "job_end", which tells the server it has all of it.
+#      GAME.nds.tns). timeout= goes in JOB itself, not in an args= file on the calculator (the server refuses it
+#      there: the script waits by the same number). The script sends the job with a first line job_id=NAME, which
+#      the server says again in the result (a result that is not this job's is dropped), and a last line "job_end",
+#      which tells the server it has all of it; with them the job must stay under 2047 bytes.
 #
 # If the server is not running, the script sends build/tns/_NDSpire_autotest.tns (make tns-autotest) and asks you to
 # start it once on the calculator; after that jobs need no one. While a job runs the calculator does not answer USB;
@@ -54,6 +58,24 @@ give() {
     case $out in *"size on the calculator doesn't match"*) return 0 ;; esac
     return 1
 }
+# After a job's put failed: 0 if the job arrived all the same. The server takes the calculator off the bus as soon
+# as it has the job, which can be before nspire-link's check after the upload: that check then fails with a device
+# error or runs out of time. Arrived: the calculator is off the bus, or a listing shows the job file (the server will
+# take it), the server's marker of a running job, or a result.
+job_arrived() {
+    local l
+    for _ in 1 2 3; do
+        on_bus || return 0
+        if l=$(listing); then
+            grep -q -e "^${P}_job\.txt\.tns  " -e "^${P}_running\.tns  " -e "^${P}_o[0-9]*_end_" <<< "$l" && return 0
+        fi
+        sleep 1
+    done
+    return 1
+}
+# 0 if the result in $1 is this job's: the server says the job's job_id again, or, in a result it made before it
+# read the arguments (a status), the job's text
+mine() { grep -qx "job_id $ID" "$1" || grep -q "^job .*job_id=$ID\( \|\$\)" "$1"; }
 # The result from the file names, into $1: 0 when a whole one is there (its pieces then deleted), 1 not yet.
 take_result() {
     local names end seq count n i f hex=""
@@ -110,7 +132,8 @@ if ! ping_server; then
     fi
 fi
 
-timeout_s=$(grep -v '^#' "$JOB" | tr -s ' \t' '\n\n' | sed -n 's/^timeout=//p' | tail -1)
+# (comment lines as the server takes them: a # after any white space)
+timeout_s=$(grep -v '^[[:space:]]*#' "$JOB" | tr -s ' \t\r' '\n\n\n' | sed -n 's/^timeout=//p' | tail -1)
 timeout_s=${timeout_s:-600}
 case $timeout_s in
     ''|*[!0-9]*) echo "bad timeout=$timeout_s in $JOB (whole seconds, 1 or more)" >&2; exit 2 ;;
@@ -118,9 +141,12 @@ esac
 [ "$((10#$timeout_s))" -ge 1 ] || { echo "bad timeout=$timeout_s in $JOB (whole seconds, 1 or more)" >&2; exit 2; }
 timeout_s=$((10#$timeout_s))
 drop_results
-# the job as sent: with the last line the server waits for before it takes the file (so never half of it)
-{ cat "$JOB"; printf '\njob_end\n'; } > "$OUT/job.txt"
-give "$OUT/job.txt" "$DIR/$P""_job.txt.tns" || { echo "could not send the job" >&2; exit 2; }
+# the job as sent: its name for this run first (in a half-arrived file too), and the last line the server waits for
+# before it takes the file (so never half of it)
+ID=$(date +%s)x$$
+{ printf 'job_id=%s\n' "$ID"; cat "$JOB"; printf '\njob_end\n'; } > "$OUT/job.txt"
+[ "$(wc -c < "$OUT/job.txt")" -le 2046 ] || { echo "$JOB is too long (2046 bytes at most with the script's two lines)" >&2; exit 2; }
+give "$OUT/job.txt" "$DIR/$P""_job.txt.tns" || job_arrived || { echo "could not send the job" >&2; exit 2; }
 echo "job sent ($(tr -s '\n' ' ' < "$JOB"))"
 
 RES=$OUT/result.txt
@@ -131,7 +157,11 @@ while :; do
     # it is gone nothing is sent (a transfer would hang; a port reset then loses the calculator until the cable is
     # pulled: never reset it from here).
     if on_bus; then
-        if take_result "$RES"; then break; fi
+        if take_result "$RES"; then
+            if mine "$RES"; then break; fi
+            echo "note: a result that is not this job's dropped ($(sed -n 2p "$RES"))"
+            rm -f -- "$RES"
+        fi
         sleep 3
     else
         sleep 1
@@ -154,7 +184,7 @@ if [ -n "$GOLDEN" ] && grep -q '^note truncated ' "$RES"; then
     echo "FAIL: the result is too long to come whole ($(grep '^note truncated ' "$RES")): it cannot be compared with $GOLDEN"
     exit 1
 elif [ -n "$GOLDEN" ]; then
-    if diff <(grep -v -e '^mhz ' -e '^note ' "$RES") <(grep -v -e '^mhz ' -e '^note ' "$GOLDEN") > "$OUT/diff.txt"; then
+    if diff <(grep -v -e '^mhz ' -e '^note ' -e '^job_id ' "$RES") <(grep -v -e '^mhz ' -e '^note ' -e '^job_id ' "$GOLDEN") > "$OUT/diff.txt"; then
         echo "PASS (matches $GOLDEN)"
     else
         echo "FAIL: differs from $GOLDEN"; cat "$OUT/diff.txt"; exit 1
