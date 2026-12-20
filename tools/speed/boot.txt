@@ -1,0 +1,10 @@
+# From-boot runs (issue #14): each game from power-on through its logos, title and first data loads, with no saved
+# state, so that block-cache flushes, self-modifying code, overlay loads and slow stores (#6) are timed too. The
+# steady-state windows in tools/speed/games.txt start after all of that. Part of the regular bench
+# (tools/speed/bench.sh) and of tools/speed/heldout_check.sh. Frames 1..FRAMES-1 are timed.
+mkds-boot      games/mkds.nds       700 1 -
+#   Mario Kart DS: Nintendo/ESRB screens, the title fading in, the main menu loading and idling (from frame ~450)
+nsmb-boot      games/nsmb.nds      1200 1 -
+#   NSMB: logos, the title and game menu, then (frame ~675) the 2D demo loading behind the menu
+platinum-boot  games/platinum.nds  1200 1 -
+#   Pokemon Platinum: copyright screens, the Game Freak logo animation, the intro starting to load (~1125)

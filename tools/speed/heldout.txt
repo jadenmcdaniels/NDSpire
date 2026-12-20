@@ -1,0 +1,21 @@
+# Held-out scenes (issue #14): games and genres that no speed change is chosen against. Never profile them, never add
+# them to an idle_rank whitelist, a per-game quantum or a hot-register list, and never pick a change because it helps
+# them; tools/speed/heldout_check.sh benches them (with tools/speed/boot.txt) before every merge of a speed change and
+# fails on a slowdown. If one has to be tuned for after all, move it to tools/speed/games.txt and hold out another game.
+# Same format as tools/speed/games.txt; ROM under $ROMS (games/ = $NDSPIRE_GAMES; docs/BASELINE.md section 7.1).
+# Each was checked on the PC build (build/pc/nds4nspire-headless) by dumping frames every 100 frames from boot.
+cvdos    games/cvdos.nds    4700 4400 args=tools/speed/heldout/cvdos.keys state=4390
+#   Castlevania: Dawn of Sorrow, new game: Soma walking right through the first town (2D action, scrolling layers,
+#   sprites, status screens on top); the game draws much of it through the 3D engine (3D raster ~66%)
+zeldaph  games/zeldaph.nds  1800 1500 state=1490
+#   Zelda: Phantom Hourglass, the opening on the pirate ship at sea, no input: full-screen 3D (toon
+#   ship, sea, gulls) across both screens
+mph      games/mph.nds      2700 2400 state=2390
+#   Metroid Prime Hunters, attract mode with no input: the Sylux full-motion video (ARM9 video decoding, both
+#   screens as bitmaps)
+sm64ds   games/sm64ds.nds   4400 4100 args=tools/speed/heldout/sm64ds.keys state=4090
+#   Super Mario 64 DS, new file: the camera flight over the castle grounds before play (3D, large textured
+#   terrain); 2D map on the bottom
+acww     games/acww.nds     1300 1000 state=990
+#   Animal Crossing: Wild World, title screen with no input: the 3D town (snow, houses, villagers) behind the
+#   logo; 2D on the bottom

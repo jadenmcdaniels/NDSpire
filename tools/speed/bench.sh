@@ -3,7 +3,8 @@ if [ -z "$CAPMEM_IN" ]; then d=$(cd "$(dirname "$0")" && pwd); while [ ! -x "$d/
 # One command, every scene, one table:
 #   tools/speed/bench.sh LABEL [NAME...]
 # LABEL names the run (results: build/speed-arm/runs/LABEL/NAME/report.txt, table: build/bench/LABEL.txt).
-# Scenes: the bench games (tools/speed/games.txt, your own dumps) and the homebrew ones (tools/speed/scenes.txt), or only
+# Scenes: the bench games (tools/speed/games.txt, your own dumps), their from-boot runs (tools/speed/boot.txt) and the
+# homebrew ones (tools/speed/scenes.txt), or only
 # the NAMEs given. SCENES="FILE ..." picks other lists. JOBS=N scenes at a time (default 1, each runs 3
 # qemu-arm: use at most 4 on the shared machine; ENGINE=core: default 4, each scene one qemu-arm beside its PC
 # referee). FUNCS=N: N busiest functions in each report. The modeled numbers do not depend on JOBS.
@@ -17,7 +18,7 @@ cd "$(dirname "$0")/../.."
 ROMS=${ROMS:-$(tools/romdir.sh)}
 if [ "${ENGINE:-noods}" = core ]; then JOBS=${JOBS:-4}; else JOBS=${JOBS:-1}; fi
 LABEL=${1:?usage: bench.sh LABEL [NAME...]}; shift
-SCENES=${SCENES:-tools/speed/games.txt tools/speed/scenes.txt}
+SCENES=${SCENES:-tools/speed/games.txt tools/speed/boot.txt tools/speed/scenes.txt}
 [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "JOBS must be a positive integer" >&2; exit 1; }
 for list in $SCENES; do
     [ -r "$list" ] || { echo "Cannot read scene list: $list" >&2; exit 1; }

@@ -5,6 +5,9 @@ frame, by subsystem, by CPU and by function.
 
     speed_report.py RUN_DIR [FUNCS]       one run in detail
     speed_report.py --table RUN_DIR...    one line per run
+    speed_report.py --compare BASE.txt NEW.txt [PCT]   two bench.sh tables (build/bench/LABEL.txt): host/frame and
+        msModel per scene, new against base; exit 1 if a scene is in base but not new, or either number is more
+        than PCT percent (default 1.0) higher in new (tools/speed/heldout_check.sh)
 
 RUN_DIR (tools/speed/calc_speed.sh makes it) holds model.out and symbols.txt (the
 plain build, game_test) and, if the split runs ran, split7.out/split9.out and
@@ -246,7 +249,38 @@ def print_table(runs):
           'shares by function' % (CPI, MHZ))
 
 
+def read_table(path):
+    rows = {}
+    for line in open(path):
+        f = line.split()
+        if len(f) > 5 and f[1].isdigit() and f[2].isdigit():
+            rows[f[0]] = (int(f[2]), float(f[4]))
+    return rows
+
+
+def compare(base_path, new_path, pct):
+    base, new = read_table(base_path), read_table(new_path)
+    bad = 0
+    print('%-15s %11s %11s %7s %8s %8s %7s' % ('scene', 'base host', 'new host', 'delta', 'base ms', 'new ms', 'delta'))
+    for name, (bh, bm) in base.items():
+        if name not in new:
+            print('%-15s missing from %s' % (name, new_path))
+            bad += 1
+            continue
+        nh, nm = new[name]
+        dh, dm = 100.0 * (nh - bh) / max(1, bh), 100.0 * (nm - bm) / max(1e-9, bm)
+        slow = dh > pct or dm > pct
+        bad += slow
+        print('%-15s %11d %11d %+6.2f%% %8.1f %8.1f %+6.2f%%%s' % (name, bh, nh, dh, bm, nm, dm,
+                                                              '  SLOWER' if slow else ''))
+    print('%d scene(s) slower than base by more than %.2f%%' % (bad, pct) if bad else
+          'no scene slower than base by more than %.2f%%' % pct)
+    return 1 if bad else 0
+
+
 def main():
+    if sys.argv[1] == '--compare':
+        sys.exit(compare(sys.argv[2], sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else 1.0))
     if sys.argv[1] == '--table':
         print_table(sys.argv[2:])
         return

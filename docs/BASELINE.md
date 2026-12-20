@@ -175,6 +175,18 @@ These are your own dumps of retail cartridges, read from `$NDSPIRE_GAMES`. They 
 | `$NDSPIRE_GAMES/nsmb.nds` | New Super Mario Bros. (USA, Australia) | A2DE | 32 MB (used 19.65 MiB) | DB save EEPROM 8 KB (:4637-4640); same |
 | `$NDSPIRE_GAMES/platinum.nds` | Pokémon Platinum (USA) Rev 1 | CPUE | 128 MB (used 99.76 MiB) | DB save FLASH 512 KB (:10475-10478); same |
 
+The held-out games (issue #14; `tools/speed/heldout.txt`), in the same folder. No speed change is chosen against them:
+`tools/speed/heldout_check.sh` benches them, with the from-boot runs of `tools/speed/boot.txt`, before a speed change
+is merged.
+
+| Path | Game | Header code | Size | sha256 (first 16) |
+|---|---|---|---|---|
+| `$NDSPIRE_GAMES/cvdos.nds` | Castlevania: Dawn of Sorrow (USA) | ACVE | 64 MB | 3ddc8b0eac841b60 |
+| `$NDSPIRE_GAMES/zeldaph.nds` | The Legend of Zelda: Phantom Hourglass (USA) | AZEE | 64 MB | 2dd43288c1b7b428 |
+| `$NDSPIRE_GAMES/mph.nds` | Metroid Prime Hunters (USA) Rev 1 | AMHE | 64 MB | bcd9c2d408825589 |
+| `$NDSPIRE_GAMES/sm64ds.nds` | Super Mario 64 DS (USA, Australia) Rev 1 | ASME | 16 MB | 14aa4cd7b7a63a1b |
+| `$NDSPIRE_GAMES/acww.nds` | Animal Crossing: Wild World (USA) Rev 1 | ADME | 32 MB | b2b7031f1d08dd05 |
+
 No save files were written next to the ROMs: saves would go to `base/saves`, and the harness exits with `_exit(0)`, skipping NooDS's save writing.
 
 ### 7.2 Freely published homebrew (`$NDSPIRE_TESTROMS/`)
