@@ -18,6 +18,18 @@ OUT=${OUT:-tools/speed/noise.txt}
 export ENGINE=core
 # bench.sh's lists and the held-out scenes, which tools/speed/heldout_check.sh judges against their bands too
 export SCENES=${SCENES:-tools/speed/games.txt tools/speed/boot.txt tools/speed/scenes.txt tools/speed/heldout.txt}
+# Every ROM first: bench.sh finds a missing one only after it has benched all the other scenes
+export ROMS=${ROMS:-$(tools/romdir.sh)}
+for list in $SCENES; do
+    [ -r "$list" ] || { echo "Cannot read scene list: $list" >&2; exit 1; }
+done
+missing=
+while read -r name rom _; do
+    case "$name" in ''|'#'*) continue;; esac
+    if [ $# -gt 0 ] && ! printf '%s\n' "$@" | grep -Fx -- "$name" >/dev/null; then continue; fi
+    if [ ! -r "$ROMS/$rom" ] && [[ " $missing " != *" $rom "* ]]; then missing="$missing $rom"; fi
+done < <(cat $SCENES)
+[ -z "$missing" ] || { echo "Missing under $ROMS:$missing (README.md: NDSPIRE_TESTROMS, NDSPIRE_GAMES)" >&2; exit 1; }
 tables=()
 for s in $SEEDS; do
     [[ "$s" =~ ^[0-9]+$ ]] || { echo "SEEDS must be non-negative integers" >&2; exit 1; }
