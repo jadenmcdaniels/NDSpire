@@ -2,7 +2,8 @@
 if [ -z "$CAPMEM_IN" ]; then d=$(cd "$(dirname "$0")" && pwd); while [ ! -x "$d/tools/capmem.sh" ] && [ "$d" != / ]; do d=$(dirname "$d"); done; exec "$d/tools/capmem.sh" "$0" "$@"; fi   # memory cap: tools/capmem.sh
 # One command, every scene, one table:
 #   tools/speed/bench.sh LABEL [NAME...]
-# LABEL names the run (results: build/speed-arm/runs/LABEL/NAME/report.txt, table: build/bench/LABEL.txt).
+# LABEL names the run (results: build/speed-arm/runs/LABEL/NAME/report.txt, table: build/bench/LABEL.txt, its rows as
+# CSV: build/bench/LABEL.csv). The scoreboard of main (docs/bench/scoreboard.csv) is tools/speed/scoreboard.sh's.
 # Scenes: the bench games (tools/speed/games.txt, your own dumps), their from-boot runs (tools/speed/boot.txt) and the
 # homebrew ones (tools/speed/scenes.txt), or only
 # the NAMEs given. SCENES="FILE ..." picks other lists. JOBS=N scenes at a time (default 1, each runs 3
@@ -68,4 +69,6 @@ done
 grep -h "pictures" "${runs[@]/%/.log}"
 table=$(python3 tools/speed/speed_report.py --table "${runs[@]}") || exit 1
 printf '%s\n' "$table" | tee "build/bench/$LABEL.txt"
+# the same runs as CSV, one row per scene (tools/speed/scoreboard.py csv: the scoreboard's columns)
+python3 -I tools/speed/scoreboard.py csv "${runs[@]}" > "build/bench/$LABEL.csv" || exit 1
 }

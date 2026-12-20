@@ -2,6 +2,26 @@
 
 One table per milestone, from `tools/speed/bench.sh LABEL` (host instructions per DS frame per scene and subsystem, model ms; see TESTING.md section 4). Model ms are comparable only within one build. The unmodified-NooDS baseline is below and in docs/BASELINE.md.
 
+This file is a log: its sections changed their headline metric, scenes, settings and base commit over time, so two sections rarely compare. To find out how fast main is now, or to compare two commits, use the scoreboard below.
+
+## The scoreboard: main per commit, one frozen configuration (issue #12)
+
+[`docs/bench/scoreboard.csv`](bench/scoreboard.csv) has one row per scene per benched commit. Every row uses the same configuration. That configuration has a name and a version, and is set in `tools/speed/scoreboard.txt`. **calc-1** is the calculator's default setup without the LCD: nsmb, nsmb-intro, mkds and platinum with `r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1 spusilent=1 out565=1 sram=2`, `ENGINE=core`, calc_speed.sh's memory timings, 396 MHz.
+
+```sh
+. "$NSPIRE_TOOLS"                       # on a clean checkout of the main commit to bench, with the bench ROMs
+tools/speed/scoreboard.sh               # bench, add the rows, print the change against the commit benched before
+git add docs/bench/scoreboard.csv       # and commit the rows
+python3 tools/speed/scoreboard.py show docs/bench/scoreboard.csv            # newest commit against the one before
+python3 tools/speed/scoreboard.py show docs/bench/scoreboard.csv OLD NEW    # any two commits
+```
+
+Columns: `model_ms` and `model_ms_p95` are the ARM926 model's mean and 95th-percentile ms per frame. `host_insns` is host instructions per frame, and `imiss` and `dmiss` are I-cache and D-cache read misses per frame. `setup` fingerprints the bench machine's qemu, toolchain and ROMs. Rows from different setups are never compared.
+
+`scoreboard.sh` refuses a tree with changes, because the rows are filed under HEAD. It also refuses any setting that would move the numbers, such as `TIMINGS` or `LAYOUT_SEED`. `scoreboard.py` refuses a `scoreboard.txt` whose scene lines or key scripts no longer match the digest frozen with its name. To change the configuration, give it a new name (calc-2) and a new digest, then bench main again. Rows are compared only within one name. `tools/speed/noise.txt`'s bands were measured with games.txt's settings, not calc-1's. Use them only as a rough guide before calling a small change a gain.
+
+Every `bench.sh` run also writes its rows as `build/bench/LABEL.csv`, in the same columns minus the commit columns. Sections below still explain the work. Link a commit's scoreboard rows rather than pasting a new table.
+
 ## The noise band: when a gain counts (issue #11)
 
 Code placement alone moves model ms (EXP-0005: -2.5 to +2.0% for the same interpreter code), so an A/B "win" smaller
