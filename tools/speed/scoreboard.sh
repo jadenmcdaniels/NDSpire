@@ -57,13 +57,17 @@ done < "$CONF"
 command -v arm-none-eabi-gcc >/dev/null || { echo "no Ndless toolchain on PATH (. \"\$NSPIRE_TOOLS\")" >&2; exit 1; }
 # The bench machine's setup: rows of different setups are not compared. Like .github/workflows/bench.yml's
 # fingerprint, but of the ROMs' contents, not their size and time: dumps of one game are padded to the same size
-setup=$( {
-    "$QEMU" --version | head -1; sha256sum "$QEMU" | cut -d' ' -f1
-    arm-none-eabi-gcc --version | head -1
-    for rom in $(printf '%s\n' "${roms[@]}" | sort -u); do
-        printf '%s %s\n' "$rom" "$(sha256sum "$ROMS/$rom" | cut -d' ' -f1)"
-    done
-} | sha256sum | cut -c1-12) || exit 1
+# (each part is checked: a part that failed would leave a fingerprint that different setups share)
+qemu_bin=$(command -v -- "$QEMU") || { echo "no qemu-arm at $QEMU (QEMU=...)" >&2; exit 1; }
+qemu_id=$("$qemu_bin" --version | head -1) && [ -n "$qemu_id" ] || { echo "$qemu_bin --version failed" >&2; exit 1; }
+qemu_sum=$(sha256sum "$qemu_bin") || exit 1
+gcc_id=$(arm-none-eabi-gcc --version | head -1) && [ -n "$gcc_id" ] ||
+    { echo "arm-none-eabi-gcc --version failed" >&2; exit 1; }
+rom_sums=$(for rom in $(printf '%s\n' "${roms[@]}" | sort -u); do
+    sum=$(sha256sum "$ROMS/$rom") || exit 1
+    printf '%s %s\n' "$rom" "${sum%% *}"
+done) || exit 1
+setup=$(printf '%s\n' "$qemu_id" "${qemu_sum%% *}" "$gcc_id" "$rom_sums" | sha256sum | cut -c1-12) || exit 1
 label=sb-$commit
 tools/speed/bench.sh "$label" "$@" || exit 1
 mkdir -p "$(dirname "$CSV")" || exit 1
