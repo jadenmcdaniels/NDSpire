@@ -53,3 +53,32 @@ $(TNS_OUT): $(BUILD)/tns/nds4nspire.elf
 	genzehn --input $< --output $(BUILD)/tns/nds4nspire.zehn $(TNS_ZEHN)
 	make-prg $(BUILD)/tns/nds4nspire.zehn $@
 -include $(TNS_OBJS:.o=.d)
+
+# make tns-autotest: _NDSpire_autotest.tns, the headless runner (src/fe/headless_main.c) on the calculator, run by a
+# job file (src/fe/tns_autotest.c; tools/calc_run.sh sends it and fetches the result). The core's objects as make tns
+# has them; none of the frontend's (the runner has its own fe_vblank and rom_read). Unlike make tns it has the core's
+# fixed date (rtc_fixed.cpp and its --wrap=time,localtime, as the PC and arm-qemu runners): a job's hashes are compared
+# with theirs, and must not depend on the calculator's clock.
+AUTOTEST_OUT  := $(BUILD)/tns/_NDSpire_autotest.tns
+AUTOTEST_OBJS := $(TNS_OBJ)/src/fe/tns_autotest.o $(TNS_OBJ)/autotest/headless_main.o $(TNS_OBJ)/src/fe/rom_flat.o \
+                 $(TNS_OBJ)/src/app/dev/nspire_os.o $(TNS_OBJ)/src/app/ptimer.o $(TNS_OBJ)/src/app/draw.o $(TNS_OBJ)/src/platform/arm_qemu/atomic_shim.o \
+                 $(TNS_OBJ)/src/core/sram/core_stack_wrap.o \
+                 $(patsubst %.c,$(TNS_OBJ)/%.o,$(filter %.c,$(CORE_SRCS))) $(patsubst %.cpp,$(TNS_OBJ)/%.o,$(TNS_CORE)) \
+                 $(patsubst %.S,$(TNS_OBJ)/%.o,$(filter %.S,$(CORE_SRCS))) $(TNS_OBJ)/src/noods/rtc_fixed.o
+.PHONY: tns-autotest
+tns-autotest: $(AUTOTEST_OUT)
+$(TNS_OBJ)/autotest/headless_main.o: src/fe/headless_main.c $(BUILD)/tns/.sound
+	@mkdir -p $(dir $@)
+	$(TNS_CC) -std=gnu11 $(TNS_CFLAGS) -Dmain=headless_main -MMD -MP -c $< -o $@
+	@# its globals in two sections of their own (hl_data, hl_bss), which tns_autotest.c puts back between jobs.
+	@# hl_bss is made PROGBITS (its zeros in the file): genzehn keeps room for one NOBITS section only, the last one
+	@# (skipped_nobits = size, not +=), so a second NOBITS section after .bss leaves .bss's room out at load
+	@# (no section renamed: objcopy would do nothing and say nothing; the link then fails on __start_hl_data, tns_autotest.c)
+	arm-none-eabi-objcopy $$(arm-none-eabi-objdump -h $@ | awk '$$2 ~ /^\.data\./ {printf " --rename-section %s=hl_data", $$2} $$2 ~ /^\.bss\./ {printf " --rename-section %s=hl_bss,alloc,load,contents,data", $$2}') $@
+$(TNS_OBJ)/src/fe/tns_autotest.o: XFLAGS = -Isrc/app/dev -Isrc/app
+$(BUILD)/tns/autotest.elf: $(AUTOTEST_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS)
+	$(TNS_LD) $(AUTOTEST_OBJS) -o $@ $(TNS_LDFLAGS) -Wl,--wrap=time,--wrap=localtime
+$(AUTOTEST_OUT): $(BUILD)/tns/autotest.elf
+	genzehn --input $< --output $(BUILD)/tns/autotest.zehn $(subst "ndspire","ndspire-autotest",$(TNS_ZEHN))
+	make-prg $(BUILD)/tns/autotest.zehn $@
+-include $(TNS_OBJ)/autotest/headless_main.d

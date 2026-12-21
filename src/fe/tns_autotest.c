@@ -1,0 +1,1054 @@
+/* Calculator autotest server (make tns-autotest): the headless runner (src/fe/headless_main.c, the same source as the
+ * PC and arm-qemu builds) on the calculator, run job after job from files a PC sends over USB (tools/calc_run.sh), so
+ * after one start by hand no one has to touch the calculator.
+ *
+ * Between jobs the program sleeps in the OS (nspire_os_sleep, gpSP's and ND Screen Mirror's TCC_Sleep), so the OS's
+ * own USB link keeps working: nspire-link can list the folder and put files while it waits (not get them: the OS
+ * never finishes sending a file while a program has its main task, see result_names). During a job the OS gets no time:
+ * the calculator does not answer USB until the job ends. Each job runs under the SP805 watchdog
+ * (measured against the real-time clock; see wd_calibrate): a job that hangs restarts the calculator.
+ *
+ * Files, all in the folder the program is in (the OS adds .tns to every name):
+ *   ndspire_autotest_job.txt.tns      sent by the PC: the headless runner's arguments, ROM first, then FRAMES, then
+ *                                     key=value (headless_main.c's list). White space separates them; a line starting
+ *                                     with # is a comment. Relative paths (the ROM, args=, out=, loadstate=,
+ *                                     savestate=N:, wav=, cpustats=, jitmap=, evlog=, also inside an args= file,
+ *                                     and dump='s pictures when there is no out=) are taken from this folder.
+ *                                     timeout=SECONDS (1 or more) is the program's own (the watchdog's time,
+ *                                     default 600), not passed on, and so is job_id=NAME (the result's second line
+ *                                     is then "job_id NAME": the PC knows the result is this job's); neither may
+ *                                     be in an args= file. The last line must be "job_end" (calc_run.sh
+ *                                     adds it): the server takes the file, and deletes it, only when that line is
+ *                                     there, so never a half-arrived one; without it after 10 s the answer is
+ *                                     "status job_incomplete", over 2046 bytes "status job_too_long", arguments it
+ *                                     cannot use (fewer than ROM FRAMES, a bad timeout=, an args= file it cannot
+ *                                     read, too many) "status bad_job".
+ *   ndspire_autotest_oSEQ_NNN_HEX.tns the result again as the names of empty files (result_names): the way the PC
+ *                                     reads it while the server runs, when the OS sends no file. A result over
+ *                                     1536 bytes goes out as its first lines, "note truncated N of M bytes left
+ *                                     out", and its last lines (with "exit N"); all of it is in the result file.
+ *                                     SEQ starts at the clock's seconds, so it grows over restarts too. When the
+ *                                     result file cannot be written the job is not run: "status no_result_file";
+ *                                     nor when the job file cannot be deleted: "status job_file_stuck".
+ *   ndspire_autotest_result.txt.tns   written whole when the job ends (written as ..._part first, then renamed, so a
+ *                                     PC never reads half of one): "autotest_begin", "mhz N", the runner's standard
+ *                                     output, "exit N", "autotest_end".
+ *   ndspire_autotest_err.txt.tns      the runner's standard error, written before the result appears.
+ *   ndspire_autotest_ping.tns         sent by the PC; deleted by the server within about a second: it is up.
+ *   ndspire_autotest_quit.tns         sent by the PC: the server quits (as does the Esc key).
+ *   ndspire_autotest_cmd.txt.tns      sent by the PC: a test of the wait itself (run_cmd), one line ending in a
+ *                                     newline (taken only when that is there), answered by
+ *   ndspire_autotest_say_TEXT.tns     an empty file whose name is the answer (a listing shows it: no download).
+ *   ndspire_autotest_running.tns      marker holding the job, present while a job runs. Found at start (the job hung
+ *                                     and the watchdog restarted the calculator, or it crashed): a result
+ *                                     "status previous_run_did_not_end" with the job is written, the marker removed,
+ *                                     and the server goes on. A job file found at start is run as the first job.
+ *
+ * Between jobs the runner's own globals (headless_main.c's statics) are put back as loaded: its .data and .bss are
+ * renamed hl_data and hl_bss when it is compiled (mk/tns.mk) and copied back before each job. The core's switches
+ * that the runner sets from arguments (nds_r3d_mode and the like) are not: a job that depends on one names it.
+ *
+ * The screen says what the server is doing (WAITING, RUNNING with the frame and the seconds, the last result), redrawn
+ * once a second. No message box on the way (a box waits for a key). Speed numbers are not printed: USB power caps the clock at
+ * 288 MHz; use the frontend's Speed test on battery for those. */
+#include <os.h>
+#include <nucleus.h>
+#include <libndls.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "ptimer.h"
+#include "nspire_os.h"
+#include "draw.h"
+#include "fe_api.h"
+#include "rom_flat.h"
+#include "../core/cpu/cpu_select.h"   /* the core's paths set from a job's arguments (run_job) */
+#include "../core/sram/core_stack.h"  /* cs_leave (__wrap_abort) */
+
+int headless_main(int argc, char **argv);   /* headless_main.c, compiled with -Dmain=headless_main */
+extern int nds_sram __attribute__((weak));   /* the on-chip SRAM's quit, as headless_main.c's end (src/core/sram/sram.c) */
+int sram_active(void) __attribute__((weak));
+void sram_quit(void) __attribute__((weak));
+
+#define REG(a) (*(volatile uint32_t *) (a))
+#define STR_(x) #x
+#define STR(x) STR_(x)
+#define JOB_NAME    "ndspire_autotest_job.txt.tns"
+#define RESULT_NAME "ndspire_autotest_result.txt.tns"
+#define PART_NAME   "ndspire_autotest_result_part.txt.tns"
+#define IDLE_NAME   "ndspire_autotest_idle.txt.tns"
+#define IDLE2_NAME  "ndspire_autotest_idle2.txt.tns"
+#define ERR_NAME    "ndspire_autotest_err.txt.tns"
+#define MARK_NAME   "ndspire_autotest_running.tns"
+#define PING_NAME   "ndspire_autotest_ping.tns"
+#define QUIT_NAME   "ndspire_autotest_quit.tns"
+#define CMD_NAME    "ndspire_autotest_cmd.txt.tns"
+#define SAY_PREFIX  "ndspire_autotest_say_"
+#define OUT_PREFIX  "ndspire_autotest_o"
+#define OUT_BYTES   24            /* of the result in one file's name (as hex) */
+#define OUT_MOST    1536          /* bytes of a result sent this way (a longer one: its head and tail, result_names) */
+#define OUT_TAIL    320           /* of them the result's end, when it is longer */
+#define OUT_NOTE    64            /* room for the "note truncated" line */
+#define JOB_END     "job_end"     /* the job file's last line */
+#define JOB_WAIT_S  10u           /* a job file without that line is given this long to finish arriving */
+#define MAX_ARGS    128
+#define DEFAULT_TIMEOUT_S 600
+#define SLEEPS_PER_CHECK  50          /* OS ticks (10 ms) between looks at the files */
+
+static char dir[256];
+static char p_job[300], p_result[300], p_part[300], p_idle[300], p_idle2[300], p_err[300], p_mark[300], p_ping[300], p_quit[300], p_cmd[300], p_say[360];
+static int in_job;
+
+/* ---- the screen: what the server is doing, so someone looking at the calculator can tell waiting from running from
+ * stuck. Drawn with the frontend's draw.c into our own 320x240 picture and copied to the LCD (lcd_blit); once a
+ * second while waiting and during a job (the count of seconds moving says it is alive). ---- */
+static uint16_t fb[SCREEN_W * SCREEN_H];
+uint16_t *platform_screen(void) { return fb; }
+static int scr_on;
+/* Shown from a buffer of our own, the LCD controller pointed at it (the music player's display_begin, keep_display
+ * and display_present, ~/nspire/musicplayer platform/calc_main.c): lcd_blit copies into the buffer the OS draws its
+ * own screen in, and the OS, which runs while the server waits, drew over it (the two screens flashed in turn). The
+ * OS goes on drawing into its buffer, unseen; when it points the controller back there, scr_keep points it here. */
+#define LCD_UPBASE  0xC0000010u
+static uint16_t lcd_native[SCREEN_W * SCREEN_H] __attribute__((aligned(32)));
+static uint32_t lcd_os_base;
+static int lcd_owned, lcd_portrait, lcd_shown;
+
+static void scr_begin(void)
+{
+    unsigned cols = ((REG(0xC0000008u) >> 16) & 0x3FFu) + 1, rows = (REG(0xC0000004u) & 0x3FFu) + 1;
+    unsigned bpp = (REG(0xC0000018u) >> 1) & 7u;
+    lcd_os_base = REG(LCD_UPBASE);
+    if (bpp == 6 && cols == 240 && rows == 320) { lcd_portrait = 1; lcd_owned = 1; }        /* the CX II's panel */
+    else if (bpp == 6 && cols == 320 && rows == 240) { lcd_portrait = 0; lcd_owned = 1; }
+    scr_on = lcd_owned ? 1 : (lcd_init(SCR_320x240_565) ? 1 : 0);
+}
+
+static void scr_keep(void)   /* after the OS's time */
+{
+    if (lcd_owned && lcd_shown && REG(LCD_UPBASE) != (uint32_t) (uintptr_t) lcd_native)
+        REG(LCD_UPBASE) = (uint32_t) (uintptr_t) lcd_native;
+}
+
+static void scr_end(void)
+{
+    if (!scr_on) return;
+    scr_on = 0;
+    if (lcd_owned) { if (lcd_shown) REG(LCD_UPBASE) = lcd_os_base; lcd_shown = 0; }
+    else lcd_init(SCR_TYPE_INVALID);
+}
+
+static void scr_present(void)
+{
+    if (!lcd_owned) { lcd_blit(fb, SCR_320x240_565); return; }
+    if (lcd_portrait)   /* landscape (x, y) at pixel 239 - y of LCD line x */
+        for (int x = 0; x < SCREEN_W; x++) {
+            uint16_t *d = lcd_native + x * SCREEN_H + SCREEN_H - 1;
+            const uint16_t *src = fb + x;
+            for (int y = 0; y < SCREEN_H; y++, src += SCREEN_W) *d-- = *src;
+        }
+    else memcpy(lcd_native, fb, sizeof fb);
+    for (uintptr_t a = (uintptr_t) lcd_native; a < (uintptr_t) (lcd_native + SCREEN_W * SCREEN_H); a += 32)
+        __asm__ volatile ("mcr p15, 0, %0, c7, c10, 1" : : "r" (a) : "memory");   /* out of the data cache */
+    __asm__ volatile ("mcr p15, 0, %0, c7, c10, 4" : : "r" (0) : "memory");
+    lcd_shown = 1;
+    REG(LCD_UPBASE) = (uint32_t) (uintptr_t) lcd_native;
+}
+/* ---- left alone: the server must not sit on the calculator for hours (2026-12-19: jammed and unseen overnight, the
+ * screen lit, the battery flat by morning).
+ * - No word from the PC (a job, a ping, a command) for idle_quit_s: it quits, and the OS has the calculator again
+ *   (its own dimming and standby). cmd "idle N" changes the seconds, 0: never.
+ * - While waiting and CARE_DIM_S without the PC or a key: the backlight at its darkest step that still reads (a
+ *   CX II's 0x90130014: 0 brightest, 225 darkest, nspire_os.c); the OS's value back at a job, a key, and the exit.
+ * - The battery: a CX II's ADC at 900B0000 (the music player's notes: 12-bit data at +4 n, clock gate bit 20 of
+ *   90140060, reference 3225 or 2443 mV by +0x104 bit 0, the cell through a halving divider). That scaling is a
+ *   guess nobody has checked against the OS's gauge: shown as "about", and cmd "batt" says every channel's raw
+ *   value so it can be checked. A job is refused (status battery_low) under low_mv of it; cmd "lowbat N", 0: never. */
+#define CARE_DIM_S   60u
+#define BL_REG       0x90130014u
+#define BL_DIM       215u
+static uint32_t idle_quit_s = 300, low_mv = 3500, contact_s, bl_os;
+static int bl_ok, bl_dimmed, bat_mv = -1;
+static uint16_t bat_raw[8];
+
+static void care_begin(void)
+{
+    bl_os = REG(BL_REG);
+    bl_ok = bl_os <= 255;   /* (else not what it seems: left alone) */
+}
+static void care_bright(void) { if (bl_dimmed) { REG(BL_REG) = bl_os; bl_dimmed = 0; } }
+static void care_dim(void)
+{
+    if (!bl_ok || bl_os >= BL_DIM) return;
+    if (!bl_dimmed) bl_os = REG(BL_REG) <= 255 ? REG(BL_REG) : bl_os;   /* (the OS's own, as it is now) */
+    REG(BL_REG) = BL_DIM;   /* (again each second: the OS writes it too) */
+    bl_dimmed = 1;
+}
+static void bat_poll(void)   /* only reads: the OS measures, its last values are taken */
+{
+    int mv = -1;
+    if (!(REG(0x90140060u) & (1u << 20))) return;
+    uint32_t ref = (REG(0x900B0104u) & 1) ? 2443 : 3225;
+    for (int n = 0; n < 8; n++) bat_raw[n] = (uint16_t) (REG(0x900B0000u + 4u * n) & 0xFFF);
+    for (int n = 0; n < 8 && mv < 0; n++) {
+        int v = (int) ((uint32_t) bat_raw[n] * ref * 2u / 4096u);
+        if (v > 3200 && v < 4500) mv = v;
+    }
+    if (mv >= 0) bat_mv = bat_mv < 0 ? mv : (bat_mv * 3 + mv) / 4;
+}
+
+static char scr_state[40] = "STARTING", scr_job[80], scr_last[80], scr_say[80];
+static uint16_t scr_color = COLOR_VALUE;
+static uint32_t scr_start_s, jobs_done, job_frames;   /* job_frames: the job's FRAMES (0: none shown) */
+static uint32_t frames_now(void);
+
+static char *put_u(char *p, uint32_t v)   /* decimal, no library call (also used on the core's stack) */
+{
+    char t[10];
+    int n = 0;
+    do t[n++] = (char) ('0' + v % 10); while (v /= 10);
+    while (n) *p++ = t[--n];
+    *p = 0;
+    return p;
+}
+static char *put_s(char *p, const char *s) { while (*s) *p++ = *s++; *p = 0; return p; }
+
+static void scr_draw(const char *progress)
+{
+    if (!scr_on) return;
+    char t[96], *q;
+    draw_fill(COLOR_BG);
+    draw_string(FONT_MEDIUM, "NDSpire autotest", 8, 6, COLOR_DIM);
+    draw_string_right(FONT_SMALL, __DATE__ " " __TIME__, 312, 9, COLOR_FAINT);
+    draw_rect(8, 26, 304, 1, COLOR_CARD_EDGE);
+    draw_string(FONT_LARGE, scr_state, 8, 34, scr_color);
+    if (progress) draw_string_fit(FONT_MEDIUM, progress, 8, 64, 304, COLOR_TEXT);
+    if (scr_job[0]) {
+        draw_string(FONT_SMALL, "job", 8, 92, COLOR_DIM);
+        if (job_frames) {   /* how far it is: a bar beside the word, filling to the right */
+            uint32_t f = frames_now() > job_frames ? job_frames : frames_now();
+            draw_rect(36, 93, 276, 10, COLOR_CARD_EDGE);
+            draw_rect(37, 94, 274, 8, COLOR_BG);
+            draw_rect(37, 94, (int) (274u * f / job_frames), 8, in_job ? COLOR_ACCENT : COLOR_GOOD);
+        }
+        draw_string_fit(FONT_MEDIUM, scr_job, 8, 105, 304, COLOR_TEXT);
+    }
+    if (scr_last[0]) {
+        draw_string(FONT_SMALL, "last result", 8, 132, COLOR_DIM);
+        draw_string_fit(FONT_MEDIUM, scr_last, 8, 145, 304, COLOR_TEXT);
+    }
+    if (scr_say[0]) {
+        draw_string(FONT_SMALL, "note", 8, 172, COLOR_DIM);
+        draw_string_fit(FONT_SMALL, scr_say, 8, 185, 304, COLOR_TEXT);
+    }
+    draw_rect(8, 214, 304, 1, COLOR_CARD_EDGE);
+    q = put_s(t, "up "); q = put_u(q, *(volatile uint32_t *) 0x90090000 - scr_start_s);
+    q = put_s(q, " s   jobs done "); q = put_u(q, jobs_done);
+    draw_string(FONT_SMALL, t, 8, 221, COLOR_DIM);
+    if (bat_mv >= 0) {
+        q = put_s(t, "batt about "); q = put_u(q, (uint32_t) bat_mv / 1000); *q++ = '.';
+        *q++ = (char) ('0' + bat_mv / 100 % 10); *q++ = (char) ('0' + bat_mv / 10 % 10); put_s(q, " V");
+    } else put_s(t, "batt unknown");
+    draw_string_right(FONT_SMALL, t, 312, 40, bat_mv >= 0 && (uint32_t) bat_mv < low_mv ? COLOR_BAD : COLOR_DIM);
+    draw_string_right(FONT_SMALL, in_job ? "busy: no keys" : "Esc quits", 312, 221, COLOR_DIM);
+    scr_present();
+}
+
+static void scr_set(const char *state, uint16_t color)
+{
+    snprintf(scr_state, sizeof scr_state, "%s", state);
+    scr_color = color;
+}
+
+/* A short word to the PC that needs no download (a file's name shows in a folder listing): an empty file
+ * ndspire_autotest_say_TEXT.tns, the one before it removed. Also shown on the screen. */
+static void say(const char *text)
+{
+    if (p_say[0]) remove(p_say);
+    snprintf(p_say, sizeof p_say, "%s" SAY_PREFIX "%s.tns", dir, text);
+    FILE *f = fopen(p_say, "wb");
+    if (f) fclose(f);
+    snprintf(scr_say, sizeof scr_say, "%s", text);
+}
+
+/* The watchdog during a job (the SP805 at 0x90060000; nspire_os.c's names). Its speed is measured once, at start,
+ * against the real-time clock's seconds (0x90090000, its own 32 kHz crystal): the SP804 timer nspire_ticks follows
+ * may not be ours to read (then its ticks only count calls, and nspire_os_backstop_arm's measure against them made a
+ * "60 s" watchdog fire within a frame, restarting the calculator in a healthy job). Armed for WATCHDOG_S (reset at the
+ * second time-out, so the load is half of it), fed at every frame (headless_frame_hook) while the job is inside its
+ * timeout by the same clock. A job that makes no frame for WATCHDOG_S, or runs past its timeout, restarts the
+ * calculator. */
+#define WATCHDOG_S 60u
+#define RTC_S      (*(volatile uint32_t *) 0x90090000)
+#define WD_LOAD    0x90060000u
+#define WD_VALUE   0x90060004u
+#define WD_CONTROL 0x90060008u
+#define WD_INTCLR  0x9006000Cu
+#define WD_LOCK    0x90060C00u
+#define WD_KEY     0x1ACCE551u
+static uint32_t wd_per_s, job_s0, job_timeout_s, frames_seen, wd_load0, wd_control0, wd_seen, draw_s;
+static int wd_calibrated;
+
+static int rtc_next_second(void)   /* waits for the RTC's next second (bounded); 1 when it came */
+{
+    uint32_t s0 = RTC_S;
+    for (uint32_t i = 0; i < 400000000u; i++)
+        if (RTC_S != s0) return 1;
+    return 0;
+}
+
+static uint32_t frames_now(void) { return frames_seen; }
+
+static void wd_calibrate(void)
+{
+    if (!wd_seen) { wd_load0 = REG(WD_LOAD); wd_control0 = REG(WD_CONTROL); wd_seen = 1; }   /* as the OS left them */
+    wd_calibrated = 1;
+    REG(WD_LOCK) = WD_KEY;
+    REG(WD_CONTROL) = 0;
+    REG(WD_LOAD) = 0xFFFFFFFFu;
+    REG(WD_INTCLR) = 1;
+    REG(WD_CONTROL) = 1;   /* counting, no reset */
+    uint32_t v0 = 0, v1 = 0;
+    if (rtc_next_second()) { v0 = REG(WD_VALUE); if (rtc_next_second()) v1 = REG(WD_VALUE); }
+    REG(WD_CONTROL) = 0;
+    REG(WD_LOAD) = wd_load0;
+    REG(WD_INTCLR) = 1;
+    REG(WD_LOCK) = 0;
+    wd_per_s = v0 > v1 && v1 ? v0 - v1 : 0;
+}
+
+static void wd_arm(void)
+{
+    if (!wd_per_s) return;
+    uint64_t load = (uint64_t) wd_per_s * WATCHDOG_S / 2;
+    REG(WD_LOCK) = WD_KEY;
+    REG(WD_CONTROL) = 0;
+    REG(WD_LOAD) = load > 0xFFFFFFF0u ? 0xFFFFFFF0u : (uint32_t) load;
+    REG(WD_INTCLR) = 1;
+    REG(WD_CONTROL) = 3;   /* interrupt at the first time-out, reset at the second */
+    REG(WD_LOCK) = 0;
+}
+
+static void wd_off(void)
+{
+    REG(WD_LOCK) = WD_KEY;
+    REG(WD_CONTROL) = 0;
+    if (wd_seen) REG(WD_LOAD) = wd_load0;
+    REG(WD_INTCLR) = 1;
+    REG(WD_LOCK) = 0;
+}
+
+void headless_frame_hook(uint32_t frame)
+{
+    frames_seen = frame + 1;
+    uint32_t now = RTC_S;
+    if (now != draw_s) {   /* once a second: the frame and the time on the screen */
+        char t[64], *q;
+        draw_s = now;
+        q = put_s(t, "frame "); q = put_u(q, frames_seen);
+        if (job_frames) {
+            q = put_s(q, " of "); q = put_u(q, job_frames); q = put_s(q, "  ");
+            q = put_u(q, frames_seen >= job_frames ? 100 : frames_seen * 100u / job_frames); q = put_s(q, "%");
+        }
+        q = put_s(q, "   "); q = put_u(q, now - job_s0);
+        q = put_s(q, " s of "); q = put_u(q, job_timeout_s);
+        scr_draw(t);
+    }
+    if (now - job_s0 >= job_timeout_s) return;   /* past its time: no more feeding */
+    REG(WD_LOCK) = WD_KEY;   /* a write to the interrupt clear reloads the count */
+    REG(WD_INTCLR) = 1;
+    REG(WD_LOCK) = 0;
+}
+
+/* ---- the timer nspire_os.c times its sleeps by: platform_nspire.c's timer_init, timer_restore and platform_ticks
+ * (the SP804 at 0x900C0000: borrowed when the OS runs it in a mode that can be followed, else run free by us and put
+ * back at the end; without one the ticks only move when asked) ---- */
+#define T(off) (*(volatile uint32_t *) (0x900C0000 + (off)))
+static int timer_mode;          /* 0 none, 1 own, 2 borrowed */
+static uint32_t saved_load, saved_control, raw_last, timer_rate, ticks_acc, frac_acc, fallback_ticks;
+static uint64_t scale32;
+
+static uint32_t cpu_mhz(void) { return ((REG(0x90140030) >> 24) & 0x3F) * 12; }   /* as tns_main.c's measure_mhz */
+
+uint32_t nspire_ticks(void)
+{
+    if (!timer_mode) return ++fallback_ticks;
+    return ptimer_follow(T(0x04), &raw_last, timer_mode == 2 && (saved_control & SP804_PERIODIC), saved_load, scale32,
+                         &frac_acc, &ticks_acc);
+}
+
+static void timer_init(void)
+{
+    saved_load = T(0x00);
+    saved_control = T(0x08);
+    int os_runs = (saved_control & SP804_ENABLE) != 0;
+    if (os_runs && (!(saved_control & SP804_32BIT) || (saved_control & SP804_ONESHOT))) return;
+    if (os_runs) timer_mode = 2;
+    else {
+        T(0x08) = 0;
+        T(0x00) = 0xFFFFFFFFu;
+        T(0x08) = 0x82;
+        timer_mode = 1;
+    }
+    uint32_t loops = 4000000, a = T(0x04);   /* 16M CPU cycles */
+    __asm__ volatile ("1: subs %0, %0, #1\n\tbne 1b" : "+r" (loops) : : "cc");
+    uint32_t b = T(0x04), moved = a - b;
+    if (timer_mode == 2 && (saved_control & SP804_PERIODIC) && b > a) moved = a + (saved_load - b) + 1;
+    scale32 = ptimer_scale(moved, cpu_mhz(), &timer_rate);
+    if (!scale32 || (timer_mode == 2 && !ptimer_borrowable(saved_control, saved_load, timer_rate))) {
+        if (timer_mode == 1) { T(0x08) = 0; T(0x0C) = 1; T(0x00) = saved_load; T(0x08) = saved_control; }
+        timer_mode = 0;
+        return;
+    }
+    raw_last = T(0x04);
+}
+
+static void timer_restore(void)
+{
+    if (timer_mode == 1) { T(0x08) = 0; T(0x0C) = 1; T(0x00) = saved_load; T(0x08) = saved_control; }
+    timer_mode = 0;
+}
+
+/* ---- the runner's globals put back between jobs (hl_data, hl_bss: mk/tns.mk renames headless_main.o's sections;
+ * ld makes __start_ and __stop_ symbols for them) ---- */
+/* (not weak: a build whose rename did not happen must not link, rather than run jobs with the last one's globals) */
+extern char __start_hl_data[], __stop_hl_data[], __start_hl_bss[], __stop_hl_bss[];
+static char *hl_data_copy;
+
+static void runner_snapshot(void)
+{
+    size_t n = (size_t) (__stop_hl_data - __start_hl_data);
+    if (n && (hl_data_copy = malloc(n))) memcpy(hl_data_copy, __start_hl_data, n);
+}
+
+static void runner_reset(void)
+{
+    if (hl_data_copy) memcpy(__start_hl_data, hl_data_copy, (size_t) (__stop_hl_data - __start_hl_data));
+    memset(__start_hl_bss, 0, (size_t) (__stop_hl_bss - __start_hl_bss));
+}
+
+/* ---- off the USB bus for a job ----
+ * During a job the OS gets no time and the calculator answers nothing on USB: a PC that asks meanwhile waits on dead
+ * transfers, and one that resets the port then loses the calculator for good ("unable to enumerate USB device",
+ * 2026-12-19: only pulling the cable brought it back); after the job the old connection stayed dead until a reset.
+ * So the server takes the calculator off the bus itself before a job and puts it back when the result is ready: the
+ * CX II's FOTG210 device side has a soft detach (PHY test mode selector, +0x114 bit 0: U-Boot's fotg210.h
+ * PHYTMSR_UNPLUG). To the PC and to the OS it is the cable pulled and put back: the PC sees the calculator go (the
+ * job has started) and come back (its result is there), with a new connection, and sends nothing in between. Only on
+ * a controller that reads as a FOTG210 acting as the device. */
+#define FOTG_CAP_AT    0xB0000000u
+#define FOTG_OTGCSR_AT 0xB0000080u
+#define FOTG_PHYTMSR   0xB0000114u
+static int usb_detached;
+static int usb_is_device(void)
+{
+    return (REG(FOTG_CAP_AT) & 0xFFFF00FFu) == 0x01000010u && (REG(FOTG_OTGCSR_AT) & (1u << 20));
+}
+static int usb_detach(void)
+{
+    if (!usb_is_device()) return 0;
+    REG(FOTG_PHYTMSR) |= 1u;
+    usb_detached = 1;
+    return 1;
+}
+static void usb_attach(void)
+{
+    if (!usb_detached) return;
+    REG(FOTG_PHYTMSR) &= ~1u;
+    usb_detached = 0;
+}
+
+/* ---- files ---- */
+static int file_exists(const char *p)
+{
+    FILE *f = fopen(p, "rb");
+    if (!f) return 0;
+    fclose(f);
+    return 1;
+}
+
+/* A copy of s with a relative path made absolute against dir (Ndless's fopen wants absolute paths). */
+static char *abs_path(const char *s)
+{
+    size_t n = strlen(dir) + strlen(s) + 1;
+    char *p = malloc(n);
+    if (p) { strcpy(p, s[0] == '/' ? "" : dir); strcat(p, s); }
+    return p;
+}
+
+static char *with_abs(const char *a, size_t k)   /* a's first k characters kept, the rest made absolute */
+{
+    char *v = abs_path(a + k), *r = v ? malloc(k + strlen(v) + 1) : NULL;
+    if (r) { memcpy(r, a, k); strcpy(r + k, v); }
+    free(v);
+    return r;
+}
+
+/* key=value arguments whose value is a path, and savestate=N:PATH */
+static char *resolve_arg(const char *a)
+{
+    static const char *const keys[] = { "out=", "loadstate=", "wav=", "cpustats=", "jitmap=", "evlog=", NULL };
+    for (int i = 0; keys[i]; i++)
+        if (!strncmp(a, keys[i], strlen(keys[i]))) return with_abs(a, strlen(keys[i]));
+    if (!strncmp(a, "savestate=", 10)) {
+        const char *c = strchr(a + 10, ':');
+        if (c && c[1]) return with_abs(a, (size_t) (c + 1 - a));
+    }
+    return strdup(a);
+}
+
+/* A text file (at most size - 1 bytes; NUL-terminated); 0 if it can't be read. */
+static int read_text(const char *path, char *text, size_t size)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    size_t n = fread(text, 1, size - 1, f);
+    fclose(f);
+    text[n] = 0;
+    return 1;
+}
+
+/* ---- the job's arguments: jargv[0] = "headless", the rest allocated (job_free) ---- */
+static char *jargv[MAX_ARGS];
+static int jargc, job_has_out;
+static uint32_t job_timeout;
+static char job_id[33];   /* job_id=: the PC's name for the job, said again in its result */
+
+static void job_free(void)
+{
+    for (int i = 1; i < jargc; i++) free(jargv[i]);
+    jargc = 0;
+}
+
+static int job_word(const char *t, int depth);
+
+/* args=FILE: the file's words in its place, as the runner's own expand_push reads them (a # ends the file; nested up
+ * to 8 deep). Done here, not left to the runner, so the paths among those words are made absolute like the job's. */
+static int job_args_file(const char *name, int depth)
+{
+    if (depth >= 8) return -1;
+    char *path = abs_path(name), *buf = NULL;
+    FILE *f = path ? fopen(path, "rb") : NULL;
+    free(path);
+    if (!f) return -1;
+    long len = fseek(f, 0, SEEK_END) ? -1 : ftell(f);
+    rewind(f);
+    if (len >= 0 && (buf = malloc((size_t) len + 1))) buf[fread(buf, 1, (size_t) len, f)] = 0;
+    fclose(f);
+    if (!buf) return -1;
+    int rc = 0;
+    for (char *q = buf; !rc && *q;) {
+        while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') q++;
+        if (!*q || *q == '#') break;
+        char *w = q;
+        while (*q && *q != ' ' && *q != '\t' && *q != '\r' && *q != '\n') q++;
+        if (*q) *q++ = 0;
+        rc = job_word(w, depth + 1);
+    }
+    free(buf);
+    return rc;
+}
+
+static int job_push(char *owned)
+{
+    if (!owned) return -1;
+    if (jargc >= MAX_ARGS - 1) { free(owned); return -1; }
+    jargv[jargc++] = owned;
+    return 0;
+}
+
+static int job_word(const char *t, int depth)
+{
+    if (!strncmp(t, "args=", 5)) return job_args_file(t + 5, depth);
+    if (!strncmp(t, "job_id=", 7)) {
+        if (depth || !t[7] || strlen(t + 7) >= sizeof job_id) return -1;
+        strcpy(job_id, t + 7);
+        return 0;
+    }
+    /* whole seconds, not 0: with 0 (or a word strtoul reads as 0) the watchdog is never fed. Only in the job file
+     * itself: the PC waits by the same number, and does not see an args= file that is on the calculator. */
+    if (!strncmp(t, "timeout=", 8)) {
+        char *end;
+        unsigned long v = strtoul(t + 8, &end, 10);
+        if (depth || t[8] < '0' || t[8] > '9' || *end || !v || v > 0xFFFFFFFFul) return -1;
+        job_timeout = (uint32_t) v;
+        return 0;
+    }
+    if (!strncmp(t, "out=", 4)) job_has_out = 1;
+    return job_push(jargc == 1 ? abs_path(t) : resolve_arg(t));   /* argv[1] is the ROM */
+}
+
+/* The job's arguments into jargv (job_timeout from timeout=); jargc, or -1. */
+static int parse_job(char *text)
+{
+    jargc = 0;
+    jargv[jargc++] = "headless";
+    job_has_out = 0;
+    job_timeout = DEFAULT_TIMEOUT_S;
+    job_id[0] = 0;
+    for (char *line = strtok(text, "\n"); line; line = strtok(NULL, "\n")) {
+        while (*line == ' ' || *line == '\t') line++;
+        if (*line == '#') continue;
+        char *save = NULL;
+        for (char *t = strtok_r(line, " \t\r", &save); t; t = strtok_r(NULL, " \t\r", &save))
+            if (job_word(t, 0)) return -1;
+    }
+    /* the runner's own out prefix ("headless", for dump=) is relative: an absolute one unless the job names its own */
+    if (jargc >= 3 && !job_has_out && job_push(with_abs("out=headless", 4))) return -1;
+    jargv[jargc] = NULL;
+    return jargc;
+}
+
+/* The result made visible whole: stdout and stderr moved off the files (closing them, not the streams: closing
+ * stdout itself hung the quit on the calculator), the part renamed. */
+static uint32_t out_seq;
+
+/* The result to the PC without a download: while the server runs, the OS never finishes sending a file (any file:
+ * the transfer hangs, and uploads after it too, until the server quits), but folder listings and uploads work. So
+ * the result's bytes go out as the names of empty files, OUT_BYTES of them in each:
+ * ndspire_autotest_oSEQ_NNN_HEX.tns, then ndspire_autotest_oSEQ_end_COUNT.tns. The PC reads a listing, puts the
+ * pieces together and deletes them (tools/calc_run.sh). The whole result stays in the result file as before. */
+static void names_put(const char *text, size_t n)
+{
+    static char name[420];
+    static const char hex[] = "0123456789abcdef";
+    size_t count = 0;
+    /* SEQ is the clock's seconds (the one before + 1 if that is not past it), not a count from 1: pieces a PC did
+     * not delete before a restart of the server are then never mixed with, or taken for newer than, the ones after */
+    out_seq = out_seq + 1 > RTC_S ? out_seq + 1 : RTC_S;
+    for (size_t at = 0; at < n; at += OUT_BYTES, count++) {
+        char h[2 * OUT_BYTES + 1];
+        size_t k = n - at < OUT_BYTES ? n - at : OUT_BYTES;
+        for (size_t i = 0; i < k; i++) { h[2 * i] = hex[(unsigned char) text[at + i] >> 4]; h[2 * i + 1] = hex[text[at + i] & 15]; }
+        h[2 * k] = 0;
+        snprintf(name, sizeof name, "%s" OUT_PREFIX "%lu_%03u_%s.tns", dir, (unsigned long) out_seq, (unsigned) count, h);
+        FILE *f = fopen(name, "wb");
+        if (f) fclose(f);
+    }
+    snprintf(name, sizeof name, "%s" OUT_PREFIX "%lu_end_%u.tns", dir, (unsigned long) out_seq, (unsigned) count);
+    FILE *f = fopen(name, "wb");
+    if (f) fclose(f);
+}
+
+static void result_names(void)
+{
+    static char text[OUT_MOST + 1], tail[OUT_TAIL];
+    FILE *r = fopen(p_result, "rb");
+    if (!r) return;
+    long size = fseek(r, 0, SEEK_END) ? -1 : ftell(r);
+    size_t n = 0;
+    if (size < 0) { fclose(r); return; }
+    rewind(r);
+    if (size <= OUT_MOST) n = fread(text, 1, (size_t) size, r);
+    else {
+        /* Longer than goes out this way: its first whole lines, a "note truncated" line, and its last whole lines
+         * (the runner's "exit N" and "autotest_end" are there: the PC still sees how the job ended, and from the note
+         * that what it has is not all of it). */
+        size_t t = 0, skip = 0, head;
+        if (!fseek(r, size - OUT_TAIL, SEEK_SET)) t = fread(tail, 1, OUT_TAIL, r);
+        char *nl = memchr(tail, '\n', t);
+        if (nl) skip = (size_t) (nl + 1 - tail);   /* (the tail from a line's start) */
+        t -= skip;
+        rewind(r);
+        head = fread(text, 1, OUT_MOST - OUT_NOTE - t, r);
+        while (head && text[head - 1] != '\n') head--;
+        n = head + (size_t) snprintf(text + head, OUT_NOTE, "note truncated %lu of %lu bytes left out\n",
+                                     (unsigned long) ((size_t) size - head - t), (unsigned long) size);
+        memcpy(text + n, tail + skip, t);
+        n += t;
+    }
+    fclose(r);
+    names_put(text, n);
+}
+
+static void result_publish(void)
+{
+    fflush(stdout);
+    fflush(stderr);
+    freopen(p_idle, "wb", stdout);
+    freopen(p_idle2, "wb", stderr);
+    remove(p_result);
+    rename(p_part, p_result);
+    result_names();
+}
+
+/* 1 when the result's file can be written. Asked before stdout is moved onto it: a freopen that fails closes the
+ * stream, and every later job writes to stdout. */
+static int part_ok(void)
+{
+    FILE *t = fopen(p_part, "wb");
+    if (!t) return 0;
+    fclose(t);
+    return 1;
+}
+
+/* A status for the PC when no result file can be written (the folder full, the file held): as file names only, so
+ * the PC is told at once and does not wait out the job's time. */
+/* A status result's text: the job's job_id on a line of its own (taken from the job's text: a status may come
+ * before the arguments are read) and STATUS_JOB_MOST characters of the job, so the whole is always short enough to
+ * reach the PC uncut (OUT_MOST) and the PC can tell whose it is. */
+#define STATUS_JOB_MOST 900
+static size_t status_text(char *t, size_t size, const char *status, const char *job)
+{
+    int n = snprintf(t, size, "autotest_begin\nstatus %s\n", status);
+    for (const char *w = job; w && *w;) {   /* the job's words */
+        while (*w == ' ') w++;
+        if (!strncmp(w, "job_id=", 7)) {
+            n += snprintf(t + n, size - (size_t) n, "job_id %.*s\n", (int) strcspn(w + 7, " ") > 32 ? 32 : (int) strcspn(w + 7, " "), w + 7);
+            break;
+        }
+        w += strcspn(w, " ");
+    }
+    if (job && *job) n += snprintf(t + n, size - (size_t) n, "job %." STR(STATUS_JOB_MOST) "s\n", job);
+    n += snprintf(t + n, size - (size_t) n, "autotest_end\n");
+    return (size_t) n;
+}
+
+static void result_direct(const char *status, const char *job)
+{
+    static char t[STATUS_JOB_MOST + 200];
+    names_put(t, status_text(t, sizeof t, status, job));
+    snprintf(scr_last, sizeof scr_last, "%s", status);
+}
+
+static void result_status(const char *status, const char *job)
+{
+    static char t[STATUS_JOB_MOST + 200];
+    if (!part_ok() || !freopen(p_part, "wb", stdout)) { result_direct("no_result_file", job); return; }
+    fwrite(t, 1, status_text(t, sizeof t, status, job), stdout);
+    result_publish();
+}
+
+/* The OS's keypad interrupt, off at its controller while the server has the calculator (nspire_os.h R6, as the
+ * frontend's nspire_exit_start): the server waits in OS sleeps, where the OS would queue an event for every key
+ * pressed (one to light the screen, Esc), and nothing takes them in its main task, which the server has: the file
+ * browser got them all after the quit and acted on the file under its cursor. The server's own key reads are of the
+ * keypad's words, not events. Back on at the exit, with every key up (3 s at most), so the release is not an event. */
+static int keys_taken, keys_was;
+static void keys_take(void)
+{
+    keys_was = nspire_os_keypad_irq(0);
+    keys_taken = 1;
+}
+static void keys_back(void)
+{
+    if (!keys_taken) return;
+    keys_taken = 0;
+    for (uint32_t s0 = RTC_S, n = 0; any_key_pressed() && RTC_S - s0 < 3 && n < 200000000u; n++) { }
+    if (keys_was) nspire_os_keypad_irq(1);
+}
+
+/* the runner's exit() on a few errors, and abort(): the result still ends, the marker goes, the server is over */
+static void at_exit(void)
+{
+    if (in_job) {
+        printf("exit via_exit\nnote frames %lu\nautotest_end\n", (unsigned long) frames_seen);
+        result_publish();
+        remove(p_mark);
+        wd_off();
+    }
+    usb_attach();
+    care_bright();
+    keys_back();
+    timer_restore();
+    scr_end();
+}
+
+/* make tns links with --wrap=abort (the frontend's own puts the LCD and timer back): here exit() runs at_exit. An
+ * abort() from inside a frame comes on the core's own stack (the JIT's fatal error, a failed allocation in the core):
+ * its frames are given up first (cs_leave, as platform_nspire.c's __wrap_abort), so the exit handlers, sram.c's that
+ * takes that stack's mappings down and at_exit's file calls among them, run on the OS's stack. */
+static void abort_steps(void) __attribute__((noreturn));
+static void abort_steps(void)
+{
+    printf("status abort\n");
+    exit(1);
+}
+void __wrap_abort(void) { cs_leave(abort_steps); }
+
+/* make tns links with --wrap=nspire_os_backstop_arm (the frontend's dev_exit_wraps.c logs the arming): passed on
+ * (nspire_os.c's own exit paths may call it; the server does not) */
+uint32_t __real_nspire_os_backstop_arm(uint32_t ms);
+uint32_t __wrap_nspire_os_backstop_arm(uint32_t ms) { return __real_nspire_os_backstop_arm(ms); }
+
+/* 1 when the job file's text ends with the JOB_END line (cut off here): all of it has arrived */
+static int job_whole(char *text)
+{
+    size_t n = strlen(text), k = strlen(JOB_END);
+    while (n && (text[n - 1] == ' ' || text[n - 1] == '\t' || text[n - 1] == '\r' || text[n - 1] == '\n')) n--;
+    if (n < k || memcmp(text + n - k, JOB_END, k)) return 0;
+    if (n > k && text[n - k - 1] != '\n') return 0;
+    text[n - k] = 0;
+    return 1;
+}
+
+/* last_chance: a job file without its JOB_END line is not waited for (there is no next look) */
+static uint32_t partial_s;
+static int partial;   /* a job file seen without its last line, since partial_s (main: 0 again when the file is gone) */
+
+static void run_job(int last_chance)
+{
+    static char text[2048], copy[2048];
+
+    if (!read_text(p_job, text, sizeof text)) { partial = 0; return; }
+    /* The file is there as soon as the OS has made it, before its bytes are: only a text that ends with the JOB_END
+     * line is taken. Without it the file is left for the next look, JOB_WAIT_S at most; then, and when it fills the
+     * buffer (it would be cut), it is answered and not run. */
+    int too_long = strlen(text) == sizeof text - 1;
+    int whole = !too_long && job_whole(text);
+    if (!whole && !too_long && !last_chance) {
+        if (!partial) { partial = 1; partial_s = RTC_S; }
+        if (RTC_S - partial_s < JOB_WAIT_S) return;
+    }
+    partial = 0;
+    memcpy(copy, text, sizeof copy);
+    for (char *c = copy; *c; c++) if (*c == '\n' || *c == '\r') *c = ' ';
+    /* Never run with its file still there: the next look would run it again, and so on, off the bus each time. The
+     * OS may hold the file a moment yet (nspire-link's check after the upload): tried again at each look; after
+     * JOB_WAIT_S the PC is told once (job_file_stuck), and the job is dropped, not run, when the file does go. */
+    static uint32_t stuck_s;
+    static int stuck;
+    if (remove(p_job) && file_exists(p_job)) {
+        if (!stuck) { stuck = 1; stuck_s = RTC_S; }
+        if (stuck == 1 && RTC_S - stuck_s >= JOB_WAIT_S) { stuck = 2; result_direct("job_file_stuck", copy); }
+        return;
+    }
+    if (stuck == 2) { stuck = 0; return; }
+    stuck = 0;
+    if (!whole) { result_status(too_long ? "job_too_long" : "job_incomplete", copy); return; }
+    if (parse_job(text) < 3) { job_free(); result_status("bad_job", copy); return; }
+    care_bright();
+    bat_poll();
+    if (low_mv && bat_mv >= 0 && (uint32_t) bat_mv < low_mv) {
+        snprintf(scr_last, sizeof scr_last, "refused: battery about %d mV, under %lu", bat_mv, (unsigned long) low_mv);
+        job_free();
+        result_status("battery_low", copy);
+        return;
+    }
+
+    snprintf(scr_job, sizeof scr_job, "%.79s", copy);
+    job_frames = (uint32_t) strtoul(jargv[2], NULL, 10);
+    frames_seen = 0;
+    scr_set("RUNNING", COLOR_ACCENT);
+    scr_draw("starting");
+    if (!wd_calibrated) wd_calibrate();   /* (2 s, once; at the first job, not at start: the wait before it untouched) */
+    FILE *m = fopen(p_mark, "wb");
+    if (m) { fputs(copy, m); fclose(m); }
+    if (!part_ok() || !freopen(p_part, "wb", stdout)) {   /* no result file: said to the PC, the job not run */
+        remove(p_mark);
+        job_free();
+        result_direct("no_result_file", copy);
+        return;
+    }
+    freopen(p_err, "wb", stderr);
+    printf("autotest_begin\n");
+    if (job_id[0]) printf("job_id %s\n", job_id);
+    printf("mhz %u\n", (unsigned) cpu_mhz());
+    fflush(stdout);
+    runner_reset();
+    /* the core's own switches a job before this one may have left set, and no argument puts back */
+    nds_core_set_strips(NULL);
+    nds_core_set_shown(NDS_SHOW_BOTH);
+    nds_core_set_render(1);   /* (render=N leaves it as its last frame had it) */
+    nds_core_set_render_ahead(NDS_RENDER_AHEAD_OFF);
+    job_timeout_s = job_timeout;
+    frames_seen = 0;
+    job_s0 = RTC_S;
+    int off = usb_detach();   /* (the marker and the result's first lines are written: nothing more for the PC till the end) */
+    wd_arm();
+    in_job = 1;
+    int rc = headless_main(jargc, jargv);
+    /* The runner's early returns (a state that does not load, a wav it cannot write) leave the core and the ROM open,
+     * and rom_flat.c's and the core's globals are not among those runner_reset puts back: closed here whatever the
+     * end was, in the runner's own order (all three do nothing after an end that closed them). */
+    nds_core_close();
+    if (&nds_sram && sram_active()) sram_quit();
+    rom_flat_close();
+    /* the core's paths that point into this job's arguments, which are freed below */
+    nds_cpu_stats_path = NULL;
+    nds_jit_map_path = NULL;
+    nds_cpu_evlog_path = NULL;
+    in_job = 0;
+    wd_off();
+    printf("exit %d\n", rc);
+    printf(wd_per_s ? "note watchdog_counts_per_s %lu\n" : "note watchdog_not_armed\n", (unsigned long) wd_per_s);
+    printf("note seconds %lu timer_mode %d usb_off %d\n", (unsigned long) (RTC_S - job_s0), timer_mode, off);
+    printf("autotest_end\n");
+    result_publish();
+    remove(p_mark);
+    usb_attach();   /* the result is all there: back on the bus */
+    jobs_done++;
+    snprintf(scr_last, sizeof scr_last, "exit %d, %lu frames, %lu s", rc, (unsigned long) frames_seen, (unsigned long) (RTC_S - job_s0));
+    job_free();
+}
+
+/* Tests from the PC (ndspire_autotest_cmd.txt.tns, one word), answered with say(): what the wait is like after each
+ * thing the server does, one at a time. diag: the CPU's interrupt mask, the watchdog's words, the timer's mode.
+ * cal: the watchdog's measure now. spin: two seconds without the OS (as cal waits) and nothing else. */
+static uint32_t cmd_count;
+
+/* The OS's events taken and dropped (cmd "drain": on from then on, once a second while waiting). The server has the
+ * OS's main task, the one that handles its events; nothing takes them while it waits, and after some tens of file
+ * operations over USB the OS's file service stopped answering until the server quit (2026-12-19: every time). Tried
+ * here: whether taking them keeps it answering. get_event may wait when there is none (gpSP's exit, nspire_exit.c:
+ * not proven): the screen says "asking the OS for events" while inside, and any key is an event that ends the wait. */
+static int drain_on;
+static uint32_t drained, drain_calls;
+static void drain(void)
+{
+    struct s_ns_event ev;
+    for (int i = 0; i < 64; i++) {
+        memset(&ev, 0, sizeof ev);
+        drain_calls++;
+        if (!get_event(&ev)) break;
+        drained++;
+    }
+}
+
+static uint32_t cmd_partial_s;
+static int cmd_partial;   /* as run_job's: a command file seen without its line's end */
+
+/* 5 s off the bus in OS sleeps; by the clock's seconds if the OS's sleep is refused (it then returns at once) */
+static void detach_wait(void)
+{
+    uint32_t s0 = RTC_S;
+    for (int i = 0; i < 500 && RTC_S - s0 < 6; i++) {
+        if (!nspire_os_sleep()) { for (uint32_t n = 0; RTC_S - s0 < 5 && n < 2000000000u; n++) { } break; }
+        scr_keep();
+    }
+}
+
+static void run_cmd(void)
+{
+    char text[64], out[64];
+    if (!read_text(p_cmd, text, sizeof text)) { cmd_partial = 0; return; }
+    /* as a job: the file is there before its bytes are, and "idle 600" read as "idle" means never. Taken when its
+     * line has its end (the newline); without one for JOB_WAIT_S it is answered N_incomplete and not run. */
+    int whole = strchr(text, '\n') != NULL;
+    if (!whole) {
+        if (!cmd_partial) { cmd_partial = 1; cmd_partial_s = RTC_S; }
+        if (RTC_S - cmd_partial_s < JOB_WAIT_S) return;
+    }
+    cmd_partial = 0;
+    remove(p_cmd);
+    cmd_count++;
+    if (!whole) {
+        snprintf(out, sizeof out, "%lu_incomplete", (unsigned long) cmd_count);
+        say(out);
+        scr_draw(NULL);
+        return;
+    }
+    if (!strncmp(text, "diag", 4)) {
+        uint32_t cpsr;
+        __asm__ volatile ("mrs %0, cpsr" : "=r" (cpsr));
+        snprintf(out, sizeof out, "%lu_diag_cpsr%02lx_wc%lx_wl%lx_wc0%lx_wl0%lx_tm%d_os%d", (unsigned long) cmd_count,
+                 (unsigned long) (cpsr & 0xFF), (unsigned long) REG(WD_CONTROL), (unsigned long) REG(WD_LOAD),
+                 (unsigned long) wd_control0, (unsigned long) wd_load0, timer_mode, nspire_os_ready());
+    } else if (!strncmp(text, "cal", 3)) {
+        wd_calibrate();
+        snprintf(out, sizeof out, "%lu_cal_%lu", (unsigned long) cmd_count, (unsigned long) wd_per_s);
+    } else if (!strncmp(text, "detach", 6)) {   /* off the bus for 5 s of OS sleeps, then back: the PC watches it go and come */
+        int did = usb_detach();
+        if (did) detach_wait();
+        usb_attach();
+        snprintf(out, sizeof out, "%lu_detach_%s_phy%lx_otg%lx", (unsigned long) cmd_count, did ? "done" : "not_a_device",
+                 (unsigned long) REG(FOTG_PHYTMSR), (unsigned long) REG(FOTG_OTGCSR_AT));
+    } else if (!strncmp(text, "drain", 5)) {
+        drain_on = 1;
+        snprintf(out, sizeof out, "%lu_drain_on", (unsigned long) cmd_count);
+    } else if (!strncmp(text, "count", 5)) {
+        snprintf(out, sizeof out, "%lu_count_events%lu_calls%lu", (unsigned long) cmd_count, (unsigned long) drained, (unsigned long) drain_calls);
+    } else if (!strncmp(text, "idle", 4)) {
+        idle_quit_s = (uint32_t) strtoul(text + 4, NULL, 10);
+        snprintf(out, sizeof out, "%lu_idle_%lu", (unsigned long) cmd_count, (unsigned long) idle_quit_s);
+    } else if (!strncmp(text, "lowbat", 6)) {
+        low_mv = (uint32_t) strtoul(text + 6, NULL, 10);
+        snprintf(out, sizeof out, "%lu_lowbat_%lu", (unsigned long) cmd_count, (unsigned long) low_mv);
+    } else if (!strncmp(text, "batt", 4)) {   /* every channel's raw value (hex), the reference, the guess in mV */
+        bat_poll();
+        int n = snprintf(out, sizeof out, "%lu_batt_mv%d_ref%lu", (unsigned long) cmd_count, bat_mv, (unsigned long) (REG(0x900B0104u) & 1));
+        for (int i = 0; i < 8 && n < (int) sizeof out - 5; i++) n += snprintf(out + n, sizeof out - n, "_%x", bat_raw[i]);
+    } else if (!strncmp(text, "spin", 4)) {
+        rtc_next_second(); rtc_next_second();
+        snprintf(out, sizeof out, "%lu_spin_done", (unsigned long) cmd_count);
+    } else snprintf(out, sizeof out, "%lu_unknown", (unsigned long) cmd_count);
+    say(out);
+    scr_draw(NULL);
+}
+
+static int esc_down(void) { return isKeyPressed(KEY_NSPIRE_ESC); }
+
+int main(int argc, char **argv)
+{
+    snprintf(dir, sizeof dir, "%s", argc > 0 ? argv[0] : "");
+    char *slash = strrchr(dir, '/');
+    if (slash) slash[1] = 0; else dir[0] = 0;
+#define P(var, name) snprintf(var, sizeof var, "%s%s", dir, name)
+    P(p_job, JOB_NAME); P(p_result, RESULT_NAME); P(p_part, PART_NAME); P(p_idle, IDLE_NAME); P(p_idle2, IDLE2_NAME); P(p_err, ERR_NAME);
+    P(p_mark, MARK_NAME); P(p_ping, PING_NAME); P(p_quit, QUIT_NAME); P(p_cmd, CMD_NAME);
+
+    if (!is_cx2) { show_msgbox("ndspire autotest", "This needs a TI-Nspire CX II."); return 0; }
+    freopen(p_idle, "wb", stdout);
+    freopen(p_idle2, "wb", stderr);
+    runner_snapshot();
+    timer_init();
+    atexit(at_exit);
+    keys_take();
+    scr_start_s = contact_s = RTC_S;
+    care_begin();
+    bat_poll();
+    scr_begin();
+    scr_draw("looking for the OS's sleep");
+    remove(p_quit);
+    remove(p_ping);
+    remove(p_cmd);
+
+    char hung[2048];
+    if (read_text(p_mark, hung, sizeof hung)) {
+        remove(p_mark);
+        result_status("previous_run_did_not_end", hung);
+    }
+
+    if (!nspire_os_ready()) {   /* no OS sleep: no USB while waiting; one job (if there is one), then quit */
+        if (file_exists(p_job)) run_job(1);
+        else result_status("no_os_sleep", NULL);
+        return 0;
+    }
+    uint32_t pings = 0, shown_s = 0, key_s = RTC_S;
+    for (;;) {
+        if (file_exists(p_job)) { run_job(0); contact_s = RTC_S; } else partial = 0;
+        if (file_exists(p_ping)) { remove(p_ping); pings++; contact_s = RTC_S; }
+        if (file_exists(p_cmd)) { run_cmd(); contact_s = RTC_S; } else cmd_partial = 0;
+        if (file_exists(p_quit)) { remove(p_quit); break; }
+        if (idle_quit_s && RTC_S - contact_s >= idle_quit_s) { say("idle_quit"); break; }
+        scr_set("WAITING", COLOR_GOOD);
+        int quit = 0, refused = 0;
+        for (int i = 0; i < SLEEPS_PER_CHECK && !quit; i++) {
+            if (!nspire_os_sleep()) refused++;
+            scr_keep();
+            quit = esc_down();
+            if (any_key_pressed()) { key_s = RTC_S; care_bright(); }
+            if (RTC_S != shown_s) {   /* once a second */
+                char t[80], *q;
+                uint32_t quiet = RTC_S - contact_s;
+                bat_poll();
+                if (quiet >= CARE_DIM_S && RTC_S - key_s >= CARE_DIM_S) care_dim(); else care_bright();
+                if (drain_on) drain();
+                q = put_s(t, "for a job over USB   pings ");
+                q = put_u(q, pings);
+                if (drain_on) { q = put_s(q, "   events "); q = put_u(q, drained); }
+                if (idle_quit_s) { q = put_s(q, "   quits in "); q = put_u(q, idle_quit_s > quiet ? idle_quit_s - quiet : 0); put_s(q, " s"); }
+                shown_s = RTC_S;
+                scr_draw(t);
+            }
+        }
+        if (quit) break;
+        /* The OS's sleep refused every time (it then returns at once): this loop would spin through the files and
+         * give the OS, and so USB, no time. The server quits; the OS has the calculator again. */
+        if (refused == SLEEPS_PER_CHECK) { say("os_sleep_refused"); break; }
+    }
+    scr_set("QUITTING", COLOR_VALUE);
+    scr_draw(NULL);
+    return 0;
+}

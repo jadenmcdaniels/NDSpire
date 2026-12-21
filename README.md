@@ -165,6 +165,15 @@ make test SUITE=ndz       # one suite
 make test-games           # suites that need your own game dumps
 ```
 
+On a calculator (CX II): `make tns-autotest` builds `_NDSpire_autotest.tns`, the headless runner as a server that takes
+jobs over USB, and `tools/calc_run.sh JOB [GOLDEN]` sends it and the job with nspire-link, waits while you start it
+once, and reads and checks each result ([docs/CALC-AUTOTEST.md](docs/CALC-AUTOTEST.md) is the guide, for people
+and agents). The server shows its state and
+each job's progress on the screen, leaves the USB bus for the length of a job, and quits by itself after 5 minutes
+without the PC. The ROM must already be in the calculator folder. The DS clock reads the same fixed date as on the
+PC, so hashes can be compared. Known fault: about ten minutes after the server
+starts the calculator's USB link can stop answering until the server quits.
+
 `qemu-arm` (user mode) must be on `PATH` or named by `QEMU`. Test ROMs are not part of the tree; point the build at
 them with environment variables:
 
