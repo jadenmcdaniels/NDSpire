@@ -9,7 +9,7 @@
 # JOB: a text file with the headless runner's arguments (ROM FRAMES key=value ..., as with
 #      build/pc/nds4nspire-headless; relative paths are taken in the calculator folder), and optionally timeout=SECONDS
 #      (the watchdog's time, 1 or more; default 600). The ROM must already be in the calculator folder (as
-#      GAME.nds.tns). timeout= goes in JOB itself, not in an args= file on the calculator (the server refuses it
+#      GAME.nds.tns) and JOB names it so, with .tns (docs/CALC-AUTOTEST.md). timeout= goes in JOB itself, not in an args= file on the calculator (the server refuses it
 #      there: the script waits by the same number). The script sends the job with a first line job_id=NAME, which
 #      the server says again in the result (a result that is not this job's is dropped), and a last line "job_end",
 #      which tells the server it has all of it; with them the job must stay under 2047 bytes.
