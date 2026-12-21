@@ -662,6 +662,81 @@ static void result_names(void)
     names_put(text, n);
 }
 
+/* ---- EXPERIMENT (cmd "nn"): a data channel of our own inside the OS's link ----
+ * The result goes to the PC as file names because the OS never finishes sending a file while the server has its main
+ * task; that caps a result at OUT_MOST bytes. The OS's link (NavNet) is a set of services, each with a number, that a
+ * PC connects to (files are 0x4060, the screenshot 0x4021); Ndless names the OS's calls for a program to start one of
+ * its own (TI_NN_StartService; in its table for OS 6.4.0.74). Tried here: service NN_SID, whose callback the OS calls
+ * when a PC connects (tools/calc_nn.c, through libnspire). It answers
+ *   'P'              -> "ndspire"                                     (is it there at all)
+ *   'R' + offset:be32 -> total:be32 + up to NN_CHUNK bytes from offset (the last result, whole)
+ * Unknown, and what the experiment is for: whether a program's service can be reached from a PC at all, in which of
+ * the OS's tasks the callback runs (it is our code, run while the main task sleeps in the OS), and whether it stalls
+ * as the file service does. So the callback touches no file and no library state: it copies from nn_result, which
+ * the main task fills (result_publish), and counts. Off unless the PC sends cmd "nn"; stopped at the exit, before
+ * the program's code is unloaded from under the OS's pointer to it. */
+#define NN_SID    0x4E44u   /* "ND" (the OS's own are 0x40xx and 0x5000) */
+#define NN_MOST   65536u
+#define NN_CHUNK  240u      /* (one small link packet: under 255 bytes with the length before it) */
+static char nn_result[NN_MOST];
+static volatile uint32_t nn_result_len, nn_conns, nn_reqs, nn_bad, nn_in_cb;
+static volatile int nn_stop;
+static int nn_on;
+
+static void nn_serve(nn_ch_t ch, void *data)
+{
+    static uint8_t req[16], out[4 + NN_CHUNK];   /* (static: the calling task's stack is the OS's, its size unknown) */
+    (void) data;
+    nn_in_cb = 1;
+    nn_conns++;
+    while (!nn_stop) {
+        uint32_t got = 0, n = 0;
+        if (TI_NN_Read(ch, 2000, req, sizeof req, (uint32_t) (uintptr_t) &got) || !got) break;   /* the PC left, or 2 s of nothing */
+        nn_reqs++;
+        if (req[0] == 'P') { memcpy(out, "ndspire", 7); n = 7; }
+        else if (req[0] == 'R' && got >= 5) {
+            uint32_t at = (uint32_t) req[1] << 24 | (uint32_t) req[2] << 16 | (uint32_t) req[3] << 8 | req[4];
+            uint32_t total = nn_result_len, k = at < total ? total - at : 0;
+            if (k > NN_CHUNK) k = NN_CHUNK;
+            out[0] = (uint8_t) (total >> 24); out[1] = (uint8_t) (total >> 16); out[2] = (uint8_t) (total >> 8); out[3] = (uint8_t) total;
+            memcpy(out + 4, nn_result + at, k);
+            n = 4 + k;
+        } else { nn_bad++; break; }
+        if (TI_NN_Write(ch, out, n)) break;
+    }
+    TI_NN_Disconnect(ch);
+    nn_in_cb = 0;
+}
+
+static int nn_start(void)
+{
+    if (nn_on) return 0;
+    nn_stop = 0;
+    int rc = TI_NN_StartService(NN_SID, NULL, nn_serve);
+    nn_on = rc == 0;
+    return rc;
+}
+
+static void nn_end(void)   /* (at the exit: no call into this program after it) */
+{
+    if (!nn_on) return;
+    nn_on = 0;
+    nn_stop = 1;
+    TI_NN_StopService(NN_SID);
+    for (uint32_t s0 = RTC_S; nn_in_cb && RTC_S - s0 < 4;)   /* a callback inside its read comes back within 2 s */
+        if (!nspire_os_sleep()) break;
+}
+
+static void nn_take_result(void)   /* the main task's: the whole result file into the callback's buffer */
+{
+    nn_result_len = 0;
+    FILE *f = fopen(p_result, "rb");
+    if (!f) return;
+    size_t n = fread(nn_result, 1, NN_MOST, f);
+    fclose(f);
+    nn_result_len = (uint32_t) n;
+}
+
 static void result_publish(void)
 {
     fflush(stdout);
@@ -670,6 +745,7 @@ static void result_publish(void)
     freopen(p_idle2, "wb", stderr);
     remove(p_result);
     rename(p_part, p_result);
+    if (nn_on) nn_take_result();
     result_names();
 }
 
@@ -749,6 +825,7 @@ static void at_exit(void)
         wd_off();
     }
     usb_attach();
+    nn_end();
     care_bright();
     keys_back();
     timer_restore();
@@ -969,6 +1046,14 @@ static void run_cmd(void)
         bat_poll();
         int n = snprintf(out, sizeof out, "%lu_batt_mv%d_ref%lu", (unsigned long) cmd_count, bat_mv, (unsigned long) (REG(0x900B0104u) & 1));
         for (int i = 0; i < 8 && n < (int) sizeof out - 5; i++) n += snprintf(out + n, sizeof out - n, "_%x", bat_raw[i]);
+    } else if (!strncmp(text, "nncount", 7)) {   /* (before "nn": the same first letters) */
+        snprintf(out, sizeof out, "%lu_nn_on%d_conns%lu_reqs%lu_bad%lu_in%lu_len%lu", (unsigned long) cmd_count, nn_on,
+                 (unsigned long) nn_conns, (unsigned long) nn_reqs, (unsigned long) nn_bad, (unsigned long) nn_in_cb,
+                 (unsigned long) nn_result_len);
+    } else if (!strncmp(text, "nn", 2)) {   /* the experiment's service on (EXPERIMENT above); the answer is the OS's return */
+        int rc = nn_start();
+        if (nn_on) nn_take_result();
+        snprintf(out, sizeof out, "%lu_nn_start_rc%d_on%d", (unsigned long) cmd_count, rc, nn_on);
     } else if (!strncmp(text, "spin", 4)) {
         rtc_next_second(); rtc_next_second();
         snprintf(out, sizeof out, "%lu_spin_done", (unsigned long) cmd_count);

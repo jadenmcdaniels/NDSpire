@@ -177,3 +177,40 @@ printf 'idle 900\n' > cmd.txt && nspire-link put -f cmd.txt /nds/ndspire_autotes
 
 `idle N` (seconds without the PC before the server quits, 0 never), `lowbat N` (mV, 0 never), `batt`, `diag`, `cal`,
 `detach`, `drain`, `count`, `spin`: see `run_cmd` in `src/fe/tns_autotest.c`.
+
+## Experiment: a data channel in place of file names
+
+Not part of the tool yet: an experiment, to find out whether results can come to the PC as data. Today they come as
+file names, which caps a result at 1536 bytes.
+
+The calculator's link is a set of numbered services that a PC connects to (files, screenshots). The OS has calls for
+a program to start a service of its own. With the command `nn` the server starts one (number 0x4E44), and
+`build/pc/calc_nn` on the PC connects to it and asks for the last result, whole (up to 64 KB). Nobody knows yet
+whether a PC can reach a program's service, or whether it stalls as file downloads do: that is what the experiment
+is for. See "EXPERIMENT" in `src/fe/tns_autotest.c`.
+
+Build the PC side against libnspire's source (https://github.com/Vogtinator/libnspire):
+
+```
+make calc-nn LIBNSPIRE=/path/to/libnspire
+```
+
+The steps, with the server running and waiting (one `nspire-link` or `calc_nn` at a time):
+
+```
+tools/calc_run.sh job.txt                      # a job first, so there is a result
+printf 'nn\n' > cmd.txt
+nspire-link put -f cmd.txt /nds/ndspire_autotest_cmd.txt.tns
+nspire-link ls /nds | grep say_                # ..._nn_start_rc0_on1: the OS took the service
+build/pc/calc_nn ping                          # "ndspire": a PC can reach it
+build/pc/calc_nn result out.txt                # the last result, whole
+printf 'nncount\n' > cmd.txt                   # then: how many connections and requests the server saw
+nspire-link put -f cmd.txt /nds/ndspire_autotest_cmd.txt.tns && nspire-link ls /nds | grep say_
+```
+
+What to write down: the `say_` answers, what `calc_nn` printed and how long it took, and whether `nspire-link ls`
+still works after it. If the calculator stops answering, Esc on the calculator quits the server; if that does not
+work, the reset button on the back.
+
+For an agent: this runs untried code inside the OS's link on a person's calculator. Ask before each run, and stop at
+the first step that does not answer.
