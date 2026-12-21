@@ -107,6 +107,23 @@ class Rows(unittest.TestCase):
         with self.assertRaises(SystemExit):
             run_cli('show', self.csv, 'bbbb', 'cccc')
 
+    def test_show_orders_same_day_commits_by_time(self):
+        self.add('aaaa', '2026-12-20T09:00:00Z', 'a1', ms=(20, 20))
+        self.add('bbbb', '2026-12-20T15:00:00Z', 'b', ms=(10, 10))
+        self.add('aaaa', '2026-12-20T09:00:00Z', 'a2', ms=(20, 20))   # benched again: its rows move to the end
+        out = run_cli('show', self.csv)
+        self.assertIn('bbbb (2026-12-20) against aaaa (2026-12-20)', out)
+        self.assertEqual([l for l in out.splitlines() if l.startswith('nsmb')][0].split()[3], '-50.0%')
+
+    def test_show_two_commits_on_the_setup_both_have(self):
+        self.add('aaaa', '2026-12-01', 'a1', setup='s1', ms=(20, 20))
+        self.add('bbbb', '2026-12-02', 'b', setup='s1', ms=(10, 10))
+        self.add('aaaa', '2026-12-01', 'a2', setup='s2', ms=(40, 40))   # again after, say, a qemu upgrade
+        out = run_cli('show', self.csv, 'aaaa', 'bbbb')
+        self.assertIn('setup s1: bbbb (2026-12-02) against aaaa', out)
+        self.assertEqual([l for l in out.splitlines() if l.startswith('nsmb')][0].split()[3], '-50.0%')
+        self.assertIn('setup s2: aaaa', run_cli('show', self.csv, 'aaaa'))
+
 
 class Digest(unittest.TestCase):
     def test_the_frozen_config_matches(self):

@@ -3,11 +3,13 @@
 today and how two commits compare can be read off directly (docs/BENCH.md "The scoreboard").
 
     scoreboard.py csv RUN...                  the rows of bench runs, without commit columns (bench.sh's LABEL.csv)
-    scoreboard.py add CSV --config NAME --commit SHA --date YYYY-MM-DD --setup FP RUN...
-                                              add (or replace) the runs' rows for that commit in CSV
+    scoreboard.py add CSV --config NAME --commit SHA --date TIME --setup FP RUN...
+                                              add (or replace) the runs' rows for that commit in CSV; TIME is the
+                                              commit's, in UTC as YYYY-MM-DDTHH:MM:SSZ (the commits are ordered by it)
     scoreboard.py show CSV [--config NAME] [[BASE] NEW]
                                               NEW's rows (default: the newest commit's) against BASE's (default: the
-                                              commit benched before NEW on the same setup); commits as short SHAs
+                                              commit benched before NEW on the same setup); commits as short SHAs.
+                                              BASE and NEW are compared on the newest setup that has both
     scoreboard.py config FILE                 the frozen configuration's name, if FILE still matches its digest
     scoreboard.py digest FILE                 the digest to write into FILE's "# config:" line after a change
 
@@ -166,7 +168,7 @@ def cmd_add(a):
 
 
 def benched(rows):
-    """The (commit, setup) pairs in the order they were benched: by commit date, then by place in the file"""
+    """The (commit, setup) pairs in the commits' order: by commit time, then by place in the file"""
     first = {}
     for i, r in enumerate(rows):
         first.setdefault((r['commit'], r['setup']), (r['date'], i))
@@ -193,24 +195,28 @@ def cmd_show(a):
         hits = [k for k in order if k[0].startswith(commit) or commit.startswith(k[0])]
         if not hits:
             raise SystemExit('scoreboard: commit %s has no %s rows' % (commit, config))
-        return hits[-1]
+        return hits
     if len(a.commits) > 2:
         raise SystemExit('scoreboard show: at most two commits, BASE NEW')
-    new = find(a.commits[-1]) if a.commits else order[-1]
+    news = find(a.commits[-1]) if a.commits else order[-1:]
+    new = news[-1]
     if len(a.commits) == 2:
-        base = find(a.commits[0])
-        if base[1] != new[1]:
-            raise SystemExit('scoreboard: %s and %s were benched on different setups (%s, %s): not comparable'
-                             % (base[0], new[0], base[1], new[1]))
+        # a commit can have rows of several setups: take the newest one that both have
+        bases = find(a.commits[0])
+        both = [(b, n) for n in reversed(news) for b in reversed(bases) if b[1] == n[1]]
+        if not both:
+            raise SystemExit('scoreboard: %s and %s were benched on different setups (%s; %s): not comparable'
+                             % (bases[-1][0], new[0], ', '.join(b[1] for b in bases), ', '.join(n[1] for n in news)))
+        base, new = both[0]
     else:
         before = [k for k in order[:order.index(new)] if k[1] == new[1]]
         base = before[-1] if before else None
     of = lambda k: {r['scene']: r for r in rows if (r['commit'], r['setup']) == k}   # noqa: E731
     nr = of(new)
     br = of(base) if base else {}
-    date = next(iter(nr.values()))['date']
-    print('scoreboard %s, setup %s: %s (%s)%s' % (config, new[1], new[0], date,
-                                                   ' against %s (%s)' % (base[0], next(iter(br.values()))['date'])
+    day = lambda rs: next(iter(rs.values()))['date'][:10]   # noqa: E731
+    print('scoreboard %s, setup %s: %s (%s)%s' % (config, new[1], new[0], day(nr),
+                                                   ' against %s (%s)' % (base[0], day(br))
                                                    if base else ', the first commit benched'))
     print('%-12s %9s %9s %8s %12s %8s %8s   %s' % ('scene', 'model ms', 'p95 ms', 'change', 'host/frame', 'change',
                                                    'I-miss', 'D-miss' if not base else 'D-miss   (base model ms)'))
