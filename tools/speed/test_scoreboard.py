@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""tools/speed/scoreboard.py on made-up bench runs: the rows, replacing a commit's rows, the comparison, the digest.
+
+  python3 -I tools/speed/test_scoreboard.py
+"""
+import contextlib
+import csv
+import io
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import scoreboard  # noqa: E402
+
+MHZ = 396
+
+
+def make_run(root, label, scene, ms=(10, 20), insns=1000, imiss=300, dmiss=50, engine='core'):
+    """A run directory as calc_speed.sh leaves it: 100 timed frames, the first 90 at ms[0] model ms, the rest ms[1]"""
+    run = Path(root) / label / scene
+    run.mkdir(parents=True)
+    (run / 'engine').write_text(engine + '\n')
+    cycles = [MHZ * 1000 * (ms[0] if f < 90 else ms[1]) for f in range(100)]
+    (run / 'model.out').write_text(
+        'model x\nframes %s\nframe_insns %s\ncycles %d instructions %d imiss %d dmiss %d storemiss 0\npcs\n10 1 1\n'
+        % (' '.join(map(str, cycles)), ' '.join([str(insns)] * 100), sum(cycles), insns * 100, imiss * 100,
+           dmiss * 100))
+    return str(run)
+
+
+def run_cli(*argv):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        scoreboard.main(list(argv))
+    return out.getvalue()
+
+
+class Rows(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        self.csv = os.path.join(self.root, 'scoreboard.csv')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def add(self, commit, date, label, setup='s1', **kw):
+        runs = [make_run(self.root, label, s, **kw) for s in ('nsmb', 'mkds')]
+        run_cli('add', self.csv, '--config', 'calc-1', '--commit', commit, '--date', date, '--setup', setup, *runs)
+
+    def rows(self):
+        with open(self.csv, newline='') as f:
+            return list(csv.DictReader(f))
+
+    def test_row_metrics(self):
+        r = scoreboard.run_row(make_run(self.root, 'a', 'nsmb'))
+        self.assertEqual((r['scene'], r['frames'], r['model_ms'], r['model_ms_p95']), ('nsmb', 100, '11.00', '20.00'))
+        self.assertEqual((r['host_insns'], r['imiss'], r['dmiss']), ('1000', '300', '50'))
+
+    def test_csv_command(self):
+        out = run_cli('csv', make_run(self.root, 'a', 'nsmb'))
+        self.assertEqual(out.splitlines(), ['scene,frames,model_ms,model_ms_p95,host_insns,imiss,dmiss',
+                                            'nsmb,100,11.00,20.00,1000,300,50'])
+
+    def test_add_replaces_the_commits_rows_only(self):
+        self.add('aaaa', '2026-12-01', 'a1')
+        self.add('bbbb', '2026-12-02', 'b1')
+        self.add('aaaa', '2026-12-01', 'a2', ms=(30, 30))
+        rows = self.rows()
+        self.assertEqual(len(rows), 4)
+        self.assertEqual([r['model_ms'] for r in rows if r['commit'] == 'aaaa'], ['30.00', '30.00'])
+        self.assertEqual(list(rows[0]), scoreboard.COLUMNS)
+
+    def test_add_refuses_noods_runs(self):
+        run = make_run(self.root, 'a', 'nsmb', engine='noods')
+        with self.assertRaises(SystemExit):
+            run_cli('add', self.csv, '--config', 'c', '--commit', 'x', '--date', 'd', '--setup', 's', run)
+
+    def test_show_newest_against_the_one_before(self):
+        self.add('aaaa', '2026-12-01', 'a')
+        self.add('cccc', '2026-12-03', 'c', ms=(9, 9), insns=900)
+        self.add('bbbb', '2026-12-02', 'b', ms=(20, 20))   # benched later, but an older commit
+        out = run_cli('show', self.csv)
+        self.assertIn('cccc (2026-12-03) against bbbb (2026-12-02)', out)
+        nsmb = [l for l in out.splitlines() if l.startswith('nsmb')][0].split()
+        self.assertEqual(nsmb[:3], ['nsmb', '9.00', '9.00'])
+        self.assertEqual(nsmb[3], '-55.0%')   # 20 -> 9 ms
+        self.assertEqual(nsmb[5], '-10.0%')   # 1000 -> 900 instructions
+
+    def test_show_two_commits_and_one(self):
+        self.add('aaaa111', '2026-12-01', 'a')
+        self.add('bbbb222', '2026-12-02', 'b', ms=(22, 22))
+        self.add('cccc333', '2026-12-03', 'c')
+        self.assertIn('cccc333 (2026-12-03) against aaaa111', run_cli('show', self.csv, 'aaaa', 'cccc'))
+        self.assertIn('bbbb222 (2026-12-02) against aaaa111', run_cli('show', self.csv, 'bbbb'))
+        self.assertIn('the first commit benched', run_cli('show', self.csv, 'aaaa'))
+
+    def test_show_skips_other_setups(self):
+        self.add('aaaa', '2026-12-01', 'a', setup='s1')
+        self.add('bbbb', '2026-12-02', 'b', setup='s2')
+        self.add('cccc', '2026-12-03', 'c', setup='s1')
+        self.assertIn('cccc (2026-12-03) against aaaa', run_cli('show', self.csv))
+        with self.assertRaises(SystemExit):
+            run_cli('show', self.csv, 'bbbb', 'cccc')
+
+    def test_show_orders_same_day_commits_by_time(self):
+        self.add('aaaa', '2026-12-20T09:00:00Z', 'a1', ms=(20, 20))
+        self.add('bbbb', '2026-12-20T15:00:00Z', 'b', ms=(10, 10))
+        self.add('aaaa', '2026-12-20T09:00:00Z', 'a2', ms=(20, 20))   # benched again: its rows move to the end
+        out = run_cli('show', self.csv)
+        self.assertIn('bbbb (2026-12-20) against aaaa (2026-12-20)', out)
+        self.assertEqual([l for l in out.splitlines() if l.startswith('nsmb')][0].split()[3], '-50.0%')
+
+    def test_show_two_commits_on_the_setup_both_have(self):
+        self.add('aaaa', '2026-12-01', 'a1', setup='s1', ms=(20, 20))
+        self.add('bbbb', '2026-12-02', 'b', setup='s1', ms=(10, 10))
+        self.add('aaaa', '2026-12-01', 'a2', setup='s2', ms=(40, 40))   # again after, say, a qemu upgrade
+        out = run_cli('show', self.csv, 'aaaa', 'bbbb')
+        self.assertIn('setup s1: bbbb (2026-12-02) against aaaa', out)
+        self.assertEqual([l for l in out.splitlines() if l.startswith('nsmb')][0].split()[3], '-50.0%')
+        self.assertIn('setup s2: aaaa', run_cli('show', self.csv, 'aaaa'))
+
+
+class Digest(unittest.TestCase):
+    def test_the_frozen_config_matches(self):
+        self.assertEqual(scoreboard.config_name(str(HERE / 'scoreboard.txt')), 'calc-1')
+
+    def variant(self, text):
+        with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as f:
+            f.write(text)
+        self.addCleanup(os.unlink, f.name)
+        return f.name
+
+    def test_a_changed_line_is_refused(self):
+        text = (HERE / 'scoreboard.txt').read_text()
+        with self.assertRaises(SystemExit):
+            scoreboard.config_name(self.variant(text.replace('render=3', 'render=2', 1)))
+
+    def test_comments_and_spacing_change_nothing(self):
+        text = (HERE / 'scoreboard.txt').read_text()
+        same = self.variant('# a note\n' + text.replace('nsmb        games', 'nsmb games', 1))
+        self.assertEqual(scoreboard.config_name(same), 'calc-1')
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,20 @@
+# The scoreboard's frozen bench configuration (issue #12): tools/speed/scoreboard.sh benches these scenes and adds one
+# row per scene to docs/bench/scoreboard.csv. Rows compare only within one config name.
+#
+# Never edit a scene line, add one or remove one under the same name: give the config a new name (calc-2, ...) and
+# the digest that `python3 tools/speed/scoreboard.py digest tools/speed/scoreboard.txt` prints, then bench main again.
+# scoreboard.py refuses a file whose lines (or the key scripts their args= name) do not match its digest. The digest
+# also covers the fixed settings that scoreboard.sh enforces (scoreboard.py FIXED): ENGINE=core, calc_speed.sh's
+# default memory timings, CPI 2.58, 396 MHz, the normal link order.
+#
+# calc-1 (2026-12-20): the calculator's default configuration, as tools/speed/present_speed.sh runs it without the
+# LCD: the fast 3D renderer, top screen shown, 1 frame in 3 drawn, JIT, geometry skip, silent SPU, RGB565 output,
+# on-chip SRAM level 2. The four scenes of the recent docs/BENCH.md sections (the bench games of
+# tools/speed/games.txt with their key scripts and states).
+#
+# config: calc-1 752bf2354c2f
+# NAME      ROM                FRAMES MEASURE HARNESS ARGS (as tools/speed/bench.sh reads them)
+nsmb        games/nsmb.nds      3700  3400 args=tools/speed/games/nsmb.keys state=3390 r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1 spusilent=1 out565=1 sram=2
+nsmb-intro  games/nsmb.nds      1600  1300 state=1290 r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1 spusilent=1 out565=1 sram=2
+mkds        games/mkds.nds      2460  2160 args=tools/speed/games/mkds.keys state=2150 r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1 spusilent=1 out565=1 sram=2
+platinum    games/platinum.nds 19360 19060 args=tools/speed/games/platinum.keys state=19049 r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1 spusilent=1 out565=1 sram=2
