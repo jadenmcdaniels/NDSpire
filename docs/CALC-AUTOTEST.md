@@ -187,7 +187,8 @@ The calculator's link is a set of numbered services that a PC connects to (files
 a program to start a service of its own. With the command `nn` the server starts one (number 0x4E44), and
 `build/pc/calc_nn` on the PC connects to it and asks for the last result, whole (up to 64 KB). Nobody knows yet
 whether a PC can reach a program's service, or whether it stalls as file downloads do: that is what the experiment
-is for. See "EXPERIMENT" in `src/fe/tns_autotest.c`.
+is for. [CALC-CHANNEL.md](CALC-CHANNEL.md) is the working document: what is known, the open questions, the log of
+runs, and what to build next. See also "EXPERIMENT" in `src/fe/tns_autotest.c`.
 
 Build the PC side against libnspire's source (https://github.com/Vogtinator/libnspire):
 
