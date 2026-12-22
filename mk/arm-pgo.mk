@@ -15,6 +15,7 @@ $(shell mkdir -p $(BUILD)/gen; \
         { sed '/perf\/snd-hle2: the cold tail of the calculator/,$$d' pgo/hot_tns.ld; cat src/core/sram/cold_tail_arm.ld; } > $(HOT_LD_ARMP).new; \
         for f in $(ARMP_MK) $(HOT_LD_ARMP); do cmp -s $$f.new $$f || cp $$f.new $$f; rm -f $$f.new; done)
 include $(ARMP_MK)
+$(ARMP_PGO_OBJS): $(ARMP_MK)   # (as mk/pgo.mk: a flag changed in profile.mk compiles them again)
 $(ARMP_PGO_OBJS): private PGO_CC = tools/pgo_cc.sh lenient $(if $(filter %.cpp,$<),-w) --
 $(ARMP_OBJ)/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -28,11 +29,16 @@ $(ARMP_OBJ)/%.o: %.S
 	$(ARM_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -c $< -o $@
 ARMP_WRAP_OBJ  := $(patsubst $(ARM_OBJ)/%,$(ARMP_OBJ)/%,$(CS_WRAP_OBJ))
 ARMP_LINK_OBJS := $(patsubst $(ARM_OBJ)/%,$(ARMP_OBJ)/%,$(ARM_LINK_OBJS))   # (in LAYOUT_SEED's order)
-$(BUILD)/arm-pgo/nds4nspire.elf: $(ARMP_OBJS) $(ARMP_WRAP_OBJ) $(SHIMS) $(BUILD)/arm-qemu/layout.txt $(HOT_LD_ARMP)
+$(BUILD)/arm-pgo/nds4nspire.elf: $(ARMP_OBJS) $(ARMP_WRAP_OBJ) $(SHIMS) $(BUILD)/arm-qemu/cpu.txt $(BUILD)/arm-qemu/layout.txt $(HOT_LD_ARMP)
 	$(ARM_LINK) $(ARMP_LINK_OBJS) $(ARMP_WRAP_OBJ) $(SHIMS) $(subst $(HOT_LD_ARM),$(HOT_LD_ARMP),$(ARM_LDFLAGS)) \
 	    -Wl,--wrap=fwrite,--wrap=fread $(CS_WRAP_LD) -o $@
 .PHONY: arm-pgo
 arm-pgo: $(BUILD)/arm-pgo/nds4nspire.elf
 	@tools/pgo_cc.sh report $(ARMP_PGO_OBJS)
+	@tools/pgo_cc.sh stale $(ARMP_PGO_OBJS) > $(BUILD)/arm-pgo/nopgo.txt   # (bench.sh names them in its table)
 -include $(ARMP_OBJS:.o=.d)
+else
+.PHONY: arm-pgo
+arm-pgo:
+	@echo "make arm-pgo needs the profile: PGO=1 (and pgo/profile.mk), VIEWCACHE=1, CPU=block" >&2; exit 1
 endif

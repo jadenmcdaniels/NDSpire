@@ -102,6 +102,14 @@ def run_engine(run):
     return '/'.join(filter(None, [word('engine'), word('config')])) or None
 
 
+def run_nopgo(run):
+    """The modules of a run's binary built without their profile (RUN/nopgo, tools/speed/bench.sh)"""
+    try:
+        return set(open(os.path.join(run, 'nopgo')).read().split())
+    except OSError:
+        return set()
+
+
 def use_engine(run):
     """ENGINE=core runs (RUN/engine says so) bucket functions by symbol prefix (tools/speed/buckets.txt)"""
     global PART_RE, TABLE_PARTS
@@ -253,7 +261,7 @@ def print_table(runs):
         s9 = '%4.0f%%' % (100 * r['s9'][0]) if r['s9'] else '    -'
         s7 = '%4.0f%%' % (100 * r['s7'][0]) if r['s7'] else '    -'
         shares = [100.0 * r['parts'][p] / r['total'] for _, p in TABLE_PARTS]
-        print('%-15s %4d %11.0f %7.1f %7.1f %8d %7d %5.0f %s %s | %s | %4.1f%%'
+        print('%-15s %4d %11.0f %7.1f %7.3f %8d %7d %5.0f %s %s | %s | %4.1f%%'
               % (os.path.basename(run.rstrip('/')), r['n'], r['ins_avg'], ms(r['ins_avg']),
                  r['cyc_avg'] / (MHZ * 1000), ops[0], ops[1], r['ins_avg'] / max(1, ops[0] + ops[1]), s9, s7,
                  ' '.join('%5.1f%%' % x for x in shares), 100 - sum(shares)))
@@ -265,6 +273,9 @@ def print_table(runs):
     engines = {run_engine(run) for run in runs} - {None}
     if engines:
         print('engine: %s' % (engines.pop() if len(engines) == 1 else 'mixed'))
+    nopgo = set().union(*(run_nopgo(run) for run in runs))
+    if nopgo:
+        print('no-profile: %s' % ' '.join(sorted(nopgo)))
 
 
 def read_table(path):
@@ -283,6 +294,26 @@ def table_engine(path):
         if len(f) == 2 and f[0] == 'engine:':
             return f[1]
     return None
+
+
+def table_nopgo(path):
+    """The modules a bench.sh table says were built without their profile (its "no-profile:" line)"""
+    for line in open(path):
+        f = line.split()
+        if f[:1] == ['no-profile:']:
+            return set(f[1:])
+    return set()
+
+
+def nopgo_note(base_path, new_path):
+    """What to say when the two sides of a compare were not built with the same modules' profiles; None if they were"""
+    base, new = table_nopgo(base_path), table_nopgo(new_path)
+    if base == new:
+        return None
+    lost, back = sorted(new - base), sorted(base - new)
+    return ('%s: part of the change can be the profile, not the code (tools/pgo_cc.sh; retrain it to tell them apart)'
+            % '; '.join(['built without the profile only in the new one: %s' % ', '.join(lost)] * bool(lost) +
+                        ['only in the base: %s' % ', '.join(back)] * bool(back)))
 
 
 NOISE_TXT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'noise.txt')
@@ -304,7 +335,7 @@ def noise(tables):
             continue
         hs, ms_ = sorted(r[name][0] for r in runs), sorted(r[name][1] for r in runs)
         mh, mm = hs[len(hs) // 2], ms_[len(ms_) // 2]
-        print('%-15s %6.2f %6.2f %10.2f %8d' % (name, 100.0 * (hs[-1] - hs[0]) / max(1, mh),
+        print('%-15s %6.2f %6.2f %10.3f %8d' % (name, 100.0 * (hs[-1] - hs[0]) / max(1, mh),
                                                  100.0 * (ms_[-1] - ms_[0]) / max(1e-9, mm), ms_[-1] - ms_[0], len(runs)))
 
 
@@ -391,7 +422,7 @@ def compare(base_path, new_path, pct, engine=None):
             unbanded.append(name)
         slow = dh > pct or dm > pct
         bad += slow
-        print('%-15s %11d %11d %+6.2f%% %8.1f %8.1f %+6.2f%% %6s  %s%s'
+        print('%-15s %11d %11d %+6.2f%% %8.3f %8.3f %+6.2f%% %6s  %s%s'
               % (name, bh, nh, dh, bm, nm, dm, '-' if band is None else '%.2f%%' % band, v,
                  '  SLOWER' if slow else ''))
     print('%d scene(s) slower than base by more than %.2f%%' % (bad, pct) if bad else
@@ -399,6 +430,9 @@ def compare(base_path, new_path, pct, engine=None):
     print('faster beyond the noise band (tools/speed/noise.txt): %s' % (', '.join(faster) or 'none') if bands else
           why or
           'no noise bands (tools/speed/noise.txt): run tools/speed/noise_band.sh before counting a gain as a win')
+    note = nopgo_note(base_path, new_path)
+    if note:
+        print(note)
     if bands and unbanded:
         print('no band, so not judged: %s (tools/speed/noise_band.sh %s)' % (', '.join(unbanded), ' '.join(unbanded)))
     return 1 if bad else 0

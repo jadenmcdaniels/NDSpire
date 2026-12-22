@@ -12,11 +12,13 @@ if [ -z "$CAPMEM_IN" ]; then d=$(cd "$(dirname "$0")" && pwd); while [ ! -x "$d/
 # The measured program is unmodified NooDS (NOODS=DIR, default nds-nspire, read in place) through the
 # harness tools/speed/headless.cpp; `ENGINE=core` measures this repo's own core instead (see
 # DEVNOTES "WI-3: benching the WI-2 core").
-# ENGINE=core runs what the calculator runs (tools/speed/shipped.txt: its settings, for every scene line that does not
-# name its own with a jit= word), with the calibrated memory timings (tools/calib/stream_timings.txt) and the
+# ENGINE=core runs what the calculator runs (tools/speed/shipped.txt: its settings, before the scene line's own words,
+# which win; a scene line with a jit= word names all of its settings and gets none of them), with the calibrated memory timings (tools/calib/stream_timings.txt) and the
 # profile-guided binary (make arm-pgo). For another configuration: SHIPPED=0 (the scene lines alone: the interpreter
 # and the exact 3D renderer), TIMINGS=..., PGO=0 (make arm-qemu's binary), CORE_ARMBIN=FILE (a binary of your own).
-# The table's "engine:" line says which it was.
+# The table's "engine:" line says which it was: core/shipped-N, or core/bare for the scene lines alone, then what else
+# differs: +scene (a scene line changes a setting), +nopgo, +timings-HASH, +armbin. Tables of two names are not compared.
+# Its "no-profile:" line names the modules built without their counters (tools/pgo_cc.sh): their code differs for that.
 # Needs the Ndless toolchain (. "$NSPIRE_TOOLS") and the qemu-arm with plugins (QEMU=...).
 set -uo pipefail
 { # (bash reads all of this before running it)
@@ -31,19 +33,23 @@ for list in $SCENES; do
 done
 QEMU=${QEMU:-$HOME/nspire/build/tools/qemu-plugins/qemu-10.2.1/build/qemu-arm}
 # Build once. Parallel scene workers share these binaries and generated headers.
-SHIPPED_ARGS= CONFIG=
+SHIPPED_ARGS= BASE_CONFIG= VARIANT= NOPGO=
 if [ "${ENGINE:-noods}" = core ]; then
     PGO=${PGO:-1}
     if [ "$PGO" = 1 ]; then model=arm-pgo; else model=arm-qemu; fi
     make -s -j4 pc "$model" plugin PGO="$PGO" QEMU_PLUGIN_DIR="${QEMU%/qemu-arm}" || exit 1
     if [ "${SHIPPED:-1}" = 1 ]; then
         SHIPPED_ARGS=$(grep -v '^#' tools/speed/shipped.txt) || exit 1
-        # named only when all of it is as shipped.txt says
-        if [ "$PGO" = 1 ] && [ -z "${TIMINGS:-}${CORE_ARMBIN:-}" ]; then
-            CONFIG=$(sed -n 's/^# config: //p' tools/speed/shipped.txt)
-        fi
+        BASE_CONFIG=$(sed -n 's/^# config: //p' tools/speed/shipped.txt)
+        [ -n "$BASE_CONFIG" ] || { echo "tools/speed/shipped.txt has no \"# config:\" line" >&2; exit 1; }
     fi
-    export TIMINGS=${TIMINGS:-$(<tools/calib/stream_timings.txt)}
+    # what else differs from the shipped configuration goes into its name
+    timings=$(<tools/calib/stream_timings.txt)
+    export TIMINGS=${TIMINGS:-$timings}
+    if [ -n "${CORE_ARMBIN:-}" ]; then VARIANT=+armbin
+    elif [ "$PGO" != 1 ]; then VARIANT=+nopgo
+    else NOPGO=$(<build/arm-pgo/nopgo.txt) || exit 1; fi
+    if [ "$TIMINGS" != "$timings" ]; then VARIANT+=+timings-$(printf %s "$TIMINGS" | sha256sum | cut -c1-8); fi
 else
     make -s -f tools/speed/Makefile -j4 pc arm plugin QEMU="$QEMU" 2>&1 |
         sed -E '/__sync_synchronize|sync-\{none|specify exactly|note: the message|in function/d' || exit 1
@@ -69,12 +75,28 @@ while read -r name rom frames measure args; do
     case "$name" in ''|'#'*) continue;; esac
     if [ $# -gt 0 ] && ! printf '%s\n' "$@" | grep -Fx -- "$name" >/dev/null; then continue; fi
     [ "$args" = - ] && args=
-    config=$CONFIG
-    case " $args " in *" $SHIPPED_ARGS "*) ;; *" jit="*) config=;; *) args="$args $SHIPPED_ARGS";; esac
+    config=
+    if [ "${ENGINE:-noods}" = core ]; then
+        config=${BASE_CONFIG:-bare}
+        if [ -n "$SHIPPED_ARGS" ]; then
+            case " $args " in
+                *" $SHIPPED_ARGS "*) ;;
+                *" jit="*) config=bare;;
+                *)
+                    for word in $args; do
+                        case "$word" in args=*|keys=*|state=*) continue;; esac   # (the scene's input, not a setting)
+                        case " $SHIPPED_ARGS " in *" $word "*) ;; *) config=$BASE_CONFIG+scene;; esac
+                    done
+                    args="$SHIPPED_ARGS $args";;   # (the last value of a word wins: the scene's)
+            esac
+        fi
+        config+=$VARIANT
+    fi
     if (( ${#pids[@]} - next >= JOBS )); then wait_scene; fi
     echo "$name: $frames frames, timing $measure-$((frames - 1))"
     # shellcheck disable=SC2086
-    NDS_BENCH_PREBUILT=1 NDS_BENCH_BUILD="$BENCH_BUILD" NDS_BENCH_CONFIG="$config" tools/speed/calc_speed.sh "$LABEL/$name" "$ROMS/$rom" "$frames" "$measure" $args > "build/speed-arm/runs/$LABEL/$name.log" 2>&1 &
+    NDS_BENCH_PREBUILT=1 NDS_BENCH_BUILD="$BENCH_BUILD" NDS_BENCH_CONFIG="$config" NDS_BENCH_NOPGO="$NOPGO" \
+        tools/speed/calc_speed.sh "$LABEL/$name" "$ROMS/$rom" "$frames" "$measure" $args > "build/speed-arm/runs/$LABEL/$name.log" 2>&1 &
     pids+=("$!")
     runs+=("build/speed-arm/runs/$LABEL/$name")
 done < <(cat $SCENES)

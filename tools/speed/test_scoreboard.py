@@ -25,7 +25,8 @@ def make_run(root, label, scene, ms=(10, 20), insns=1000, imiss=300, dmiss=50, e
     run = Path(root) / label / scene
     run.mkdir(parents=True)
     (run / 'engine').write_text(engine + '\n')
-    cycles = [MHZ * 1000 * (ms[0] if f < 90 else ms[1]) for f in range(100)]
+    (run / 'symbols.txt').write_text('00000010 T main\n')
+    cycles = [round(MHZ * 1000 * (ms[0] if f < 90 else ms[1])) for f in range(100)]
     (run / 'model.out').write_text(
         'model x\nframes %s\nframe_insns %s\ncycles %d instructions %d imiss %d dmiss %d storemiss 0\npcs\n10 1 1\n'
         % (' '.join(map(str, cycles)), ' '.join([str(insns)] * 100), sum(cycles), insns * 100, imiss * 100,
@@ -128,7 +129,7 @@ class Rows(unittest.TestCase):
 
 class Digest(unittest.TestCase):
     def test_the_frozen_config_matches(self):
-        self.assertEqual(scoreboard.config_name(str(HERE / 'scoreboard.txt')), 'calc-2')
+        self.assertEqual(scoreboard.config_name(str(HERE / 'scoreboard.txt')), 'calc-3')
 
     def variant(self, text):
         with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as f:
@@ -144,7 +145,7 @@ class Digest(unittest.TestCase):
     def test_comments_and_spacing_change_nothing(self):
         text = (HERE / 'scoreboard.txt').read_text()
         same = self.variant('# a note\n' + text.replace('nsmb games', 'nsmb        games', 1))
-        self.assertEqual(scoreboard.config_name(same), 'calc-2')
+        self.assertEqual(scoreboard.config_name(same), 'calc-3')
 
 
 class Shipped(unittest.TestCase):
@@ -179,6 +180,35 @@ class Shipped(unittest.TestCase):
             rc = speed_report.compare(self.table('core/shipped-1', 20), self.table('core/shipped-1', 10), 1.0)
         self.assertEqual(rc, 0)
         self.assertIn('-50.00%', out.getvalue())
+
+    def test_a_rounding_step_is_not_a_slowdown(self):
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as root:
+            tables = []
+            for label, ms in (('a', 9.649), ('b', 9.651)):
+                run = make_run(root, label, 'nsmb', ms=(ms, ms))
+                with open(os.path.join(root, label + '.txt'), 'w') as f, contextlib.redirect_stdout(f):
+                    speed_report.print_table([run])
+                tables.append(f.name)
+            with contextlib.redirect_stdout(out):
+                rc = speed_report.compare(*tables, 1.0)
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertIn('+0.02%', out.getvalue())
+
+    def test_a_lost_profile_is_named(self):
+        with tempfile.TemporaryDirectory() as root:
+            tables = []
+            for label in 'ab':
+                run = make_run(root, label, 'nsmb')
+                if label == 'b':
+                    (Path(run) / 'nopgo').write_text('interp gpu_3d\n')
+                with open(os.path.join(root, label + '.txt'), 'w') as f, contextlib.redirect_stdout(f):
+                    speed_report.print_table([run])
+                tables.append(f.name)
+            self.assertEqual(speed_report.table_nopgo(tables[1]), {'interp', 'gpu_3d'})
+            self.assertIn('only in the new one: gpu_3d, interp', speed_report.nopgo_note(*tables))
+            self.assertIn('only in the base: gpu_3d, interp', speed_report.nopgo_note(*tables[::-1]))
+            self.assertIsNone(speed_report.nopgo_note(tables[1], tables[1]))
 
     def test_a_run_names_its_configuration(self):
         with tempfile.TemporaryDirectory() as root:

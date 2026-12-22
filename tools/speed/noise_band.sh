@@ -7,7 +7,7 @@ if [ -z "$CAPMEM_IN" ]; then d=$(cd "$(dirname "$0")" && pwd); while [ ! -x "$d/
 # change counts as a win only if it beats its scene's band, and only for tables of this engine (noise.txt's
 # "# engine:" line, from speed_report.py --noise).
 #   tools/speed/noise_band.sh [NAME...]
-# NAMEs: only those scenes (the others' lines in noise.txt are kept). SEEDS="0 1 2 3 4" (default; 0 is the normal
+# NAMEs: only those scenes (the others' lines in noise.txt are kept if they are of the same configuration, else dropped). SEEDS="0 1 2 3 4" (default; 0 is the normal
 # link order), OUT=FILE (default tools/speed/noise.txt), JOBS, QEMU, ROMS as in tools/speed/bench.sh. SCENES: the
 # scene lists (default bench.sh's and tools/speed/heldout.txt, so it needs the held-out dumps as well). Tables:
 # build/bench/noise-sSEED.txt. Measure again when the code changes much (a new subsystem, the ordering file).
@@ -40,8 +40,17 @@ for s in $SEEDS; do
 done
 (( ${#tables[@]} >= 2 )) || { echo "SEEDS needs at least two layouts" >&2; exit 1; }
 # relink in the normal order, so a later bench.sh does not measure the last shuffle by accident
-make -s LAYOUT_SEED= arm-qemu arm-pgo || exit 1
+relink=(arm-qemu)
+if [ "${PGO:-1}" = 1 ]; then relink+=(arm-pgo); fi   # (PGO=0 has no such target)
+make -s LAYOUT_SEED= "${relink[@]}" || exit 1
 new=$(python3 tools/speed/speed_report.py --noise "${tables[@]}") || exit 1
+# the other scenes' bands stay only if they are of the configuration measured now
+engine() { sed -n 's/^# engine: //p'; }
+keep=
+if [ -r "$OUT" ]; then
+    if [ "$(engine < "$OUT")" = "$(engine <<< "$new")" ]; then keep=1
+    else echo "$OUT was measured with $(engine < "$OUT"), this is $(engine <<< "$new"): its other scenes' bands are dropped" >&2; fi
+fi
 {
     echo "# The bench's noise band per scene (issue #11), from tools/speed/noise_band.sh: this tree's core linked in"
     echo "# ${#tables[@]} orders (LAYOUT_SEED $SEEDS), the spread (max - min) of host/frame and of msModel over them in percent"
@@ -50,7 +59,7 @@ new=$(python3 tools/speed/speed_report.py --noise "${tables[@]}") || exit 1
     printf '%s\n' "$new" | sed -n '1p'
     printf '%s\n' "$new" | sed '1d'
     # scenes measured before and not this time
-    if [ -r "$OUT" ]; then
+    if [ -n "$keep" ]; then
         while read -r line; do
             name=${line%% *}
             case "$name" in ''|'#'*) continue;; esac

@@ -16,7 +16,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'speed'))
-from speed_report import bands_for, table_engine, verdict  # noqa: E402
+from speed_report import bands_for, nopgo_note, table_engine, verdict  # noqa: E402
 
 THRESHOLD = float(os.environ.get('THRESHOLD', '1.0'))
 
@@ -56,7 +56,7 @@ def main():
               'the change\'s. %s alone:\n' % (base_name, engines[0], pr_name, engines[1], pr_name))
         print('| scene | host/frame | ms/frame |\n|---|---:|---:|')
         for scene, (insns, ms) in pr.items():
-            print('| %s | %.0f | %.1f |' % (scene, insns, ms))
+            print('| %s | %.0f | %.2f |' % (scene, insns, ms))
         return
     bands, why = bands_for(engines)
     out = ['| scene | host/frame %s | host/frame %s | change | ms/frame %s | ms/frame %s | change | noise band |'
@@ -68,7 +68,7 @@ def main():
             b, p = base.get(scene), pr.get(scene)
             out.append('| %s | %s | %s | | %s | %s | | |' % (
                 scene, '%.0f' % b[0] if b else '-', '%.0f' % p[0] if p else '-',
-                '%.1f' % b[1] if b else '-', '%.1f' % p[1] if p else '-'))
+                '%.2f' % b[1] if b else '-', '%.2f' % p[1] if p else '-'))
             continue
         (bi, bm), (pi, pm) = base[scene], pr[scene]
         dm = pct(bm, pm)
@@ -78,7 +78,7 @@ def main():
         band = bands[scene][1] if scene in bands else None
         v = verdict(dm, band)
         {'faster': faster, 'slower': slower, 'no band': unbanded}.get(v, []).append(scene)
-        out.append('| %s | %.0f | %.0f | %+.2f%% | %.1f | %.1f | %+.2f%%%s | %s |'
+        out.append('| %s | %.0f | %.0f | %+.2f%% | %.2f | %.2f | %+.2f%%%s | %s |'
                    % (scene, bi, pi, pct(bi, pi), bm, pm, dm, mark,
                       '-' if band is None else '&plusmn;%.2f%%: %s' % (band, v)))
     print('\n'.join(out))
@@ -88,6 +88,9 @@ def main():
     else:
         print('No scene\'s model time grew by more than %.1f%%.' % THRESHOLD)
     print()
+    note = nopgo_note(a.base, a.pr)
+    if note:
+        print('%s%s.\n' % (note[0].upper(), note[1:]))
     if bands:
         print('Beyond the layout noise band (tools/speed/noise.txt): faster on %s; slower on %s. Changes inside a '
               'scene\'s band can be code placement alone.' % (', '.join(faster) or 'none', ', '.join(slower) or 'none'))

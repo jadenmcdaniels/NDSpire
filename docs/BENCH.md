@@ -8,17 +8,19 @@ This file is a log: its sections changed their headline metric, scenes, settings
 
 `ENGINE=core tools/speed/bench.sh LABEL` (the PR bench, the held-out check and the noise band use it too) times what the calculator runs, since 2026-12-21:
 
-- the calculator's settings, `tools/speed/shipped.txt`: the JIT, the fast 3D renderer, the on-chip memory, one screen, sound with an adapter in, and every frame drawn;
+- the calculator's settings, `tools/speed/shipped.txt`: the JIT, the fast 3D renderer, the on-chip memory, one screen, sound with an adapter in, cartridge data read as the game asks for it (`rom=stream`), and every frame drawn;
 - the memory timings calibrated on the calculator, `tools/calib/stream_timings.txt`;
 - the profile-guided code `make tns` ships, linked for qemu: `make arm-pgo` (mk/arm-pgo.mk). `make arm-qemu` stays without the profile, for the unit suites.
 
-Before that it ran the block interpreter and the exact 3D renderer without sound, unless a scene line said otherwise, so older tables below do not compare with new ones. The configuration has a name (`shipped-1`), which each table's last line states (`engine: core/shipped-1`). The compare tools refuse two tables of different configurations. A scene line that names its own settings (a `jit=` word) keeps them. `SHIPPED=0`, `PGO=0` or `TIMINGS=...` gives another configuration.
+Before that it ran the block interpreter and the exact 3D renderer without sound, unless a scene line said otherwise, so older tables below do not compare with new ones. The configuration has a name (`shipped-2`), which each table states (`engine: core/shipped-2`). The compare tools refuse two tables of different configurations. A scene line's own words win over the shipped ones, and a line with a `jit=` word gets none of them. Any other configuration has a name of its own: `core/bare` for the scene lines alone (`SHIPPED=0`, or a `jit=` word), then `+scene` (a scene line changes a setting), `+nopgo` (`PGO=0`), `+timings-HASH` (`TIMINGS=...`), `+armbin` (`CORE_ARMBIN=...`).
 
-The model leaves out showing the picture and the OS (about 1.6 ms a frame), so 60 frames a second needs about 15.1 model ms.
+A module whose source no longer matches its counters is built without its profile, as in `make tns`. The table then names it (`no-profile: ...`), and the compare tools say when the two sides differ in that: part of such a change can be the lost profile.
+
+The model leaves out the ROM page cache and the drive (the harness reads a plain file), and showing the picture and the OS (about 1.6 ms a frame), so 60 frames a second needs about 15.1 model ms.
 
 ## The scoreboard: main per commit, one frozen configuration (issue #12)
 
-[`docs/bench/scoreboard.csv`](bench/scoreboard.csv) has one row per scene per benched commit. Every row uses the same configuration. That configuration has a name and a version, and is set in `tools/speed/scoreboard.txt`. **calc-2** is the shipped configuration above (`shipped-1`), 396 MHz, on platinum, plat-walk-long, plat-door, plat-bag, nsmb and mkds. The four Platinum scenes are the ones to bring to 60 with no frame skip. calc-1 (one frame in three drawn, no sound, other timings, no profile) was never benched.
+[`docs/bench/scoreboard.csv`](bench/scoreboard.csv) has one row per scene per benched commit. Every row uses the same configuration. That configuration has a name and a version, and is set in `tools/speed/scoreboard.txt`. **calc-3** is the shipped configuration above (`shipped-2`), 396 MHz, on platinum, plat-walk-long, plat-door, plat-bag, nsmb and mkds. The four Platinum scenes are the ones to bring to 60 with no frame skip. calc-1 (one frame in three drawn, no sound, other timings, no profile) and calc-2 (the ROM in memory) were never benched.
 
 ```sh
 . "$NSPIRE_TOOLS"                       # on a clean checkout of the main commit to bench, with the bench ROMs
@@ -30,7 +32,7 @@ python3 tools/speed/scoreboard.py show docs/bench/scoreboard.csv OLD NEW    # an
 
 Columns: `model_ms` and `model_ms_p95` are the ARM926 model's mean and 95th-percentile ms per frame. `host_insns` is host instructions per frame, and `imiss` and `dmiss` are I-cache and D-cache read misses per frame. `date` is the commit's time in UTC, which orders the commits. `setup` fingerprints the bench machine's qemu, toolchain and the ROMs' contents. Rows from different setups are never compared.
 
-`scoreboard.sh` refuses a tree with changes, including untracked files under `src/`, because the rows are filed under HEAD. It also refuses any setting that would move the numbers, such as `TIMINGS`, `PGO`, `LAYOUT_SEED` or a Makefile build variant (`CPU`, `VIEWCACHE`, `R3D`, ...). `scoreboard.py` refuses a `scoreboard.txt` whose scene lines or key scripts no longer match the digest frozen with its name. To change the configuration, give it a new name (calc-3) and a new digest, then bench main again. Rows are compared only within one name.
+`scoreboard.sh` refuses a tree with changes, including untracked files under `src/`, because the rows are filed under HEAD. It also refuses any setting that would move the numbers, such as `TIMINGS`, `PGO`, `LAYOUT_SEED` or a Makefile build variant (`CPU`, `VIEWCACHE`, `R3D`, ...). `scoreboard.py` refuses a `scoreboard.txt` whose scene lines or key scripts no longer match the digest frozen with its name. To change the configuration, give it a new name (calc-4) and a new digest, then bench main again. Rows are compared only within one name.
 
 Every `bench.sh` run also writes its rows as `build/bench/LABEL.csv`, in the same columns minus the commit columns. Sections below still explain the work. Link a commit's scoreboard rows rather than pasting a new table.
 
@@ -42,7 +44,7 @@ scenes and the held-out ones (tools/speed/heldout.txt), linked in five orders: `
 what moves is what src/core/sram/hot_sections.ld leaves to the default script, and the cold SND objects stay last).
 Per scene it writes to tools/speed/noise.txt the spread (max - min) of host/frame and of msModel over the five, in
 percent of the median. `SEEDS="0 1 2 ..."` picks other layouts; measure again when the code or the ordering file
-changes much.
+changes much. With NAMEs, the other scenes' bands are kept only if they are of the same configuration.
 
 `tools/speed/speed_report.py --compare` (so tools/speed/heldout_check.sh), ci/bench_compare.py (the PR comment) and
 tools/calib/cmp_runs.py read noise.txt and judge each scene's msModel change against its band: **faster** or
@@ -50,8 +52,8 @@ tools/calib/cmp_runs.py read noise.txt and judge each scene's msModel change aga
 "within the noise band (±x%)" with the number rather than "within the layout noise". The merge check's 1% slowdown
 limit (PCT) is unchanged.
 
-The bands hold for the engine they were measured with, which noise.txt states (`# engine: core/shipped-1`: the engine and the configuration). A bench.sh table
-states its own in its last line (`engine: core/shipped-1`, or `noods` for bench.sh's default, unmodified NooDS), and a run in
+The bands hold for the engine they were measured with, which noise.txt states (`# engine: core/shipped-2`: the engine and the configuration). A bench.sh table
+states its own (`engine: core/shipped-2`, or `noods` for bench.sh's default, unmodified NooDS), and a run in
 RUN/engine and RUN/config. The compare tools judge only when both sides are noise.txt's engine: otherwise every scene is "no band"
 and the summary says why. `--engine NAME` (speed_report.py --compare, ci/bench_compare.py) names the engine of a table
 from before tables stated it; heldout_check.sh and the PR bench pass the engine they benched with.
