@@ -153,7 +153,36 @@ int autotest_probe(void)
     LOOP("ds_dirty_line", 16, 128, 1, data, 0, 0xE5913000u, STR32);              /* ldr r3, [r1]; str r3, [r1], #32 */
     LOOP("ds_far", 16, 256, 1, data, (void *) 2080, 0xE08CC002u, 0xE00CC00Bu, 0xE791300Cu);   /* ldr r3, [r1, r12] */
     LOOP("ds_copy32", 16, 128, 1, data, data + CHASE * 32u, 0xE8B107F8u, 0xE8A207F8u);         /* ldmia r1!; stmia r2! */
+    /* where in its line the branch is: the words after it are fetched too, from the next line when it is near the end */
+    HOP("i_hop_5", NOP, NOP, NOP, NOP);
+    HOP("i_hop_6", NOP, NOP, NOP, NOP, NOP);
+    HOP("i_hop_7", NOP, NOP, NOP, NOP, NOP, NOP);
+    HOP("i_hop_5_slow", 0xE5913000u, 0xE2833001u, 0xE5913000u, 0xE2833001u);   /* (load, use: is the line awaited whole?) */
+    /* what runs while a line comes in */
+    LOOP("d_line_work4", 16, 128, 1, data, 0, LDR32, NOP, NOP, NOP, NOP);
+    LOOP("d_line_work32", 16, 128, 1, data, 0, LDR32, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP,
+         NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP);
+    LOOP("d_line_then_hit", 16, 128, 1, data, 0, LDR32, 0xE59D4000u);            /* ldr r4, [sp] */
+    LOOP("d_line_then_hit_work16", 16, 128, 1, data, 0, LDR32, 0xE59D4000u, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP,
+         NOP, NOP, NOP, NOP);
+    LOOP("d_line_then_last", 16, 128, 1, data, 0, LDR32, 0xE5115004u);           /* ldr r5, [r1, #-4] */
+    LOOP("d_line_then_last_work16", 16, 128, 1, data, 0, LDR32, 0xE5115004u, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP,
+         NOP, NOP, NOP, NOP);
+    /* the distance between one access and the next, to the SDRAM's rows and banks */
+    static const uint32_t strides[] = { 64, 288, 1056, 4128, 8224, 16416, 32800, 65568 };
+    for (unsigned i = 0; i < sizeof strides / 4; i++) {
+        char name[32];
+        static const uint32_t st[] = { 0xE08CC002u, 0xE00CC00Bu, 0xE781300Cu }, ld[] = { 0xE08CC002u, 0xE00CC00Bu, 0xE791300Cu };
+        snprintf(name, sizeof name, "s_stride_%lu", (unsigned long) strides[i]);
+        loop(name, st, 3, 16, 256, 4096, data, (void *) (uintptr_t) strides[i]);
+        snprintf(name, sizeof name, "d_stride_%lu", (unsigned long) strides[i]);
+        loop(name, ld, 3, 16, 256, 4096, data, (void *) (uintptr_t) strides[i]);
+    }
+    LOOP("s_two_streams", 16, 512, 2, data, data + CHASE * 32u, 0xE4813004u, 0xE4823004u);
+    LOOP("s_two_streams_8k", 16, 512, 2, data, data + 32768 + 8192, 0xE4813004u, 0xE4823004u);
 #ifdef _TINSPIRE
+    LOOP("tlb_flush_nops", 16, 256, 1, data, 0, 0xEE083F17u, NOP, NOP, NOP, NOP, NOP, NOP, NOP);   /* mcr p15, 0, r3, c8, c7, 0 */
+    LOOP("tlb_flush_load", 16, 256, 1, data, 0, 0xEE083F17u, NOP, NOP, 0xE5913000u, NOP, NOP, NOP, NOP);
     /* the on-chip memory, read only: the boot loader's pages, 64 KB (EXP-0050) */
     LOOP("sram_d_line", 16, 128, 1, (void *) 0xA4008000u, 0, LDR32);
     LOOP("sram_d_ldm8", 16, 128, 1, (void *) 0xA4008000u, 0, 0xE8B107F8u);

@@ -25,7 +25,7 @@ AHEAD = 2   # pages the reader takes ahead of a run (romsrc.c RA_PAGES)
 
 def shipped():
     text = open(os.path.join(ROOT, "tools/speed/shipped.txt")).read()
-    return [w for l in text.splitlines() if not l.startswith("#") for w in l.split()] + ["cache=3M"]
+    return [w for l in text.splitlines() if not l.startswith("#") for w in l.split()] + ["cache=2M"]   # (3M: a second run in the same server found no 443 KB for the display-list cache)
 
 
 def scenes():
