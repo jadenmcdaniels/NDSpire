@@ -5,7 +5,7 @@ status: measured
 area: host
 date: 2026-12-22
 branch: calib-games
-result: "A line fill costs 104 to 121 cycles, not 158 to 214. Over 7 scenes of 6 games the model goes from 11.6% too slow (3 to 20) to 5.2% too fast (0.3 to 12.5)"
+result: "A line fill costs 104 to 121 cycles, not 158 to 214. Over 13 scenes of 8 games the model goes from 15.0% too slow (3 to 44) to 5.2% too fast (0.3 to 12.5)"
 ---
 
 Asked: why is the ARM926 model too slow against matched calculator runs (EXP-0099)? Its costs were partly fitted to
@@ -13,7 +13,7 @@ one log. Here they are measured, one kind of access at a time, and then checked 
 
 ## How
 
-- `memprobe` (`src/fe/autotest_probe.c`): 90 small kernels, the same machine code on the calculator (396 MHz,
+- `memprobe` (`src/fe/autotest_probe.c`): 113 small kernels, the same machine code on the calculator (396 MHz,
   `clock=set396`) and under the model (`tools/calib/memprobe.sh`). `tools/calib/memprobe.py` compares them. At 288 MHz
   they take the same cycles within a few percent.
 - `tools/calib/slice.py` cuts a bench scene to the ROM pages it reads: 0.5 to 1.5 MB. All 15 play as the whole game does,
@@ -40,23 +40,37 @@ calculator's control register, not from a kernel. Without `first=` the plugin gi
 
 ## On games
 
-396 MHz, 299 frames, every frame drawn, the profiler off, without the calculator's file reads (the model has none).
+396 MHz, 299 frames (`plat-walk-long`: 1,184), every frame drawn, the profiler off, without the calculator's file reads (the model has none).
 
-| Scene | Calculator, ms | Model before | Model now |
+| Scene | Calculator, ms a frame | Model before | Model now |
 |---|---:|---:|---:|
-| platinum | 25.9 | 29.9 (+15.5%) | 25.0 (-3.7%) |
-| mkds | 102.5 | 123.4 (+20.3%) | 98.5 (-4.0%) |
-| mkds-menu-L3 | 11.1 | 12.3 (+10.9%) | 11.0 (-0.3%) |
-| sm64ds (held out) | 92.2 | 95.2 (+3.3%) | 85.1 (-7.7%) |
-| zeldaph (held out) | 143.7 | 167.3 (+16.4%) | 139.9 (-2.6%) |
-| mph (held out) | 50.4 | 55.3 (+9.8%) | 47.5 (-5.7%) |
-| cvdos (held out) | 40.0 | 42.0 (+5.2%) | 35.0 (-12.5%) |
+| platinum | 25.9 | +15.5% | -3.7% |
+| plat-walk-long * | 20.1 | +15.1% | -5.2% |
+| plat-bag * | 8.5 | +15.2% | -7.3% |
+| nsmb * | 26.3 | +14.6% | -6.1% |
+| nsmb-map * | 98.0 | +15.9% | -4.3% |
+| nsmb-intro2 * | 57.0 | +9.3% | -5.9% |
+| mkds | 102.5 | +20.3% | -4.0% |
+| mkds-menu-L3 | 11.1 | +10.9% | -0.3% |
+| acww * (held out) | 67.7 | +43.9% | -2.5% |
+| zeldaph (held out) | 143.7 | +16.4% | -2.6% |
+| mph (held out) | 50.4 | +9.8% | -5.7% |
+| sm64ds (held out) | 92.2 | +3.3% | -7.7% |
+| cvdos (held out) | 40.0 | +5.2% | -12.5% |
+| **mean** | | **+15.0%** | **-5.2%** |
+
+`*`: measured on the calculator after the model was finished. `plat-door` and `nsmb-intro` are not in the table: no run of
+them had the whole on-chip memory and the display-list cache in both of its passes.
 
 The costs come from the kernels, not from these scenes. One was found through them: `mph` and `zeldaph` showed that the
 line past a branch must be kept; a kernel then measured it. No emulator change was picked by a held-out scene.
 
 ## Still open
 
-- The model is now a little too fast everywhere. `cvdos` is the worst: its `cpu` bucket is 27.1 against 31.7 ms.
+- **The model is a little too fast on every scene**, so a small cost is still missing. By bucket: `cpu` -8%, `geom` -6%,
+  `3d` -4%, `2d` -1%. `cvdos` is the worst: its `cpu` bucket is 27.1 against 31.7 ms.
+- **The autotest often loses speed it should have**: level 2 on-chip memory was refused when the arena landed in the
+  megabyte at 0x13E00000 (4 of the 7 scenes that ran in one pass), and the display-list cache found no room. `plat-door` took 19.0 ms
+  so, and 17.5 with it although the profiler was on. Not checked in the app (EXP-0099).
 - `dma` is about 20% too fast (0.1 to 0.6 ms a frame).
 - `tools/speed/bench.sh` and `layout_sim.c` still use the old costs. Changing them moves every published figure.
