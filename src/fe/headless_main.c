@@ -60,6 +60,7 @@
  *                       layout's noise; perf/core-stack); csmark=N: the core's stack painted again after frame N, so
  *                       the close's "core stack: deepest" line counts the later frames only (perf/core-stack);
  *                       r3drows=0: the 3D raster's packed rows in its line ring, not the Core's rows block
+ *     profclock=0|1|2 profframes=1   (the autotest's runner, NDS_AUTOTEST: a timed job, docs/CALC-AUTOTEST.md)
  *     memlog=1          CPU=block builds (M7 sram1): "mem: NAME ADDR SIZE" lines for the core's objects at open
  *                       (tools/speed/sram_pages.py names the data pages of the miss ranking with them)
  *     evlog=FILE        CPU=block PC builds: the device event log (interp_glue.cpp; tools/cpu/evlog_diff.py compares two)
@@ -639,6 +640,92 @@ static void write_ppm(uint32_t frame, const nds_frame_t *f)
 
 extern int g2d_turn8_on;   /* (src/video/g2d.h) */
 
+#ifdef NDS_AUTOTEST
+/* ---- a timed job (profclock=0|1|2 with measure=N; autotest.h, docs/CALC-AUTOTEST.md "Timed jobs") ----
+ * The frames after measure=N's, each from the mark at the end of the one before to its own, in the logger's buckets
+ * (src/prof; 1 detailed as in the speed test, 2 as in a game, 0 none: one clock read a frame, the frame's true time).
+ * The runner's own part of a frame (the sound drained, the hook) is in "aud" and "input", not in "cpu". */
+#include "../prof/prof.h"
+#include "autotest.h"
+int headless_timing;
+#ifndef _TINSPIRE
+/* the model's clock: the ARM926 plugin writes its cycles at this function's first instruction (profclock=) */
+__attribute__((noinline, noclone, noipa)) void prof_model_clock_hook(uint32_t *box)
+{
+    __asm__ volatile ("" : : "r" (box) : "memory");
+}
+uint32_t autotest_clock(void)
+{
+    static volatile uint32_t box;
+    prof_model_clock_hook((uint32_t *) &box);
+    return box;
+}
+int autotest_clock_begin(void) { return 1; }
+const char *autotest_clock_end(void) { return NULL; }
+uint64_t autotest_cycles(uint64_t counts) { return counts; }
+#endif
+#define TF_MOST 4096
+static int timed = -1, tf_lines;   /* timed: profclock=, -1 none; tf_lines: profframes=1, a line for every frame too */
+static uint32_t tf_total[TF_MOST], tf_n, tf_over, tf_last;
+static uint64_t tf_sum[PB_COUNT], tf_ends[PB_COUNT], tf_count[PC_COUNT];
+static uint32_t (*tf_each)[PB_COUNT];   /* (profframes=1 only) */
+
+static void timed_frame(uint32_t n)
+{
+    uint32_t t[PB_COUNT] = { 0 }, c[PC_COUNT] = { 0 }, e[PB_COUNT] = { 0 }, all = 0;
+    if (timed) {
+        prof_take(t, c);
+        prof_take_ends(e);
+        for (int b = 0; b < PB_COUNT; b++) all += t[b];
+    } else {
+        uint32_t now = autotest_clock();
+        all = now - tf_last;
+        tf_last = now;
+    }
+    if (n <= measure_from) return;   /* (the first mark ends the frames before) */
+    if (tf_n >= TF_MOST) { tf_over++; return; }
+    if (tf_each) memcpy(tf_each[tf_n], t, sizeof t);
+    tf_total[tf_n++] = all;
+    for (int b = 0; b < PB_COUNT; b++) { tf_sum[b] += t[b]; tf_ends[b] += e[b]; }
+    for (int k = 0; k < PC_COUNT; k++) tf_count[k] += c[k];
+}
+
+static int by_value(const void *a, const void *b)
+{
+    uint32_t x = *(const uint32_t *) a, y = *(const uint32_t *) b;
+    return x < y ? -1 : x > y;
+}
+
+/* "note" lines, so that a golden compare leaves them out. Everything in CPU cycles: ms at F MHz = cycles / F / 1000 */
+static void timed_print(void)
+{
+    if (!tf_n) return;
+    if (tf_each)
+        for (uint32_t k = 0; k < tf_n; k++) {
+            printf("note pframe %lu", (unsigned long) (measure_from + 1 + k));
+            for (int b = 0; b < PB_COUNT; b++) printf(" %lu", (unsigned long) autotest_cycles(tf_each[k][b]));
+            putchar('\n');
+        }
+    uint64_t sum = 0;
+    for (uint32_t k = 0; k < tf_n; k++) sum += tf_total[k];
+    qsort(tf_total, tf_n, sizeof tf_total[0], by_value);
+    uint32_t p95 = tf_total[(tf_n * 95u + 99u) / 100u - 1];
+    printf("note timing profclock %d first %lu frames %lu mean %lu p95 %lu max %lu\n", timed, (unsigned long) (measure_from + 1),
+           (unsigned long) tf_n, (unsigned long) autotest_cycles(sum / tf_n), (unsigned long) autotest_cycles(p95),
+           (unsigned long) autotest_cycles(tf_total[tf_n - 1]));
+    if (!timed) return;
+    /* a bucket's cycles a frame, and the switches' ends in it a thousand frames (prof.h prof_ends: each is half a
+     * switch's cost, which the "switch" line has in cycles x 1000) */
+    for (int b = 0; b < PB_COUNT; b++)
+        printf("note bucket %s %lu ends %lu\n", prof_bucket_names[b], (unsigned long) autotest_cycles(tf_sum[b] / tf_n),
+               (unsigned long) (tf_ends[b] * 1000u / tf_n));
+    printf("note switch %lu\n", (unsigned long) autotest_cycles(prof_measure_switch(2000)));
+    printf("note counts");
+    for (int k = 0; k < PC_COUNT; k++) printf(" %s %lu", prof_counter_names[k], (unsigned long) (tf_count[k] / tf_n));
+    putchar('\n');
+}
+#endif
+
 /* The mark WI-3's plugin watches: a call the plugin can hook by address. */
 __attribute__((noinline)) void timing_frame_mark(uint32_t frame_no) { __asm__ volatile ("" : : "r" (frame_no)); }
 
@@ -665,6 +752,10 @@ int fe_vblank(const nds_frame_t *f)
 {
     uint32_t n = f->frame_no;
     last_frame_no = n;
+#ifdef NDS_AUTOTEST
+    int prof_was = prof_switch(PB_INPUT);
+    if (timed >= 0 && n >= measure_from) headless_timing = 1;
+#endif
     if (headless_frame_hook) headless_frame_hook(n);
     /* perf/core-stack: csmark=N, the core's stack painted again after frame N (between frames, on the OS's stack): the
      * close's "core stack: deepest" line then counts the frames after N only */
@@ -686,6 +777,9 @@ int fe_vblank(const nds_frame_t *f)
     }
 #endif
     if (n >= measure_from) timing_frame_mark(n);
+#ifdef NDS_AUTOTEST
+    if (timed >= 0 && n >= measure_from) timed_frame(n);
+#endif
 #if defined(JIT_MEMSIM) && !defined(__arm__)
     { extern void jit_memsim_frame(uint32_t nn), jit_memsim_reset(void);   /* MEMSIM=1: the sizing of guard groups */
       if (n >= measure_from) jit_memsim_frame(n); else jit_memsim_reset(); }
@@ -694,7 +788,13 @@ int fe_vblank(const nds_frame_t *f)
     { extern void cpuprof_trace(int t, int m, uint32_t a, uint32_t b, uint32_t c, uint32_t nn);   /* lane cpuprof */
       if (n >= measure_from) cpuprof_trace('F', 0, n, 0, 0, 0); }
 #endif
+#ifdef NDS_AUTOTEST
+    prof_switch(PB_AUDIO);
+#endif
     if (audio_on) drain_audio(n < measure_from);
+#ifdef NDS_AUTOTEST
+    prof_switch(PB_INPUT);
+#endif
     if (n == spu_mix_at && nds_core_spu_silent(0)) fprintf(stderr, "spumix: no sound ring\n");   /* FE_API 7 */
     if (n == spu_mute_at) nds_core_spu_silent(1);
     int dumped = dump_wanted(n);
@@ -734,6 +834,9 @@ latch:
     have_next = 1;
     /* latch the scripted input for the next frame */
     latch_input(n + 1);
+#ifdef NDS_AUTOTEST
+    prof_switch(prof_was);
+#endif
 #ifdef NDS_PRESENT_MODEL
     if (device_auto) { present_model_latch_auto(geom_skip); return 0; }
 #endif
@@ -790,8 +893,55 @@ static char **expand_args(int argc, char **argv, int *out_argc)
     return xv;
 }
 
+#ifdef NDS_AUTOTEST
+uint32_t headless_switches(uint8_t *store, int save)
+{
+    extern int nds_geomfold, nds_geomlogs, nds_dlreclaim, nds_dlquads, nds_dlretry, nds_dlcache, nds_dlcull, nds_gx32,
+               nds_dlcoal, nds_dlwatch;
+    extern int nds_snd_hle __attribute__((weak)), nds_snd_hle_forget __attribute__((weak));
+    extern uint32_t nds_snd_hle_failat __attribute__((weak));
+    uint32_t at = 0;
+#define SW(x) do { void *p_ = (void *) &(x); __asm__ ("" : "+r" (p_)); /* (weak: may be no address at all) */ \
+        if (p_) { if (store && save) memcpy(store + at, p_, sizeof (x)); else if (store) memcpy(p_, store + at, sizeof (x)); \
+                  at += sizeof (x); } } while (0)
+    SW(g2d_turn8_on); SW(nds_g2d_again); SW(nds_g2d_fast); SW(nds_out565); SW(nds_gx_fast); SW(nds_geom_lazy);
+    SW(nds_geom_direct); SW(nds_gxq); SW(nds_geom_skim); SW(nds_geom_ws); SW(nds_geom_skim_pays); SW(nds_geom_skim_diff);
+    SW(nds_memo); SW(nds_memo_x); SW(nds_memo_full); SW(nds_memo_cut); SW(nds_vram_fast); SW(nds_spu_batch);
+    SW(nds_spu_batch_hle); SW(nds_ev_probe); SW(nds_spu_events); SW(nds_spu_defer); SW(nds_spu_silent); SW(nds_arm7_fast);
+    SW(nds_snd_hle); SW(nds_snd_hle_forget); SW(nds_snd_hle_failat); SW(nds_dma_now); SW(nds_geomfold); SW(nds_geomlogs);
+    SW(nds_dlreclaim); SW(nds_dlquads); SW(nds_dlretry); SW(nds_dlcache); SW(nds_dlcull); SW(nds_gx32); SW(nds_dlcoal);
+    SW(nds_dlwatch); SW(nds_loose); SW(nds_r3d_mode); SW(nds_r3d_watch); SW(r3df_walk2); SW(r3df_direct);
+    SW(r3df_scan_palette); SW(r3df_scan_stream); SW(r3df_scan_cuts); SW(r3df_cuts);
+#ifdef NDS_CPU_BLOCK
+    SW(nds_cpu_block); SW(nds_lockstep); SW(nds_cpu_slices); SW(nds_cpu_quantum); SW(nds_cpu_cache_blocks);
+    SW(nds_cpu_litfold); SW(nds_mem_log); SW(nds_sram); SW(nds_sram_plan); SW(nds_sram_data); SW(nds_core_pad);
+    SW(nds_core_stack); SW(nds_r3d_rows); SW(nds_cpu_jit); SW(nds_jit_arena_kb); SW(nds_jit_lookaside); SW(nds_jit_la0);
+    SW(nds_jit_la2); SW(nds_jit_link); SW(nds_jit_max_recs); SW(nds_jit_native); SW(nds_jit_lockstep); SW(nds_jit_drv);
+    SW(nds_jit_x); SW(nds_jit_sdk); SW(nds_jit_swi7); SW(nds_jit_cut); SW(nds_jit_memreg); SW(nds_jit_fmt); SW(nds_jit_io7);
+    SW(nds_jit_zone_pages); SW(nds_jit_zone_model); SW(nds_jit_heat_lines); SW(nds_jit_heat_visit); SW(nds_jit_lend);
+    SW(nds_jit_heat_top); SW(nds_jit_heat_first); SW(nds_jit_heat_maxgap); SW(nds_jit_heat_always); SW(nds_cpu_slice_dbg);
+    SW(nds_cpu_slice_lo); SW(nds_cpu_slice_hi);
+#endif
+#undef SW
+    return at;
+}
+
+/* sram=1|2 asked for and not there: NULL, or why. Without it a job runs slower and says nothing. */
+static const char *sram_missing(void)
+{
+    if (!&nds_sram || !sram_active || !sram_state || (nds_sram != 1 && nds_sram != 2)) return NULL;
+    if (!sram_active()) return "sram_off";
+    return nds_sram == 2 && strstr(sram_state(), "level 2 refused") ? "sram_level2_refused" : NULL;
+}
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef NDS_AUTOTEST
+    prof_start(NULL, 0, PB_CPU);   /* (a timed job before this one leaves the buckets on) */
+    headless_timing = 0;
+    const char *bad = NULL;        /* why the job cannot stand although it ran */
+#endif
     if (argc < 3) {
         fprintf(stderr, "usage: %s ROM FRAMES [args=FILE] [keys=SPEC] [dump=N+N] [out=PREFIX] [quiet=1] [hash=all] "
                         "[measure=N] [savestate=N:FILE] [loadstate=FILE] [rom=stream cache=2M] [audio=1] [wav=FILE]\n", argv[0]);
@@ -828,6 +978,10 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "profclock=0")) prof_model_on = 3;   /* logger-off: the default game logger (no buckets) */
 #else
         else if (!strncmp(a, "present=", 8)) present_on = atoi(a + 8);
+#endif
+#ifdef NDS_AUTOTEST
+        else if (!strcmp(a, "profclock=0") || !strcmp(a, "profclock=1") || !strcmp(a, "profclock=2")) timed = a[10] - '0';
+        else if (!strcmp(a, "profframes=1")) tf_lines = 1;
 #endif
         else if (!strncmp(a, "measure=", 8)) measure_from = (uint32_t) strtoul(a + 8, NULL, 10);
         else if (!strncmp(a, "savestate=", 10)) {
@@ -1010,6 +1164,21 @@ int main(int argc, char **argv)
     if (spu_silent) opt.flags |= NDS_OPT_SPU_SILENT;
 #ifdef NDS_CALIB_FIXTURE
     if (calib_rom_open(rom, &opt)) { fprintf(stderr, "cannot open NDZ fixture %s\n", rom); return 3; }
+#elif defined(NDS_AUTOTEST)
+    if (timed >= 0) {
+        if (measure_from >= frames - 1 || hash_all) { fprintf(stderr, "profclock needs measure=N, two frames after it and no hash=\n"); return 2; }
+        if (tf_lines && timed) {
+            uint32_t most = frames - measure_from;
+            tf_each = malloc((most < TF_MOST ? most : TF_MOST) * sizeof *tf_each);
+            if (!tf_each) { fprintf(stderr, "no memory for profframes=1\n"); return 3; }
+        }
+        if (!autotest_clock_begin()) { printf("status no_clock\n"); return 4; }
+        if (timed) {
+            prof_start(autotest_clock, 0, PB_CPU);   /* before the open: new_core wraps the tasks */
+            prof_set_detail(timed == 1);
+        }
+    }
+    if (autotest_rom_open(rom, opt.rom_cache_kb)) { fprintf(stderr, "cannot open ROM %s\n", rom); return 3; }
 #else
     if (rom_flat_open(rom)) { fprintf(stderr, "cannot open ROM %s\n", rom); return 3; }
 #endif
@@ -1054,7 +1223,23 @@ int main(int argc, char **argv)
 #ifdef NDS_CALIB_FIXTURE
     romsrc_playing(1);
 #endif
+#ifdef NDS_AUTOTEST
+    bad = sram_missing();
+#endif
     uint32_t done = nds_core_run(frames);
+#ifdef NDS_AUTOTEST
+    if (!bad) bad = sram_missing();
+    if (&nds_sram && nds_sram && sram_state) printf("note %s\n", sram_state());
+    if (timed >= 0) {
+        const char *why = autotest_clock_end();
+        if (why) bad = why;
+        timed_print();
+        prof_start(NULL, 0, PB_CPU);
+        headless_timing = 0;
+        free(tf_each);
+    }
+    if (bad) printf("status %s\n", bad);
+#endif
 #ifdef NDS_CALIB_FIXTURE
     romsrc_playing(0);
     romsrc_drive_stats io;
@@ -1129,6 +1314,8 @@ int main(int argc, char **argv)
     if (&nds_sram && sram_active()) { sram_quit(); fprintf(stderr, "%s\n", sram_state()); }   /* M7: the program's quit */
 #ifdef NDS_CALIB_FIXTURE
     romsrc_close();
+#elif defined(NDS_AUTOTEST)
+    autotest_rom_close();
 #else
     rom_flat_close();
 #endif

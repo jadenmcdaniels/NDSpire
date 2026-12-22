@@ -68,7 +68,8 @@
 #include "nspire_os.h"
 #include "draw.h"
 #include "fe_api.h"
-#include "rom_flat.h"
+#include "autotest.h"
+#include "build_id.h"
 #include "nn_proto.h"
 #include "../core/cpu/cpu_select.h"   /* the core's paths set from a job's arguments (run_job) */
 #include "../core/sram/core_stack.h"  /* cs_leave (__wrap_abort) */
@@ -227,7 +228,7 @@ static void scr_draw(const char *progress)
     char t[96], *q;
     draw_fill(COLOR_BG);
     draw_string(FONT_MEDIUM, "NDSpire autotest", 8, 6, COLOR_DIM);
-    draw_string_right(FONT_SMALL, __DATE__ " " __TIME__, 312, 9, COLOR_FAINT);
+    draw_string_right(FONT_SMALL, AUTOTEST_BUILD, 312, 9, COLOR_FAINT);
     draw_rect(8, 26, 304, 1, COLOR_CARD_EDGE);
     draw_string(FONT_LARGE, scr_state, 8, 34, scr_color);
     if (progress) draw_string_fit(FONT_MEDIUM, progress, 8, 64, 304, COLOR_TEXT);
@@ -306,6 +307,9 @@ static int rtc_next_second(void)   /* waits for the RTC's next second (bounded);
 }
 
 static uint32_t frames_now(void) { return frames_seen; }
+static uint32_t cpu_mhz(void) { return ((REG(0x90140030) >> 24) & 0x3F) * 12; }   /* as tns_main.c's measure_mhz */
+static uint32_t job_mhz;                    /* the clock the job started at */
+static int job_mhz_moved, timing_said;      /* another one seen at a frame since; the "stands still" word drawn */
 
 static void wd_calibrate(void)
 {
@@ -350,7 +354,10 @@ void headless_frame_hook(uint32_t frame)
 {
     frames_seen = frame + 1;
     uint32_t now = RTC_S;
-    if (now != draw_s) {   /* once a second: the frame and the time on the screen */
+    if (cpu_mhz() != job_mhz) job_mhz_moved = 1;
+    if (headless_timing) {   /* the screen stands still: drawing it takes milliseconds (before the first mark: not timed) */
+        if (!timing_said) { timing_said = 1; scr_draw("timing: this screen stands still"); }
+    } else if (now != draw_s) {   /* once a second: the frame and the time on the screen */
         char t[64], *q;
         draw_s = now;
         q = put_s(t, "frame "); q = put_u(q, frames_seen);
@@ -375,8 +382,6 @@ void headless_frame_hook(uint32_t frame)
 static int timer_mode;          /* 0 none, 1 own, 2 borrowed */
 static uint32_t saved_load, saved_control, raw_last, timer_rate, ticks_acc, frac_acc, fallback_ticks;
 static uint64_t scale32;
-
-static uint32_t cpu_mhz(void) { return ((REG(0x90140030) >> 24) & 0x3F) * 12; }   /* as tns_main.c's measure_mhz */
 
 uint32_t nspire_ticks(void)
 {
@@ -417,6 +422,39 @@ static void timer_restore(void)
     timer_mode = 0;
 }
 
+/* ---- the clock of a timed job (autotest.h): the same SP804's raw counts. Only when it runs free over all 32 bits
+ * (ours, or an OS timer that does), so that a difference of two reads is right across its wrap. ---- */
+static uint32_t clock_16m;   /* its counts in 16M CPU cycles, at the job's start */
+
+uint32_t autotest_clock(void) { return ~T(0x04); }
+static uint32_t clock_measure(void)   /* the least of three: whatever comes between only adds */
+{
+    uint32_t least = 0xFFFFFFFFu;
+    for (int i = 0; i < 3; i++) {
+        uint32_t loops = 4000000, a = T(0x04);
+        __asm__ volatile ("1: subs %0, %0, #1\n\tbne 1b" : "+r" (loops) : : "cc");
+        uint32_t d = a - T(0x04);
+        if (d < least) least = d;
+    }
+    return least;
+}
+int autotest_clock_begin(void)
+{
+    uint32_t mhz = cpu_mhz();
+    if (!timer_mode || (timer_mode == 2 && (saved_control & SP804_PERIODIC) && saved_load != 0xFFFFFFFFu)) return 0;
+    if (mhz != 288 && mhz != 396) return 0;
+    clock_16m = clock_measure();
+    return clock_16m >= 10000 && clock_16m < 0x80000000u;   /* (0.01% or better) */
+}
+const char *autotest_clock_end(void)
+{
+    uint32_t now = clock_measure(), d = now > clock_16m ? now - clock_16m : clock_16m - now;
+    printf("note clock mhz %lu %lu counts_16m %lu %lu\n", (unsigned long) job_mhz, (unsigned long) cpu_mhz(),
+           (unsigned long) clock_16m, (unsigned long) now);
+    return job_mhz_moved || cpu_mhz() != job_mhz || d > clock_16m / 200 ? "clock_changed" : NULL;
+}
+uint64_t autotest_cycles(uint64_t counts) { return counts * 16000000u / clock_16m; }
+
 /* ---- the runner's globals put back between jobs (hl_data, hl_bss: mk/tns.mk renames headless_main.o's sections;
  * ld makes __start_ and __stop_ symbols for them) ---- */
 /* (not weak: a build whose rename did not happen must not link, rather than run jobs with the last one's globals) */
@@ -434,6 +472,17 @@ static void runner_reset(void)
     if (hl_data_copy) memcpy(__start_hl_data, hl_data_copy, (size_t) (__stop_hl_data - __start_hl_data));
     memset(__start_hl_bss, 0, (size_t) (__stop_hl_bss - __start_hl_bss));
 }
+
+/* the core's switches too, as they were at the server's start: a job's sram=0 is not the next one's */
+static uint8_t switches[HEADLESS_SWITCHES_MOST];
+static int switches_kept;
+static void switches_snapshot(void)
+{
+    if (headless_switches(NULL, 0) > sizeof switches) return;
+    headless_switches(switches, 1);
+    switches_kept = 1;
+}
+static void switches_reset(void) { if (switches_kept) headless_switches(switches, 0); }
 
 /* ---- off the USB bus for a job ----
  * During a job the OS gets no time and the calculator answers nothing on USB: a PC that asks meanwhile waits on dead
@@ -519,7 +568,8 @@ static int read_text(const char *path, char *text, size_t size)
 /* ---- the job's arguments: jargv[0] = "headless", the rest allocated (job_free) ---- */
 static char *jargv[MAX_ARGS];
 static int jargc, job_has_out;
-static uint32_t job_timeout;
+static uint32_t job_timeout, job_clock;   /* job_clock: clock=MHZ, 0: whatever it is */
+static char job_runs[17];                 /* profruns=0,1,0 as "010": the job run once with each profclock= */
 static char job_id[33];   /* job_id=: the PC's name for the job, said again in its result */
 
 static void job_free(void)
@@ -582,6 +632,23 @@ static int job_word(const char *t, int depth)
         job_timeout = (uint32_t) v;
         return 0;
     }
+    /* clock=396|288: the job waits for that clock (clock_wait). profruns=0,1,0: run once with each, one result */
+    if (!strncmp(t, "clock=", 6)) {
+        if (depth || (strcmp(t + 6, "396") && strcmp(t + 6, "288"))) return -1;
+        job_clock = (uint32_t) strtoul(t + 6, NULL, 10);
+        return 0;
+    }
+    if (!strncmp(t, "profruns=", 9)) {
+        size_t n = 0;
+        for (const char *c = t + 9; ; c += 2) {
+            if (depth || *c < '0' || *c > '2' || n >= sizeof job_runs - 1) return -1;
+            job_runs[n++] = *c;
+            if (!c[1]) break;
+            if (c[1] != ',') return -1;
+        }
+        job_runs[n] = 0;
+        return 0;
+    }
     if (!strncmp(t, "out=", 4)) job_has_out = 1;
     return job_push(jargc == 1 ? abs_path(t) : resolve_arg(t));   /* argv[1] is the ROM */
 }
@@ -594,6 +661,8 @@ static int parse_job(char *text)
     job_has_out = 0;
     job_timeout = DEFAULT_TIMEOUT_S;
     job_id[0] = 0;
+    job_clock = 0;
+    job_runs[0] = 0;
     for (char *line = strtok(text, "\n"); line; line = strtok(NULL, "\n")) {
         while (*line == ' ' || *line == '\t') line++;
         if (*line == '#') continue;
@@ -1038,6 +1107,37 @@ static int job_whole(char *text)
 
 static void job_run(char *text, const char *copy);
 
+/* clock=MHZ: 1 when the CPU runs at it. The OS sets 288 MHz with the cable in and 396 on battery, in its own time: so
+ * the server leaves the bus as for a job, and sleeps in the OS until the clock is right. Whether the soft detach is
+ * enough for the OS is not known: after a few seconds the screen asks for the cable. Esc, or CLOCK_WAIT_S: 0. */
+#define CLOCK_WAIT_S 300u
+static int clock_wait(uint32_t mhz)
+{
+    if (cpu_mhz() == mhz) return 1;
+    usb_detach();
+    scr_set("CLOCK", COLOR_VALUE);
+    uint32_t s0 = RTC_S, shown = 0;
+    while (RTC_S - s0 < CLOCK_WAIT_S) {
+        if (!nspire_os_sleep()) return cpu_mhz() == mhz;
+        scr_keep();
+        if (cpu_mhz() == mhz) {   /* (and still a second later: not one of the OS's own short changes) */
+            uint32_t s1 = RTC_S;
+            while (RTC_S - s1 < 2 && nspire_os_sleep()) scr_keep();
+            if (cpu_mhz() == mhz) return 1;
+        }
+        if (isKeyPressed(KEY_NSPIRE_ESC)) return 0;
+        if (RTC_S != shown) {
+            char t[80], *q;
+            shown = RTC_S;
+            q = put_u(put_s(t, RTC_S - s0 < 5 ? "waiting for " : mhz == 396 ? "UNPLUG THE CABLE for " : "PLUG THE CABLE IN for "), mhz);
+            q = put_u(put_s(q, " MHz, now "), cpu_mhz());
+            scr_draw(t);
+        }
+    }
+    return 0;
+}
+static uint32_t replug_s;   /* a clock=396 job's result waits for the cable since then (0: none) */
+
 /* The last job that ran, when it came over the data channel: tools/calc_run.sh sends a job as a file too when the
  * service's answer to it was lost. That copy is dropped, once, whether whole (by its job_id, in job_run) or cut off
  * by the calculator leaving the bus for the job (left_copy: a job file was there when the job was over). */
@@ -1100,6 +1200,52 @@ static void run_job_nn(void)
     left_copy = last_nn && file_exists(p_job);
 }
 
+/* One run of the runner with the job's arguments: everything a run before it left set is put back first */
+static int run_once(void)
+{
+    runner_reset();
+    switches_reset();
+    /* (what no argument puts back) */
+    nds_core_set_strips(NULL);
+    nds_core_set_shown(NDS_SHOW_BOTH);
+    nds_core_set_render(1);   /* (render=N leaves it as its last frame had it) */
+    nds_core_set_render_ahead(NDS_RENDER_AHEAD_OFF);
+    job_mhz = cpu_mhz();
+    job_mhz_moved = timing_said = 0;
+    int rc = headless_main(jargc, jargv);
+    /* The runner's early returns (a state that does not load, a wav it cannot write) leave the core and the ROM open,
+     * and romsrc.c's and the core's globals are not among those runner_reset puts back: closed here whatever the
+     * end was, in the runner's own order (all three do nothing after an end that closed them). */
+    nds_core_close();
+    if (&nds_sram && sram_active()) sram_quit();
+    autotest_rom_close();
+    headless_timing = 0;
+    /* the core's paths that point into this job's arguments, which are freed after it */
+    nds_cpu_stats_path = NULL;
+    nds_jit_map_path = NULL;
+    nds_cpu_evlog_path = NULL;
+    return rc;
+}
+
+/* The job: one run, or one for each of profruns= (its profclock= after the job's own words: the last one wins). The
+ * first exit that is not 0 ends it. */
+static int job_once(void)
+{
+    static char word[] = "profclock=0";
+    if (!job_runs[0]) return run_once();
+    int rc = 0;
+    char *kept = jargv[jargc];
+    jargv[jargc++] = word;
+    jargv[jargc] = NULL;
+    for (int i = 0; job_runs[i] && !rc; i++) {
+        word[sizeof word - 2] = job_runs[i];
+        printf("note run %d profclock %c\n", i + 1, job_runs[i]);
+        rc = run_once();
+    }
+    jargv[--jargc] = kept;   /* (job_free must not free the word) */
+    return rc;
+}
+
 /* text: the job's words (cut up here); copy: the same on one line, for the marker and a status */
 static void job_run(char *text, const char *copy)
 {
@@ -1132,6 +1278,13 @@ static void job_run(char *text, const char *copy)
         return;
     }
     snprintf(scr_job, sizeof scr_job, "%.79s", copy);
+    if (job_clock && !clock_wait(job_clock)) {
+        job_free();
+        result_status("clock_wait", copy);
+        usb_attach();
+        nn_resume();
+        return;
+    }
     job_frames = (uint32_t) strtoul(jargv[2], NULL, 10);
     frames_seen = 0;
     scr_set("RUNNING", COLOR_ACCENT);
@@ -1151,14 +1304,8 @@ static void job_run(char *text, const char *copy)
     freopen(p_err, "wb", stderr);
     printf("autotest_begin\n");
     if (job_id[0]) printf("job_id %s\n", job_id);
-    printf("mhz %u\n", (unsigned) cpu_mhz());
+    printf("mhz %u\nnote build %s\n", (unsigned) cpu_mhz(), AUTOTEST_BUILD);
     fflush(stdout);
-    runner_reset();
-    /* the core's own switches a job before this one may have left set, and no argument puts back */
-    nds_core_set_strips(NULL);
-    nds_core_set_shown(NDS_SHOW_BOTH);
-    nds_core_set_render(1);   /* (render=N leaves it as its last frame had it) */
-    nds_core_set_render_ahead(NDS_RENDER_AHEAD_OFF);
     job_timeout_s = job_timeout;
     frames_seen = 0;
     job_s0 = RTC_S;
@@ -1166,17 +1313,7 @@ static void job_run(char *text, const char *copy)
     int off = usb_detach();   /* (the marker and the result's first lines are written: nothing more for the PC till the end) */
     wd_arm();
     in_job = 1;
-    int rc = headless_main(jargc, jargv);
-    /* The runner's early returns (a state that does not load, a wav it cannot write) leave the core and the ROM open,
-     * and rom_flat.c's and the core's globals are not among those runner_reset puts back: closed here whatever the
-     * end was, in the runner's own order (all three do nothing after an end that closed them). */
-    nds_core_close();
-    if (&nds_sram && sram_active()) sram_quit();
-    rom_flat_close();
-    /* the core's paths that point into this job's arguments, which are freed below */
-    nds_cpu_stats_path = NULL;
-    nds_jit_map_path = NULL;
-    nds_cpu_evlog_path = NULL;
+    int rc = job_once();
     in_job = 0;
     wd_off();
     printf("exit %d\n", rc);
@@ -1189,6 +1326,7 @@ static void job_run(char *text, const char *copy)
     result_publish();
     remove(p_mark);
     usb_attach();   /* the result is all there: back on the bus */
+    if (job_clock == 396) { replug_s = RTC_S; snprintf(scr_say, sizeof scr_say, "done: plug the cable in for the result"); }
     nn_resume();
     snprintf(scr_last, sizeof scr_last, "exit %d, %lu frames, %lu s", rc, (unsigned long) frames_seen, (unsigned long) (RTC_S - job_s0));
     job_free();
@@ -1351,6 +1489,8 @@ static void cmd_run(const char *text, int nn_cmd)
         snprintf(out, sizeof out, "%lu_diag_cpsr%02lx_wc%lx_wl%lx_wc0%lx_wl0%lx_tm%d_os%d", (unsigned long) cmd_count,
                  (unsigned long) (cpsr & 0xFF), (unsigned long) REG(WD_CONTROL), (unsigned long) REG(WD_LOAD),
                  (unsigned long) wd_control0, (unsigned long) wd_load0, timer_mode, nspire_os_ready());
+    } else if (!strncmp(text, "build", 5)) {   /* (tools/calc_run.sh: is it the program just built?) */
+        snprintf(out, sizeof out, "%lu_build_%s", (unsigned long) cmd_count, AUTOTEST_BUILD);
     } else if (!strncmp(text, "cal", 3)) {
         wd_calibrate();
         snprintf(out, sizeof out, "%lu_cal_%lu", (unsigned long) cmd_count, (unsigned long) wd_per_s);
@@ -1427,6 +1567,7 @@ int main(int argc, char **argv)
     freopen(p_idle, "wb", stdout);
     freopen(p_idle2, "wb", stderr);
     runner_snapshot();
+    switches_snapshot();
     timer_init();
     atexit(at_exit);
     keys_take();
@@ -1466,7 +1607,7 @@ int main(int argc, char **argv)
         if (files) { if (file_exists(p_job)) { run_job(0); contact_s = RTC_S; } else partial = 0; }
         if (nn_on && nn.job_ready) { run_job_nn(); contact_s = RTC_S; }
         if (nn.reqs != nn_reqs_seen) { nn_reqs_seen = nn.reqs; contact_s = RTC_S; }   /* (a request is the PC being there) */
-        if (nn.done) { if (nn.done == names_nn) names_drop(); nn.done = 0; }   /* the PC has the result: its names go */
+        if (nn.done) { replug_s = 0; if (nn.done == names_nn) names_drop(); nn.done = 0; }   /* the PC has the result: its names go */
         if (nn_on && nn.cmd_ready) { run_cmd_nn(); contact_s = RTC_S; }
         if (files) {
             if (file_exists(p_ping)) { remove(p_ping); pings++; contact_s = RTC_S; }
@@ -1474,7 +1615,8 @@ int main(int argc, char **argv)
             if (file_exists(p_quit)) { remove(p_quit); break; }
         }
         if (quit_asked) break;
-        if (idle_quit_s && RTC_S - contact_s >= idle_quit_s) { say("idle_quit"); break; }
+        if (replug_s && RTC_S - replug_s >= 1800) replug_s = 0;
+        if (idle_quit_s && !replug_s && RTC_S - contact_s >= idle_quit_s) { say("idle_quit"); break; }
         scr_set("WAITING", COLOR_GOOD);
         int quit = 0, refused = 0;
         for (int i = 0; i < SLEEPS_PER_CHECK && !quit; i++) {
