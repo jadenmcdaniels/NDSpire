@@ -33,9 +33,8 @@ MHZ = 396.0
 CPI = 2.58
 # The settings outside the scene lines that the numbers depend on; scoreboard.sh enforces them and the digest covers
 # them, so changing one also needs a new config name
-FIXED = ('ENGINE=core PGO=1 TIMINGS=fill=150,write=6,word=3,writeback=30,fastfill=26,tlb=1,tlbsec=10,tlbpage=110,'
-         'tlbspage=20,ifill=200,clockcost=80,lcdperiod=3000,lcdbusy=200,tlbsdram=407,scatter=28 CPI=2.58 MHZ=396 '
-         'LAYOUT_SEED=')
+FIXED = ('ENGINE=core PGO=1 TIMINGS=fill=103,first=90,beat=2,rowread=15,rowgap=25,wrong=103,wrongfills=1,iline=1,entry=4,write=6,word=3,writeback=26,fastfill=19,ifastfill=23,tlb=1,tlbsec=10,tlbpage=110,tlbspage=24,tlbsdram=407,clockcost=80,repl=random,utlb=8,utlbsec=10,utlbpage=12 '
+         'CPI=2.58 MHZ=396 LAYOUT_SEED=')
 COLUMNS = ['config', 'commit', 'date', 'setup', 'scene', 'frames', 'model_ms', 'model_ms_p95', 'host_insns', 'imiss',
            'dmiss', 'no_profile']
 METRICS = COLUMNS[5:]
@@ -103,7 +102,7 @@ def scene_lines(path):
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-TIMINGS_TXT = os.path.join(ROOT, 'tools', 'calib', 'stream_timings.txt')
+TIMINGS_TXT = os.path.join(ROOT, 'tools', 'calib', 'measured_timings.txt')
 
 
 def digest(path):
@@ -138,7 +137,7 @@ def config_name(path):
     with open(TIMINGS_TXT) as f:
         timings = f.read().strip()
     if ' TIMINGS=%s ' % timings not in FIXED:
-        raise SystemExit('scoreboard: tools/calib/stream_timings.txt, which bench.sh takes, is not the timings config %s '
+        raise SystemExit('scoreboard: tools/calib/measured_timings.txt, which bench.sh takes, is not the timings config %s '
                          'was frozen with (FIXED in scoreboard.py): put them there and give the config a new name and '
                          'digest' % stated[0])
     return stated[0]

@@ -11,6 +11,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "autotest.h"
+#ifdef _TINSPIRE
+#include "../core/sram/sram.h"
+#endif
 
 #define LINES   2048u
 #define CODE    (LINES * 32u)
@@ -94,6 +97,154 @@ static void loop(const char *name, const uint32_t *body, uint32_t len, uint32_t 
 #define LOOP(name, times, n, per, a, b, ...) do { static const uint32_t bd[] = { __VA_ARGS__ }; \
         loop(name, bd, sizeof bd / 4, times, n, (times) * (n) * (per), a, b); } while (0)
 #define HOP(name, ...) do { static const uint32_t bd[] = { __VA_ARGS__ }; hop(name, bd, sizeof bd / 4); } while (0)
+
+#ifdef _TINSPIRE
+/* The TLB. Reads only, of memory that is always there: the megabytes the OS maps as sections (its first-level table, at
+ * 0xA4004000 as sram.c checks, says which), and the program's own first 64 KB, which the mover (src/core/sram) maps with 4 KB pages, the
+ * rest of that megabyte with 64 KB ones. tlb2_*: each round empties the TLB, then loads one word that is in the cache:
+ * the walk of its kind. tlb_rot_*: no flush, N words of N places in turn: what a set holds. */
+static const volatile uint32_t *const mmu = (const volatile uint32_t *) 0xA4004000u;
+extern void nds_hot_begin(void);   /* where the mover's first mapping starts (sram.c) */
+static int section(uint32_t mb) { return (mmu[mb] & 3) == 2 && (mmu[mb] & 0xFFF00000u) == mb << 20; }
+static void rot(const char *name, const uint32_t *at, uint32_t n)
+{
+    static uint32_t body[2 * 64 + 1];
+    uint32_t w = 0;
+    body[w++] = 0xE1A01002u;                    /* mov r1, r2 */
+    for (uint32_t i = 0; i < n; i++) {
+        ((uint32_t *) data)[i] = at[i];
+        body[w++] = 0xE4913004u;                /* ldr r3, [r1], #4 */
+        body[w++] = 0xE5934000u;                /* ldr r4, [r3] */
+    }
+    loop(name, body, w, 1, 512, 512 * n, data, data);
+}
+/* tlb_code_*: the loop calls N branches, each in another megabyte (blocks of the heap), or all in one; the same count of
+ * instructions. both: with a load from each of M other megabytes after it (one TLB for the two, or one each). */
+static void ring(const char *name, uint8_t *const *blk, uint32_t places, uint32_t n, const uint32_t *at, uint32_t loads)
+{
+    uint32_t *stub[24], body[80], w = 0;
+    for (uint32_t i = 0; i < n; i++)
+        stub[i] = (uint32_t *) (void *) (blk[places == 1 ? 0 : i] + 1024 + i * 32 + (places == 1 ? i * 4096 : 0));
+    for (uint32_t i = 0; i < n; i++) {
+        *stub[i] = i == n - 1 ? BXLR : 0xEA000000u | (((uint32_t) (stub[i + 1] - stub[i]) - 2) & 0xFFFFFFu);
+        __asm__ volatile ("mcr p15, 0, %0, c7, c10, 1" : : "r" (stub[i]) : "memory");
+    }
+    body[w++] = 0xE59F3008u;                    /* ldr r3, [pc, #8]: the first one's address */
+    body[w++] = 0xE28FE008u;                    /* add lr, pc, #8 */
+    body[w++] = 0xE12FFF13u;                    /* bx r3 */
+    body[w++] = NOP;
+    body[w++] = (uint32_t) (uintptr_t) stub[0];
+    body[w++] = 0xE1A01002u;                    /* mov r1, r2 */
+    for (uint32_t i = 0; i < loads; i++) {
+        ((uint32_t *) data)[i] = at[i];
+        body[w++] = 0xE4913004u;
+        body[w++] = 0xE5934000u;
+    }
+    loop(name, body, w, 1, 512, 512, data, data);   /* (a round, not an op) */
+}
+static void probe_tlb_code(const uint32_t *at)
+{
+    static const uint32_t ns[] = { 2, 4, 5, 6, 7, 8, 9, 10, 12 };
+    uint8_t *raw[12], *blk[12];
+    uint32_t got = 0, last = 0;
+    char name[32];
+    /* a block a megabyte: 1 MB apart in the heap, or less when it gives them so */
+    while (got < 12 && (raw[got] = malloc(0x100000 - 64)) != NULL) {
+        blk[got] = (uint8_t *) (((uintptr_t) raw[got] + 0xFFFFF) & ~(uintptr_t) 0xFFFFF);
+        if (blk[got] + 4096 > raw[got] + 0x100000 - 64) blk[got] = raw[got];
+        blk[got] = (uint8_t *) (((uintptr_t) blk[got] + 31) & ~(uintptr_t) 31);
+        got++;
+    }
+    uint32_t different = 1;
+    for (uint32_t i = 0; i < got; i++)
+        for (uint32_t j = 0; j < i; j++) if ((uintptr_t) blk[i] >> 20 == (uintptr_t) blk[j] >> 20) different = 0;
+    printf("note tlb code: %lu blocks, each its megabyte: %lu\n", (unsigned long) got, (unsigned long) different);
+    for (uint32_t i = 0; i < sizeof ns / sizeof ns[0] && ns[i] <= got; i++) {
+        snprintf(name, sizeof name, "tlb_code_%lu", (unsigned long) ns[i]);
+        ring(name, blk, 12, ns[i], at, 0);
+        snprintf(name, sizeof name, "tlb_code_one_%lu", (unsigned long) ns[i]);
+        ring(name, blk, 1, ns[i], at, 0);
+        last = ns[i];
+    }
+    if (last >= 4) {
+        ring("tlb_both_4_4", blk, 12, 4, at, 4);
+        ring("tlb_both_one_4", blk, 1, 4, at, 4);
+        ring("tlb_both_4_6", blk, 12, 4, at, 6);
+        ring("tlb_both_one_6", blk, 1, 4, at, 6);
+    }
+    while (got) free(raw[--got]);
+}
+static void probe_tlb(void)
+{
+    uint32_t at[64], n = 0, mb;
+    static const uint32_t sizes[] = { 2, 4, 8, 16, 32, 48 };
+    /* each word in a data-cache set of its own (128 sets of 32 bytes; the table in data[] is in the first eight) */
+    for (mb = 0x100; mb < 0x140 && n < 48; mb++)
+        if (section(mb)) { at[n] = (mb << 20) + 512 + n * 32; n++; }
+    for (uint32_t i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {
+        char name[32];
+        snprintf(name, sizeof name, "tlb_rot_sec_%lu", (unsigned long) sizes[i]);
+        if (sizes[i] <= n) rot(name, at, sizes[i]);
+    }
+    /* what picks the set: N megabytes in turn at the same place in each, or each at another 4 KB, 64 KB page of its own */
+    static const uint32_t few[] = { 5, 6, 7, 8, 12, 16, 24, 32 };
+    for (uint32_t k = 0; k < 3; k++)
+        for (uint32_t i = 0; i < sizeof few / sizeof few[0]; i++) {
+            static const char *const kind[] = { "same", "by4k", "by64k" };
+            char name[32];
+            uint32_t to[64];
+            if (few[i] > n) continue;
+            for (uint32_t j = 0; j < few[i]; j++)
+                to[j] = at[j] + (k == 1 ? (j & 31) * 4096 : k == 2 ? (j & 15) * 65536 : 0);
+            snprintf(name, sizeof name, "tlb_sec_%s_%lu", kind[k], (unsigned long) few[i]);
+            rot(name, to, few[i]);
+        }
+    /* and one megabyte's section at many places: one entry, or one a place */
+    {
+        uint32_t to[64];
+        for (uint32_t j = 0; j < 16; j++) to[j] = (at[4] & 0xFFF00000u) + j * 4096 + 512 + j * 32;
+        rot("tlb_one_sec_16x4k", to, 16);
+        for (uint32_t j = 0; j < 16; j++) to[j] = (at[4] & 0xFFF00000u) + j * 65536 + 512 + j * 32;
+        rot("tlb_one_sec_16x64k", to, 16);
+    }
+    probe_tlb_code(at);
+    nds_sram = 2;
+    if (sram_start() || sram_level() != 2) { printf("note tlb: %s\n", sram_state()); sram_quit(); return; }
+    printf("note %s\n", sram_state());
+    uint32_t small = (uint32_t) (uintptr_t) nds_hot_begin & ~0xFFFu, big = 0;
+    mb = small >> 20;
+    for (uint32_t a = mb << 20; a >> 20 == mb; a += 0x10000)
+        if (a + 0x10000 <= small || a >= small + 0x10000) big = a;   /* (a 64 KB piece with none of its pages) */
+    LOOP("tlb2_flush_nops", 16, 256, 1, data, 0, 0xEE083F17u, NOP, NOP, NOP, NOP, NOP, NOP, NOP);
+    LOOP("tlb2_flush_sec", 16, 256, 1, data, 0, 0xEE083F17u, NOP, NOP, 0xE5913000u, NOP, NOP, NOP, NOP);
+    LOOP("tlb2_flush_4k", 16, 256, 1, (void *) small, 0, 0xEE083F17u, NOP, NOP, 0xE5913000u, NOP, NOP, NOP, NOP);
+    if (big) LOOP("tlb2_flush_64k", 16, 256, 1, (void *) big, 0, 0xEE083F17u, NOP, NOP, 0xE5913000u, NOP, NOP, NOP, NOP);
+    /* the 16 4 KB pages (16 sets); then one of them with the two sections of its number modulo 32, as the model has a
+     * set, and the same three with the sections of the next numbers */
+    for (n = 0; n < 16; n++) at[n] = small + n * 4096 + 512 + n * 32;
+    rot("tlb_rot_4k_16", at, 16);
+    rot("tlb_rot_4k_2", at, 2);
+    rot("tlb_rot_4k_4", at, 4);
+    rot("tlb_rot_4k_6", at, 6);
+    rot("tlb_rot_4k_8", at, 8);
+    rot("tlb_rot_4k_10", at, 10);
+    rot("tlb_rot_4k_12", at, 12);
+    rot("tlb_rot_4k_14", at, 14);
+    for (n = 0; n < 16; n++) {
+        uint32_t set = (at[0] = small + n * 4096 + 512) >> 12 & 31, a = 0x100 + set, b = 0x120 + set;
+        uint32_t c = 0x100 + ((set + 8) & 31), d = 0x120 + ((set + 16) & 31);
+        if (!section(a) || !section(b) || !section(c) || !section(d)) continue;
+        at[1] = (a << 20) + 544; at[2] = (b << 20) + 576;
+        rot("tlb_rot_set3", at, 3);
+        rot("tlb_rot_set2", at, 2);
+        at[1] = (c << 20) + 544; at[2] = (d << 20) + 576;
+        rot("tlb_rot_apart3", at, 3);
+        printf("note tlb: set %lu, pages %08lx, megabytes %03lx %03lx\n", (unsigned long) set, (unsigned long) at[0], (unsigned long) a, (unsigned long) b);
+        break;
+    }
+    sram_quit();
+}
+#endif
 
 int autotest_probe(void)
 {
@@ -251,6 +402,7 @@ int autotest_probe(void)
     /* the on-chip memory, read only: the boot loader's pages, 64 KB (EXP-0050) */
     LOOP("sram_d_line", 16, 128, 1, (void *) 0xA4008000u, 0, LDR32);
     LOOP("sram_d_ldm8", 16, 128, 1, (void *) 0xA4008000u, 0, 0xE8B107F8u);
+    probe_tlb();
 #endif
     const char *why = autotest_clock_end();
     headless_timing = 0;

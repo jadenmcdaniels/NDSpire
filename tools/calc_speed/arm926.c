@@ -121,6 +121,9 @@
  *   tlbsdram=LO[-HI]  (dec12-calib) megabytes (hex MB numbers, HI included; repeatable) mapped by 4 KB pages whose
  *                second-level table is in SDRAM (tlb=1: a miss costs tlbpage): the calculator's stack (MB 0x17f, 32 small
  *                pages, its coarse table at 0x12137c00: Part 44 P1b) stands at the qemu stack's MB
+ *   utlb=N utlbsec=N utlbpage=N  what the fetches and the data accesses each look in before the main TLB (tlb=1): utlb
+ *                entries (8 measured, EXP-0101; default 0: none), replaced in turn; a miss that the main TLB has costs
+ *                utlbsec (a section, default 10) or utlbpage (a 4 KB or 64 KB page, default 12), else the walk
  *   lcdperiod=N lcdbusy=M  (dec12-calib) the LCD controller's refresh reads: the bus is busy for M cycles at the start of
  *                every N cycles of the cycle counter; a line fill (or table walk) that would start inside one waits
  *                for its end (the write buffer's drain is not delayed: a lower bound)
@@ -222,6 +225,11 @@ static uint8_t tlb_last_ivalid, tlb_last_dvalid;
  * forgotten whenever the main TLB changes (a fill or a flush), so a lookup gives the same hits, misses and state */
 static uint32_t tlb_last_d2base, tlb_last_d2mask;
 static uint8_t tlb_last_d2valid;
+/* utlb=N: what the fetches and the data accesses each look in first: N entries, any page or section in any of them, taken
+ * in turn (8 measured on the calculator: with 8 megabytes in turn every access misses, with 7 and the loop's own none) */
+static int p_utlb, utlb_next[2], utlb_last[2];
+static uint64_t p_utlb_sec = 10, p_utlb_page = 12, stat_utlb[2];
+static struct { uint32_t base, mask; } utlb[2][16];	/* (mask 0: empty) */
 static uint64_t stat_tlb_imiss, stat_tlb_dmiss, stat_tlb_stall;
 static GHashTable *tlb_miss_map;	/* pages=1 && tlb=1: (base | kind) -> misses */
 static GHashTable *sline_miss;	/* causes=1: line address -> store misses */
@@ -859,6 +867,7 @@ static uint64_t line_fill(struct insn *in, uint64_t cost)
 
 static void tlb_flush_main(void)
 {
+    memset(utlb, 0, sizeof utlb);
     memset(tlb_main, 0, sizeof tlb_main);
     memset(tlb_victim, 0, sizeof tlb_victim);
     tlb_last_ivalid = tlb_last_dvalid = tlb_last_d2valid = 0;
@@ -921,7 +930,29 @@ static void tlb_model_event(uint32_t va, uint32_t arg, uint32_t op)
 
 static inline void tlb_access(struct insn *in, uint32_t va, int is_data)
 {
-    if (!is_data)
+    if (p_utlb)
+    {
+	int k = utlb_last[is_data];
+	if (utlb[is_data][k].mask && (va & utlb[is_data][k].mask) == utlb[is_data][k].base)
+	    return;
+	for (k = 0; k < p_utlb; k++)
+	    if (utlb[is_data][k].mask && (va & utlb[is_data][k].mask) == utlb[is_data][k].base)
+	    {
+		utlb_last[is_data] = k;
+		return;
+	    }
+	uint32_t m;
+	int sh;
+	uint64_t c;
+	tlb_geom(va, &m, &sh, &c);
+	k = utlb_next[is_data];
+	utlb_next[is_data] = (k + 1) % p_utlb;
+	utlb[is_data][k].base = va & m;
+	utlb[is_data][k].mask = m;
+	utlb_last[is_data] = k;
+	stat_utlb[is_data]++;
+    }
+    else if (!is_data)
     {
 	if (tlb_last_ivalid && (va & tlb_last_imask) == tlb_last_ibase)
 	    return;
@@ -959,6 +990,13 @@ static inline void tlb_access(struct insn *in, uint32_t va, int is_data)
     {
 	if (tlb_main[set][w].valid && tlb_main[set][w].mask == mask && tlb_main[set][w].base == base)
 	{
+	    if (p_utlb)
+	    {
+		uint64_t c = shift == 20 ? p_utlb_sec : p_utlb_page;
+		stat_tlb_stall += c;
+		in->tlbstall += c;
+		stall_to(now + c, in);
+	    }
 	    if (!is_data)
 	    {
 		tlb_last_ibase = base;
@@ -3074,6 +3112,8 @@ static void plugin_exit(qemu_plugin_id_t id, void *p)
     if (profclock_addr || p_lcd_period)
 	fprintf(f, "calib profclock %" PRIu64 " clockcost %" PRIu64 " lcdperiod %" PRIu64 " lcdbusy %" PRIu64
 		" lcdwait %" PRIu64 "\n", stat_profclock, p_clockcost, p_lcd_period, p_lcd_busy, stat_lcd_wait);
+    if (p_utlb)
+	fprintf(f, "utlb %d imiss %" PRIu64 " dmiss %" PRIu64 "\n", p_utlb, stat_utlb[0], stat_utlb[1]);
     if (p_tlb)
 	fprintf(f, "tlb sec %" PRIu64 " page %" PRIu64 " spage %" PRIu64 " imiss %" PRIu64 " dmiss %" PRIu64
 		" stall %" PRIu64 "\n", p_tlb_sec, p_tlb_page, p_tlb_spage,
@@ -3522,6 +3562,19 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
 	    p_lcd_period = strtoull(v, NULL, 0);
 	else if (!strcmp(argv[i], "lcdbusy"))
 	    p_lcd_busy = strtoull(v, NULL, 0);
+	else if (!strcmp(argv[i], "utlb"))
+	{
+	    p_utlb = atoi(v);
+	    if (p_utlb < 0 || p_utlb > 16)
+	    {
+		fprintf(stderr, "arm926: utlb=0 to 16\n");
+		return -1;
+	    }
+	}
+	else if (!strcmp(argv[i], "utlbsec"))
+	    p_utlb_sec = strtoull(v, NULL, 0);
+	else if (!strcmp(argv[i], "utlbpage"))
+	    p_utlb_page = strtoull(v, NULL, 0);
 	else if (!strcmp(argv[i], "tlbsdram"))
 	{
 	    char *e;

@@ -4,9 +4,9 @@
 # frame skip). They go before a scene line's own words, which win; a line with a jit= word gets none of them.
 # rom=stream: cartridge data through rom_read(), as app.c opens every game, not from a copy of the ROM in memory. The
 # harness's rom_read() reads a plain file (src/fe/rom_flat.c): the calculator's page cache and drive are not in the bench.
-# With these go the calibrated memory timings (tools/calib/stream_timings.txt) and the profile-guided build (make arm-pgo).
+# With these go the memory timings measured on the calculator (tools/calib/measured_timings.txt) and the profile-guided build (make arm-pgo).
 #
 # The name goes into every table and run (RUN/config): the compare tools do not judge tables of two configurations.
 # Change a word here, the timings or the build, and the name must change too, then tools/speed/noise_band.sh be run.
-# config: shipped-2
+# config: shipped-3
 rom=stream r3d=fast shown=top render=1 slices=1 jit=1 geomskip=1 audio=1 sndhle=3 out565=1 sram=2
