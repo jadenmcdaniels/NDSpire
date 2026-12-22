@@ -140,7 +140,7 @@ class Rows(unittest.TestCase):
 
 class Digest(unittest.TestCase):
     def test_the_frozen_config_matches(self):
-        self.assertEqual(scoreboard.config_name(str(HERE / 'scoreboard.txt')), 'calc-3')
+        self.assertEqual(scoreboard.config_name(str(HERE / 'scoreboard.txt')), 'calc-4')
 
     def variant(self, text):
         with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as f:
@@ -159,13 +159,13 @@ class Digest(unittest.TestCase):
         self.addCleanup(os.unlink, f.name)
         self.addCleanup(setattr, scoreboard, 'TIMINGS_TXT', scoreboard.TIMINGS_TXT)
         scoreboard.TIMINGS_TXT = f.name
-        with self.assertRaisesRegex(SystemExit, 'stream_timings'):
+        with self.assertRaisesRegex(SystemExit, 'measured_timings'):
             scoreboard.config_name(str(HERE / 'scoreboard.txt'))
 
     def test_comments_and_spacing_change_nothing(self):
         text = (HERE / 'scoreboard.txt').read_text()
         same = self.variant('# a note\n' + text.replace('nsmb games', 'nsmb        games', 1))
-        self.assertEqual(scoreboard.config_name(same), 'calc-3')
+        self.assertEqual(scoreboard.config_name(same), 'calc-4')
 
 
 class Shipped(unittest.TestCase):
@@ -177,7 +177,7 @@ class Shipped(unittest.TestCase):
             self.assertTrue(line.endswith(' ' + shipped[0]), line)
 
     def test_the_scoreboard_digest_covers_the_timings_bench_sh_uses(self):
-        timings = (HERE.parent / 'calib' / 'stream_timings.txt').read_text().strip()
+        timings = (HERE.parent / 'calib' / 'measured_timings.txt').read_text().strip()
         self.assertIn(' TIMINGS=%s ' % timings, scoreboard.FIXED)
 
     def table(self, engine, ms):
