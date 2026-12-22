@@ -126,6 +126,7 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `job_too_long` | the job file is over 2046 bytes |
 | `job_file_stuck` | the server could not delete the job file, so it did not run it |
 | `battery_low` | the battery reading is under the limit (3.5 V; command `lowbat N`, 0 turns the check off) |
+| `link_busy` | data channel only: a connection to the server's service did not end in time, so the job was not run. Send it again |
 | `no_result_file` | the result file could not be written on the calculator |
 | `previous_run_did_not_end` | said at the server's start: the job before hung or crashed and the calculator restarted |
 | `abort` | the runner called `abort()`; the server has quit |
@@ -141,7 +142,7 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `the calculator answers but the server is gone` | the job hung and the watchdog restarted the calculator. Start the server again; its first result names the job |
 | `no result after ...; the calculator does not answer` | hung without a restart. Press the reset button on the back, start the server again |
 | `no server` from `--ping` right after a run | it quit after 5 minutes without the PC (it leaves `ndspire_autotest_say_idle_quit.tns`) |
-| the USB link stops answering some ten minutes after the server starts | a known fault. `--quit` or Esc, then start the server again |
+| the USB link stops answering some ten minutes after the server starts | a known fault: after about 60 runs of `nspire-link` (or `calc_nn`) since the server's start, whatever they did ([CALC-CHANNEL.md](CALC-CHANNEL.md#the-links-limit)). Esc on the calculator (`--quit` cannot arrive), or wait for its idle quit, then start the server again |
 | `FAIL: the result is too long to come whole` | the job's output is over 1536 bytes: shorten it |
 
 ## Rules for agents
@@ -180,15 +181,17 @@ printf 'idle 900\n' > cmd.txt && nspire-link put -f cmd.txt /nds/ndspire_autotes
 
 ## Experiment: a data channel in place of file names
 
-Not part of the tool yet: an experiment, to find out whether results can come to the PC as data. Today they come as
-file names, which caps a result at 1536 bytes.
+Not part of the tool yet: an experiment, to get results to the PC as data. Today they come as file names, which caps
+a result at 1536 bytes.
 
-The calculator's link is a set of numbered services that a PC connects to (files, screenshots). The OS has calls for
-a program to start a service of its own. With the command `nn` the server starts one (number 0x4E44), and
-`build/pc/calc_nn` on the PC connects to it and asks for the last result, whole (up to 64 KB). Nobody knows yet
-whether a PC can reach a program's service, or whether it stalls as file downloads do: that is what the experiment
-is for. [CALC-CHANNEL.md](CALC-CHANNEL.md) is the working document: what is known, the open questions, the log of
-runs, and what to build next. See also "EXPERIMENT" in `src/fe/tns_autotest.c`.
+The calculator's link is a set of numbered services that a PC connects to (files, screenshots), and a program can
+start one of its own. With the command `nn` the server starts one (number 0x4E44). `build/pc/calc_nn` on the PC
+connects to it: it reads the last result whole (up to 64 KB) and can send a job with no job file. How the OS treats
+such a service is known from gpSP's link between two calculators, and since 2026-12-21 from runs on a CX II with
+OS 6.4.0.74: a job and its result went over it. It is not the default because of the link's known fault (above),
+which it does not cure. [CALC-CHANNEL.md](CALC-CHANNEL.md) is the working document: what is known and from where, the open
+questions, the log of runs, and what to build next. See also "EXPERIMENT" in `src/fe/tns_autotest.c` and
+`src/fe/nn_proto.h`.
 
 Build the PC side against libnspire's source (https://github.com/Vogtinator/libnspire):
 
@@ -196,22 +199,35 @@ Build the PC side against libnspire's source (https://github.com/Vogtinator/libn
 make calc-nn LIBNSPIRE=/path/to/libnspire
 ```
 
-The steps, with the server running and waiting (one `nspire-link` or `calc_nn` at a time):
+A first run, by hand, with the server running and waiting (one `nspire-link` or `calc_nn` at a time; never
+`calc_nn` before the `nn` command was answered with `on1`):
 
 ```
 tools/calc_run.sh job.txt                      # a job first, so there is a result
 printf 'nn\n' > cmd.txt
 nspire-link put -f cmd.txt /nds/ndspire_autotest_cmd.txt.tns
-nspire-link ls /nds | grep say_                # ..._nn_start_rc0_on1: the OS took the service
-build/pc/calc_nn ping                          # "ndspire": a PC can reach it
+nspire-link ls /nds | grep say_                # ..._nn_start_rc1_on1: the OS started the service
+build/pc/calc_nn ping                          # "ndspire 1": a PC can reach it
+build/pc/calc_nn status                        # state waiting seq 2 total N file N jobs 1
 build/pc/calc_nn result out.txt                # the last result, whole
+nspire-link ls /nds                            # the file link still answers
 printf 'nncount\n' > cmd.txt                   # then: how many connections and requests the server saw
 nspire-link put -f cmd.txt /nds/ndspire_autotest_cmd.txt.tns && nspire-link ls /nds | grep say_
 ```
 
-What to write down: the `say_` answers, what `calc_nn` printed and how long it took, and whether `nspire-link ls`
-still works after it. If the calculator stops answering, Esc on the calculator quits the server; if that does not
-work, the reset button on the back.
+`..._nn_not_started_REASON` in place of `nn_start`: this OS lacks the calls or its read is not the one the server
+knows; nothing was started. `rc` under 0: the OS refused.
+
+Once those answer, a whole job the same way (the job and its result over the service; the script goes back to the
+job file and the file names by itself whenever the service does not answer):
+
+```
+CALC_NN=1 tools/calc_run.sh job.txt
+```
+
+What to write down (into CALC-CHANNEL.md's log): the `say_` answers, what `calc_nn` printed and how long it took,
+and whether `nspire-link ls` still works after it. If the calculator stops answering, Esc on the calculator quits
+the server; if that does not work, the reset button on the back.
 
 For an agent: this runs untried code inside the OS's link on a person's calculator. Ask before each run, and stop at
 the first step that does not answer.

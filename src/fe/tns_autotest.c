@@ -39,6 +39,9 @@
  *   ndspire_autotest_cmd.txt.tns      sent by the PC: a test of the wait itself (run_cmd), one line ending in a
  *                                     newline (taken only when that is there), answered by
  *   ndspire_autotest_say_TEXT.tns     an empty file whose name is the answer (a listing shows it: no download).
+ *   (cmd "nn")                        an experiment: a service of the server's own in the OS's link, over which
+ *                                     tools/calc_nn.c reads the result whole and sends a job with no file (the
+ *                                     EXPERIMENT below, nn_proto.h, docs/CALC-CHANNEL.md). Off until asked for.
  *   ndspire_autotest_running.tns      marker holding the job, present while a job runs. Found at start (the job hung
  *                                     and the watchdog restarted the calculator, or it crashed): a result
  *                                     "status previous_run_did_not_end" with the job is written, the marker removed,
@@ -63,6 +66,7 @@
 #include "draw.h"
 #include "fe_api.h"
 #include "rom_flat.h"
+#include "nn_proto.h"
 #include "../core/cpu/cpu_select.h"   /* the core's paths set from a job's arguments (run_job) */
 #include "../core/sram/core_stack.h"  /* cs_leave (__wrap_abort) */
 
@@ -665,76 +669,237 @@ static void result_names(void)
 /* ---- EXPERIMENT (cmd "nn"): a data channel of our own inside the OS's link ----
  * The result goes to the PC as file names because the OS never finishes sending a file while the server has its main
  * task; that caps a result at OUT_MOST bytes. The OS's link (NavNet) is a set of services, each with a number, that a
- * PC connects to (files are 0x4060, the screenshot 0x4021); Ndless names the OS's calls for a program to start one of
- * its own (TI_NN_StartService; in its table for OS 6.4.0.74). Tried here: service NN_SID, whose callback the OS calls
- * when a PC connects (tools/calc_nn.c, through libnspire). It answers
- *   'P'              -> "ndspire"                                     (is it there at all)
- *   'R' + offset:be32 -> total:be32 + up to NN_CHUNK bytes from offset (the last result, whole)
- * Unknown, and what the experiment is for: whether a program's service can be reached from a PC at all, in which of
- * the OS's tasks the callback runs (it is our code, run while the main task sleeps in the OS), and whether it stalls
- * as the file service does. So the callback touches no file and no library state: it copies from nn_result, which
- * the main task fills (result_publish), and counts. Off unless the PC sends cmd "nn"; stopped at the exit, before
- * the program's code is unloaded from under the OS's pointer to it. */
-#define NN_SID    0x4E44u   /* "ND" (the OS's own are 0x40xx and 0x5000) */
-#define NN_MOST   65536u
-#define NN_CHUNK  240u      /* (one small link packet: under 255 bytes with the length before it) */
-static char nn_result[NN_MOST];
-static volatile uint32_t nn_result_len, nn_conns, nn_reqs, nn_bad, nn_in_cb;
-static volatile int nn_stop;
-static int nn_on;
+ * PC connects to (files are 0x4060, the screenshot 0x4021), and a program may start one of its own
+ * (TI_NN_StartService). Service NN_SID answers the requests in nn_proto.h (tools/calc_nn.c asks them, through
+ * libnspire): a ping, the server's state, the last result whole, and a job's text in place of the job file.
+ *
+ * What is known of the OS's side, and from where (docs/CALC-CHANNEL.md has it at length): gpSP's link between two
+ * calculators runs such a service on this CX II and OS (its nspire_link_usb.c and its logs, 2026-11), after ND
+ * Screen Mirror's on OS 6.2; and the OS's code read in a CX's 4.5.0 (the functions named below).
+ * - The OS's calls answer 1 for done and a negative number for an error (StartService, StopService, the read, the
+ *   write): never 0 for done. A read whose wait ends with nothing is done with no bytes.
+ * - The callback is run by the OS in a task of its own, from the connection's first data on (not from the connect),
+ *   and only while the server's task sleeps in the OS. When it returns the OS takes the channel down itself.
+ * - Ndless's syscall gateway keeps the caller's return in one place: two tasks inside syscalls that wait can each
+ *   return into the other's code. So the callback makes no syscall: the read and the write are called at their OS
+ *   addresses, asked of Ndless once before the service starts (nn_resolve), and nn_proto_request is memory only.
+ * - TI_NN_Read's entry makes any wait of 1 to 61,999 ms 62 s and jumps to the channel's read, which takes short
+ *   ones. The callback must leave soon when the server asks (a job, the exit), so the service starts only where
+ *   the entry is that wrapper, and reads NN_READ_MS at a time at its target.
+ * - TI_NN_StopService waits, with no end, for a callback that is still on a channel: it is called only once the
+ *   callback has left (nn_quiet), and two more OS sleeps after that (the OS's wrapper round the callback lets go
+ *   of it then).
+ * Not seen yet: a PC reaching the service on this OS (docs/CALC-CHANNEL.md's log). So it is off unless the PC sends
+ * cmd "nn"; the file names and the job file work as before with it on. One connection is served at a time: a newer
+ * one makes the older one's callback leave (nn_gen, as gpSP's; the PC's tools connect one after another, and what
+ * the OS does to a callback's read when the PC disconnects is not known). The callbacks' buffers are static (their
+ * stack is the OS's, of unknown size), two pairs for the moment both run; a third connection then is turned away. */
+#define NN_SID       0x4E44u   /* "ND" (the OS takes 0x4000 to 0x7FFF; its own are 0x40xx and 0x5000) */
+#define NN_READ_MS   100u      /* one read's wait: how soon the callback sees nn_leave */
+#define NN_IDLE_MS   3000u     /* a connection with no request this long is left */
+#define NN_LEAVE_S   5u        /* the main task's wait for the callback to leave (70 s if it is inside a write: a */
+#define NN_WRITE_S   70u       /* write nobody takes ends by itself after about a minute) */
+typedef int16_t (*nn_read_fn)(nn_ch_t ch, uint32_t timeout_ms, void *buf, uint32_t size, uintptr_t got);
+typedef int16_t (*nn_write_fn)(nn_ch_t ch, void *buf, uint32_t size);
+static nn_proto_t nn;
+static nn_read_fn nn_read;     /* the channel's read (the entry's target) */
+static nn_write_fn nn_write;
+static uint8_t nn_req[2][NN_REQUEST_MOST + 2], nn_out[2][NN_ANSWER_MOST];   /* the callbacks': one pair a connection */
+static volatile uint32_t nn_tasks, nn_gen, nn_conns, nn_refused, nn_in_write;   /* nn_tasks: a bit for each pair in use */
+static volatile int nn_leave, nn_last_rc;
+/* For finding a hang (2026-12-21): where each callback is (0 none, 1 in the OS's read, 2 answering, 3 in the OS's
+ * write), how many came in and left, the reads that ended with nothing, the last write's return. Written as a
+ * file's name at the exit (nn_note), before the service is stopped. */
+static volatile uint32_t nn_at[2], nn_ins, nn_outs, nn_dry;
+static volatile int nn_last_wrc;
+static int nn_on, nn_start_rc, nn_stop_rc;
 
-static void nn_serve(nn_ch_t ch, void *data)
+/* A syscall's OS address (Ndless's "address of" form of the swi): called at it, a call skips the gateway. */
+#define SYSCALL_ADDRESS(number)                                                          \
+    ({                                                                                   \
+        register uintptr_t address_ __asm__("r0");                                       \
+        __asm__ volatile ("swi %[nr]" : "=r" (address_) : [nr] "i" (__SYSCALLS_ISVAR | (number)) \
+                          : "r1", "r2", "r3", "r12", "lr", "memory", "cc");              \
+        address_;                                                                        \
+    })
+
+static uint32_t nn_irq_off(void)
 {
-    static uint8_t req[16], out[4 + NN_CHUNK];   /* (static: the calling task's stack is the OS's, its size unknown) */
-    (void) data;
-    nn_in_cb = 1;
-    nn_conns++;
-    while (!nn_stop) {
-        uint32_t got = 0, n = 0;
-        if (TI_NN_Read(ch, 2000, req, sizeof req, (uint32_t) (uintptr_t) &got) || !got) break;   /* the PC left, or 2 s of nothing */
-        nn_reqs++;
-        if (req[0] == 'P') { memcpy(out, "ndspire", 7); n = 7; }
-        else if (req[0] == 'R' && got >= 5) {
-            uint32_t at = (uint32_t) req[1] << 24 | (uint32_t) req[2] << 16 | (uint32_t) req[3] << 8 | req[4];
-            uint32_t total = nn_result_len, k = at < total ? total - at : 0;
-            if (k > NN_CHUNK) k = NN_CHUNK;
-            out[0] = (uint8_t) (total >> 24); out[1] = (uint8_t) (total >> 16); out[2] = (uint8_t) (total >> 8); out[3] = (uint8_t) total;
-            memcpy(out + 4, nn_result + at, k);
-            n = 4 + k;
-        } else { nn_bad++; break; }
-        if (TI_NN_Write(ch, out, n)) break;
-    }
-    TI_NN_Disconnect(ch);
-    nn_in_cb = 0;
+    uint32_t old, off;
+    __asm__ volatile ("mrs %0, cpsr\n\torr %1, %0, #0x80\n\tmsr cpsr_c, %1" : "=r" (old), "=r" (off) : : "memory");
+    return old;
+}
+static void nn_irq_back(uint32_t old) { __asm__ volatile ("msr cpsr_c, %0" : : "r" (old) : "memory"); }
+
+/* The channel's read behind TI_NN_Read's entry, when the entry is exactly the 62 s wrapper: push {r4, r5};
+ * ldr r4, =61998; ldr r12, =62000; sub r5, r1, #1; cmp r5, r4; movls r1, r12; pop {r4, r5}; b <the read>;
+ * .word 61998, 62000. Anything else: NULL (gpSP's unwrap_read). */
+static nn_read_fn nn_unwrap_read(uintptr_t entry)
+{
+    static const uint32_t want[7] = { 0xe92d0030, 0xe59f4014, 0xe59fc014, 0xe2415001, 0xe1550004, 0x91a0100c, 0xe8bd0030 };
+    const volatile uint32_t *w = (const volatile uint32_t *) entry;
+    if (!entry || (entry & 3) || entry < 0x10000000 || entry >= 0x14000000) return NULL;
+    for (int i = 0; i < 7; i++) if (w[i] != want[i]) return NULL;
+    if ((w[7] & 0xff000000) != 0xea000000 || w[8] != 61998 || w[9] != 62000) return NULL;
+    return (nn_read_fn) (entry + 36 + (uint32_t) ((int32_t) (w[7] << 8) >> 6));
 }
 
-static int nn_start(void)
+/* 0 when this OS has the calls and the read is the known wrapper; else why not (said in the "nn" answer) */
+static const char *nn_resolve(void)
 {
-    if (nn_on) return 0;
-    nn_stop = 0;
-    int rc = TI_NN_StartService(NN_SID, NULL, nn_serve);
-    nn_on = rc == 0;
-    return rc;
+    if (nn_read && nn_write) return NULL;
+    if (!nl_hassyscall(TI_NN_StartService) || !nl_hassyscall(TI_NN_StopService) || !nl_hassyscall(TI_NN_Read)
+        || !nl_hassyscall(TI_NN_Write)) return "no_calls";
+    uintptr_t read_at = SYSCALL_ADDRESS(e_TI_NN_Read), write_at = SYSCALL_ADDRESS(e_TI_NN_Write);
+    if (!write_at || (write_at & 3) || write_at < 0x10000000 || write_at >= 0x14000000) return "write_address";
+    nn_read_fn r = nn_unwrap_read(read_at);
+    if (!r) return "read_not_the_wrapper";
+    nn_read = r;
+    nn_write = (nn_write_fn) write_at;
+    return NULL;
+}
+
+/* The OS's task for a connection. No syscall, no library state: memory, and the OS's read and write at their
+ * addresses. Leaves when the PC has asked nothing for NN_IDLE_MS, on an error, or when the main task says so. */
+static void nn_serve(nn_ch_t ch, void *data)
+{
+    (void) data;
+    uint32_t irqs = nn_irq_off();
+    nn_ins++;
+    if (nn_leave || nn_tasks == 3) { nn_refused++; nn_outs++; nn_irq_back(irqs); return; }
+    uint32_t slot = nn_tasks & 1, gen = ++nn_gen;   /* (the newer connection: an older callback leaves at its next look) */
+    nn_tasks |= 1u << slot;
+    nn_irq_back(irqs);
+    uint8_t *req = nn_req[slot], *out = nn_out[slot];
+    nn_conns++;
+    for (uint32_t idle = 0; !nn_leave && gen == nn_gen && idle < NN_IDLE_MS;) {
+        uint32_t got = 0;
+        nn_at[slot] = 1;
+        int16_t rc = nn_read(ch, NN_READ_MS, req, NN_REQUEST_MOST, (uintptr_t) &got);
+        nn_at[slot] = 2;
+        if (rc < 0) { nn_last_rc = rc; break; }
+        if (!got) { nn_dry++; idle += NN_READ_MS; continue; }
+        idle = 0;
+        if (got > NN_REQUEST_MOST) got = NN_REQUEST_MOST;
+        uint32_t n = (uint32_t) nn_proto_request(&nn, req, got, out);
+        irqs = nn_irq_off(); nn_in_write++; nn_irq_back(irqs);
+        nn_at[slot] = 3;
+        rc = nn_write(ch, out, n);
+        nn_at[slot] = 2;
+        nn_last_wrc = rc;
+        irqs = nn_irq_off(); nn_in_write--; nn_irq_back(irqs);
+        if (rc < 0) { nn_last_rc = rc; break; }
+    }
+    irqs = nn_irq_off();
+    nn_tasks &= ~(1u << slot);
+    nn_at[slot] = 0;
+    nn_outs++;
+    nn_irq_back(irqs);
+}
+
+/* The callback out of its connection, waited for in OS sleeps (it runs only in them): 1 when none is left. Before
+ * a job (which gives the OS no time and takes the calculator off the bus) and before the service is stopped. */
+static int nn_quiet(void)
+{
+    if (!nn_on) return 1;
+    nn_leave = 1;
+    for (uint32_t s0 = RTC_S; nn_tasks && RTC_S - s0 < (nn_in_write ? NN_WRITE_S : NN_LEAVE_S);)
+        if (!nspire_os_sleep()) break;
+    return !nn_tasks;
+}
+
+static void nn_resume(void) { nn_leave = 0; }   /* connections are served again */
+
+static int nn_start(void)   /* the OS's answer (1: started); 0 when it was not asked (nn_resolve says why) */
+{
+    if (nn_on) return nn_start_rc;
+    if (nn_resolve()) return 0;
+    nn_leave = 0;
+    nn_start_rc = (int16_t) TI_NN_StartService(NN_SID, NULL, nn_serve);
+    nn_on = nn_start_rc > 0;   /* (1: started. Negative: refused; -6 is "there already", a service this run did not start) */
+    return nn_start_rc;
+}
+
+/* The callbacks' state as an empty file's name, for a PC to list once the link answers again */
+static int nn_healing;
+static void nn_note(const char *when)
+{
+    static char path[400];
+    if (path[0]) remove(path);   /* (one note a run: the last one written says how far the server came) */
+    snprintf(path, sizeof path, "%sndspire_autotest_nnq_%s_i%lu_o%lu_x%lu_c%lu_q%lu_d%lu_t%lu_at%lu%lu_w%lu_rc%d_wrc%d_g%lu_st%d.tns", dir, when,
+             (unsigned long) nn_ins, (unsigned long) nn_outs, (unsigned long) nn_refused, (unsigned long) nn_conns,
+             (unsigned long) nn.reqs, (unsigned long) nn_dry, (unsigned long) nn_tasks, (unsigned long) nn_at[0],
+             (unsigned long) nn_at[1], (unsigned long) nn_in_write, nn_last_rc, nn_last_wrc, (unsigned long) nn_gen, nn_stop_rc);
+    FILE *f = fopen(path, "wb");
+    if (f) fclose(f);
 }
 
 static void nn_end(void)   /* (at the exit: no call into this program after it) */
 {
     if (!nn_on) return;
+    if (!nn_healing) nn_note("a");   /* as it was when the server decided to quit */
+    int left = nn_quiet();
+    if (!nn_healing) nn_note(left ? "b1" : "b0");
+    nspire_os_sleep();
+    nspire_os_sleep();
+    /* (a callback that did not leave: stopped all the same, as gpSP does. The OS's stop then waits for it.) */
+    nn_stop_rc = (int16_t) TI_NN_StopService(NN_SID);
+    if (!left) nn_quiet();
     nn_on = 0;
-    nn_stop = 1;
-    TI_NN_StopService(NN_SID);
-    for (uint32_t s0 = RTC_S; nn_in_cb && RTC_S - s0 < 4;)   /* a callback inside its read comes back within 2 s */
-        if (!nspire_os_sleep()) break;
+    if (!nn_healing) nn_note("c");
 }
 
-static void nn_take_result(void)   /* the main task's: the whole result file into the callback's buffer */
+/* For finding the hang (2026-12-21): the service stopped and started again by the server itself, when cmd
+ * "nnheal N" asked for it and N seconds passed with nothing from the PC after a callback had run. The calculator's
+ * link stood still after a connection that never reached the callback, until the server quit: this says whether
+ * stopping the service is what frees it, and frees it without a person starting the server again. */
+static uint32_t nn_heal_s, nn_heals, nn_heal_ins;
+static void nn_heal(void)
 {
-    nn_result_len = 0;
+    char when[24];
+    snprintf(when, sizeof when, "h%lu", (unsigned long) ++nn_heals);
+    nn_note(when);
+    nn_healing = 1;
+    nn_end();
+    nn_healing = 0;
+    nn_heal_ins = nn_ins;
+    nn_start();
+}
+
+/* The main task's: the result file into the callbacks' buffer, under a new seq. A file over NN_RESULT_MOST goes in
+ * as result_names cuts one for the file names: its first whole lines, a "note truncated" line, and its last whole
+ * lines (the runner's "exit N" is there), so the PC sees how the job ended and that it does not have all of it. */
+#define NN_TAIL 4096u
+static void nn_take_result(void)
+{
+    static char tail[NN_TAIL];
+    nn_result_begin(&nn);
+    uint32_t held = 0, all = 0;
     FILE *f = fopen(p_result, "rb");
-    if (!f) return;
-    size_t n = fread(nn_result, 1, NN_MOST, f);
-    fclose(f);
-    nn_result_len = (uint32_t) n;
+    if (f) {
+        long size = fseek(f, 0, SEEK_END) ? -1 : ftell(f);
+        rewind(f);
+        if (size >= 0 && (unsigned long) size <= NN_RESULT_MOST) {
+            held = (uint32_t) fread(nn.result, 1, (size_t) size, f);
+            all = held;
+        } else if (size > 0) {
+            size_t t = 0, skip = 0, head;
+            if (!fseek(f, size - (long) NN_TAIL, SEEK_SET)) t = fread(tail, 1, NN_TAIL, f);
+            char *nl = memchr(tail, '\n', t);
+            if (nl) skip = (size_t) (nl + 1 - tail);   /* (the tail from a line's start) */
+            t -= skip;
+            rewind(f);
+            head = fread(nn.result, 1, NN_RESULT_MOST - OUT_NOTE - t, f);
+            while (head && nn.result[head - 1] != '\n') head--;
+            head += (size_t) snprintf(nn.result + head, OUT_NOTE, "note truncated %lu of %lu bytes left out\n",
+                                      (unsigned long) ((size_t) size - head - t), (unsigned long) size);
+            memcpy(nn.result + head, tail + skip, t);
+            held = (uint32_t) (head + t);
+            all = (uint32_t) size;
+        }
+        fclose(f);
+    }
+    nn_result_end(&nn, held, all);
 }
 
 static void result_publish(void)
@@ -784,7 +949,13 @@ static size_t status_text(char *t, size_t size, const char *status, const char *
 static void result_direct(const char *status, const char *job)
 {
     static char t[STATUS_JOB_MOST + 200];
-    names_put(t, status_text(t, sizeof t, status, job));
+    size_t n = status_text(t, sizeof t, status, job);
+    if (nn_on) {   /* (no result file this time: the data channel's copy from the text) */
+        nn_result_begin(&nn);
+        memcpy(nn.result, t, n);
+        nn_result_end(&nn, (uint32_t) n, (uint32_t) n);
+    }
+    names_put(t, n);
     snprintf(scr_last, sizeof scr_last, "%s", status);
 }
 
@@ -860,6 +1031,8 @@ static int job_whole(char *text)
     return 1;
 }
 
+static void job_run(char *text, const char *copy);
+
 /* last_chance: a job file without its JOB_END line is not waited for (there is no next look) */
 static uint32_t partial_s;
 static int partial;   /* a job file seen without its last line, since partial_s (main: 0 again when the file is gone) */
@@ -894,7 +1067,33 @@ static void run_job(int last_chance)
     if (stuck == 2) { stuck = 0; return; }
     stuck = 0;
     if (!whole) { result_status(too_long ? "job_too_long" : "job_incomplete", copy); return; }
+    job_run(text, copy);
+}
+
+/* A job that came over the data channel (nn_proto.h's 'J'), whole by its own count: run as one from the file. */
+static void run_job_nn(void)
+{
+    static char text[NN_JOB_MOST + 1], copy[NN_JOB_MOST + 1];
+    if (!nn_job_take(&nn, text, sizeof text)) return;
+    job_whole(text);   /* (calc_run.sh's last line, when it is there, is not an argument) */
+    memcpy(copy, text, sizeof copy);
+    for (char *c = copy; *c; c++) if (*c == '\n' || *c == '\r') *c = ' ';
+    job_run(text, copy);
+}
+
+/* text: the job's words (cut up here); copy: the same on one line, for the marker and a status */
+static void job_run(char *text, const char *copy)
+{
     if (parse_job(text) < 3) { job_free(); result_status("bad_job", copy); return; }
+    /* The job just before this one, again (its job_id): dropped. tools/calc_run.sh sends a job as a file when the
+     * data channel did not say it took it, and it may have: the same job must not run, and go off the bus, twice. */
+    static char last_id[sizeof job_id];
+    if (job_id[0] && !strcmp(job_id, last_id)) {
+        snprintf(scr_last, sizeof scr_last, "a job sent twice (%.32s): run once", job_id);
+        job_free();
+        return;
+    }
+    memcpy(last_id, job_id, sizeof last_id);
     care_bright();
     bat_poll();
     if (low_mv && bat_mv >= 0 && (uint32_t) bat_mv < low_mv) {
@@ -904,6 +1103,15 @@ static void run_job(int last_chance)
         return;
     }
 
+    /* The data channel's callbacks out of their connections first, and none served till the job is over: the job
+     * gives the OS no time. Before the job's clock starts (a callback inside a write nobody takes is waited for up
+     * to NN_WRITE_S). One that does not leave: the job is refused, not run with the OS's task left inside our code. */
+    if (!nn_quiet()) {
+        nn_resume();
+        job_free();
+        result_status("link_busy", copy);
+        return;
+    }
     snprintf(scr_job, sizeof scr_job, "%.79s", copy);
     job_frames = (uint32_t) strtoul(jargv[2], NULL, 10);
     frames_seen = 0;
@@ -916,6 +1124,7 @@ static void run_job(int last_chance)
         remove(p_mark);
         job_free();
         result_direct("no_result_file", copy);
+        nn_resume();
         return;
     }
     freopen(p_err, "wb", stderr);
@@ -932,6 +1141,7 @@ static void run_job(int last_chance)
     job_timeout_s = job_timeout;
     frames_seen = 0;
     job_s0 = RTC_S;
+    nn.state = NN_RUNNING;
     int off = usb_detach();   /* (the marker and the result's first lines are written: nothing more for the PC till the end) */
     wd_arm();
     in_job = 1;
@@ -952,10 +1162,13 @@ static void run_job(int last_chance)
     printf(wd_per_s ? "note watchdog_counts_per_s %lu\n" : "note watchdog_not_armed\n", (unsigned long) wd_per_s);
     printf("note seconds %lu timer_mode %d usb_off %d\n", (unsigned long) (RTC_S - job_s0), timer_mode, off);
     printf("autotest_end\n");
+    jobs_done++;
+    nn.jobs = jobs_done;
+    nn.state = NN_WAITING;
     result_publish();
     remove(p_mark);
     usb_attach();   /* the result is all there: back on the bus */
-    jobs_done++;
+    nn_resume();
     snprintf(scr_last, sizeof scr_last, "exit %d, %lu frames, %lu s", rc, (unsigned long) frames_seen, (unsigned long) (RTC_S - job_s0));
     job_free();
 }
@@ -1046,14 +1259,20 @@ static void run_cmd(void)
         bat_poll();
         int n = snprintf(out, sizeof out, "%lu_batt_mv%d_ref%lu", (unsigned long) cmd_count, bat_mv, (unsigned long) (REG(0x900B0104u) & 1));
         for (int i = 0; i < 8 && n < (int) sizeof out - 5; i++) n += snprintf(out + n, sizeof out - n, "_%x", bat_raw[i]);
+    } else if (!strncmp(text, "nnheal", 6)) {   /* (before "nn" too) */
+        nn_heal_s = (uint32_t) strtoul(text + 6, NULL, 10);
+        snprintf(out, sizeof out, "%lu_nnheal_%lu_heals%lu_on%d_rc%d", (unsigned long) cmd_count, (unsigned long) nn_heal_s,
+                 (unsigned long) nn_heals, nn_on, nn_start_rc);
     } else if (!strncmp(text, "nncount", 7)) {   /* (before "nn": the same first letters) */
-        snprintf(out, sizeof out, "%lu_nn_on%d_conns%lu_reqs%lu_bad%lu_in%lu_len%lu", (unsigned long) cmd_count, nn_on,
-                 (unsigned long) nn_conns, (unsigned long) nn_reqs, (unsigned long) nn_bad, (unsigned long) nn_in_cb,
-                 (unsigned long) nn_result_len);
-    } else if (!strncmp(text, "nn", 2)) {   /* the experiment's service on (EXPERIMENT above); the answer is the OS's return */
-        int rc = nn_start();
-        if (nn_on) nn_take_result();
-        snprintf(out, sizeof out, "%lu_nn_start_rc%d_on%d", (unsigned long) cmd_count, rc, nn_on);
+        snprintf(out, sizeof out, "%lu_nn_on%d_c%lu_q%lu_b%lu_y%lu_x%lu_t%lu_rc%d_s%lu", (unsigned long) cmd_count, nn_on,
+                 (unsigned long) nn_conns, (unsigned long) nn.reqs, (unsigned long) nn.bad, (unsigned long) nn.busy,
+                 (unsigned long) nn_refused, (unsigned long) nn_tasks, nn_last_rc, (unsigned long) nn.seq);
+    } else if (!strncmp(text, "nn", 2)) {   /* the data channel's service on (EXPERIMENT above); the answer is the OS's return */
+        const char *why = nn_resolve();
+        int rc = why ? 0 : nn_start();
+        if (nn_on && !nn.seq) nn_take_result();
+        if (why) snprintf(out, sizeof out, "%lu_nn_not_started_%s", (unsigned long) cmd_count, why);
+        else snprintf(out, sizeof out, "%lu_nn_start_rc%d_on%d", (unsigned long) cmd_count, rc, nn_on);
     } else if (!strncmp(text, "spin", 4)) {
         rtc_next_second(); rtc_next_second();
         snprintf(out, sizeof out, "%lu_spin_done", (unsigned long) cmd_count);
@@ -1100,12 +1319,15 @@ int main(int argc, char **argv)
         else result_status("no_os_sleep", NULL);
         return 0;
     }
-    uint32_t pings = 0, shown_s = 0, key_s = RTC_S;
+    uint32_t pings = 0, shown_s = 0, key_s = RTC_S, nn_reqs_seen = 0;
     for (;;) {
         if (file_exists(p_job)) { run_job(0); contact_s = RTC_S; } else partial = 0;
+        if (nn_on && nn.job_ready) { run_job_nn(); contact_s = RTC_S; }
+        if (nn.reqs != nn_reqs_seen) { nn_reqs_seen = nn.reqs; contact_s = RTC_S; }   /* (a request is the PC being there) */
         if (file_exists(p_ping)) { remove(p_ping); pings++; contact_s = RTC_S; }
         if (file_exists(p_cmd)) { run_cmd(); contact_s = RTC_S; } else cmd_partial = 0;
         if (file_exists(p_quit)) { remove(p_quit); break; }
+        if (nn_on && nn_heal_s && nn_ins != nn_heal_ins && RTC_S - contact_s >= nn_heal_s) { nn_heal(); contact_s = RTC_S; }
         if (idle_quit_s && RTC_S - contact_s >= idle_quit_s) { say("idle_quit"); break; }
         scr_set("WAITING", COLOR_GOOD);
         int quit = 0, refused = 0;

@@ -60,7 +60,7 @@ $(TNS_OUT): $(BUILD)/tns/nds4nspire.elf
 # fixed date (rtc_fixed.cpp and its --wrap=time,localtime, as the PC and arm-qemu runners): a job's hashes are compared
 # with theirs, and must not depend on the calculator's clock.
 AUTOTEST_OUT  := $(BUILD)/tns/_NDSpire_autotest.tns
-AUTOTEST_OBJS := $(TNS_OBJ)/src/fe/tns_autotest.o $(TNS_OBJ)/autotest/headless_main.o $(TNS_OBJ)/src/fe/rom_flat.o \
+AUTOTEST_OBJS := $(TNS_OBJ)/src/fe/tns_autotest.o $(TNS_OBJ)/src/fe/nn_proto.o $(TNS_OBJ)/autotest/headless_main.o $(TNS_OBJ)/src/fe/rom_flat.o \
                  $(TNS_OBJ)/src/app/dev/nspire_os.o $(TNS_OBJ)/src/app/ptimer.o $(TNS_OBJ)/src/app/draw.o $(TNS_OBJ)/src/platform/arm_qemu/atomic_shim.o \
                  $(TNS_OBJ)/src/core/sram/core_stack_wrap.o \
                  $(patsubst %.c,$(TNS_OBJ)/%.o,$(filter %.c,$(CORE_SRCS))) $(patsubst %.cpp,$(TNS_OBJ)/%.o,$(TNS_CORE)) \
@@ -82,6 +82,8 @@ $(AUTOTEST_OUT): $(BUILD)/tns/autotest.elf
 	genzehn --input $< --output $(BUILD)/tns/autotest.zehn $(subst "ndspire","ndspire-autotest",$(TNS_ZEHN))
 	make-prg $(BUILD)/tns/autotest.zehn $@
 -include $(TNS_OBJ)/autotest/headless_main.d
+# (the server's own objects: tns_autotest.o and nn_proto.o share nn_proto.h's struct and must be rebuilt together)
+-include $(TNS_OBJ)/src/fe/tns_autotest.d $(TNS_OBJ)/src/fe/nn_proto.d
 
 # make calc-nn LIBNSPIRE=DIR: build/pc/calc_nn, the PC side of the autotest's data-channel experiment (tools/calc_nn.c;
 # docs/CALC-AUTOTEST.md). DIR: libnspire's source (github.com/Vogtinator/libnspire), compiled in (its service and data
@@ -96,5 +98,5 @@ calc-nn:
 	@mkdir -p $(BUILD)/pc/calc_nn_obj
 	cd $(BUILD)/pc/calc_nn_obj && cc -O2 -w -I$(abspath $(LIBNSPIRE))/src -I$(abspath $(LIBNSPIRE))/src/api $(LIBUSB_CFLAGS) -c $(abspath $(CALC_NN_C))
 	cd $(BUILD)/pc/calc_nn_obj && c++ -O2 -w -I$(abspath $(LIBNSPIRE))/src -I$(abspath $(LIBNSPIRE))/src/api $(LIBUSB_CFLAGS) -c $(abspath $(CALC_NN_CXX))
-	cc -O2 -Wall -Wextra -I$(LIBNSPIRE)/src -I$(LIBNSPIRE)/src/api $(LIBUSB_CFLAGS) -c tools/calc_nn.c -o $(BUILD)/pc/calc_nn_obj/calc_nn_main.o
+	cc -O2 -Wall -Wextra -Isrc/fe -I$(LIBNSPIRE)/src -I$(LIBNSPIRE)/src/api $(LIBUSB_CFLAGS) -c tools/calc_nn.c -o $(BUILD)/pc/calc_nn_obj/calc_nn_main.o
 	c++ $(BUILD)/pc/calc_nn_obj/*.o -o $(BUILD)/pc/calc_nn $(LIBUSB_LIBS)
