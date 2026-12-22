@@ -5,7 +5,7 @@ status: measured
 area: cpu
 date: 2026-12-21
 branch: step2-cpu-gap
-result: "No CPU gap. Matched runs at 396 MHz: a Platinum frame takes 27.9 ms on the calculator, 30.1 on the model; its cpu bucket 10.6 against 13.4. The model was too slow: its memory costs were about double the calculator's (PR #35)"
+result: "No CPU gap. Matched runs at 396 MHz: a Platinum frame takes 27.9 ms on the calculator, 30.1 on the model; its cpu bucket 10.6 against 13.4. The model was too slow: its memory costs were about double the calculator's (PR 35)"
 ---
 
 Step 2 of the plan "Platinum at 60 with no frameskip": explain the calculator's CPU time. It is done when one save
@@ -28,16 +28,16 @@ hashes).
 | Profiler off, cable in, the autotest's own 396 MHz | 27.92 | 30.06 |
 | Profiler on (`profclock=1`), cable in | 29.27, 29.24 | 32.04 |
 
-| Bucket (`profclock=1`) | Calculator | Model | Difference |
+| Bucket (`profclock=1`) | Calculator | Model | Model against calculator |
 |---|---:|---:|---:|
-| `cpu` | 10.57 | 13.35 | -21% |
-| `evt` | 0.41 | 0.60 | -32% |
-| `vline` | 0.74 | 1.01 | -27% |
-| `3d` | 9.89 | 10.62 | -7% |
-| `geom` | 3.05 | 3.46 | -12% |
-| `2d` | 1.24 | 1.43 | -13% |
-| `spu` | 0.69 | 0.73 | -5% |
-| `dma` | 0.46 | 0.55 | -18% |
+| `cpu` | 10.57 | 13.35 | +26% |
+| `evt` | 0.41 | 0.60 | +46% |
+| `vline` | 0.74 | 1.01 | +36% |
+| `3d` | 9.89 | 10.62 | +7% |
+| `geom` | 3.05 | 3.46 | +13% |
+| `2d` | 1.24 | 1.43 | +15% |
+| `spu` | 0.69 | 0.73 | +6% |
+| `dma` | 0.46 | 0.55 | +20% |
 | `romf` (file reads) | 1.93 | 0.01 | not in the model |
 
 - **CPU and events take 11.7 ms on the calculator and 15.0 on the model.** The model is the slow side.
@@ -52,7 +52,7 @@ Its memory costs were fitted, not measured. Timing tests on the calculator (EXP-
 for a line of code from normal memory where the model had 214, and 104 to 121 for a line of data where it had 158. It
 also held 64 recent addresses where the calculator has 8 for code and 8 for data (EXP-0101). With the measured costs and the same scene (2 MB ROM cache, file reads left out):
 
-| Bucket | Calculator | Model, measured costs | Difference |
+| Bucket | Calculator | Model, measured costs | Model against calculator |
 |---|---:|---:|---:|
 | Whole frame, profiler off | 25.90 | 25.73 | -1% |
 | `cpu` | 10.56 | 10.55 | 0% |
