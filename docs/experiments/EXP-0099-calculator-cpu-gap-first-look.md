@@ -5,13 +5,13 @@ status: measured
 area: cpu
 date: 2026-12-21
 branch: step2-cpu-gap
-result: "No CPU gap. Matched runs at 396 MHz: a Platinum frame takes 27.9 ms on the calculator, 30.1 on the model; its cpu bucket 10.6 against 13.4. The model is too slow, and leaves out 1.9 ms of file reads"
+result: "No CPU gap. Matched runs at 396 MHz: a Platinum frame takes 27.9 ms on the calculator, 30.1 on the model; its cpu bucket 10.6 against 13.4. The model was too slow: its memory costs were about double the calculator's (PR #35)"
 ---
 
 Step 2 of the plan "Platinum at 60 with no frameskip": explain the calculator's CPU time. It is done when one save
 state, run on the model and on the calculator with the same build and settings, agrees within 10% in every subsystem,
 or the cause of the difference is known. **The matched runs are made (next section): the calculator is not slower than
-the model.** Agreement within 10% is not reached: the model is too slow, and why is open. The sections after the next
+the model.** **The cause is known: the model charged too much for memory** (EXP-0100, PR #35). The sections after the next
 one are the first look, from runs that did not match; their 5 to 6 ms gap is not real.
 
 Report: [targeting performance improvements with autotesting](https://claude.ai/artifact/C52eaghHiopeWXdKgxcSBS).
@@ -42,9 +42,29 @@ hashes).
 
 - **CPU and events take 11.7 ms on the calculator and 15.0 on the model.** The model is the slow side.
 - **The whole frames look closer than they are**: the model has no file reads. Without them it is about 15% too slow.
-- **It is not a problem of one bucket**: all of them are too slow on the model, `cpu` the most. The cause is not known.
+- **It is not a problem of one bucket**: all of them are too slow on the model, `cpu` the most. The cause is below.
 - The calculator repeats itself within 0.5%, and 396 MHz set by the autotest gives the battery's times.
 - These frames hold no LCD time.
+
+### Why the model was too slow
+
+Its memory costs were fitted, not measured. Timing tests on the calculator (EXP-0100, PR #35) give 104 to 115 cycles
+for a line of code from normal memory where the model had 214, and 104 to 121 for a line of data where it had 158. With
+the measured costs and the same scene (2 MB ROM cache, file reads left out):
+
+| Bucket | Calculator | Model, measured costs | Difference |
+|---|---:|---:|---:|
+| Whole frame, profiler off | 25.90 | 24.95 | -4% |
+| `cpu` | 10.56 | 9.89 | -6% |
+| `evt` | 0.41 | 0.40 | -2% |
+| `vline` | 0.70 | 0.68 | -3% |
+| `3d` | 9.90 | 9.60 | -3% |
+| `geom` | 3.04 | 2.86 | -6% |
+| `2d` | 1.24 | 1.19 | -4% |
+| `spu` | 0.69 | 0.77 | +12% |
+| `dma` | 0.43 | 0.38 | -12% |
+
+`spu` and `dma` are off by more than 10%, but by less than 0.1 ms.
 
 ### Two ways to lose speed without a word
 
@@ -117,6 +137,5 @@ buckets, with it on. The same scene on the model with the profiler on (`profcloc
 
 ## Still open
 
-- Why the model is too slow, `cpu` first. Its memory timings were fitted earlier (`tools/calib/stream_timings.txt`).
-- File reads in the model, or taken off the calculator's side when the two are compared.
+- The new costs are not in the bench yet, and the model is now about 5% too fast (EXP-0100).
 - How often the app loses the on-chip memory or the display-list cache in real games.
