@@ -942,7 +942,8 @@ static const char *sram_missing(void)
 {
     if (!&nds_sram || !sram_active || !sram_state || (nds_sram != 1 && nds_sram != 2)) return NULL;
     if (!sram_active()) return "sram_off";
-    return nds_sram == 2 && strstr(sram_state(), "level 2 refused") ? "sram_level2_refused" : NULL;
+    if (nds_sram == 2 && strstr(sram_state(), "level 2 refused")) return "sram_level2_refused";
+    return nds_sram == 2 && strstr(sram_state(), "left out") ? "sram_level2_partial" : NULL;   /* (a region's megabyte) */
 }
 #endif
 

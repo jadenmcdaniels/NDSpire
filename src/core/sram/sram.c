@@ -665,6 +665,44 @@ static u32 l2_not_as_dumped(const struct sram_plan *p, int b)
     return 0;
 }
 
+/* A megabyte that may get a table: a section of normal memory, not the other mapping's */
+static int mb_free(const u32 *table, const struct sram_inst *o, u32 mb)
+{
+    u32 n;
+    if (!mb_ok(mb) || (table[mb] & 3) != 2 || (table[mb] & 0xFFF00000u) != mb << 20)
+        return 0;
+    for (n = 0; o->on && n < o->live.sections; n++)
+        if (o->live.mb[n] == mb)
+            return 0;
+    return 1;
+}
+
+/* Level 2's dynamic mapping: the regions (dynamic, some pages each) without those that touch a megabyte the mover may
+ * not take. One such region refused them all: the heap reaches the megabyte 0x13E, which the OS maps with small pages,
+ * and then 8 KB went on-chip instead of 76 (2026-12-22: 2 of 7 runs of one job; about 4 ms a Platinum frame). Returns
+ * how many are kept; *kb what was left out, *bad its first megabyte. */
+static int regions_free(const u32 *table, const struct sram_inst *o, const sram_region_t *in, int n, sram_region_t *out,
+                        int max, u32 *kb, u32 *bad)
+{
+    int i, kept = 0;
+    *kb = 0;
+    for (i = 0; i < n && kept < max; i++)
+    {
+        u32 a = in[i].va >> 20, e = in[i].len ? (in[i].va + in[i].len - 1) >> 20 : a;
+        while (a <= e && mb_free(table, o, a))
+            a++;
+        if (a <= e && in[i].dynamic)
+        {
+            if (!*kb)
+                *bad = a;
+            *kb += in[i].len / 1024;
+            continue;
+        }
+        out[kept++] = in[i];
+    }
+    return kept;
+}
+
 /* gpSP's sram_enable for one mapping. 0 = on; else off (its state says why). nds4nspire: level 1 or 2's plan. */
 uint32_t sram_map_gen;
 static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregions, int tables_only, int level)
@@ -679,6 +717,8 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
     const struct sram_plan *p;
     int first = !others_on(m), first_b, wrote_marker = 0;
     u32 flip_n[SRAM_SECTIONS], flip_orig[SRAM_SECTIONS], flip_seen[SRAM_SECTIONS], flips_ok = 1;
+    sram_region_t usable[12];
+    u32 left_kb = 0, left_mb = 0;
 
     if (m->on)
         return 0;
@@ -714,6 +754,11 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
     {
         snprintf(m->state, sizeof(m->state), "%s off: a page of the list is not allowed", m->name);
         return -1;
+    }
+    if (m == &inst[1] && m->level == 2 && nregions <= 12)
+    {
+        nregions = regions_free(table, o, regions, nregions, usable, 12, &left_kb, &left_mb);
+        regions = usable;
     }
     pages = sram_pick(regions, nregions, p->npages, p->ntables, va, &dyn, mb, &sections);
     if (!pages)
@@ -946,6 +991,9 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
     else
         snprintf(m->state, sizeof(m->state), "%s on: %lu KB from %08lx, %lu MB%s", m->name, (unsigned long) pages * 4,
                  (unsigned long) va[0], (unsigned long) sections, m->level == 2 ? " (level 2)" : "");
+    if (left_kb)
+        snprintf(m->state + strlen(m->state), sizeof(m->state) - strlen(m->state), "; %lu KB left out: the megabyte %03lx",
+                 (unsigned long) left_kb, (unsigned long) left_mb);
     return 0;
 }
 

@@ -46,18 +46,19 @@ static int fe(const char *name, unsigned free_kb)
              name, name, name, name, name, free_kb ? "--free-kb " : "--cache ", free_kb ? free_kb : 4096);
     return run(cmd);
 }
-/* the last "memory: the open needs N KB more (... jit J ...; geometry skip G; cache C KB taken" of a log */
+static unsigned dl_kb;   /* the display-list cache in the last need_of's line (KB) */
+/* the last "memory: the open needs N KB more (... jit J ...; geometry skip G; display lists D; cache C KB taken" of a log */
 static void need_of(const char *name, unsigned *need, unsigned *jit, unsigned *geom, unsigned *cache)
 {
     char p[256], line[600];
     snprintf(p, sizeof p, D "/%s.log", name);
     FILE *f = fopen(p, "r");
-    *need = *jit = *geom = *cache = 0;
+    *need = *jit = *geom = *cache = dl_kb = 0;
     while (f && fgets(line, sizeof line, f)) {
-        unsigned a, c, e, b, j, r, s, u, g, k;
+        unsigned a, c, e, b, j, r, s, u, g, d, k;
         if (sscanf(line, "memory: the open needs %u KB more (core %u, extra %u, block caches %u, jit %u, 3d arena %u, save %u, "
-                   "usb drive %u; geometry skip %u; cache %u KB taken", &a, &c, &e, &b, &j, &r, &s, &u, &g, &k) == 10) {
-            *need = a; *jit = j >> 10; *geom = g >> 10; *cache = k;
+                   "usb drive %u; geometry skip %u; display lists %u; cache %u KB taken", &a, &c, &e, &b, &j, &r, &s, &u, &g, &d, &k) == 11) {
+            *need = a; *jit = j >> 10; *geom = g >> 10; dl_kb = d >> 10; *cache = k;
         }
     }
     if (f) fclose(f);
@@ -94,20 +95,24 @@ void suite_run(void)
     CHECK(need > 10000 && jit > 2560 && geom >= 400 && geom <= 512 && cache == 4096);
     CHECK(header_cache("plenty") == 4096);
     CHECK(log_has("plenty", "geometry skip: on") && log_has("plenty", "jit: the game runs with the fast cpu"));
-    struct { const char *name; unsigned free_kb, cache_kb; int geom_on, jit_on; } c[] = {
-        { "all",    0, 4096, 1, 1 },   /* need + 4096: everything */
-        { "c2600",  0, 2560, 1, 1 },   /* need + 2600: the cache cut to the 256 KB step that fits */
-        { "c1024",  0, 1024, 1, 1 },   /* need + 1024: 1 MB and the skip */
-        { "nogeom", 0, 1280, 0, 1 },   /* need + 1000: not even 1 MB beside the skip: the skip off, then 4096 cut to 1280 */
-        { "nojit",  0, 0,    0, 0 },   /* need - 1000: without the fast cpu (its rest smaller by the JIT, larger by the
+    struct { const char *name; unsigned free_kb, cache_kb; int geom_on, jit_on, dl_on; } c[] = {
+        { "all",    0, 4096, 1, 1, 1 },   /* need + 4096: everything */
+        { "c2600",  0, 2560, 1, 1, 1 },   /* need + 2600: the cache cut to the 256 KB step that fits */
+        { "nodl",   0, 2304, 1, 1, 0 },   /* need + 2000: not 2 MB beside the display-list cache: without its 443 KB */
+        { "c1024",  0, 1024, 1, 1, 0 },   /* need less the display lists + 1024: 1 MB and the skip */
+        { "nogeom", 0, 1280, 0, 1, 0 },   /* the same + 1000: not even 1 MB beside the skip: the skip off, then 4096 cut to 1280 */
+        { "nojit",  0, 0,    0, 0, 0 },   /* the same - 1000: without the fast cpu (its rest smaller by the JIT, larger by the
                                         * interpreter's full-size cache: the skip off too, 1 MB or a little more) */
     };
     need++;   /* (the line's KB are rounded down) */
     c[0].free_kb = need + 4096;
     c[1].free_kb = need + 2600;
-    c[2].free_kb = need + 1024;
-    c[3].free_kb = need + 1000;
-    c[4].free_kb = need - 1000;
+    c[2].free_kb = need + 2000;
+    CHECK(dl_kb >= 400 && dl_kb <= 512);
+    need -= dl_kb;
+    c[3].free_kb = need + 1024;
+    c[4].free_kb = need + 1000;
+    c[5].free_kb = need - 1000;
     for (unsigned i = 0; i < sizeof c / sizeof c[0]; i++) {
         CHECK(fe(c[i].name, c[i].free_kb) == 0);
         CHECK(!log_has(c[i].name, "script: FAILED"));
@@ -124,6 +129,7 @@ void suite_run(void)
             CHECK(hk >= 1024 && n2 + hk <= c[i].free_kb);
         CHECK(log_has(c[i].name, "geometry skip: on") == c[i].geom_on);
         CHECK(log_has(c[i].name, "jit: the game runs with the fast cpu") == c[i].jit_on);
+        CHECK(log_has(c[i].name, "memory: no room kept for the display-list cache") == !c[i].dl_on);
         if (c[i].cache_kb && c[i].cache_kb < 4096) CHECK(log_has(c[i].name, "memory: the ROM cache cut to"));
         if (!c[i].geom_on && c[i].jit_on) CHECK(log_has(c[i].name, "memory: no room for the geometry skip: it is off for this game"));
         if (!c[i].jit_on) CHECK(log_has(c[i].name, "memory: this game opens without the fast cpu"));

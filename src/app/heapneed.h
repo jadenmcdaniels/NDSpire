@@ -16,6 +16,7 @@ typedef struct {
     uint32_t r3d;     /* the fast 3D rasteriser's texture arena (FE_API 3 NDS_OPT_R3D_FAST: r3df_open at the open) */
     uint32_t drive;   /* the USB drive's driver during the game (heap_need_add_drive; 0 without one) */
     uint32_t geom;    /* geom2: the geometry skip's recordings, taken at the first skipped frame (heap_need_add_geom) */
+    uint32_t dl;      /* the 3D engine's display-list cache, one block at the first display list (heap_need_add_dl) */
     uint32_t sram;    /* M7: the on-chip SRAM mover's copies at the open, for the setting in force (sram.c sram_open_heap_bytes) */
     uint32_t rest;    /* what the open still needs: everything but the cache */
     uint32_t total;   /* the open's whole heap: rest + cache */
@@ -33,6 +34,8 @@ void heap_need_add_drive(heap_need *h, int game_on_drive, uint32_t open_room);
 /* geom2: the geometry skip's heap (devices.h nds_geom_skip_heap_bytes, 464 KB; 0 in a core without it), added to rest
  * and total. The frontend probes with it first and, when that fails, without it and the skip off (FE_API 6). */
 void heap_need_add_geom(heap_need *h);
+/* the display-list cache (devices.h nds_dl_cache_heap_bytes, 443 KB; 0 in a core without it), the same way */
+void heap_need_add_dl(heap_need *h);
 /* 1 when the rest is there now: the Core's one block, the interpreter's largest one and the JIT's ARM9 arena held together with the
  * remainder in 1 MB pieces (as the core allocates), all freed again. limit_kb != 0 (PC tests): the heap's size
  * instead of malloc. */

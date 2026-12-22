@@ -596,6 +596,34 @@ void suite_run(void)
         CHECK(sram_same() && ttb_same());
         sram_sim_sram()[TABLES2 - SRAM0 + 5] ^= 0x01;
 
+        /* 17b. a region in a megabyte the OS maps with small pages (0x13E on the calculator): left out alone, that
+         * entry untouched; the others stay at level 2. The same for the hot stretch's megabyte. All of them: refused */
+        new_run();
+        sram_sim_ttb()[F >> 20] = 0x1138a011u;
+        snapshot();
+        CHECK(sram_enable(&big2, 1) == 0 && sram_level() == 2);
+        CHECK(sram_core_on((void *) 1) == 0 && sram_arena_on() && !sram_arena_keep());
+        CHECK(strstr(sram_state(), "arena on: 28 KB") != 0 && strstr(sram_state(), "12 KB left out") != 0 &&
+              strstr(sram_state(), "refused") == 0);
+        CHECK_EQ_U32(sram_sim_ttb()[F >> 20], 0x1138a011u);
+        CHECK(sram_arena_page_on(D) && sram_arena_page_on(G + 0x1000) && sram_arena_page_on(H) && !sram_arena_page_on(F));
+        CHECK_EQ_U32(sram_sim_lookup(E), L2P(9));
+        CHECK_EQ_U32(sram_sim_lookup(G), L2P(11));   /* (F's slots go to the next) */
+        sram_core_off();
+        arena_rgs[1].va = A + 0x20000;
+        CHECK(sram_core_on((void *) 1) == 0 && !sram_arena_keep() && strstr(sram_state(), "arena on: 20 KB") != 0);
+        sram_core_off();
+        arena_rgs[1].va = E;
+        sram_sim_ttb()[D >> 20] = sram_sim_ttb()[E >> 20] = sram_sim_ttb()[G >> 20] = sram_sim_ttb()[H >> 20] = 0x1138a011u;
+        CHECK(sram_core_on((void *) 1) != 0 && !sram_arena_on());
+        sram_sim_ttb()[D >> 20] = snap_ttb[D >> 20];
+        sram_sim_ttb()[E >> 20] = snap_ttb[E >> 20];
+        sram_sim_ttb()[G >> 20] = snap_ttb[G >> 20];
+        sram_sim_ttb()[H >> 20] = snap_ttb[H >> 20];
+        sram_quit();
+        CHECK(sram_same() && ttb_same() && !marker_on);
+        sram_sim_reset();
+
         /* 18. sram_start at level 2: level 1's plan first (mapped, verified, put back), then level 2's: the marker
          * written twice, removed once in between; level 1's verification failing: nothing; someone's table in
          * level 2's pages: level 1 for this run, the reason said, and the arena's mapping at level 1 too */

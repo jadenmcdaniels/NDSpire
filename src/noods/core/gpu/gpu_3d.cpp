@@ -6154,7 +6154,7 @@ extern "C" { int nds_gxq = 1; } // geom-lazy (headless gxq=0|1): the GXFIFO word
 extern "C" { int nds_dlcache = 1, nds_dlcull = 1, nds_gx32 = 1, nds_dlcoal = 1, nds_dlwatch = 1; uint32_t nds_dl_opens, nds_dl_extends, nds_dl_culled, nds_dl_cchunks, nds_dl_nomem; } // dec12 dlport A/B switches
 extern "C" { int nds_dlretry = 1, nds_dlquads = 1, nds_dlreclaim = 1; }
 // One last invalidation per 4 KiB Main RAM page, following the hash.
-static constexpr size_t DL_AGES = 1024 * sizeof(uint16_t);
+static constexpr size_t DL_AGES = Gpu3D::DL_AGES;
 // The optional compiled runs live at the end of the display-list arena.
 // They share its invalidation rules: a recording can still reference a
 // retired entry until dlReset, which retires the entire bank at once.
@@ -6171,8 +6171,8 @@ bool Gpu3D::dlAlloc() {
     size_t szCmds = (size_t)DL_CMD_ARENA + 16;
     size_t szWords = (size_t)DL_WORD_ARENA * sizeof(uint32_t);
     size_t szHash = (size_t)DL_HASH_N * sizeof(uint16_t) + DL_AGES;
-    size_t total = ((szEntries + 15) & ~15u) + ((szChunks + 15) & ~15u) + ((szCmds + 15) & ~15u) + szWords + szHash;
-    dlArena = malloc(total + sizeof(DlQuadBank));
+    static_assert(dlHeapBytes() % 4 == 0, "the parts below, each rounded up to 16 bytes, and the quad bank");
+    dlArena = malloc(dlHeapBytes());
     if (!dlArena) { dlAllocFail = true; nds_dl_nomem++; return false; }
     uint8_t *p = static_cast<uint8_t *>(dlArena);
     dlEntries = reinterpret_cast<DlEntry *>(p); p += ((szEntries + 15) & ~15u);

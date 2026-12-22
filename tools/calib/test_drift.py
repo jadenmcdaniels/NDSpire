@@ -233,6 +233,8 @@ class Drift(unittest.TestCase):
                                        self.log(game(sram=off), test()))[2], 200)
         refused = "setting On 2, 9 pages moved (hot stretch 7, arena 2); sram: on; on; level 2: no room"
         self.skip(run, self.log(game(sram=refused), test()), "calculator 1, model 2")
+        part = "setting On 2, 32 pages moved (hot stretch 16, arena 16); sram: on; on (level 2); 12 KB left out: the megabyte 13e"
+        self.skip(run, self.log(game(sram=part), test()), "calculator 2 in part, model 2")
         self.skip(run, self.log([h for h in game() if "on-chip" not in h], test()), "does not give: sram")
 
     def main(self, *argv):

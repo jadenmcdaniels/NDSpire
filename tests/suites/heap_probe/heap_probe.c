@@ -29,6 +29,7 @@ static void one(const char *rom, int jit, int sram)
  */
     heap_need_compute(&h, romsrc_cache_bytes(), 0, 1, jit);
     heap_need_add_geom(&h);   /* geom2: the geometry skip is on (app.c), its recordings taken at the first skipped frame */
+    heap_need_add_dl(&h);     /* the display-list cache, taken at the first display list */
     nds_options_t opt = { FE_API_VERSION, NDS_OPT_ROM_STREAM | NDS_OPT_AUDIO | NDS_OPT_R3D_FAST | (jit ? NDS_OPT_JIT : 0), 0, 4096 };
     CHECK(nds_core_open(&opt) == 0);
     nds_core_set_render(0);          /* (nothing drawn: every 3D frame skipped from the first, no replay) */
@@ -38,6 +39,7 @@ static void one(const char *rom, int jit, int sram)
     noods_geom_stats(&g);
     CHECK_EQ_U32(h.geom, nds_geom_skip_heap_bytes());
     CHECK_EQ_U32(g.record_fail, 0);
+    CHECK(h.dl > 400u * 1024 && h.dl == nds_dl_cache_heap_bytes());
     if (strstr(rom, "delve")) CHECK(g.skipped_swaps > 0);   /* (delve draws 3D from its first frames: the 456 KB were taken;
                                                               * traffic_escape's 3D starts later) */
     nds_core_set_render_ahead(NDS_RENDER_AHEAD_OFF);
@@ -51,7 +53,11 @@ static void one(const char *rom, int jit, int sram)
          * and a 4 MB cache fit in what a CX II had free (run3: 22,784 KB beside a 1 MB cache = 23,808 KB)
          * with 512 KB to spare (master 863c637: 20,436 KB + 4,096 = 24,532 KB, the cache cut to 1 MB) */
         CHECK_EQ_U32(h.blk, blk_heap_bytes_for(1));
-        CHECK(h.rest + 4096u * 1024 <= (23808u - 512u) * 1024);
+        CHECK(h.rest - h.dl + 4096u * 1024 <= (23808u - 512u) * 1024);
+        /* with the display-list cache's room kept too: the 4 MB still fit in the 23,808 KB, and 3.5 MB with the 512 KB
+         * to spare */
+        CHECK(h.rest + 4096u * 1024 <= 23808u * 1024);
+        CHECK(h.rest + 3584u * 1024 <= (23808u - 512u) * 1024);
     }
     /* review-sram1 (fourth pass): the mover's copies at this open, the hot stretch made here too (the first open of the
      * process): On 7 + 2 pages and the table page, On 2 16 + 19 pages and both table pages */
