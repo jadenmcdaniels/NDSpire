@@ -67,10 +67,10 @@ line past a branch must be kept; a kernel then measured it. No emulator change w
 
 ## Still open
 
-- **The model is a little too fast on every scene**, so a small cost is still missing. By bucket: `cpu` -8%, `geom` -6%,
+- **The model is a little too fast on every scene**, so a small cost is still missing (found: EXP-0101). By bucket: `cpu` -8%, `geom` -6%,
   `3d` -4%, `2d` -1%. `cvdos` is the worst: its `cpu` bucket is 27.1 against 31.7 ms.
 - **The autotest often loses speed it should have**: level 2 on-chip memory was refused when the arena landed in the
   megabyte at 0x13E00000 (4 of the 7 scenes that ran in one pass), and the display-list cache found no room. `plat-door` took 19.0 ms
-  so, and 17.5 with it although the profiler was on. Not checked in the app (EXP-0099).
+  so, and 17.5 with it although the profiler was on. The app had the same faults: PR #36.
 - `dma` is about 20% too fast (0.1 to 0.6 ms a frame).
 - `tools/speed/bench.sh` and `layout_sim.c` still use the old costs. Changing them moves every published figure.

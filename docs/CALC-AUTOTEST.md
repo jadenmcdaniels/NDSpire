@@ -171,7 +171,7 @@ The times are the core's: no picture is put on the LCD, and the server's screen 
 
 ```
 make arm-autotest plugin pc
-ENGINE=core NDS_BENCH_PREBUILT=1 CORE_ARMBIN=build/arm-autotest/nds4nspire.elf TIMINGS=$(cat tools/calib/stream_timings.txt) \
+ENGINE=core NDS_BENCH_PREBUILT=1 CORE_ARMBIN=build/arm-autotest/nds4nspire.elf TIMINGS=$(cat tools/calib/measured_timings.txt) \
   tools/speed/calc_speed.sh LABEL ROM 19360 19060 $(grep -v '^#' tools/speed/shipped.txt) \
   args=tools/speed/games/platinum.keys state=19049 profclock=1
 tools/calib/step2.py build/calc_run/result.txt build/speed-arm/runs/LABEL
