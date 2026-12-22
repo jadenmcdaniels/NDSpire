@@ -61,7 +61,7 @@ $(TNS_OUT): $(BUILD)/tns/nds4nspire.elf
 # with theirs, and must not depend on the calculator's clock.
 # Its ROM reader is the frontend's (AUTOTEST_ROM, mk/arm-pgo.mk).
 AUTOTEST_OUT  := $(BUILD)/tns/_NDSpire_autotest.tns
-AUTOTEST_OBJS := $(TNS_OBJ)/src/fe/tns_autotest.o $(TNS_OBJ)/src/fe/nn_proto.o $(TNS_OBJ)/autotest/headless_main.o $(patsubst %.c,$(TNS_OBJ)/%.o,$(AUTOTEST_ROM)) \
+AUTOTEST_OBJS := $(TNS_OBJ)/src/fe/tns_autotest.o $(TNS_OBJ)/src/fe/autotest_clock.o $(TNS_OBJ)/src/fe/clock_switch_timing.o $(TNS_OBJ)/src/fe/nn_proto.o $(TNS_OBJ)/autotest/headless_main.o $(patsubst %.c,$(TNS_OBJ)/%.o,$(AUTOTEST_ROM)) \
                  $(TNS_OBJ)/src/app/dev/nspire_os.o $(TNS_OBJ)/src/app/ptimer.o $(TNS_OBJ)/src/app/draw.o $(TNS_OBJ)/src/platform/arm_qemu/atomic_shim.o \
                  $(TNS_OBJ)/src/core/sram/core_stack_wrap.o \
                  $(patsubst %.c,$(TNS_OBJ)/%.o,$(filter %.c,$(CORE_SRCS))) $(patsubst %.cpp,$(TNS_OBJ)/%.o,$(TNS_CORE)) \
@@ -85,6 +85,7 @@ $(AUTOTEST_ID_H): FORCE
 	@sh tools/build_id.sh autotest $(if $(filter 1,$(PGO)),,-nopgo) > $@.new
 	@cmp -s $@.new $@ || mv -f $@.new $@
 $(TNS_OBJ)/src/fe/tns_autotest.o: $(AUTOTEST_ID_H)
+$(TNS_OBJ)/src/fe/clock_switch_timing.o: src/app/dev/clock_switch_nspire.S
 $(BUILD)/tns/autotest.elf: $(AUTOTEST_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS)
 	$(TNS_LD) $(AUTOTEST_OBJS) -o $@ $(TNS_LDFLAGS) -Wl,--wrap=time,--wrap=localtime
 $(AUTOTEST_OUT): $(BUILD)/tns/autotest.elf

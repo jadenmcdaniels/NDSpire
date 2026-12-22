@@ -38,7 +38,8 @@
 #
 # A result also fails when it is not from the program built here (its "note build" line; ANY_BUILD=1: not asked), or is
 # cut ("note truncated"; ALLOW_CUT=1: the exit code alone will do). A server that runs another build is told before
-# the job is sent. clock=396 in JOB: the calculator asks for the cable to be pulled, and put back for the result.
+# the job is sent. clock=396 in JOB: the calculator asks for the cable to be pulled, and put back for the result;
+# clock=set396: the server switches to 396 MHz itself, the cable stays in.
 #
 # Exit: 0 passed, 1 failed (status line, exit not 0, or differs from GOLDEN), 2 usage or USB, 3 timeout or restart.
 # Environment: NSPIRE_LINK (default ~/nspire/build/tools/nspire-link), CALC_DIR (default /nds), START_WAIT seconds to
@@ -245,7 +246,7 @@ esac
 [ "$((10#$timeout_s))" -ge 1 ] || { echo "bad timeout=$timeout_s in $JOB (whole seconds, 1 or more)" >&2; exit 2; }
 timeout_s=$((10#$timeout_s))
 # (clock=: the wait for the cable to be pulled, 300 s at most, and for it to be put back)
-if grep -v '^[[:space:]]*#' "$JOB" | grep -qE '(^|[[:space:]])clock='; then
+if grep -v '^[[:space:]]*#' "$JOB" | grep -qE '(^|[[:space:]])clock=[0-9]'; then
     SLACK=$(( SLACK + 1200 ))
     echo "This job needs a clock of its own: do what the calculator's screen says about the cable, and plug it back in when it is done."
 fi

@@ -49,5 +49,6 @@ bg "the clock changed" 1 "status clock_changed" STATUS=clock_changed RC=4
 bg "the on-chip memory refused" 1 "status sram_level2_refused" STATUS=sram_level2_refused
 bg "the runner failed" 1 "did not exit 0" RC=3
 JOBW="clock=396 profruns=0,1,0" bg "a battery job" 0 "about the cable"
+JOBW="clock=set396" bg "a job that sets the clock: nothing asked of anyone" 0 "PASS"
 for p in "${pids[@]}"; do wait "$p" || fail=1; done
 exit $fail

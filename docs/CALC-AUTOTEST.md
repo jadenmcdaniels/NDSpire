@@ -137,6 +137,11 @@ not. So a cabled job is good for comparing two builds, and a frame rate comes fr
 
 - `clock=396`: the server waits until the calculator runs at 396 MHz. After 5 s its screen asks you to unplug the cable.
   When it says so, plug it back in and the script gets the result (kept 30 minutes). Esc gives up: `status clock_wait`.
+- `clock=set396` (experimental): the cable stays in and the server switches to 396 MHz itself, as the OS does it, with the
+  memory timing the OS has at 396 (`src/fe/autotest_clock.c`), and back after the job. Cutting only the USB data lines
+  does not do: the calculator stayed at 288 MHz for 5 minutes. A switch that goes wrong can freeze the calculator (its
+  reset button); the next start of the server then answers `previous_run_did_not_end` with `AT THE CLOCK SWITCH`. Its
+  times stand for the battery's only once the same job has given the same ones both ways.
 - `profruns=0,1,0`: the job run once with each `profclock=`, from the same state, into one result: one unplugging. The
   timeout is for all of them together.
 
@@ -175,6 +180,7 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `job_too_long` | the job file is over 2046 bytes |
 | `job_file_stuck` | the server could not delete the job file, so it did not run it |
 | `battery_low` | the battery reading is under the limit (3.5 V; command `lowbat N`, 0 turns the check off) |
+| `clock_set REASON` | `clock=set396`: the switch was refused or did not reach 396 MHz; the calculator is at its own speed again |
 | `clock_wait` | `clock=`: the calculator did not come to that clock in 5 minutes, or Esc was pressed |
 | `clock_changed` | a timed job: the CPU's clock was not the same all the way. The times are no good |
 | `no_clock` | a timed job: the clock is neither 288 nor 396 MHz, or there is no timer to read |

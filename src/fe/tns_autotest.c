@@ -71,6 +71,7 @@
 #include "draw.h"
 #include "fe_api.h"
 #include "autotest.h"
+#include "autotest_clock.h"
 #include "build_id.h"
 #include "nn_proto.h"
 #include "../core/cpu/cpu_select.h"   /* the core's paths set from a job's arguments (run_job) */
@@ -574,6 +575,7 @@ static int read_text(const char *path, char *text, size_t size)
 /* ---- the job's arguments: jargv[0] = "headless", the rest allocated (job_free) ---- */
 static char *jargv[MAX_ARGS];
 static int jargc, job_has_out;
+static int job_clock_set;                 /* clock=set396: the server switches to it itself (autotest_clock.c) */
 static uint32_t job_timeout, job_clock;   /* job_clock: clock=MHZ, 0: whatever it is */
 static char job_runs[17];                 /* profruns=0,1,0 as "010": the job run once with each profclock= */
 static char job_id[33];   /* job_id=: the PC's name for the job, said again in its result */
@@ -640,6 +642,8 @@ static int job_word(const char *t, int depth)
     }
     /* clock=396|288: the job waits for that clock (clock_wait). profruns=0,1,0: run once with each, one result */
     if (!strncmp(t, "clock=", 6)) {
+        job_clock_set = !strcmp(t + 6, "set396");
+        if (job_clock_set && !depth) { job_clock = 396; return 0; }
         if (depth || (strcmp(t + 6, "396") && strcmp(t + 6, "288"))) return -1;
         job_clock = (uint32_t) strtoul(t + 6, NULL, 10);
         return 0;
@@ -668,6 +672,7 @@ static int parse_job(char *text)
     job_timeout = DEFAULT_TIMEOUT_S;
     job_id[0] = 0;
     job_clock = 0;
+    job_clock_set = 0;
     job_runs[0] = 0;
     for (char *line = strtok(text, "\n"); line; line = strtok(NULL, "\n")) {
         while (*line == ' ' || *line == '\t') line++;
@@ -1053,6 +1058,7 @@ static void keys_take(void)
     keys_was = nspire_os_keypad_irq(0);
     keys_taken = 1;
 }
+static void clock_lower(void);
 static void keys_back(void)
 {
     if (!keys_taken) return;
@@ -1065,6 +1071,8 @@ static void keys_back(void)
 static void at_exit(void)
 {
     if (in_job) {
+        wd_off();
+        clock_lower();
         printf("exit via_exit\nnote frames %lu\nautotest_end\n", (unsigned long) frames_seen);
         names_always = 1;   /* (no server to ask after this) */
         result_publish();
@@ -1141,6 +1149,31 @@ static int clock_wait(uint32_t mhz)
         }
     }
     return 0;
+}
+/* clock=set396. The marker is on flash before the switch: a calculator that freezes in it says so at the next start. */
+static char clock_said[200];
+static uint32_t clock_timed(void) { uint32_t c = clock_measure(); return c ? (192000000u + c / 2) / c : 0; }   /* (12 MHz counts) */
+static const char *clock_raise(const char *copy)
+{
+    clock_said[0] = 0;
+    if (cpu_mhz() == 396) return NULL;   /* (on battery) */
+    if (!is_cx2 || !timer_mode || (timer_mode == 2 && (saved_control & SP804_PERIODIC) && saved_load != 0xFFFFFFFFu))
+        return "no timer to check it by";
+    FILE *m = fopen(p_mark, "wb");
+    if (!m) return "no marker file";
+    int ok = fprintf(m, "AT THE CLOCK SWITCH %s", copy) > 0;
+    if (fclose(m) || !ok) { remove(p_mark); return "no marker file"; }
+    usb_detach();
+    const char *why = autotest_clock_396(lcd_os_base, clock_timed, clock_said, sizeof clock_said);
+    if (why) remove(p_mark);
+    else wd_calibrated = 0;   /* (its count follows the CPU's clock) */
+    return why;
+}
+static void clock_lower(void)
+{
+    if (!job_clock_set) return;
+    if (!autotest_clock_back(lcd_os_base, clock_timed)) printf("note clock NOT put back: %lu MHz\n", (unsigned long) cpu_mhz());
+    wd_calibrated = 0;
 }
 static uint32_t replug_s;   /* a clock=396 job's result waits for the cable since then (0: none) */
 
@@ -1310,7 +1343,18 @@ static void job_run(char *text, const char *copy)
         return;
     }
     snprintf(scr_job, sizeof scr_job, "%.79s", copy);
-    if (job_clock && !clock_wait(job_clock)) {
+    if (job_clock_set) {
+        const char *why = clock_raise(copy);
+        if (why) {
+            static char st[300];
+            snprintf(st, sizeof st, "clock_set %s (%s)", why, clock_said);
+            job_free();
+            result_status(st, copy);
+            usb_attach();
+            nn_resume();
+            return;
+        }
+    } else if (job_clock && !clock_wait(job_clock)) {
         job_free();
         result_status("clock_wait", copy);
         usb_attach();
@@ -1325,6 +1369,8 @@ static void job_run(char *text, const char *copy)
     FILE *m = fopen(p_mark, "wb");
     if (m) { fputs(copy, m); fclose(m); }
     if (!part_ok() || !freopen(p_part, "wb", stdout)) {   /* no result file: said to the PC, the job not run */
+        clock_lower();
+        usb_attach();
         remove(p_mark);
         job_free();
         result_direct("no_result_file", copy);
@@ -1337,6 +1383,8 @@ static void job_run(char *text, const char *copy)
     printf("autotest_begin\n");
     if (job_id[0]) printf("job_id %s\n", job_id);
     printf("mhz %u\nnote build %s\n", (unsigned) cpu_mhz(), AUTOTEST_BUILD);
+    printf("note memory timing 74 %02lx 1c %03lx\n", (unsigned long) REG(0x90120074), (unsigned long) REG(0x9012001C));
+    if (job_clock_set && clock_said[0]) printf("note %s\n", clock_said);
     fflush(stdout);
     job_timeout_s = job_timeout;
     frames_seen = 0;
@@ -1348,6 +1396,7 @@ static void job_run(char *text, const char *copy)
     int rc = job_once();
     in_job = 0;
     wd_off();
+    clock_lower();
     printf("exit %d\n", rc);
     printf(wd_per_s ? "note watchdog_counts_per_s %lu\n" : "note watchdog_not_armed\n", (unsigned long) wd_per_s);
     printf("note seconds %lu timer_mode %d usb_off %d\n", (unsigned long) (RTC_S - job_s0), timer_mode, off);
@@ -1358,7 +1407,7 @@ static void job_run(char *text, const char *copy)
     result_publish();
     remove(p_mark);
     usb_attach();   /* the result is all there: back on the bus */
-    if (job_clock == 396) { replug_s = RTC_S; snprintf(scr_say, sizeof scr_say, "done: plug the cable in for the result"); }
+    if (job_clock == 396 && !job_clock_set) { replug_s = RTC_S; snprintf(scr_say, sizeof scr_say, "done: plug the cable in for the result"); }
     nn_resume();
     snprintf(scr_last, sizeof scr_last, "exit %d, %lu frames, %lu s", rc, (unsigned long) frames_seen, (unsigned long) (RTC_S - job_s0));
     job_free();
