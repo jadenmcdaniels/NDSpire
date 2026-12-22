@@ -326,6 +326,7 @@ extern uint32_t nds_core_pad __attribute__((weak));    /* perf/core-stack: corep
 #include "../core/sram/core_stack.h"                     /* perf/core-stack: csmark=N (fe_vblank) */
 static uint32_t cs_mark;
 extern int nds_r3d_rows __attribute__((weak));          /* raster-mem: r3drows=0|1 (noods_core.cpp) */
+extern uint32_t nds_sram_avoid __attribute__((weak));   /* sramavoid=MASK (src/core/sram/sram.h) */
 extern uint32_t nds_sram_plan __attribute__((weak));   /* M7: sramplan=MASK, what the mover may take (measurements) */   /* M7 sram1 (interp_glue.cpp): the objects' addresses at open */
 extern void noods_draw_stats(uint32_t *out) __attribute__((weak)); /* draw5 (noods_core.cpp): 2 counters */
 extern int nds_out565 __attribute__((weak));     /* draw5 (gpu.cpp): out565=1, the shown screens as RGB565 */
@@ -914,7 +915,7 @@ uint32_t headless_switches(uint8_t *store, int save)
     SW(r3df_scan_palette); SW(r3df_scan_stream); SW(r3df_scan_cuts); SW(r3df_cuts);
 #ifdef NDS_CPU_BLOCK
     SW(nds_cpu_block); SW(nds_lockstep); SW(nds_cpu_slices); SW(nds_cpu_quantum); SW(nds_cpu_cache_blocks);
-    SW(nds_cpu_litfold); SW(nds_mem_log); SW(nds_sram); SW(nds_sram_plan); SW(nds_sram_data); SW(nds_core_pad);
+    SW(nds_cpu_litfold); SW(nds_mem_log); SW(nds_sram); SW(nds_sram_plan); SW(nds_sram_avoid); SW(nds_sram_data); SW(nds_core_pad);
     SW(nds_core_stack); SW(nds_r3d_rows); SW(nds_cpu_jit); SW(nds_jit_arena_kb); SW(nds_jit_lookaside); SW(nds_jit_la0);
     SW(nds_jit_la2); SW(nds_jit_link); SW(nds_jit_max_recs); SW(nds_jit_native); SW(nds_jit_lockstep); SW(nds_jit_drv);
     SW(nds_jit_x); SW(nds_jit_sdk); SW(nds_jit_swi7); SW(nds_jit_cut); SW(nds_jit_memreg); SW(nds_jit_fmt); SW(nds_jit_io7);
@@ -1028,6 +1029,7 @@ int main(int argc, char **argv)
         else if (!strncmp(a, "memlog=", 7) && &nds_mem_log) nds_mem_log = atoi(a + 7);   /* M7 sram1: "mem:" lines */
         else if (!strncmp(a, "sram=", 5) && &nds_sram) nds_sram = atoi(a + 5);   /* M7: the on-chip SRAM (level) */
         else if (!strncmp(a, "sramplan=", 9) && &nds_sram_plan) nds_sram_plan = (uint32_t) strtoul(a + 9, 0, 0);
+        else if (!strncmp(a, "sramavoid=", 10) && &nds_sram_avoid) nds_sram_avoid = (uint32_t) strtoul(a + 10, 0, 0);
         else if (!strncmp(a, "sramdata=", 9) && &nds_sram_data) nds_sram_data = (uint32_t) strtoul(a + 9, 0, 0);
         else if (!strncmp(a, "corepad=", 8) && &nds_core_pad) nds_core_pad = (uint32_t) strtoul(a + 8, 0, 0);
         else if (!strncmp(a, "csmark=", 7)) cs_mark = (uint32_t) strtoul(a + 7, 0, 0);

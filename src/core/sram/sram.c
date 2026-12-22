@@ -51,6 +51,8 @@ int nds_sram;
 /* the switch's values (sram.h): 1 level 1, 2 level 2, 3 TEST (level 1's tables), 4 TEST 2 (level 2's tables) */
 #define TABLES_ONLY() (nds_sram == 3 || nds_sram == 4)
 #define WANT_L2() (nds_sram == 2 || nds_sram == 4)
+uint32_t nds_sram_avoid;       /* measurement knob (headless sramavoid=MASK): level 2's dynamic regions treated as in a megabyte
+                                * the mover may not take, a bit each in core_regions' order; all of them: refused, as one was before */
 uint32_t nds_sram_plan = 3;   /* measurement knob (headless sramplan=): 1 the ARM9 arena's pages, 2 the hot stretch */
 uint32_t sram_test_flags, sram_test_stale_mb;
 
@@ -689,7 +691,7 @@ static int regions_free(const u32 *table, const struct sram_inst *o, const sram_
     for (i = 0; i < n && kept < max; i++)
     {
         u32 a = in[i].va >> 20, e = in[i].len ? (in[i].va + in[i].len - 1) >> 20 : a;
-        while (a <= e && mb_free(table, o, a))
+        while (a <= e && mb_free(table, o, a) && !(nds_sram_avoid >> i & 1))
             a++;
         if (a <= e && in[i].dynamic)
         {

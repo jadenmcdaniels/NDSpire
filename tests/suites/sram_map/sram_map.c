@@ -624,6 +624,18 @@ void suite_run(void)
         CHECK(sram_same() && ttb_same() && !marker_on);
         sram_sim_reset();
 
+        /* 17c. sramavoid= (measurements): the regions of its bits left out the same way; all of them: level 1, as before */
+        new_run();
+        CHECK(sram_enable(&big2, 1) == 0 && sram_level() == 2);
+        nds_sram_avoid = 4;
+        CHECK(sram_core_on((void *) 1) == 0 && !sram_arena_keep() && strstr(sram_state(), "12 KB left out") != 0);
+        sram_core_off();
+        nds_sram_avoid = 0xFFF;
+        CHECK(sram_core_on((void *) 1) == 0 && sram_arena_keep() && strstr(sram_state(), "level 2 refused") != 0);
+        nds_sram_avoid = 0;
+        sram_quit();
+        CHECK(sram_same() && ttb_same() && !marker_on);
+
         /* 18. sram_start at level 2: level 1's plan first (mapped, verified, put back), then level 2's: the marker
          * written twice, removed once in between; level 1's verification failing: nothing; someone's table in
          * level 2's pages: level 1 for this run, the reason said, and the arena's mapping at level 1 too */
