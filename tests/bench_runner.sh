@@ -24,6 +24,16 @@ shipped=$(sed -n 's/^# config: //p' tools/speed/shipped.txt)
 config() { cat "build/speed-arm/runs/$label-$1/$2/config"; }
 test "$(config ok first)" = "$shipped"
 test "$(config ok skipped)" = "$shipped+scene"
+# a line that names the shipped settings whole and changes one after them is not the shipped configuration
+words=$(grep -v '^#' tools/speed/shipped.txt)
+printf '%s\n' "whole rockwrestler.nds 5 2 $words" "changed rockwrestler.nds 5 2 $words render=3" \
+    "silent rockwrestler.nds 5 2 audio=0 rom=ram" > "$dir/words.txt"
+SCENES="$dir/words.txt" "$runner" "$label-words" > "$dir/words.log" 2>&1
+test "$(config words whole)" = "$shipped"
+test "$(config words changed)" = "$shipped+scene"
+test "$(config words silent)" = "$shipped+scene"
+grep -Fxq "engine: core/$shipped whole" "build/bench/$label-words.txt"
+grep -Fxq "engine: core/$shipped+scene changed silent" "build/bench/$label-words.txt"
 PGO=0 "$runner" "$label-nopgo" first > "$dir/nopgo.log" 2>&1
 test "$(config nopgo first)" = "$shipped+nopgo"
 SHIPPED=0 TIMINGS=fill=118,write=6,word=6,writeback=60 "$runner" "$label-bare" first > "$dir/bare.log" 2>&1

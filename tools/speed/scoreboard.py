@@ -17,6 +17,7 @@ RUN is a run directory of tools/speed/calc_speed.sh (bench.sh: build/speed-arm/r
 The columns, per DS frame over the timed frames:
     model_ms      mean ARM926 cache-model cycles in ms at MHZ (speed_report.py's msModel)
     model_ms_p95  the 95th percentile frame's model ms
+    no_profile    the modules built without their profile (the source no longer matches the counters), if any
     host_insns    mean host ARM instructions (speed_report.py's host/frame)
     imiss, dmiss  I-cache misses, D-cache read misses (speed_report.py's detail report)
 setup is a fingerprint of the bench machine's qemu, toolchain and ROMs (scoreboard.sh): rows of different setups are
@@ -36,7 +37,7 @@ FIXED = ('ENGINE=core PGO=1 TIMINGS=fill=150,write=6,word=3,writeback=30,fastfil
          'tlbspage=20,ifill=200,clockcost=80,lcdperiod=3000,lcdbusy=200,tlbsdram=407,scatter=28 CPI=2.58 MHZ=396 '
          'LAYOUT_SEED=')
 COLUMNS = ['config', 'commit', 'date', 'setup', 'scene', 'frames', 'model_ms', 'model_ms_p95', 'host_insns', 'imiss',
-           'dmiss']
+           'dmiss', 'no_profile']
 METRICS = COLUMNS[5:]
 
 
@@ -65,6 +66,11 @@ def run_row(run):
             engine = f.read().strip()
     except OSError:
         engine = 'noods'
+    try:
+        with open(os.path.join(run, 'nopgo')) as f:   # (tools/speed/bench.sh; none: every module had its profile)
+            nopgo = f.read().split()
+    except OSError:
+        nopgo = []
     rows = read_model_totals(os.path.join(run, 'model.out'))
     cycles = [int(x) for x in rows['frames']]
     insns = [int(x) for x in rows['frame_insns']]
@@ -82,6 +88,7 @@ def run_row(run):
         'host_insns': '%d' % round(sum(insns) / n),
         'imiss': '%d' % round(stat['imiss'] / n),
         'dmiss': '%d' % round(stat['dmiss'] / n),
+        'no_profile': ' '.join(sorted(nopgo)),
     }
 
 
@@ -95,6 +102,8 @@ def scene_lines(path):
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+TIMINGS_TXT = os.path.join(ROOT, 'tools', 'calib', 'stream_timings.txt')
 
 
 def digest(path):
@@ -126,6 +135,12 @@ def config_name(path):
     if stated[1] != actual:
         raise SystemExit('scoreboard: %s changed since config %s was frozen (digest %s, stated %s): give it a new '
                          'name and this digest' % (path, stated[0], actual, stated[1]))
+    with open(TIMINGS_TXT) as f:
+        timings = f.read().strip()
+    if ' TIMINGS=%s ' % timings not in FIXED:
+        raise SystemExit('scoreboard: tools/calib/stream_timings.txt, which bench.sh takes, is not the timings config %s '
+                         'was frozen with (FIXED in scoreboard.py): put them there and give the config a new name and '
+                         'digest' % stated[0])
     return stated[0]
 
 
@@ -228,6 +243,12 @@ def cmd_show(a):
               % (scene, r['model_ms'], r['model_ms_p95'], pct(b['model_ms'], r['model_ms']) if b else '',
                  r['host_insns'], pct(b['host_insns'], r['host_insns']) if b else '', r['imiss'], r['dmiss'],
                  '   (%s)' % b['model_ms'] if b else ''))
+    lost = lambda rs: {m for r in rs.values() for m in r['no_profile'].split()}   # noqa: E731
+    if lost(nr):
+        print('%s was built without the profile of: %s' % (new[0], ' '.join(sorted(lost(nr)))))
+    if base and lost(nr) != lost(br):
+        print('%s was built without the profile of: %s. Part of the change can be the profile, not the code '
+              '(tools/pgo_cc.sh)' % (base[0], ' '.join(sorted(lost(br))) or 'none'))
 
 
 def main(argv=None):

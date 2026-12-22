@@ -270,9 +270,15 @@ def print_table(runs):
           '(whole frame); ARM9/ARM7: share of host instructions inside that CPU\'s opcodes (split builds); then '
           'shares by function' % (CPI, MHZ))
     # the engine measured (calc_speed.sh's RUN/engine): the noise bands hold for the engine they were measured with
-    engines = {run_engine(run) for run in runs} - {None}
-    if engines:
-        print('engine: %s' % (engines.pop() if len(engines) == 1 else 'mixed'))
+    engines = {}
+    for run in runs:
+        engines.setdefault(run_engine(run), []).append(os.path.basename(run.rstrip('/')))
+    if len(engines) == 1:
+        if None not in engines:
+            print('engine: %s' % next(iter(engines)))
+    else:   # (one line for each, with its scenes: the compare tools judge scene by scene)
+        for engine, scenes in engines.items():
+            print('engine: %s %s' % (engine or 'unknown', ' '.join(scenes)))
     nopgo = set().union(*(run_nopgo(run) for run in runs))
     if nopgo:
         print('no-profile: %s' % ' '.join(sorted(nopgo)))
@@ -287,13 +293,26 @@ def read_table(path):
     return rows
 
 
-def table_engine(path):
-    """The engine a bench.sh table states (its "engine: NAME" line, print_table); None for a table from before it did"""
+def table_engines(path, default=None):
+    """{scene: engine} of a bench.sh table (print_table): its "engine: NAME" line, or its "engine: NAME SCENE..." lines
+    when the scenes differ. default (None: not known) for a table or a scene that states none"""
+    engines = dict.fromkeys(read_table(path), default)
     for line in open(path):
         f = line.split()
-        if len(f) == 2 and f[0] == 'engine:':
-            return f[1]
-    return None
+        if f[:1] == ['engine:'] and len(f) > 1 and f[1] not in ('mixed', 'unknown'):   # (mixed: an older table's)
+            engines.update(dict.fromkeys(f[2:] or engines, f[1]))
+    return engines
+
+
+def pair_engines(base_path, new_path, default=None):
+    """{scene: (its engine in the base, in the new table)} for the scenes in both"""
+    base, new = table_engines(base_path, default), table_engines(new_path, default)
+    return {s: (base[s], new[s]) for s in base if s in new}
+
+
+def differ(pair):
+    """Are the two sides known to be of different engines or configurations?"""
+    return None not in pair and pair[0] != pair[1]
 
 
 def table_nopgo(path):
@@ -323,15 +342,22 @@ def noise(tables):
     """The noise band (issue #11) from bench.sh tables of one source linked in several orders (noise_band.sh): per
     scene in all of them, the spread (max - min) of host/frame and of msModel, in percent of the median"""
     runs = [read_table(t) for t in tables]
-    engines = sorted({table_engine(t) or 'not stated' for t in tables})
-    if len(engines) > 1:
-        sys.exit('speed_report --noise: the tables are of different engines (%s)' % ', '.join(engines))
+    stated = [table_engines(t, 'not stated') for t in tables]
+    for name in runs[0]:
+        names = sorted({s[name] for s in stated if name in s})
+        if len(names) > 1:
+            sys.exit('speed_report --noise: the tables are of different engines (%s: %s)' % (name, ', '.join(names)))
+    # noise.txt states one engine: the scenes of another configuration (their own settings) get no band
+    engines = [e for e, _ in collections.Counter(stated[0].values()).most_common()]
+    other = [name for name in runs[0] if stated[0][name] != engines[0]]
+    if other:
+        print('no band for %s: not %s' % (', '.join(other), engines[0]), file=sys.stderr)
     print('# scene         host%%    ms%%  ms_spread  layouts  (tools/speed/noise_band.sh; %s)'
           % ' '.join(os.path.basename(t) for t in tables))
     if engines[0] != 'not stated':
         print('# engine: %s' % engines[0])
     for name in runs[0]:
-        if not all(name in r for r in runs):
+        if name in other or not all(name in r for r in runs):
             continue
         hs, ms_ = sorted(r[name][0] for r in runs), sorted(r[name][1] for r in runs)
         mh, mm = hs[len(hs) // 2], ms_[len(ms_) // 2]
@@ -397,12 +423,17 @@ def verdict(dm, band):
 def compare(base_path, new_path, pct, engine=None):
     """engine: the engine of a table that does not state its own (one from before bench.sh's tables did)"""
     base, new = read_table(base_path), read_table(new_path)
-    engines = [table_engine(base_path) or engine, table_engine(new_path) or engine]
-    if None not in engines and engines[0] != engines[1]:
-        print('not comparable: %s is of %s, %s of %s (tools/speed/shipped.txt). Bench both the same way'
-              % (base_path, engines[0], new_path, engines[1]))
+    engines = pair_engines(base_path, new_path, engine)
+    apart = {name: pair for name, pair in engines.items() if differ(pair)}
+    for pair in dict.fromkeys(apart.values()):
+        print('not comparable%s: %s is of %s, %s of %s (tools/speed/shipped.txt). Bench both the same way'
+              % ('' if len(apart) == len(engines) else ' (%s)' % ', '.join(n for n in apart if apart[n] == pair),
+                 base_path, pair[0], new_path, pair[1]))
+    if apart and len(apart) == len(engines):
         return 1
-    bands, why = bands_for(engines)
+    judged = {name: bands_for(pair) for name, pair in engines.items() if name not in apart}
+    bands = {name: b[name] for name, (b, _) in judged.items() if name in b}
+    why = next((w for _, w in judged.values() if w), None)
     bad = 0
     faster, unbanded = [], []
     print('%-15s %11s %11s %7s %8s %8s %7s %6s  %s' % ('scene', 'base host', 'new host', 'delta', 'base ms', 'new ms',
@@ -411,6 +442,8 @@ def compare(base_path, new_path, pct, engine=None):
         if name not in new:
             print('%-15s missing from %s' % (name, new_path))
             bad += 1
+            continue
+        if name in apart:
             continue
         nh, nm = new[name]
         dh, dm = 100.0 * (nh - bh) / max(1, bh), 100.0 * (nm - bm) / max(1e-9, bm)
@@ -435,7 +468,7 @@ def compare(base_path, new_path, pct, engine=None):
         print(note)
     if bands and unbanded:
         print('no band, so not judged: %s (tools/speed/noise_band.sh %s)' % (', '.join(unbanded), ' '.join(unbanded)))
-    return 1 if bad else 0
+    return 1 if bad or apart else 0
 
 
 def main():

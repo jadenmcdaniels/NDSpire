@@ -16,7 +16,7 @@ if [ -z "$CAPMEM_IN" ]; then d=$(cd "$(dirname "$0")" && pwd); while [ ! -x "$d/
 # which win; a scene line with a jit= word names all of its settings and gets none of them), with the calibrated memory timings (tools/calib/stream_timings.txt) and the
 # profile-guided binary (make arm-pgo). For another configuration: SHIPPED=0 (the scene lines alone: the interpreter
 # and the exact 3D renderer), TIMINGS=..., PGO=0 (make arm-qemu's binary), CORE_ARMBIN=FILE (a binary of your own).
-# The table's "engine:" line says which it was: core/shipped-N, or core/bare for the scene lines alone, then what else
+# The table's "engine:" line (one per configuration, with its scenes, when they differ) says which it was: core/shipped-N, or core/bare for the scene lines alone, then what else
 # differs: +scene (a scene line changes a setting), +nopgo, +timings-HASH, +armbin. Tables of two names are not compared.
 # Its "no-profile:" line names the modules built without their counters (tools/pgo_cc.sh): their code differs for that.
 # Needs the Ndless toolchain (. "$NSPIRE_TOOLS") and the qemu-arm with plugins (QEMU=...).
@@ -79,16 +79,17 @@ while read -r name rom frames measure args; do
     if [ "${ENGINE:-noods}" = core ]; then
         config=${BASE_CONFIG:-bare}
         if [ -n "$SHIPPED_ARGS" ]; then
-            case " $args " in
-                *" $SHIPPED_ARGS "*) ;;
-                *" jit="*) config=bare;;
-                *)
-                    for word in $args; do
-                        case "$word" in args=*|keys=*|state=*) continue;; esac   # (the scene's input, not a setting)
-                        case " $SHIPPED_ARGS " in *" $word "*) ;; *) config=$BASE_CONFIG+scene;; esac
-                    done
-                    args="$SHIPPED_ARGS $args";;   # (the last value of a word wins: the scene's)
-            esac
+            own=" $args " whole=
+            # a line that names the shipped settings whole (scoreboard.txt): what is left of it are its own words
+            case "$own" in *" $SHIPPED_ARGS "*) whole=1 own="${own/" $SHIPPED_ARGS "/ }";; esac
+            if [ -z "$whole" ] && [[ "$own" == *" jit="* ]]; then config=bare
+            else
+                for word in $own; do
+                    case "$word" in args=*|keys=*|state=*) continue;; esac   # (the scene's input, not a setting)
+                    case " $SHIPPED_ARGS " in *" $word "*) ;; *) config=$BASE_CONFIG+scene;; esac
+                done
+                args="$SHIPPED_ARGS $own"   # (the last value of a word wins: the scene's)
+            fi
         fi
         config+=$VARIANT
     fi

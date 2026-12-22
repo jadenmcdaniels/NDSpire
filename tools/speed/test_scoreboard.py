@@ -65,8 +65,8 @@ class Rows(unittest.TestCase):
 
     def test_csv_command(self):
         out = run_cli('csv', make_run(self.root, 'a', 'nsmb'))
-        self.assertEqual(out.splitlines(), ['scene,frames,model_ms,model_ms_p95,host_insns,imiss,dmiss',
-                                            'nsmb,100,11.00,20.00,1000,300,50'])
+        self.assertEqual(out.splitlines(), ['scene,frames,model_ms,model_ms_p95,host_insns,imiss,dmiss,no_profile',
+                                            'nsmb,100,11.00,20.00,1000,300,50,'])
 
     def test_add_replaces_the_commits_rows_only(self):
         self.add('aaaa', '2026-12-01', 'a1')
@@ -92,6 +92,17 @@ class Rows(unittest.TestCase):
         self.assertEqual(nsmb[:3], ['nsmb', '9.00', '9.00'])
         self.assertEqual(nsmb[3], '-55.0%')   # 20 -> 9 ms
         self.assertEqual(nsmb[5], '-10.0%')   # 1000 -> 900 instructions
+
+    def test_show_names_a_lost_profile(self):
+        self.add('aaaa', '2026-12-01', 'a')
+        self.add('bbbb', '2026-12-02', 'b')
+        self.assertNotIn('profile', run_cli('show', self.csv))
+        run = make_run(self.root, 'c', 'nsmb')
+        (Path(run) / 'nopgo').write_text('interp gpu_3d\n')
+        run_cli('add', self.csv, '--config', 'calc-1', '--commit', 'cccc', '--date', '2026-12-03', '--setup', 's1', run)
+        out = run_cli('show', self.csv)
+        self.assertIn('cccc was built without the profile of: gpu_3d interp', out)
+        self.assertIn('bbbb was built without the profile of: none', out)
 
     def test_show_two_commits_and_one(self):
         self.add('aaaa111', '2026-12-01', 'a')
@@ -142,6 +153,15 @@ class Digest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             scoreboard.config_name(self.variant(text.replace('render=1', 'render=2', 1)))
 
+    def test_other_timings_are_refused(self):
+        with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as f:
+            f.write('fill=118,write=6\n')
+        self.addCleanup(os.unlink, f.name)
+        self.addCleanup(setattr, scoreboard, 'TIMINGS_TXT', scoreboard.TIMINGS_TXT)
+        scoreboard.TIMINGS_TXT = f.name
+        with self.assertRaisesRegex(SystemExit, 'stream_timings'):
+            scoreboard.config_name(str(HERE / 'scoreboard.txt'))
+
     def test_comments_and_spacing_change_nothing(self):
         text = (HERE / 'scoreboard.txt').read_text()
         same = self.variant('# a note\n' + text.replace('nsmb games', 'nsmb        games', 1))
@@ -173,6 +193,35 @@ class Shipped(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn('not comparable', out.getvalue())
         self.assertNotIn('nsmb', out.getvalue())
+
+    def test_scenes_of_their_own_configuration(self):
+        def table(second, ms):
+            with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as f:
+                f.write('nsmb 300 1000 1.0 %.1f 0 0 0 - -\nmkds 300 1000 1.0 %.1f 0 0 0 - -\n'
+                        'engine: core/shipped-1 nsmb\nengine: %s mkds\n' % (ms, ms, second))
+            self.addCleanup(os.unlink, f.name)
+            return f.name
+
+        def compare(*tables):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                return speed_report.compare(*tables, 1.0), out.getvalue()
+        rc, out = compare(table('core/bare', 20), table('core/bare', 10))
+        self.assertEqual((rc, out.count('-50.00%')), (0, 2))
+        rc, out = compare(table('core/bare', 20), table('core/bare+nopgo', 10))
+        self.assertEqual((rc, out.count('-50.00%')), (1, 1))
+        self.assertIn('not comparable (mkds)', out)
+
+    def test_a_table_of_two_configurations_names_both(self):
+        with tempfile.TemporaryDirectory() as root:
+            runs = [make_run(root, 'l', s) for s in ('nsmb', 'mkds')]
+            for run, config in zip(runs, ('shipped-1', 'shipped-1+scene')):
+                (Path(run) / 'config').write_text(config + '\n')
+            table = os.path.join(root, 't.txt')
+            with open(table, 'w') as f, contextlib.redirect_stdout(f):
+                speed_report.print_table(runs)
+            self.assertEqual(speed_report.table_engines(table),
+                             {'nsmb': 'core/shipped-1', 'mkds': 'core/shipped-1+scene'})
 
     def test_one_configuration_is(self):
         out = io.StringIO()

@@ -16,7 +16,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'speed'))
-from speed_report import bands_for, nopgo_note, table_engine, verdict  # noqa: E402
+from speed_report import bands_for, differ, nopgo_note, pair_engines, verdict  # noqa: E402
 
 THRESHOLD = float(os.environ.get('THRESHOLD', '1.0'))
 
@@ -50,15 +50,21 @@ def main():
     base, pr = read_table(a.base), read_table(a.pr)
     if not base or not pr:
         sys.exit('bench_compare: no scene rows in %s' % (a.base if not base else a.pr))
-    engines = [table_engine(a.base) or a.engine, table_engine(a.pr) or a.engine]
-    if None not in engines and engines[0] != engines[1]:
-        print('Not compared: %s was benched as %s and %s as %s (tools/speed/shipped.txt), so a difference would not be '
-              'the change\'s. %s alone:\n' % (base_name, engines[0], pr_name, engines[1], pr_name))
+    engines = pair_engines(a.base, a.pr, a.engine)
+    apart = {scene: pair for scene, pair in engines.items() if differ(pair)}
+    for pair in dict.fromkeys(apart.values()):
+        print('Not compared%s: %s was benched as %s and %s as %s (tools/speed/shipped.txt), so a difference would not be '
+              'the change\'s.\n' % ('' if len(apart) == len(engines) else ' (%s)' % ', '.join(
+                  s for s in apart if apart[s] == pair), base_name, pair[0], pr_name, pair[1]))
+    if apart and len(apart) == len(engines):
+        print('%s alone:\n' % pr_name)
         print('| scene | host/frame | ms/frame |\n|---|---:|---:|')
         for scene, (insns, ms) in pr.items():
             print('| %s | %.0f | %.2f |' % (scene, insns, ms))
         return
-    bands, why = bands_for(engines)
+    judged = {scene: bands_for(pair) for scene, pair in engines.items() if scene not in apart}
+    bands = {scene: b[scene] for scene, (b, _) in judged.items() if scene in b}
+    why = next((w for _, w in judged.values() if w), None)
     out = ['| scene | host/frame %s | host/frame %s | change | ms/frame %s | ms/frame %s | change | noise band |'
            % (base_name, pr_name, base_name, pr_name),
            '|---|---:|---:|---:|---:|---:|---:|---|']
@@ -71,6 +77,9 @@ def main():
                 '%.2f' % b[1] if b else '-', '%.2f' % p[1] if p else '-'))
             continue
         (bi, bm), (pi, pm) = base[scene], pr[scene]
+        if scene in apart:
+            out.append('| %s | %.0f | %.0f | | %.2f | %.2f | | not compared |' % (scene, bi, pi, bm, pm))
+            continue
         dm = pct(bm, pm)
         mark = ' :warning:' if dm > THRESHOLD else ''
         if mark:

@@ -6,7 +6,8 @@ if [ -z "$CAPMEM_IN" ]; then d=$(cd "$(dirname "$0")" && pwd); while [ ! -x "$d/
 # BIN: an arm-qemu program (build it with `make arm-qemu LOCKSTEP=1` for the store log and keep a copy: the next
 # plain `make arm-qemu` relinks build/arm-qemu/nds4nspire.elf) or build/pc/nds4nspire-headless. Scenes: the homebrew
 # ROMs of tools/speed/scenes.txt from boot, and the three games' bench windows from STATES/GAME/boot.state (a bench
-# run directory, default the newest build/speed-arm/runs/*/mkds/boot.state's parent). JOBS at a time (default 4).
+# run directory, default the newest build/speed-arm/runs/*/mkds/boot.state's parent), saved again without the sound HLE
+# when the run had it (tools/cpu/lock_state.sh). JOBS at a time (default 4).
 # Prints per scene the comparisons made and "0 diverged", or the first divergence; exit 1 on any. BOTH="ARGS": more
 # arguments for every scene (ev1: a class S switch; both machines get it).
 cd "$(dirname "$0")/../.." || exit 2
@@ -19,6 +20,11 @@ D=build/jit/lock/$LABEL; mkdir -p "$D"
 one() {   # name rom frames args...
     local n=$1 rom=$2 fr=$3; shift 3
     ln -sfn "$(realpath "$ROMS/$rom")" "$D/$n.nds"
+    if [ -n "$run" ]; then
+        local state
+        state=$(tools/cpu/lock_state.sh "$run" "$D/$n.state" 2>&1) || { echo "$n: 0 comparisons; $state"; return; }
+        set -- "$@" "loadstate=$state"
+    fi
     printf '%s\n' quiet=1 slices=1 audio=1 jit=1 jitlock=1 ${BOTH:-} "$@" > "$D/$n.args"
     case "$BIN" in *.elf) "$QEMU" -cpu arm926 "$BIN" "$D/$n.nds" "$fr" "args=$D/$n.args" > "$D/$n.out" 2> "$D/$n.err";;
     *) "$BIN" "$D/$n.nds" "$fr" "args=$D/$n.args" > "$D/$n.out" 2> "$D/$n.err";; esac
@@ -31,9 +37,10 @@ want() { [ $# -eq 1 ] && return 0; local n=$1; shift; printf '%s\n' "$@" | grep 
 out=$D/summary.txt; : > "$out"
 while read -r name rom frames measure args; do
     case "$name" in ''|'#'*) continue;; esac
+    run=
     case "$name" in mkds|nsmb|platinum|nsmb-intro|nsmb-intro2)   # (stage 5: the opening cutscene's windows too, no keys)
         [ -e "$STATES/$name/boot.state" ] || continue
-        set_args="loadstate=$STATES/$name/boot.state"
+        run=$STATES/$name set_args=
         [ -e "tests/suites/noods_games/$name.keys" ] && set_args="args=tests/suites/noods_games/$name.keys $set_args";;
     *)  case "$rom" in games/*|mkds.nds|nsmb.nds|platinum.nds) continue;; esac
         set_args=$args; [ "$set_args" = - ] && set_args=;;
