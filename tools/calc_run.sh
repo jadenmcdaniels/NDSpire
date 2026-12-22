@@ -213,10 +213,15 @@ if [ "$use_nn" = 1 ]; then
 fi
 [ "$sent" = 1 ] || give "$OUT/job.txt" "$DIR/$P""_job.txt.tns" || job_arrived || { echo "could not send the job (if the server is up, the calculator's link has stopped answering: the known fault, see docs/CALC-AUTOTEST.md; Esc on the calculator, then start the server again)" >&2; exit 2; }
 echo "job sent ($(tr -s '\n' ' ' < "$JOB"))"
+# (the server is about to leave the bus for the job: a look at the service just then goes unanswered, and costs one
+# of the link's sessions. A job it refuses never leaves the bus: 5 s, then the first look.)
+if [ "$use_nn" = 1 ]; then for _ in 1 2 3 4 5; do on_bus || break; sleep 1; done; fi
 
 RES=$OUT/result.txt
 rm -f -- "$RES"
 start=$(date +%s)
+nn_fails=0 nn_absent=0
+nn_reading=0            # seconds spent in reads of a result over the data channel: not counted against the wait
 while :; do
     # The server takes the calculator off the USB bus for the job and puts it back when the result is there: while
     # it is gone nothing is sent (a transfer would hang; a port reset then loses the calculator until the cable is
@@ -224,12 +229,13 @@ while :; do
     if on_bus && [ "$use_nn" = 1 ]; then
         # the result over the data channel: a new seq is a new result, read whole by that seq
         # A look is a status and, when it names a new result, that result's read. A look the service leaves
-        # unanswered counts; after NN_FAILS in a row the file names are read, well inside SLACK. A look that finds no
-        # calculator to connect to (just back on the bus) counts apart, and 10 of those in a row do the same.
-        look=ok
+        # unanswered counts; after NN_FAILS in a row the file names are read. A look that finds no calculator to
+        # connect to (just back on the bus) counts apart, and 10 of those in a row do the same.
         seq=$(nn_seq); nn_rc=$?
         if [ "$nn_rc" = 0 ] && [ "$seq" != 0 ] && [ "$seq" != "$seq0" ]; then
+            t0=$(date +%s)
             timeout "$NN_RT" "$NN" result "$RES" "$seq" 2> "$OUT/nn_result.txt"; nn_rc=$?
+            nn_reading=$(( nn_reading + $(date +%s) - t0 ))
             if [ "$nn_rc" = 0 ]; then
                 if mine "$RES"; then echo "(the result came over the data channel: $(wc -c < "$RES") bytes)"; break; fi
                 echo "note: a result that is not this job's dropped ($(sed -n 2p "$RES"))"
@@ -241,15 +247,15 @@ while :; do
         fi
         case $nn_rc in
             0|3) nn_fails=0; nn_absent=0 ;;
-            2) nn_absent=$(( ${nn_absent:-0} + 1 )) ;;
-            *) nn_fails=$(( ${nn_fails:-0} + 1 )) ;;
+            2) nn_absent=$(( nn_absent + 1 )) ;;
+            *) nn_fails=$(( nn_fails + 1 )) ;;
         esac
-        if [ "${nn_fails:-0}" -ge "$NN_FAILS" ] || [ "${nn_absent:-0}" -ge 10 ]; then
+        if [ "$nn_fails" -ge "$NN_FAILS" ] || [ "$nn_absent" -ge 10 ]; then
             use_nn=0
             echo "note: the data channel stopped answering: the file names are read" >&2
-        else
-            sleep 3
+            continue   # (at once, whatever the time: the wait is not ended before a look at them)
         fi
+        sleep 3
     elif on_bus; then
         if take_result "$RES"; then
             if mine "$RES"; then break; fi
@@ -258,9 +264,16 @@ while :; do
         fi
         sleep 3
     else
+        nn_fails=0 nn_absent=0   # (gone for the job: what went unanswered before it says nothing of after it)
         sleep 1
     fi
-    if [ $(( $(date +%s) - start )) -ge $(( timeout_s + SLACK )) ]; then
+    if [ $(( $(date +%s) - start - nn_reading )) -ge $(( timeout_s + SLACK )) ]; then
+        # never given up on without a look at the file names: the result may be there
+        if [ "$use_nn" = 1 ] && on_bus; then
+            use_nn=0
+            echo "note: no result over the data channel in time: the file names are read" >&2
+            continue
+        fi
         if on_bus && connected && ! ping_server; then
             echo "the calculator answers but the server is gone: the job hung and the watchdog restarted it" >&2
             echo "(start _NDSpire_autotest again; it will report the job)" >&2

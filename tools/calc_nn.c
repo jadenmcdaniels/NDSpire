@@ -3,14 +3,16 @@
  *
  *   calc_nn ping                    "ndspire" and the protocol's version, if the service answers
  *   calc_nn status                  "state waiting|running seq N total N file N jobs N" (seq: the result held, 0 none)
- *   calc_nn result [FILE] [SEQ]     the result held (or only result SEQ), whole, to FILE ("-" or none: standard output)
+ *   calc_nn result [FILE] [SEQ]     the result held (or only result SEQ), whole, to FILE ("-" or none: standard output);
+ *                                   the server is then told, and deletes the file names it made of the same result
  *   calc_nn job FILE                FILE's text to the server as a job, in place of the job file
  *   calc_nn pad N                   for testing the link: a request of N bytes the server does not know (it answers 'E')
  *   calc_nn many N                  for testing the link: N connections in one run of this tool
  *
  * CALC_NN_CHUNK: a result's bytes asked for in one answer (default 240, one small link packet; up to 1400 on a
  * CX II: one answer of 309 bytes arrived whole, 2026-12-21).
- * CALC_NN_WAIT: seconds the handshake or one answer may take (default 15, 0 no limit).
+ * CALC_NN_WAIT: seconds the handshake or one answer may take (default 15, 0 no limit). What comes after the command's
+ * work is done (the disconnect) gets 5 at most, and running out of them does not change the exit code.
  * CALC_NN_TRACE: the steps to standard error ([init], [write], [read]): where a call that never returns was.
  * Exit: 0 done, 1 the service did not answer or refused, 2 usage or no calculator, 3 result: there is none, or not SEQ.
  *
@@ -37,13 +39,32 @@ static nspire_handle_t *handle;
 /* A call into libnspire that does not come back: when the calculator's link stands still its handshake waits up to
  * 10 times 60 s. After WAIT_S (CALC_NN_WAIT) without an answer the tool says so and ends (exit 1). */
 #define WAIT_S 15
+#define AFTER_S 5   /* the same once the command's work is done (its_done) */
 static unsigned wait_s = WAIT_S;
+static volatile sig_atomic_t exit_code = 1;
 static void too_long(int sig)
 {
     static const char m[] = "the calculator's link did not answer in time (docs/CALC-CHANNEL.md, \"The link's limit\")\n";
     (void) sig;
     if (write(2, m, sizeof m - 1) < 0) { }
-    _exit(1);
+    _exit(exit_code);
+}
+
+/* The command's work is done and its exit code known: what is still said to the calculator cannot change it, and
+ * may not take long. (Standard output is written out here: _exit does not.) */
+static void its_done(int code)
+{
+    fflush(stdout);
+    exit_code = code;
+    if (!wait_s || wait_s > AFTER_S) wait_s = AFTER_S;
+}
+
+/* On a CX II the disconnect waits for the calculator's answer as every packet does: up to 10 times 60 s. */
+static void disconnect(void)
+{
+    alarm(wait_s);
+    service_disconnect(handle);
+    alarm(0);
 }
 
 static uint32_t be32(const uint8_t *b) { return (uint32_t) b[0] << 24 | (uint32_t) b[1] << 16 | (uint32_t) b[2] << 8 | b[3]; }
@@ -138,6 +159,14 @@ static int do_result(const char *path, uint32_t want_seq)
     if (out != stdout) bad |= fclose(out) != 0; else bad |= fflush(out) != 0;
     if (bad) { fprintf(stderr, "could not write the result\n"); return 2; }
     fprintf(stderr, "result %lu: %lu bytes\n", (unsigned long) seq, (unsigned long) at);
+    /* The server may delete its file names of this result now. No answer, or 'E' from an older server: they stay,
+     * and tools/calc_run.sh deletes them before its next job. */
+    its_done(0);
+    uint8_t req[5] = { 'D' };
+    put32(req + 1, seq);
+    alarm(wait_s);
+    if (!data_write(handle, req, sizeof req)) data_read(handle, a, sizeof a, &got);
+    alarm(0);
     return 0;
 }
 
@@ -194,8 +223,10 @@ static int do_many(const char *arg)
     for (i = 0; i < n; i++) {
         if (i && service_connect(handle, NN_SID)) break;
         if (do_ping_quiet()) break;
-        service_disconnect(handle);
+        disconnect();
+        fprintf(stderr, "\r%lu", i + 1);   /* (how far it came, when the next one never returns) */
     }
+    fprintf(stderr, "\n");
     printf("many: %lu of %lu answered\n", i, n);
     return i == n ? 0 : 1;
 }
@@ -226,7 +257,8 @@ int main(int argc, char **argv)
     else if (!strcmp(cmd, "pad")) result = do_pad(argv[2]);
     else if (!strcmp(cmd, "many")) result = do_many(argv[2]);
     else result = do_job(argv[2]);
-    service_disconnect(handle);
+    its_done(result);
+    disconnect();
     nspire_free(handle);
     return result;
 }

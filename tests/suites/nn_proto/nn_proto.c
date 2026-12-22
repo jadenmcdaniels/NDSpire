@@ -139,6 +139,29 @@ void suite_run(void)
     nn_result_end(&p, 1, 1);
     CHECK_EQ_U32(p.seq, 2);
 
+    /* "the PC has it": only of the result held, and by its number */
+    uint8_t d[5] = { 'D', 0, 0, 0, 2 };
+    CHECK_EQ_U32(p.done, 0);
+    k = ask(d, 4);
+    CHECK(k == 2 && out[0] == 'E' && out[1] == NN_E_SHORT);
+    d[4] = 0;
+    k = ask(d, 5);
+    CHECK(k == 2 && out[0] == 'E' && out[1] == NN_E_RANGE);
+    d[4] = 4;
+    k = ask(d, 5);
+    CHECK(k == 1 && out[0] == 'B');
+    CHECK_EQ_U32(p.done, 0);
+    d[4] = 2;
+    k = ask(d, 5);
+    CHECK(k == 1 && out[0] == 'D');
+    CHECK_EQ_U32(p.done, 2);
+    p.done = 0;
+    nn_result_begin(&p);   /* (being changed: not the one the PC has) */
+    k = ask(d, 5);
+    CHECK(k == 1 && out[0] == 'B');
+    nn_result_end(&p, 1, 1);
+    CHECK_EQ_U32(p.done, 0);
+
     /* a job in pieces */
     for (uint32_t i = 0; i < sizeof job; i++) job[i] = (char) ('a' + i % 26);
     CHECK(!nn_job_take(&p, text, sizeof text));
@@ -206,7 +229,7 @@ void suite_run(void)
         uint8_t r[NN_REQUEST_MOST];
         size_t n = (size_t) rand() % (NN_REQUEST_MOST + 1);
         for (size_t j = 0; j < n; j++) r[j] = (uint8_t) rand();
-        if (n && (i & 1)) r[0] = "PSRJ"[(i >> 1) & 3];
+        if (n && (i & 1)) r[0] = "PSRJD"[(i >> 1) % 5];
         k = ask(r, n);
         if (p.job_ready) { CHECK(p.job_total <= NN_JOB_MOST && p.job_len == p.job_total); nn_job_take(&p, text, sizeof text); }
         if (p.job_len > p.job_total || p.job_total > NN_JOB_MOST) { CHECK(!"the job's counts left their bounds"); break; }

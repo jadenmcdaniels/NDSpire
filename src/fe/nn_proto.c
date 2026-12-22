@@ -80,6 +80,17 @@ static size_t job(nn_proto_t *p, const uint8_t *req, size_t n, uint8_t *out)
     return 3;
 }
 
+static size_t done(nn_proto_t *p, const uint8_t *req, size_t n, uint8_t *out)
+{
+    if (n < 5) return error(p, out, NN_E_SHORT);
+    uint32_t seq = be32(req + 1);
+    if (!seq || (seq & 1)) return error(p, out, NN_E_RANGE);   /* (never a result's number) */
+    if (seq != p->seq) return busy(p, out);
+    p->done = seq;
+    out[0] = 'D';
+    return 1;
+}
+
 size_t nn_proto_request(nn_proto_t *p, const uint8_t *req, size_t n, uint8_t *out)
 {
     p->reqs++;
@@ -93,6 +104,7 @@ size_t nn_proto_request(nn_proto_t *p, const uint8_t *req, size_t n, uint8_t *ou
     case 'S': return status(p, out);
     case 'R': return result(p, req, n, out);
     case 'J': return job(p, req, n, out);
+    case 'D': return done(p, req, n, out);
     default:  return error(p, out, NN_E_UNKNOWN);
     }
 }

@@ -607,32 +607,64 @@ static int parse_job(char *text)
 /* The result made visible whole: stdout and stderr moved off the files (closing them, not the streams: closing
  * stdout itself hung the quit on the calculator), the part renamed. */
 static uint32_t out_seq;
+static nn_proto_t nn;   /* the data channel's (EXPERIMENT, below) */
+static int nn_on;
 
 /* The result to the PC without a download: while the server runs, the OS never finishes sending a file (any file:
  * the transfer hangs, and uploads after it too, until the server quits), but folder listings and uploads work. So
  * the result's bytes go out as the names of empty files, OUT_BYTES of them in each:
  * ndspire_autotest_oSEQ_NNN_HEX.tns, then ndspire_autotest_oSEQ_end_COUNT.tns. The PC reads a listing, puts the
  * pieces together and deletes them (tools/calc_run.sh). The whole result stays in the result file as before. */
-static void names_put(const char *text, size_t n)
+static char names_text[OUT_MOST];   /* what the last names hold, to make them again (names_drop) */
+static size_t names_n;
+static uint32_t names_nn;           /* the data channel's seq of the same result; 0: not held there */
+
+/* The name of the piece at byte at; at names_n or past it: the end's */
+static const char *names_name(size_t at)
 {
     static char name[420];
     static const char hex[] = "0123456789abcdef";
-    size_t count = 0;
+    if (at >= names_n) {
+        snprintf(name, sizeof name, "%s" OUT_PREFIX "%lu_end_%u.tns", dir, (unsigned long) out_seq,
+                 (unsigned) ((names_n + OUT_BYTES - 1) / OUT_BYTES));
+        return name;
+    }
+    char h[2 * OUT_BYTES + 1];
+    size_t k = names_n - at < OUT_BYTES ? names_n - at : OUT_BYTES;
+    for (size_t i = 0; i < k; i++) {
+        h[2 * i] = hex[(unsigned char) names_text[at + i] >> 4];
+        h[2 * i + 1] = hex[names_text[at + i] & 15];
+    }
+    h[2 * k] = 0;
+    snprintf(name, sizeof name, "%s" OUT_PREFIX "%lu_%03u_%s.tns", dir, (unsigned long) out_seq, (unsigned) (at / OUT_BYTES), h);
+    return name;
+}
+
+static void names_put(const char *text, size_t n)
+{
+    names_n = n < OUT_MOST ? n : OUT_MOST;   /* (never more: result_names and status_text keep to it) */
+    memcpy(names_text, text, names_n);
+    names_nn = nn_on ? nn.seq : 0;
     /* SEQ is the clock's seconds (the one before + 1 if that is not past it), not a count from 1: pieces a PC did
      * not delete before a restart of the server are then never mixed with, or taken for newer than, the ones after */
     out_seq = out_seq + 1 > RTC_S ? out_seq + 1 : RTC_S;
-    for (size_t at = 0; at < n; at += OUT_BYTES, count++) {
-        char h[2 * OUT_BYTES + 1];
-        size_t k = n - at < OUT_BYTES ? n - at : OUT_BYTES;
-        for (size_t i = 0; i < k; i++) { h[2 * i] = hex[(unsigned char) text[at + i] >> 4]; h[2 * i + 1] = hex[text[at + i] & 15]; }
-        h[2 * k] = 0;
-        snprintf(name, sizeof name, "%s" OUT_PREFIX "%lu_%03u_%s.tns", dir, (unsigned long) out_seq, (unsigned) count, h);
-        FILE *f = fopen(name, "wb");
+    for (size_t at = 0; at < names_n; at += OUT_BYTES) {
+        FILE *f = fopen(names_name(at), "wb");
         if (f) fclose(f);
     }
-    snprintf(name, sizeof name, "%s" OUT_PREFIX "%lu_end_%u.tns", dir, (unsigned long) out_seq, (unsigned) count);
-    FILE *f = fopen(name, "wb");
+    FILE *f = fopen(names_name(names_n), "wb");   /* the end's, last */
     if (f) fclose(f);
+}
+
+/* The last result's names deleted here, when the PC has said it has that result over the data channel ('D'). Left
+ * to the PC each is a session of its own, up to 65 for one result, and the calculator's link stops after some 60
+ * (docs/CALC-CHANNEL.md, "The link's limit"). The end's first: the PC takes no result without it. */
+static void names_drop(void)
+{
+    remove(names_name(names_n));
+    for (size_t at = 0; at < names_n; at += OUT_BYTES) remove(names_name(at));
+    names_n = 0;
+    names_nn = 0;
 }
 
 static void result_names(void)
@@ -701,7 +733,6 @@ static void result_names(void)
 #define NN_WRITE_S   70u       /* write nobody takes ends by itself after about a minute) */
 typedef int16_t (*nn_read_fn)(nn_ch_t ch, uint32_t timeout_ms, void *buf, uint32_t size, uintptr_t got);
 typedef int16_t (*nn_write_fn)(nn_ch_t ch, void *buf, uint32_t size);
-static nn_proto_t nn;
 static nn_read_fn nn_read;     /* the channel's read (the entry's target) */
 static nn_write_fn nn_write;
 static uint8_t nn_req[2][NN_REQUEST_MOST + 2], nn_out[2][NN_ANSWER_MOST];   /* the callbacks': one pair a connection */
@@ -712,7 +743,7 @@ static volatile int nn_leave, nn_last_rc;
  * file's name at the exit (nn_note), before the service is stopped. */
 static volatile uint32_t nn_at[2], nn_ins, nn_outs, nn_dry;
 static volatile int nn_last_wrc;
-static int nn_on, nn_start_rc, nn_stop_rc;
+static int nn_start_rc, nn_stop_rc;
 
 /* A syscall's OS address (Ndless's "address of" form of the swi): called at it, a call skips the gateway. */
 #define SYSCALL_ADDRESS(number)                                                          \
@@ -834,7 +865,9 @@ static void nn_note(const char *when)
     if (f) fclose(f);
 }
 
-static void nn_end(void)   /* (at the exit: no call into this program after it) */
+/* At the exit: no call into this program after it. nn_on stays 1 when the OS did not stop the service (at_exit
+ * then keeps the program in memory). */
+static void nn_end(void)
 {
     if (!nn_on) return;
     if (!nn_healing) nn_note("a");   /* as it was when the server decided to quit */
@@ -843,9 +876,13 @@ static void nn_end(void)   /* (at the exit: no call into this program after it) 
     nspire_os_sleep();
     nspire_os_sleep();
     /* (a callback that did not leave: stopped all the same, as gpSP does. The OS's stop then waits for it.) */
-    nn_stop_rc = (int16_t) TI_NN_StopService(NN_SID);
+    for (int tries = 0; tries < 4; tries++) {
+        nn_stop_rc = (int16_t) TI_NN_StopService(NN_SID);
+        if (nn_stop_rc > 0) break;
+        for (int i = 0; i < 4; i++) nspire_os_sleep();
+    }
     if (!left) nn_quiet();
-    nn_on = 0;
+    if (nn_stop_rc > 0) nn_on = 0;
     if (!nn_healing) nn_note("c");
 }
 
@@ -863,7 +900,8 @@ static void nn_heal(void)
     nn_end();
     nn_healing = 0;
     nn_heal_ins = nn_ins;
-    nn_start();
+    if (nn_on) nn_resume();   /* (it did not stop: served as before) */
+    else nn_start();
 }
 
 /* The main task's: the result file into the callbacks' buffer, under a new seq. A file over NN_RESULT_MOST goes in
@@ -997,6 +1035,10 @@ static void at_exit(void)
     }
     usb_attach();
     nn_end();
+    /* The OS did not stop the service, so it still has nn_serve's address: Ndless is told not to free the program,
+     * and a connection finds the callback there (it leaves at once: nn_leave) and not freed memory. The next start's
+     * "nn" then answers rc-6 (a service of that number is there) until the calculator is restarted. */
+    if (nn_on) nl_set_resident();
     care_bright();
     keys_back();
     timer_restore();
@@ -1086,14 +1128,14 @@ static void job_run(char *text, const char *copy)
 {
     if (parse_job(text) < 3) { job_free(); result_status("bad_job", copy); return; }
     /* The job just before this one, again (its job_id): dropped. tools/calc_run.sh sends a job as a file when the
-     * data channel did not say it took it, and it may have: the same job must not run, and go off the bus, twice. */
+     * data channel did not say it took it, and it may have: the same job must not run, and go off the bus, twice.
+     * Only a job that ran counts (last_id is set below): one that was refused may be sent again. */
     static char last_id[sizeof job_id];
     if (job_id[0] && !strcmp(job_id, last_id)) {
         snprintf(scr_last, sizeof scr_last, "a job sent twice (%.32s): run once", job_id);
         job_free();
         return;
     }
-    memcpy(last_id, job_id, sizeof last_id);
     care_bright();
     bat_poll();
     if (low_mv && bat_mv >= 0 && (uint32_t) bat_mv < low_mv) {
@@ -1109,7 +1151,8 @@ static void job_run(char *text, const char *copy)
     if (!nn_quiet()) {
         nn_resume();
         job_free();
-        result_status("link_busy", copy);
+        /* (the PC sent it again as a file meanwhile: that one is run at the next look, and its result is the answer) */
+        if (!file_exists(p_job)) result_status("link_busy", copy);
         return;
     }
     snprintf(scr_job, sizeof scr_job, "%.79s", copy);
@@ -1127,6 +1170,7 @@ static void job_run(char *text, const char *copy)
         nn_resume();
         return;
     }
+    memcpy(last_id, job_id, sizeof last_id);   /* it runs from here */
     freopen(p_err, "wb", stderr);
     printf("autotest_begin\n");
     if (job_id[0]) printf("job_id %s\n", job_id);
@@ -1324,6 +1368,7 @@ int main(int argc, char **argv)
         if (file_exists(p_job)) { run_job(0); contact_s = RTC_S; } else partial = 0;
         if (nn_on && nn.job_ready) { run_job_nn(); contact_s = RTC_S; }
         if (nn.reqs != nn_reqs_seen) { nn_reqs_seen = nn.reqs; contact_s = RTC_S; }   /* (a request is the PC being there) */
+        if (nn.done) { if (nn.done == names_nn) names_drop(); nn.done = 0; }   /* the PC has the result: its names go */
         if (file_exists(p_ping)) { remove(p_ping); pings++; contact_s = RTC_S; }
         if (file_exists(p_cmd)) { run_cmd(); contact_s = RTC_S; } else cmd_partial = 0;
         if (file_exists(p_quit)) { remove(p_quit); break; }

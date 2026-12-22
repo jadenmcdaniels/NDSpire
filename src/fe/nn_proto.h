@@ -20,6 +20,9 @@
  *                                       1..NN_JOB_MOST, pieces in order); have is what is held. With have == total
  *                                       the job is the main task's to take (nn_job_take) and run.
  *                                    -> 'B'                       a job is held and not taken yet
+ *   'D' seq:4                        -> 'D'                       the PC has result seq whole: the server may drop the
+ *                                       other copy it made for the PC (the file names)
+ *                                    -> 'B'                       seq is not the result held
  *   anything else, or one of these cut short or out of place -> 'E' code:1 (NN_E_*)
  *
  * Two tasks use one nn_proto_t: the callback's (nn_proto_request) and the server's main task (the rest). The result
@@ -53,6 +56,8 @@ typedef struct {
     volatile uint32_t state, jobs;
     /* counted by the callback, read by the main task */
     volatile uint32_t reqs, bad, busy;
+    /* the seq the PC said it has ('D'; the main task puts it back to 0 when it has seen it) */
+    volatile uint32_t done;
 } nn_proto_t;
 
 /* The callback's. The answer to request req (n bytes) into out (room NN_ANSWER_MOST): its length, never 0. */

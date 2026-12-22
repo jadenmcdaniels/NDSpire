@@ -124,6 +124,7 @@ the file-name result work as before. One request, one answer, each one link pack
 | `'S'` | `'S'`, state (0 waiting, 1 running), seq, total, file, jobs: the result held is number `seq` (0: none) and `total` bytes; `file` is the result file's length (more than `total` when it is over 64 KB); `jobs` run since the start |
 | `'R'`, seq, at, want | `'R'`, seq, total, then up to `want` bytes (1400 at most) of result `seq` from `at`. seq 0 asks for whichever is held. `'B'` when the result is being changed or is not `seq` any more |
 | `'J'`, at, total, bytes | `'J'`, bytes held: a piece of a job's text (2046 bytes at most, pieces in order, `at` 0 starts one). When all are there the server runs it as a job from the file. `'B'` while an earlier one is not taken yet |
+| `'D'`, seq | `'D'`: the PC has result `seq` whole, and the server deletes the file names it made of it. `'B'` when `seq` is not the one held |
 | anything else | `'E'` and a code (unknown, cut short, out of range, out of order) |
 
 A request is under 255 bytes, so it fits the small packet of every calculator. The PC says how many bytes of a
@@ -150,12 +151,20 @@ small packet until bigger ones have been seen to work.
 - **Before a job** the main task asks the callbacks to leave and waits for them in OS sleeps (`nn_quiet`: 5 s, or
   70 s if one is inside a write), because a job gives the OS no time and takes the calculator off the bus. The wait
   comes before the job's clock starts. If one does not leave, the job is not run: `status link_busy`.
-- **A job_id runs once.** A job with the `job_id` of the job just before it is dropped. `tools/calc_run.sh` sends a
-  job as a file when the service did not say it took it; the answer may have been lost with the job taken.
+- **A job_id runs once.** A job with the `job_id` of the last job that ran is dropped. `tools/calc_run.sh` sends a
+  job as a file when the service did not say it took it; the answer may have been lost with the job taken. A job
+  that was refused (`link_busy`, `battery_low`, `no_result_file`) did not run and may be sent again; when its copy is
+  there as a file already, `link_busy` is not said and the copy is run.
+- **The file names go when the PC has the result** (`names_drop`, on the request `'D'`, which `calc_nn result` sends
+  in the same connection). Left to the PC, a result of 1536 bytes or more costs 65 sessions of `nspire-link rm`
+  before the next job, more than the link has ([The link's limit](#the-links-limit)). They stay when the PC did not
+  say so, and when the result was made before the service was on.
 - **A result over 64 KB** is held as the file names hold one over 1536 bytes: its first whole lines, a
   `note truncated N of M bytes left out` line, and its last whole lines (4 KB of them, with `exit N`).
 - **At the exit** (`nn_end`, from `at_exit`): the same wait, two more OS sleeps, then `TI_NN_StopService`. After
-  the exit the program's code is unloaded: the OS must hold no pointer into it.
+  the exit the program's code is unloaded: the OS must hold no pointer into it. When the OS does not answer 1 to
+  the stop (tried four times), Ndless is told to leave the program in memory (`nl_set_resident`), so the pointer
+  stays good; restart the calculator then. Not seen: every stop that was looked at answered 1.
 - **The result is guarded as a sequence lock.** The main task makes `seq` odd, fills the buffer, sets the length and
   makes `seq` the next even number. A read that finds `seq` odd, or changed after its copy, is answered `'B'`, and
   the PC reads again from the start. A result has one `seq` for all its pieces, so the PC never mixes two.
@@ -177,7 +186,9 @@ OS's side.
 **How `tools/calc_run.sh` falls back** (`CALC_NN=1`): a look at the service is a status and, when it names a new
 result, that result's read. Two looks in a row that the service leaves unanswered (`NN_FAILS`; a short call may
 take 20 s, `NN_T`, a result's read 180 s, `NN_RT`), or ten that find no calculator to connect to, and the script
-reads the file names from then on.
+reads the file names from then on. The calculator leaving the bus for the job starts both counts again, and the
+first look waits for that (5 s at most). The time a result's read takes is not counted against the job's wait, and the
+script does not give up before it has looked at the file names.
 
 ## Open questions
 
@@ -290,14 +301,16 @@ one PC tool for a whole job.
 3. **When the link stands still, the script has no way back.** The file names need the same link. It ends with
    `could not send the job` (which now names the fault) or, after the job, with `no result`.
 4. **`calc_nn` had no time limit of its own**, and in the handshake libnspire waits up to 10 times 60 s. Fixed: it
-   gives up after 15 s (`CALC_NN_WAIT`) and says so. `nspire-link` was run under `timeout` throughout.
+   gives up after 15 s (`CALC_NN_WAIT`) and says so. The disconnect at the end has a limit too (5 s), which does not
+   change the exit code: the work was done. `nspire-link` was run under `timeout` throughout.
 5. **An upload that hung once.** The first `nspire-link put` of a build, a minute after an idle quit, hung for 2
    minutes and was ended; the same command went through in 5 s a minute later. Not explained.
 6. **The server leaves a file name at its exit** when the service was on (`ndspire_autotest_nnq_...`: the callbacks'
    counters). The next `CALC_NN=1` run shows and deletes it. To be taken out with the other diagnostics (`nn_note`,
    `nnheal`, `calc_nn pad` and `many`) once the limit is understood.
 7. **Not run on a calculator yet:** a job sent twice (the `job_id` check), `link_busy`, a result over 64 KB, an
-   answer over 309 bytes, two callbacks at once, `calc_nn many`.
+   answer over 309 bytes, two callbacks at once, `calc_nn many`, the request `'D'` and the names deleted by the
+   server, a stop the OS refuses (`nl_set_resident`).
 
 ## If way A works: what to build next
 
@@ -315,7 +328,7 @@ Left, in this order; each step can be a pull request of its own:
 3. **Bigger answers by default**, once question 6 is answered, then the runner's standard error and `dump=`
    pictures on request.
 4. **Take the file names out**, once the channel has run for a while without the way back being used. Until then
-   every result still makes its names, and the PC still deletes them before the next job.
+   every result still makes its names; the server deletes them when the PC says it has the result.
 5. `calc_nn` into `nspire-link`, or the other way round: one tool, one connection at a time.
 
 What does not change with any of this: during a job the calculator is off the bus, so the PC still learns of a job's

@@ -126,7 +126,7 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `job_too_long` | the job file is over 2046 bytes |
 | `job_file_stuck` | the server could not delete the job file, so it did not run it |
 | `battery_low` | the battery reading is under the limit (3.5 V; command `lowbat N`, 0 turns the check off) |
-| `link_busy` | data channel only: a connection to the server's service did not end in time, so the job was not run. Send it again |
+| `link_busy` | data channel only: a connection to the server's service did not end in time, so the job was not run. Send it again (the same `job_id` is taken) |
 | `no_result_file` | the result file could not be written on the calculator |
 | `previous_run_did_not_end` | said at the server's start: the job before hung or crashed and the calculator restarted |
 | `abort` | the runner called `abort()`; the server has quit |
@@ -198,6 +198,9 @@ Build the PC side against libnspire's source (https://github.com/Vogtinator/libn
 ```
 make calc-nn LIBNSPIRE=/path/to/libnspire
 ```
+
+(No `./configure` there is needed. libusb-1.0's headers are; `LIBUSB_CFLAGS` and `LIBUSB_LIBS` when pkg-config does not
+find it.)
 
 A first run, by hand, with the server running and waiting (one `nspire-link` or `calc_nn` at a time; never
 `calc_nn` before the `nn` command was answered with `on1`):

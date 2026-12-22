@@ -87,16 +87,19 @@ $(AUTOTEST_OUT): $(BUILD)/tns/autotest.elf
 
 # make calc-nn LIBNSPIRE=DIR: build/pc/calc_nn, the PC side of the autotest's data-channel experiment (tools/calc_nn.c;
 # docs/CALC-AUTOTEST.md). DIR: libnspire's source (github.com/Vogtinator/libnspire), compiled in (its service and data
-# layers are not in its installed header). Needs libusb-1.0 (LIBUSB_CFLAGS, LIBUSB_LIBS if pkg-config has no libusb-1.0).
+# layers are not in its installed header; its config.h, which its ./configure would write, is made here: only the byte
+# order is asked of it). Needs libusb-1.0 (LIBUSB_CFLAGS, LIBUSB_LIBS if pkg-config has no libusb-1.0).
 LIBUSB_CFLAGS ?= $(shell pkg-config --cflags libusb-1.0 2>/dev/null)
 LIBUSB_LIBS   ?= $(shell pkg-config --libs libusb-1.0 2>/dev/null)
 CALC_NN_C   = $(wildcard $(LIBNSPIRE)/src/*.c $(LIBNSPIRE)/src/services/*.c)
 CALC_NN_CXX = $(wildcard $(LIBNSPIRE)/src/*.cpp)
+CALC_NN_INC = -I$(abspath $(LIBNSPIRE))/src -I$(abspath $(LIBNSPIRE))/src/api -I$(abspath $(BUILD))/pc/calc_nn_obj $(LIBUSB_CFLAGS)
 .PHONY: calc-nn
 calc-nn:
 	@[ -f "$(LIBNSPIRE)/src/service.h" ] || { echo "make calc-nn LIBNSPIRE=/path/to/libnspire (its source)"; exit 1; }
 	@mkdir -p $(BUILD)/pc/calc_nn_obj
-	cd $(BUILD)/pc/calc_nn_obj && cc -O2 -w -I$(abspath $(LIBNSPIRE))/src -I$(abspath $(LIBNSPIRE))/src/api $(LIBUSB_CFLAGS) -c $(abspath $(CALC_NN_C))
-	cd $(BUILD)/pc/calc_nn_obj && c++ -O2 -w -I$(abspath $(LIBNSPIRE))/src -I$(abspath $(LIBNSPIRE))/src/api $(LIBUSB_CFLAGS) -c $(abspath $(CALC_NN_CXX))
-	cc -O2 -Wall -Wextra -Isrc/fe -I$(LIBNSPIRE)/src -I$(LIBNSPIRE)/src/api $(LIBUSB_CFLAGS) -c tools/calc_nn.c -o $(BUILD)/pc/calc_nn_obj/calc_nn_main.o
+	@printf '%s\n' '#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__' '#define ENDIAN_BIG 1' '#else' '#define ENDIAN_LITTLE 1' '#endif' > $(BUILD)/pc/calc_nn_obj/config.h
+	cd $(BUILD)/pc/calc_nn_obj && cc -O2 -w $(CALC_NN_INC) -c $(abspath $(CALC_NN_C))
+	cd $(BUILD)/pc/calc_nn_obj && c++ -O2 -w $(CALC_NN_INC) -c $(abspath $(CALC_NN_CXX))
+	cc -O2 -Wall -Wextra -Isrc/fe $(CALC_NN_INC) -c tools/calc_nn.c -o $(BUILD)/pc/calc_nn_obj/calc_nn_main.o
 	c++ $(BUILD)/pc/calc_nn_obj/*.o -o $(BUILD)/pc/calc_nn $(LIBUSB_LIBS)
