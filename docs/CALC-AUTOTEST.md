@@ -11,6 +11,7 @@ may do alone and where it must ask a person.
 |---|---|
 | `make tns-autotest` | builds `build/tns/_NDSpire_autotest.tns`, the server that runs on the calculator |
 | `tools/calc_run.sh` | PC side: sends the server and a job, waits, reads the result, compares with a golden |
+| `make calc-nn` | builds `build/pc/calc_nn`, for results over 1536 bytes ([below](#whole-results-the-data-channel)); not needed otherwise |
 | `src/fe/tns_autotest.c` | the server; its header comment lists every file it reads and writes |
 
 ## What you need
@@ -91,7 +92,7 @@ A golden from the PC build of the same job (the DS clock reads the same fixed da
 tools/calc_run.sh job.txt golden.txt
 ```
 
-**Keep a job's output under 1536 bytes.** The result reaches the PC as the names of empty files, 24 bytes a name. Of
+**Keep a job's output under 1536 bytes, or use `CALC_NN=1`** ([below](#whole-results-the-data-channel)). Without it the result reaches the PC as the names of empty files, 24 bytes a name. Of
 a longer one only the first and last lines come (with a `note truncated` line between): enough for pass or fail, not
 for a golden, and the script fails that compare. So no `hash=all` over many frames. The whole result and the runner's
 standard error stay on the calculator (`ndspire_autotest_result.txt.tns`, `ndspire_autotest_err.txt.tns`); fetch
@@ -113,7 +114,7 @@ tools/calc_run.sh --quit           ask the server to quit
 | 3 | no result in the job's timeout + `SLACK`, or the server did not start in `START_WAIT` |
 
 Environment: `NSPIRE_LINK`, `CALC_DIR` (default `/nds`), `START_WAIT` (600 s), `SLACK` (120 s), `NO_SEND=1` (do not
-send the server program again), `CALC_USB_ID` (default `0451:e022`).
+send the server program again), `CALC_USB_ID` (default `0451:e022`), `CALC_NN=1` (whole results, below).
 
 ## Status answers
 
@@ -143,7 +144,7 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `no result after ...; the calculator does not answer` | hung without a restart. Press the reset button on the back, start the server again |
 | `no server` from `--ping` right after a run | it quit after 5 minutes without the PC (it leaves `ndspire_autotest_say_idle_quit.tns`) |
 | the USB link stops answering after about 60 runs of `nspire-link` (or `calc_nn`) | the server is not taking the OS's events: an old build, or an OS it does not know (the command `drain` answers `drain_refused_...`; [CALC-CHANNEL.md](CALC-CHANNEL.md#the-links-limit)). Esc on the calculator (`--quit` cannot arrive), or wait for its idle quit, then start the server again |
-| `FAIL: the result is too long to come whole` | the job's output is over 1536 bytes: shorten it |
+| `FAIL: the result is too long to come whole` | the job's output is over 1536 bytes: use `CALC_NN=1` (below), or shorten it |
 
 ## Rules for agents
 
@@ -179,57 +180,47 @@ printf 'idle 900\n' > cmd.txt && nspire-link put -f cmd.txt /nds/ndspire_autotes
 `idle N` (seconds without the PC before the server quits, 0 never), `lowbat N` (mV, 0 never), `batt`, `diag`, `cal`,
 `detach`, `drain` (the OS's events taken: on from the start, `drain 0` off), `count` (how many), `spin`: see `run_cmd` in `src/fe/tns_autotest.c`.
 
-## Experiment: a data channel in place of file names
+## Whole results: the data channel
 
-Not part of the tool yet: an experiment, to get results to the PC as data. Today they come as file names, which caps
-a result at 1536 bytes.
+With `CALC_NN=1` a result comes whole up to 64 KB, not 1536 bytes, so `hash=all` over many frames works. It is off by
+default. It has run on a CX II with OS 6.4.0.74 only.
 
-The calculator's link is a set of numbered services that a PC connects to (files, screenshots), and a program can
-start one of its own. With the command `nn` the server starts one (number 0x4E44). `build/pc/calc_nn` on the PC
-connects to it: it reads the last result whole (up to 64 KB) and can send a job with no job file. How the OS treats
-such a service is known from gpSP's link between two calculators, and since 2026-12-21 from runs on a CX II with
-OS 6.4.0.74: a job and its result went over it. It is not the default yet. [CALC-CHANNEL.md](CALC-CHANNEL.md) is the working document: what is known and from where, the open
-questions, the log of runs, and what to build next. See also "EXPERIMENT" in `src/fe/tns_autotest.c` and
-`src/fe/nn_proto.h`.
+1. Build the PC tool once. It needs libnspire's source (https://github.com/Vogtinator/libnspire; no `./configure`) and
+   libusb-1.0's headers (`LIBUSB_CFLAGS` and `LIBUSB_LIBS` when pkg-config does not find it):
 
-Build the PC side against libnspire's source (https://github.com/Vogtinator/libnspire):
+   ```
+   make calc-nn LIBNSPIRE=/path/to/libnspire
+   ```
+
+2. Run jobs as before, with `CALC_NN=1`:
+
+   ```
+   CALC_NN=1 tools/calc_run.sh job.txt
+   ```
+
+   It prints `data channel up`, and at the end `(the result came over the data channel: N bytes)`.
+
+When the channel does not answer, the script says so in a `note:` line and uses the file names, with their limit.
+
+| Note | What to do |
+|---|---|
+| `build/pc/calc_nn is missing` | step 1 |
+| `the server did not answer the command nn` | the server on the calculator is an old build: `--quit`, then run the script again (it sends the new one) |
+| `the server could not start the service (...)` | `nn_not_started_...`: this OS is not one the server knows. `rc-6`: an earlier run's service is still there, restart the calculator |
+| `the service is started but does not answer a ping` | the server and `calc_nn` are of different versions: build both again, `--quit`, run again |
+
+By hand, with the server waiting (one `nspire-link` or `calc_nn` at a time, and `calc_nn` only after `nn` was answered
+with `on1`):
 
 ```
-make calc-nn LIBNSPIRE=/path/to/libnspire
-```
-
-(No `./configure` there is needed. libusb-1.0's headers are; `LIBUSB_CFLAGS` and `LIBUSB_LIBS` when pkg-config does not
-find it.)
-
-A first run, by hand, with the server running and waiting (one `nspire-link` or `calc_nn` at a time; never
-`calc_nn` before the `nn` command was answered with `on1`):
-
-```
-tools/calc_run.sh job.txt                      # a job first, so there is a result
 printf 'nn\n' > cmd.txt
 nspire-link put -f cmd.txt /nds/ndspire_autotest_cmd.txt.tns
-nspire-link ls /nds | grep say_                # ..._nn_start_rc1_on1: the OS started the service
-build/pc/calc_nn ping                          # "ndspire 2": a PC can reach it
+nspire-link ls /nds | grep say_                # ..._nn_start_rc1_on1: the service is started
+build/pc/calc_nn ping                          # "ndspire 2"
 build/pc/calc_nn status                        # state waiting seq 2 total N file N jobs 1
 build/pc/calc_nn result out.txt                # the last result, whole
-nspire-link ls /nds                            # the file link still answers
-printf 'nncount\n' > cmd.txt                   # then: how many connections and requests the server saw
-nspire-link put -f cmd.txt /nds/ndspire_autotest_cmd.txt.tns && nspire-link ls /nds | grep say_
 ```
 
-`..._nn_not_started_REASON` in place of `nn_start`: this OS lacks the calls or its read is not the one the server
-knows; nothing was started. `rc` under 0: the OS refused.
-
-Once those answer, a whole job the same way (the job and its result over the service; the script goes back to the
-job file and the file names by itself whenever the service does not answer):
-
-```
-CALC_NN=1 tools/calc_run.sh job.txt
-```
-
-What to write down (into CALC-CHANNEL.md's log): the `say_` answers, what `calc_nn` printed and how long it took,
-and whether `nspire-link ls` still works after it. If the calculator stops answering, Esc on the calculator quits
-the server; if that does not work, the reset button on the back.
-
-For an agent: this runs untried code inside the OS's link on a person's calculator. Ask before each run, and stop at
-the first step that does not answer.
+The command `nncount` answers how many connections and requests the server saw. How the channel works, the log of
+runs and what is left to do are in [CALC-CHANNEL.md](CALC-CHANNEL.md). A change to it is untried code inside the OS's
+link on a person's calculator: an agent asks before each run of one, and stops at the first step that does not answer.

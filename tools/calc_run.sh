@@ -126,11 +126,7 @@ nn_up() {
     [ -x "$NN" ] || { echo "note: CALC_NN=1 but $NN is missing (make calc-nn LIBNSPIRE=DIR): the file names are used" >&2; return 1; }
     # (an answer left by an earlier run of the server would be taken for this one's: gone first)
     l=$(listing) || return 1
-    # (and the note a server with the service on leaves at its exit, nn_note in tns_autotest.c: shown, then gone)
-    for say in $(awk '{print $1}' <<< "$l" | grep -E "^${P}_(say|nnq)_"); do
-        case $say in *_nnq_*) echo "note: the last server's data channel at its exit: $say" >&2 ;; esac
-        link rm "$DIR/$say"
-    done
+    for say in $(awk '{print $1}' <<< "$l" | grep "^${P}_say_"); do link rm "$DIR/$say"; done
     say=""
     printf 'nn\n' > "$OUT/cmd.txt"
     give "$OUT/cmd.txt" "$DIR/$P""_cmd.txt.tns" || { echo "note: could not send the command nn: the file names are used" >&2; return 1; }

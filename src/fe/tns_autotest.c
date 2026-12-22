@@ -738,12 +738,7 @@ static nn_write_fn nn_write;
 static uint8_t nn_req[2][NN_REQUEST_MOST + 2], nn_out[2][NN_ANSWER_MOST];   /* the callbacks': one pair a connection */
 static volatile uint32_t nn_tasks, nn_gen, nn_conns, nn_refused, nn_in_write;   /* nn_tasks: a bit for each pair in use */
 static volatile int nn_leave, nn_last_rc;
-/* For finding a hang (2026-12-21): where each callback is (0 none, 1 in the OS's read, 2 answering, 3 in the OS's
- * write), how many came in and left, the reads that ended with nothing, the last write's return. Written as a
- * file's name at the exit (nn_note), before the service is stopped. */
-static volatile uint32_t nn_at[2], nn_ins, nn_outs, nn_dry;
-static volatile int nn_last_wrc;
-static int nn_start_rc, nn_stop_rc;
+static int nn_start_rc;
 
 /* A syscall's OS address (Ndless's "address of" form of the swi): called at it, a call skips the gateway. */
 #define SYSCALL_ADDRESS(number)                                                          \
@@ -796,8 +791,7 @@ static void nn_serve(nn_ch_t ch, void *data)
 {
     (void) data;
     uint32_t irqs = nn_irq_off();
-    nn_ins++;
-    if (nn_leave || nn_tasks == 3) { nn_refused++; nn_outs++; nn_irq_back(irqs); return; }
+    if (nn_leave || nn_tasks == 3) { nn_refused++; nn_irq_back(irqs); return; }
     uint32_t slot = nn_tasks & 1, gen = ++nn_gen;   /* (the newer connection: an older callback leaves at its next look) */
     nn_tasks |= 1u << slot;
     nn_irq_back(irqs);
@@ -805,26 +799,19 @@ static void nn_serve(nn_ch_t ch, void *data)
     nn_conns++;
     for (uint32_t idle = 0; !nn_leave && gen == nn_gen && idle < NN_IDLE_MS;) {
         uint32_t got = 0;
-        nn_at[slot] = 1;
         int16_t rc = nn_read(ch, NN_READ_MS, req, NN_REQUEST_MOST, (uintptr_t) &got);
-        nn_at[slot] = 2;
         if (rc < 0) { nn_last_rc = rc; break; }
-        if (!got) { nn_dry++; idle += NN_READ_MS; continue; }
+        if (!got) { idle += NN_READ_MS; continue; }
         idle = 0;
         if (got > NN_REQUEST_MOST) got = NN_REQUEST_MOST;
         uint32_t n = (uint32_t) nn_proto_request(&nn, req, got, out);
         irqs = nn_irq_off(); nn_in_write++; nn_irq_back(irqs);
-        nn_at[slot] = 3;
         rc = nn_write(ch, out, n);
-        nn_at[slot] = 2;
-        nn_last_wrc = rc;
         irqs = nn_irq_off(); nn_in_write--; nn_irq_back(irqs);
         if (rc < 0) { nn_last_rc = rc; break; }
     }
     irqs = nn_irq_off();
     nn_tasks &= ~(1u << slot);
-    nn_at[slot] = 0;
-    nn_outs++;
     nn_irq_back(irqs);
 }
 
@@ -851,56 +838,19 @@ static int nn_start(void)   /* the OS's answer (1: started); 0 when it was not a
     return nn_start_rc;
 }
 
-/* The callbacks' state as an empty file's name, for a PC to list once the link answers again */
-static int nn_healing;
-static void nn_note(const char *when)
-{
-    static char path[400];
-    if (path[0]) remove(path);   /* (one note a run: the last one written says how far the server came) */
-    snprintf(path, sizeof path, "%sndspire_autotest_nnq_%s_i%lu_o%lu_x%lu_c%lu_q%lu_d%lu_t%lu_at%lu%lu_w%lu_rc%d_wrc%d_g%lu_st%d.tns", dir, when,
-             (unsigned long) nn_ins, (unsigned long) nn_outs, (unsigned long) nn_refused, (unsigned long) nn_conns,
-             (unsigned long) nn.reqs, (unsigned long) nn_dry, (unsigned long) nn_tasks, (unsigned long) nn_at[0],
-             (unsigned long) nn_at[1], (unsigned long) nn_in_write, nn_last_rc, nn_last_wrc, (unsigned long) nn_gen, nn_stop_rc);
-    FILE *f = fopen(path, "wb");
-    if (f) fclose(f);
-}
-
 /* At the exit: no call into this program after it. nn_on stays 1 when the service was not stopped (at_exit then
  * keeps the program in memory): the OS did not do it, or a callback did not leave. The OS's stop waits for that
  * one with no end, and at the exit nothing would end the wait (no watchdog, no keys), so it is not asked then. */
 static void nn_end(void)
 {
     if (!nn_on) return;
-    if (!nn_healing) nn_note("a");   /* as it was when the server decided to quit */
-    int left = nn_quiet();
-    if (!nn_healing) nn_note(left ? "b1" : "b0");
+    if (!nn_quiet()) return;
     nspire_os_sleep();
     nspire_os_sleep();
-    for (int tries = 0; left && tries < 4; tries++) {
-        nn_stop_rc = (int16_t) TI_NN_StopService(NN_SID);
-        if (nn_stop_rc > 0) break;
-        for (int i = 0; i < 4; i++) nspire_os_sleep();
+    for (int tries = 0; nn_on && tries < 4; tries++) {
+        if ((int16_t) TI_NN_StopService(NN_SID) > 0) nn_on = 0;
+        else for (int i = 0; i < 4; i++) nspire_os_sleep();
     }
-    if (left && nn_stop_rc > 0) nn_on = 0;
-    if (!nn_healing) nn_note("c");
-}
-
-/* For finding the hang (2026-12-21): the service stopped and started again by the server itself, when cmd
- * "nnheal N" asked for it and N seconds passed with nothing from the PC after a callback had run. The calculator's
- * link stood still after a connection that never reached the callback, until the server quit: this says whether
- * stopping the service is what frees it, and frees it without a person starting the server again. */
-static uint32_t nn_heal_s, nn_heals, nn_heal_ins;
-static void nn_heal(void)
-{
-    char when[24];
-    snprintf(when, sizeof when, "h%lu", (unsigned long) ++nn_heals);
-    nn_note(when);
-    nn_healing = 1;
-    nn_end();
-    nn_healing = 0;
-    nn_heal_ins = nn_ins;
-    if (nn_on) nn_resume();   /* (it did not stop: served as before) */
-    else nn_start();
 }
 
 /* The main task's: the result file into the callbacks' buffer, under a new seq. A file over NN_RESULT_MOST goes in
@@ -1367,10 +1317,6 @@ static void run_cmd(void)
         bat_poll();
         int n = snprintf(out, sizeof out, "%lu_batt_mv%d_ref%lu", (unsigned long) cmd_count, bat_mv, (unsigned long) (REG(0x900B0104u) & 1));
         for (int i = 0; i < 8 && n < (int) sizeof out - 5; i++) n += snprintf(out + n, sizeof out - n, "_%x", bat_raw[i]);
-    } else if (!strncmp(text, "nnheal", 6)) {   /* (before "nn" too) */
-        nn_heal_s = (uint32_t) strtoul(text + 6, NULL, 10);
-        snprintf(out, sizeof out, "%lu_nnheal_%lu_heals%lu_on%d_rc%d", (unsigned long) cmd_count, (unsigned long) nn_heal_s,
-                 (unsigned long) nn_heals, nn_on, nn_start_rc);
     } else if (!strncmp(text, "nncount", 7)) {   /* (before "nn": the same first letters) */
         snprintf(out, sizeof out, "%lu_nn_on%d_c%lu_q%lu_b%lu_y%lu_x%lu_t%lu_rc%d_s%lu", (unsigned long) cmd_count, nn_on,
                  (unsigned long) nn_conns, (unsigned long) nn.reqs, (unsigned long) nn.bad, (unsigned long) nn.busy,
@@ -1438,7 +1384,6 @@ int main(int argc, char **argv)
         if (file_exists(p_ping)) { remove(p_ping); pings++; contact_s = RTC_S; }
         if (file_exists(p_cmd)) { run_cmd(); contact_s = RTC_S; } else cmd_partial = 0;
         if (file_exists(p_quit)) { remove(p_quit); break; }
-        if (nn_on && nn_heal_s && nn_ins != nn_heal_ins && RTC_S - contact_s >= nn_heal_s) { nn_heal(); contact_s = RTC_S; }
         if (idle_quit_s && RTC_S - contact_s >= idle_quit_s) { say("idle_quit"); break; }
         scr_set("WAITING", COLOR_GOOD);
         int quit = 0, refused = 0;
