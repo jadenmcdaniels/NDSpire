@@ -140,6 +140,8 @@ size_t nn_proto_request(nn_proto_t *p, const uint8_t *req, size_t n, uint8_t *ou
     }
 }
 
+void nn_seq_start(nn_proto_t *p, uint32_t seconds) { p->seq = seconds << 1 | 1; }   /* (odd: none to read yet) */
+
 void nn_result_begin(nn_proto_t *p)
 {
     p->seq |= 1;

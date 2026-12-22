@@ -844,7 +844,10 @@ static int nn_start(void)   /* the OS's answer (1: started); 0 when it was not a
     nn_leave = 0;
     nn_start_rc = (int16_t) TI_NN_StartService(NN_SID, NULL, nn_serve);
     nn_on = nn_start_rc > 0;   /* (1: started. Negative: refused; -6 is "there already", a service this run did not start) */
-    if (nn_on && !nn.seq) nn_take_result();   /* (the last result there is; the PC tells an old one by its seq) */
+    if (nn_on && !nn.seq) {   /* (the last result there is; the PC tells an old one by its seq) */
+        nn_seq_start(&nn, RTC_S);
+        nn_take_result();
+    }
     return nn_start_rc;
 }
 
@@ -1319,6 +1322,18 @@ static void run_cmd_nn(void)
     cmd_run(text, 1);
 }
 
+/* A command's number: 1 and *v, or 0 when there is none ("idle" alone must not read as "idle 0", never) */
+static int cmd_number(const char *t, uint32_t *v)
+{
+    char *end;
+    while (*t == ' ') t++;
+    if (*t < '0' || *t > '9') return 0;
+    unsigned long n = strtoul(t, &end, 10);
+    if (*end && !strchr(" \r\n", *end)) return 0;
+    *v = (uint32_t) n;
+    return 1;
+}
+
 static void cmd_run(const char *text, int nn_cmd)
 {
     char out[64];
@@ -1371,11 +1386,11 @@ static void cmd_run(const char *text, int nn_cmd)
     } else if (!strncmp(text, "count", 5)) {
         snprintf(out, sizeof out, "%lu_count_events%lu_calls%lu", (unsigned long) cmd_count, (unsigned long) drained, (unsigned long) drain_calls);
     } else if (!strncmp(text, "idle", 4)) {
-        idle_quit_s = (uint32_t) strtoul(text + 4, NULL, 10);
-        snprintf(out, sizeof out, "%lu_idle_%lu", (unsigned long) cmd_count, (unsigned long) idle_quit_s);
+        if (cmd_number(text + 4, &idle_quit_s)) snprintf(out, sizeof out, "%lu_idle_%lu", (unsigned long) cmd_count, (unsigned long) idle_quit_s);
+        else snprintf(out, sizeof out, "%lu_idle_needs_a_number", (unsigned long) cmd_count);
     } else if (!strncmp(text, "lowbat", 6)) {
-        low_mv = (uint32_t) strtoul(text + 6, NULL, 10);
-        snprintf(out, sizeof out, "%lu_lowbat_%lu", (unsigned long) cmd_count, (unsigned long) low_mv);
+        if (cmd_number(text + 6, &low_mv)) snprintf(out, sizeof out, "%lu_lowbat_%lu", (unsigned long) cmd_count, (unsigned long) low_mv);
+        else snprintf(out, sizeof out, "%lu_lowbat_needs_a_number", (unsigned long) cmd_count);
     } else if (!strncmp(text, "batt", 4)) {   /* every channel's raw value (hex), the reference, the guess in mV */
         bat_poll();
         int n = snprintf(out, sizeof out, "%lu_batt_mv%d_ref%lu", (unsigned long) cmd_count, bat_mv, (unsigned long) (REG(0x900B0104u) & 1));

@@ -179,7 +179,8 @@ small packet until bigger ones have been seen to work.
   stays good; restart the calculator then. Not seen: every stop that was looked at answered 1.
 - **The result is guarded as a sequence lock.** The main task makes `seq` odd, fills the buffer, sets the length and
   makes `seq` the next even number. A read that finds `seq` odd, or changed after its copy, is answered `'B'`, and
-  the PC reads again from the start. A result has one `seq` for all its pieces, so the PC never mixes two.
+  the PC reads again from the start. The first `seq` of a server's run comes from the clock, so a server started again
+  does not repeat the last one's. A result has one `seq` for all its pieces, so the PC never mixes two.
 - **A job's text** belongs to the callback until its last piece is there, then to the main task until it has taken
   it; the main task looks twice a second, as for the job file.
 - A request counts as the PC being there (the idle quit's clock starts again).

@@ -76,6 +76,9 @@ typedef struct {
 /* The callback's. The answer to request req (n bytes) into out (room NN_ANSWER_MOST): its length, never 0. */
 size_t nn_proto_request(nn_proto_t *p, const uint8_t *req, size_t n, uint8_t *out);
 
+/* The main task's, once, before its first result: seqs go on from the clock's seconds (two a second), so that a server
+ * started again does not give its first result the number the one before gave its own: the PC tells results by it. */
+void nn_seq_start(nn_proto_t *p, uint32_t seconds);
 /* The main task's. A new result: nn_result_begin, then up to NN_RESULT_MOST bytes into p->result, then
  * nn_result_end with their count and the whole result's length. */
 void nn_result_begin(nn_proto_t *p);

@@ -141,6 +141,21 @@ void suite_run(void)
     nn_result_end(&p, 1, 1);
     CHECK_EQ_U32(p.seq, 2);
 
+    /* a server started again: another number than the run before gave its first result, and none until there is one */
+    static const uint32_t starts[] = { 1797880000u, 1797880001u, 0, 0x7FFFFFFFu, 0xFFFFFFFFu };
+    uint32_t firsts[5];
+    for (unsigned i = 0; i < 5; i++) {
+        nn_seq_start(&p, starts[i]);
+        k = ask((const uint8_t *) "S", 1);
+        CHECK_EQ_U32(be32(out + 2), 0);
+        set_result("x", 1, 1);
+        k = ask((const uint8_t *) "S", 1);
+        firsts[i] = be32(out + 2);
+        CHECK(firsts[i] && !(firsts[i] & 1));
+    }
+    CHECK(firsts[0] != firsts[1]);
+    p.seq = 2;
+
     /* "the PC has it": only of the result held, and by its number */
     uint8_t d[5] = { 'D', 0, 0, 0, 2 };
     CHECK_EQ_U32(p.done, 0);

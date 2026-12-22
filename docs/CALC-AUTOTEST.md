@@ -104,7 +104,7 @@ them after `--quit`.
 tools/calc_run.sh JOB [GOLDEN]     one job
 tools/calc_run.sh --ping           exit 0 if the server answers
 tools/calc_run.sh --quit           ask the server to quit
-tools/calc_run.sh --cmd TEXT       a command for the server, its answer printed
+tools/calc_run.sh --cmd TEXT...    a command for the server, its answer printed
 ```
 
 | Exit | Meaning |
@@ -116,7 +116,8 @@ tools/calc_run.sh --cmd TEXT       a command for the server, its answer printed
 
 Environment: `NSPIRE_LINK`, `CALC_DIR` (default `/nds`), `START_WAIT` (600 s), `SLACK` (120 s), `NO_SEND=1` (do not
 send the server program again), `CALC_USB_ID` (default `0451:e022`), `CALC_NN=0` (do not use the data channel, below),
-`PING_EVERY` (30 s: the pings over the data channel while waiting for the start; 0 none).
+`PING_EVERY` (30 s: the pings over the data channel while waiting for the start; 0 none),
+`FILE_PING_EVERY` (120 s: the same by a file, when the data channel is not used; 0 none).
 
 ## Status answers
 
@@ -178,7 +179,7 @@ tools/calc_run.sh --cmd 'idle 900'
 ```
 
 The answer is printed (`1_idle_900`). Commands: `idle N` (seconds without the PC before the server quits, 0 never),
-`lowbat N` (mV, 0 never), `batt`, `diag`, `cal`, `detach`, `drain` (the OS's events taken: on from the start,
+`lowbat N` (mV, 0 never; both change nothing without a number), `batt`, `diag`, `cal`, `detach`, `drain` (the OS's events taken: on from the start,
 `drain 0` off), `count` (how many), `names` (results as file names too), `spin`: see `cmd_run` in
 `src/fe/tns_autotest.c`. `detach` over the channel answers `N_detach_starts` before it leaves the bus (the connection
 ends with it); how it went is on the calculator's screen.
@@ -205,7 +206,8 @@ It has run on a CX II with OS 6.4.0.74 only.
 and the quit all go over the channel, so the calculator shows no "document received" or "deleted" boxes. While the script
 waits for you to start the server it sends no file: the server goes off USB for two seconds when it starts, and the
 script watches for that on the PC's side. It also pings over the channel every 30 s (`PING_EVERY`), for a server that was
-up all along.
+up all along. If the calculator comes back to the bus and the channel stays silent, the script asks once by a file: a
+server without the channel takes it, and the run goes on with files (a `note:` line says so).
 
 `CALC_NN=0` in front of the command does everything by files, with their 1536-byte limit. It is the way for a server whose
 OS has no data channel. When the channel stops answering during a job, the script says so in a `note:` line and asks the
@@ -214,14 +216,14 @@ server for the file names, again until the request arrives.
 | Message | What to do |
 |---|---|
 | `results over 1536 bytes come whole with build/pc/calc_nn` | step 1 |
-| `the server did not start in ...` and the calculator says WAITING | the server is up without the channel: `--cmd` cannot reach it either. Run with `CALC_NN=0` |
+| `the server did not start in ...` and the calculator says WAITING | the server was up before the script, without the channel: `--cmd` cannot reach it either. Run with `CALC_NN=0` |
 | `the server speaks version N, this tool M` | the server and `calc_nn` are of different versions: build both again, quit it with Esc, run again |
 
 By hand, with the server waiting (one `nspire-link` or `calc_nn` at a time):
 
 ```
 build/pc/calc_nn ping                          # "ndspire 3"
-build/pc/calc_nn status                        # state waiting seq 2 total N file N jobs 1
+build/pc/calc_nn status                        # state waiting seq S total N file N jobs 1
 build/pc/calc_nn result out.txt                # the last result, whole
 ```
 
