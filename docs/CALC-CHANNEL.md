@@ -279,6 +279,10 @@ instead of three, and has not run on a calculator. A "session" below is one run 
 | 2026-12-21 | G, same start | `CALC_NN_CHUNK=1400 calc_nn result` | the same 4870 bytes | 6: yes, up to 1413 bytes |
 | 2026-12-21 | G, same start | one job file with a fixed `job_id`, sent twice by `nspire-link put` | ran both times (`jobs 2`, `jobs 3`) | |
 | 2026-12-21 | G, same start | `--quit`, then `calc_nn ping`, then a listing | `i10_o10`, `st1`; the ping was not answered (5 s), the listing was | 7: yes |
+| 2026-12-21 | PR 31's | 120 frames with `hash=all`, nothing set | PASS in 81 s, 4870 bytes over the channel, the frames' hashes as before | the channel as the default |
+| 2026-12-21 | PR 31's, same start | the same with `CALC_NN=0` | the result came (1512 bytes, cut as expected); while the PC deleted its 65 file names the calculator froze | problem 7 |
+| 2026-12-21 | protocol 3 (no files), with a marker of the server's step on its screen | started by hand while the script waited | seen by the two seconds off the bus; nothing had been sent to the calculator meanwhile | the wait without files |
+| 2026-12-21 | the same start | 120 frames with `hash=all`, 5 pings, `--cmd count`, `--quit` | PASS in 65 s, 4870 bytes, the frames' hashes as before; all answered (`count_events119_calls138`); no job, ping, command, answer or result-name file on the calculator; after the quit no ping was answered and a listing was | the whole path without files |
 
 Testing stopped there at the person's word. The calculator was left with build C in `/nds` and the server running
 (it quits after 900 s without the PC, or at Esc).
@@ -325,7 +329,10 @@ out from these numbers, not read in the OS.
    the screen and nothing moving, and had to be reset. The 46 names left were deleted in 18 s with no server running.
    Suspects: the server's looks at its files while the OS's link deletes some, and `drain`. The change to no files
    takes away the first in normal use; it does not explain the freeze.
-8. **Not run on a calculator yet:** protocol 3 (no files, commands, the two seconds off the bus at the start), a job sent both ways (the copy dropped), `link_busy`, a result over 64 KB,
+8. **An upload over the program's file hung** two times of two (2026-12-21, no server running), and the same upload under
+   a new name took 5 s; the old file was then deleted and the new one renamed. Not explained; a `put` had been killed
+   on its way some minutes before.
+9. **Not run on a calculator yet:** the fallback to the file names in the middle of a job (`names`), a job sent both ways (the copy dropped), `link_busy`, a result over 64 KB,
    two callbacks at once, a service that is not stopped at the exit (`nl_set_resident`).
 
 ## If way A works: what to build next
