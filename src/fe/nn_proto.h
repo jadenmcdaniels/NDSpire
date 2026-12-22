@@ -25,6 +25,11 @@
  *   'D' seq:4                        -> 'D'                       the PC has result seq whole: the server may drop the
  *                                       other copy it made for the PC (the file names)
  *                                    -> 'B'                       seq is not the result held
+ *   'C' text                         -> 'C' n:4                a command (1..NN_CMD_MOST characters, tns_autotest.c's
+ *                                       cmd_run) for the main task, "quit" among them; n names its answer
+ *                                    -> 'B'                       one is held and not taken yet
+ *   'A' n:4                          -> 'A' n:4 text           command n's answer
+ *                                    -> 'B'                       not answered yet, or n is not the last one
  *   anything else, or one of these cut short or out of place -> 'E' code:1 (NN_E_*)
  *
  * Two tasks use one nn_proto_t: the callback's (nn_proto_request) and the server's main task (the rest). The result
@@ -36,13 +41,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define NN_VERSION      2        /* 2: 'R' answers say their at */
+#define NN_VERSION      3        /* 2: 'R' answers say their at; 3: 'C' and 'A', and no file names of a job sent by 'J' */
 #define NN_R_HEAD       13u      /* an 'R' answer's bytes before the result's */
 #define NN_RESULT_MOST  65536u
 #define NN_JOB_MOST     2046u    /* as a job file's (tns_autotest.c) */
 #define NN_CHUNK_MOST   1400u    /* a result's bytes in one answer (a CX II's link packet takes 1440) */
 #define NN_ANSWER_MOST  (NN_R_HEAD + NN_CHUNK_MOST)
 #define NN_REQUEST_MOST 254u
+#define NN_CMD_MOST     63u
 
 enum { NN_WAITING = 0, NN_RUNNING = 1 };
 enum { NN_E_UNKNOWN = 1, NN_E_SHORT = 2, NN_E_RANGE = 3, NN_E_ORDER = 4 };
@@ -61,15 +67,25 @@ typedef struct {
     volatile uint32_t reqs, bad, busy;
     /* the seq the PC said it has ('D'; the main task puts it back to 0 when it has seen it) */
     volatile uint32_t done;
+    /* a command (the callback writes until cmd_ready, then the main task) and the last answer (the main task's) */
+    volatile int cmd_ready;
+    volatile uint32_t cmd_n, reply_n;
+    char cmd[NN_CMD_MOST + 1], reply[NN_CMD_MOST + 1];
 } nn_proto_t;
 
 /* The callback's. The answer to request req (n bytes) into out (room NN_ANSWER_MOST): its length, never 0. */
 size_t nn_proto_request(nn_proto_t *p, const uint8_t *req, size_t n, uint8_t *out);
 
+/* The main task's, once, before its first result: seqs go on from the clock's seconds (two a second), so that a server
+ * started again does not give its first result the number the one before gave its own: the PC tells results by it. */
+void nn_seq_start(nn_proto_t *p, uint32_t seconds);
 /* The main task's. A new result: nn_result_begin, then up to NN_RESULT_MOST bytes into p->result, then
  * nn_result_end with their count and the whole result's length. */
 void nn_result_begin(nn_proto_t *p);
 void nn_result_end(nn_proto_t *p, uint32_t held, uint32_t file);
 /* A whole job that came: its text (ended with a 0) into text, 1; none: 0. room: NN_JOB_MOST + 1 or more. */
 int nn_job_take(nn_proto_t *p, char *text, size_t room);
+/* A command that came: its text into text (room NN_CMD_MOST + 1), 1; none: 0. Then its answer (cut at NN_CMD_MOST). */
+int nn_cmd_take(nn_proto_t *p, char *text);
+void nn_cmd_reply(nn_proto_t *p, const char *text);
 #endif

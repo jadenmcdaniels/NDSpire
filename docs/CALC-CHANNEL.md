@@ -107,24 +107,27 @@ stopped the service without waiting for the callback.
 | File | What |
 |---|---|
 | `src/fe/nn_proto.h`, `nn_proto.c` | the protocol: a request and its answer, from memory only. The calculator's callback and the unit test run the same code |
-| `src/fe/tns_autotest.c`, "EXPERIMENT (cmd nn)" | the service: `nn_resolve`, `nn_serve` (the callback), `nn_start`, `nn_quiet`, `nn_end`, `nn_take_result`; `run_job_nn`; commands `nn` and `nncount` |
+| `src/fe/tns_autotest.c`, "DATA CHANNEL" | the service: `nn_resolve`, `nn_serve` (the callback), `nn_start`, `nn_quiet`, `nn_end`, `nn_take_result`; `run_job_nn`; commands `nn` and `nncount` |
 | `tools/calc_nn.c` | the PC tool: `calc_nn ping`, `status`, `result [FILE] [SEQ]`, `job FILE` |
-| `tools/calc_run.sh`, `CALC_NN=1` | the job and its result over the channel, with the job file and the file names as the way back |
+| `tools/calc_run.sh` | the job and its result over the channel, with the job file and the file names as the way back |
 | `tests/suites/nn_proto` | the protocol's unit test (PC and arm-qemu) |
 | `mk/tns.mk`, `calc-nn` | builds `build/pc/calc_nn` against libnspire's source (`LIBNSPIRE=DIR`; `LIBUSB_CFLAGS`, `LIBUSB_LIBS` when pkg-config has no libusb-1.0) |
 | `docs/CALC-AUTOTEST.md`, last section | the steps of a run |
 
-**The service** is number 0x4E44 ("ND"). It is off until the PC sends the command `nn`; with it on, the job file and
+**The service** is number 0x4E44 ("ND"). The server starts it with itself (the command `nn` says
+whether it is up, and tries again if not); with it on, the job file and
 the file-name result work as before. One request, one answer, each one link packet; numbers big-endian
 (`src/fe/nn_proto.h` is the reference):
 
 | Request | Answer |
 |---|---|
-| `'P'` | `'P'`, `ndspire`, the protocol's version (2) |
+| `'P'` | `'P'`, `ndspire`, the protocol's version (3) |
 | `'S'` | `'S'`, state (0 waiting, 1 running), seq, total, file, jobs: the result held is number `seq` (0: none) and `total` bytes; `file` is the result file's length (more than `total` when it is over 64 KB); `jobs` run since the start |
 | `'R'`, seq, at, want | `'R'`, seq, total, at, then up to `want` bytes (1400 at most) of result `seq` from `at`. seq 0 asks for whichever is held. `'B'` when the result is being changed or is not `seq` any more |
 | `'J'`, at, total, bytes | `'J'`, bytes held: a piece of a job's text (2046 bytes at most, pieces in order, `at` 0 starts one). When all are there the server runs it as a job from the file. `'B'` while an earlier one is not taken yet |
 | `'D'`, seq | `'D'`: the PC has result `seq` whole, and the server deletes the file names it made of it. `'B'` when `seq` is not the one held |
+| `'C'`, text | `'C'`, n: a command (63 characters at most) for the server, `quit` among them; `n` is its number. `'B'` while an earlier one is not taken yet |
+| `'A'`, n | `'A'`, n, text: the answer to command `n`. `'B'` while there is none, or when `n` is not the last one |
 | anything else | `'E'` and a code (unknown, cut short, out of range, out of order) |
 
 A request is under 255 bytes, so it fits the small packet of every calculator. The PC says how many bytes of a
@@ -159,6 +162,10 @@ small packet until bigger ones have been seen to work.
   once: whole, by its `job_id`, or cut off by the calculator leaving the bus. Any other job sent again runs again. A job
   that was refused (`link_busy`, `battery_low`, `no_result_file`) did not run and may be sent again; when its copy is
   there as a file already, `link_busy` is not said and the copy is run.
+- **A job that came over the channel makes no file names** (`from_nn`). A PC that then finds the channel dead sends the
+  command `names` as a file: the result held goes out as names (once, however often it is asked), and every
+  later one of that run. The script asks again until the file is delivered, then waits 20 s at least (`NAMES_T`).
+- **The files are looked at every 4 s**, not twice a second, while the service is on.
 - **The file names go when the PC has the result** (`names_drop`, on the request `'D'`, which `calc_nn result` sends
   in the same connection). Left to the PC, a result of 1536 bytes or more costs 65 sessions of `nspire-link rm`
   before the next job ([The link's limit](#the-links-limit)). They stay when the PC did not
@@ -172,7 +179,8 @@ small packet until bigger ones have been seen to work.
   stays good; restart the calculator then. Not seen: every stop that was looked at answered 1.
 - **The result is guarded as a sequence lock.** The main task makes `seq` odd, fills the buffer, sets the length and
   makes `seq` the next even number. A read that finds `seq` odd, or changed after its copy, is answered `'B'`, and
-  the PC reads again from the start. A result has one `seq` for all its pieces, so the PC never mixes two.
+  the PC reads again from the start. The first `seq` of a server's run comes from the clock, so a server started again
+  does not repeat the last one's. A result has one `seq` for all its pieces, so the PC never mixes two.
 - **A job's text** belongs to the callback until its last piece is there, then to the main task until it has taken
   it; the main task looks twice a second, as for the job file.
 - A request counts as the PC being there (the idle quit's clock starts again).
@@ -188,7 +196,7 @@ a status that answers with a read that fails; each of the last three ends with t
 names); the cutting of a long result, as its function compiled alone on the PC. None of it says anything about the
 OS's side.
 
-**How `tools/calc_run.sh` falls back** (`CALC_NN=1`): a look at the service is a status and, when it names a new
+**How `tools/calc_run.sh` falls back**: `calc_nn` missing or `CALC_NN=0`, and only the file names are used. Else a look at the service is a status and, when it names a new
 result, that result's read. Two looks in a row that the service leaves unanswered (`NN_FAILS`; a short call may
 take 20 s, `NN_T`, a result's read 180 s, `NN_RT`), or ten that find no calculator to connect to, and the script
 reads the file names from then on. The calculator leaving the bus for the job starts both counts again, and the
@@ -273,6 +281,10 @@ instead of three, and has not run on a calculator. A "session" below is one run 
 | 2026-12-21 | G, same start | `CALC_NN_CHUNK=1400 calc_nn result` | the same 4870 bytes | 6: yes, up to 1413 bytes |
 | 2026-12-21 | G, same start | one job file with a fixed `job_id`, sent twice by `nspire-link put` | ran both times (`jobs 2`, `jobs 3`) | |
 | 2026-12-21 | G, same start | `--quit`, then `calc_nn ping`, then a listing | `i10_o10`, `st1`; the ping was not answered (5 s), the listing was | 7: yes |
+| 2026-12-21 | PR 31's | 120 frames with `hash=all`, nothing set | PASS in 81 s, 4870 bytes over the channel, the frames' hashes as before | the channel as the default |
+| 2026-12-21 | PR 31's, same start | the same with `CALC_NN=0` | the result came (1512 bytes, cut as expected); while the PC deleted its 65 file names the calculator froze | problem 7 |
+| 2026-12-21 | protocol 3 (no files), with a marker of the server's step on its screen | started by hand while the script waited | seen by the two seconds off the bus; nothing had been sent to the calculator meanwhile | the wait without files |
+| 2026-12-21 | the same start | 120 frames with `hash=all`, 5 pings, `--cmd count`, `--quit` | PASS in 65 s, 4870 bytes, the frames' hashes as before; all answered (`count_events119_calls138`); no job, ping, command, answer or result-name file on the calculator; after the quit no ping was answered and a listing was | the whole path without files |
 
 Testing stopped there at the person's word. The calculator was left with build C in `/nds` and the server running
 (it quits after 900 s without the PC, or at Esc).
@@ -314,7 +326,15 @@ out from these numbers, not read in the OS.
    minutes and was ended; the same command went through in 5 s a minute later. Not explained.
 6. **The server left a file name at its exit** (`ndspire_autotest_nnq_...`, the callbacks' counters). Taken out with the
    other diagnostics made for the link's limit: `nn_note`, `nnheal`, `calc_nn pad` and `many`. The log names them.
-7. **Not run on a calculator yet:** a job sent both ways (the copy dropped), `link_busy`, a result over 64 KB,
+7. **The calculator froze (2026-12-21), cause not known.** The server of PR 31, waiting after a 120-frame job run with
+   `CALC_NN=0`, while the PC deleted the result's 65 file names one by one: it stopped after some 17, with WAITING on
+   the screen and nothing moving, and had to be reset. The 46 names left were deleted in 18 s with no server running.
+   Suspects: the server's looks at its files while the OS's link deletes some, and `drain`. The change to no files
+   takes away the first in normal use; it does not explain the freeze.
+8. **An upload over the program's file hung** two times of two (2026-12-21, no server running), and the same upload under
+   a new name took 5 s; the old file was then deleted and the new one renamed. Not explained; a `put` had been killed
+   on its way some minutes before.
+9. **Not run on a calculator yet:** the fallback to the file names in the middle of a job (`names`), a job sent both ways (the copy dropped), `link_busy`, a result over 64 KB,
    two callbacks at once, a service that is not stopped at the exit (`nl_set_resident`).
 
 ## If way A works: what to build next
@@ -326,8 +346,8 @@ answers up to 1400 bytes on request.
 Left, in this order; each step can be a pull request of its own:
 
 0. **The link's limit**: done ([above](#the-links-limit)).
-1. **On at start, and the default.** The server starts the service by itself, `tools/calc_run.sh` uses it without
-   `CALC_NN=1`. The log has the rows for questions 1 to 5.
+1. **On at start, and the default**: done. The server starts the service by itself, and `tools/calc_run.sh` uses it when
+   `calc_nn` is built.
 2. **Commands the same way.** A request in place of the command file, its answer in place of the `say_` name.
 3. **Bigger answers by default**, once question 6 is answered, then the runner's standard error and `dump=`
    pictures on request.
@@ -355,7 +375,7 @@ Write the failing step into the log first. Then:
 
 ## For a reviewer
 
-What to look at in the experiment as it stands:
+What to look at:
 
 - **The callback's context.** `nn_serve` and everything it calls (`nn_proto.c`) must make no syscall and call
   nothing that is not safe from another of the OS's tasks: no `printf`, no file call, no `malloc`, no screen
@@ -367,8 +387,7 @@ What to look at in the experiment as it stands:
 - **Returns.** 1 is done, under 0 is an error. A new call into the OS's link must not test for 0.
 - **Lifetime.** Every exit goes through `at_exit`, which calls `nn_end`. A watchdog restart needs no stop. Check a
   new exit path for the same.
-- **Off by default.** Nothing of the service runs unless `nn` was sent (`CALC_NN=1` sends it). A change that turns
-  it on at start belongs to step 1 above and needs a calculator run in its description.
+- **On from the start.** The service runs in every server, so a change to it needs a calculator run in its description.
 - **The PC tool** uses libnspire's inner layers, which may change with its version.
 - **Claims.** A description that says the channel "works" must name the log row that shows it. PC builds and PC
   tests show nothing about the calculator's side.
