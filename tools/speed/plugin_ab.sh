@@ -51,6 +51,23 @@ if [[ " $parts " == *" progs "* ]]; then
             done
         done
     done
+    # the measured timings (first=, utlb=, ...), which the reference does not have: the new plugin's modes against its own
+    # per-instruction one
+    T=$(cat tools/calib/measured_timings.txt)
+    for p in 0 1 2 3 4 5 6 7 8 9 ':'; do
+        for x in ",$T" ",$T$JX,fastmark=$F,pages=1,dlines=1,causes=1"; do
+            D=$(mktemp -d build/speed/ab/p.XXXXXX)
+            for mode in ",pertb=0" "" ",bulk=0"; do
+                tools/speed/qemu_guest.sh "$QEMU" -cpu arm926 -plugin "build/speed/ab/new.so,mark=$M,out=$D/${mode//[,=]/}.out$x$mode" -- "$E" "$p" > /dev/null 2>&1 || { echo "progs: new failed: $p $x$mode"; nd=$((nd + 1)); }
+                [ "$mode" != ",pertb=0" ] || continue
+                n=$((n + 1))
+                for f in $(cd "$D" && ls pertb0.out* | sed 's/^pertb0//'); do
+                    nf=$((nf + 1))
+                    cmp -s "$D/pertb0$f" "$D/${mode//[,=]/}$f" || { echo "progs: differ: program $p, options '$x$mode' against pertb=0, file $f ($D)"; nd=$((nd + 1)); }
+                done
+            done
+        done
+    done
     echo "progs: $n cases, $nf output files compared, $nd differing or failed"
     bad=$((bad + nd))
 fi

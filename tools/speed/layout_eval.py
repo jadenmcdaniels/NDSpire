@@ -7,7 +7,7 @@ the plugin's instruction cache at the new addresses (build/sim/layout_sim, from 
   python3 tools/speed/layout_eval.py --map ORDERING.ld RUN_DIR|ELF BASE_MAP
 BASE_MAP: the link map of the ELF the traces were made with: --map relinks with that ELF's ordering file and writes the
 map, after checking that the relink's .text is the ELF's. Prints one line per ordering: per trace, the change of the instruction fills' and the TLB
-walks' time a frame (ms at 396 MHz; ifill 200, fastfill 26 cycles and the TLB's costs as tools/calib/stream_timings.txt)
+walks' time a frame (ms at 396 MHz; a line 110 cycles, from on-chip memory 23, and the TLB's costs as tools/calib/measured_timings.txt)
 from the traced layout to the new one, the first traced frame left out (the replay starts with an empty cache); -v adds per trace the misses a frame
 (slow/fast) and TLB misses (instruction/data) the plugin counted, the replay at the traced layout (its check) and the
 new layout's. --keep DIR leaves the
@@ -20,7 +20,7 @@ import text_order as to
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 SIM = os.path.join(ROOT, 'build', 'sim', 'layout_sim')
 STRETCH_PAGES = 16   # the mover maps the stretch's first 7 pages (level 1) and 9 more (level 2): src/core/sram/sram.c
-IFILL, FASTFILL = 200, 26   # tools/calib/stream_timings.txt: ifill=200, fastfill=26
+IFILL, FASTFILL = 110, 23   # measured (EXP-0100): 104 straight on, 115 after a jump; measured_timings.txt: ifastfill=23
 
 def link_cmd():
     out = subprocess.run(['make', '-n', '-W', 'build/arm-qemu/cpu.txt', 'build/calib-model/nds4nspire.elf'], cwd=ROOT,

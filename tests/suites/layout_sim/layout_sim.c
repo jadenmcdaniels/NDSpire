@@ -15,6 +15,7 @@ static void put(uint32_t a, uint32_t b) { uint32_t w[2] = { a, b }; fwrite(w, 4,
 static void mark(uint32_t k) { put(0xFFFFFFFFu, k); put(0, 0); put(0, 0); }
 
 /* the totals line of one replay: slow, fast, tlbi, tlbd */
+static long cycles;
 static int sim(const char *reloc, const char *fast, long v[4])
 {
     char cmd[512], line[256];
@@ -22,7 +23,7 @@ static int sim(const char *reloc, const char *fast, long v[4])
     FILE *p = popen(cmd, "r");
     int ok = -1;
     while (p && fgets(line, sizeof line, p))
-        if (sscanf(line, "total frames %*d slow %ld fast %ld tlbi %ld tlbd %ld", &v[0], &v[1], &v[2], &v[3]) == 4)
+        if (sscanf(line, "total frames %*d slow %ld fast %ld tlbi %ld tlbd %ld cycles %ld", &v[0], &v[1], &v[2], &v[3], &cycles) == 5)
             ok = 0;
     if (p) pclose(p);
     return ok;
@@ -73,4 +74,21 @@ void suite_run(void)
     fclose(tr);
     CHECK(sim("none.txt", "0 0", v) == 0);
     CHECK(v[2] == 5 && v[3] == 0);
+    /* EXP-0101: 8 megabytes of code in turn, four times: the main TLB misses each once and its own 8 entries hold them
+     * after that; 9 in turn miss there every time (10 cycles each, the main TLB has them) */
+    for (int mbs = 8; mbs <= 9; mbs++) {
+        tr = fopen(DIR "/t.bin", "wb");
+        CHECK(tr != NULL);
+        if (!tr) return;
+        mark(0);
+        for (int r = 0; r < 4; r++)
+            for (uint32_t k = 0; k < (uint32_t) mbs; k++)
+                put(0x1000000u + k * 0x100020u, 0x1000000u + k * 0x100020u + 28);
+        mark(1);
+        mark(0xFFFFFFFFu);
+        fclose(tr);
+        CHECK(sim("none.txt", "0 0", v) == 0);
+        CHECK(v[0] == mbs && v[2] == mbs);
+        CHECK(cycles == mbs * 110 + (mbs == 8 ? 8 : 36) * 10);
+    }
 }

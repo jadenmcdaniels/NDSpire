@@ -74,7 +74,8 @@ A result looks like this:
 ```
 autotest_begin
 job_id 1797825889x866899
-mhz 396
+mhz 288
+note build e02632b
 done frames=300 top=9f4a50a1 bottom=e9c59dc5 all=6ab215e5
 video frames=300 capture_frames=0 capture_lines=0 late3d=0 lines2d=57600/57600 lines3d=0 partial=0
 exit 0
@@ -84,6 +85,12 @@ autotest_end
 
 The lines between `mhz` and `exit` are the runner's standard output. A job passes when there is no `status` line and
 the runner's exit is 0. With a golden, the result must also equal it, apart from the `mhz`, `job_id` and `note` lines.
+
+`mhz` is 288 with the cable in and 396 on battery. `note build` is the program's commit (with changes: `+` and a digest of
+them). The script refuses a server, or a result, of another build than `build/tns/_NDSpire_autotest.build`
+(`ANY_BUILD=1` takes it), and a result that was cut (`ALLOW_CUT=1` takes its exit code alone).
+
+Every job starts with the core's switches as they were at the server's start, whatever the job before it set.
 
 A golden from the PC build of the same job (the DS clock reads the same fixed date in both builds):
 
@@ -119,6 +126,60 @@ send the server program again), `CALC_USB_ID` (default `0451:e022`), `CALC_NN=0`
 `PING_EVERY` (30 s: the pings over the data channel while waiting for the start; 0 none),
 `FILE_PING_EVERY` (120 s: the same by a file, when the data channel is not used; 0 none).
 
+## A new build without a hand on the calculator
+
+Start `_NDSpire_loop` (from the same folder) instead of `_NDSpire_autotest`: it starts the server, and starts it again when
+the PC says so. `tools/calc_run.sh --update` then sends the program built here and has the server start again as it. Esc,
+`--quit` and being left alone (`--cmd idle SECONDS`) end both.
+
+## The memory's costs
+
+The job `memprobe 1` (add `clock=set396`) runs no game: it times single kinds of memory access (`src/fe/autotest_probe.c`),
+in hundredths of a CPU cycle. `tools/calib/memprobe.sh` runs the same machine code under the speed model.
+
+## Timed jobs
+
+`profclock=0|1|2` with `measure=N` times the frames after N, in CPU cycles: 0 the frame's true time, 1 the logger's
+buckets as in the speed test, 2 as during a game. `profframes=1` adds a line for every frame. No `hash=` with it.
+
+**A true speed needs the battery.** With the cable in the calculator runs at 288 MHz, on battery at 396. Cycles carry
+over from one to the other for what follows the CPU's clock (the CPU, the memory); timers, file reads and the LCD do
+not. So a cabled job is good for comparing two builds, and a frame rate comes from a job with:
+
+- `clock=396`: the server waits until the calculator runs at 396 MHz. After 5 s its screen asks you to unplug the cable.
+  When it says so, plug it back in and the script gets the result (kept 30 minutes). Esc gives up: `status clock_wait`.
+- `clock=set396`: the cable stays in and the server switches to 396 MHz itself, as the OS does it, with the
+  memory timing the OS has at 396 (`src/fe/autotest_clock.c`), and back after the job. Cutting only the USB data lines
+  does not do: the calculator stayed at 288 MHz for 5 minutes. A switch that goes wrong can freeze the calculator (its
+  reset button); the next start of the server then answers `previous_run_did_not_end` with `AT THE CLOCK SWITCH`. Its
+  times are the battery's: the same Platinum job took 27.92 ms a frame this way, 27.94 and 28.05 on battery.
+- `profruns=0,1,0`: the job run once with each `profclock=`, from the same state, into one result: one unplugging. The
+  timeout is for all of them together.
+
+```
+platinum.ndz.tns 19360 measure=19060 loadstate=platinum.state.tns args=platinum.keys.tns
+rom=stream r3d=fast shown=top render=1 slices=1 jit=1 geomskip=1 audio=1 sndhle=3 out565=1 sram=2
+cache=3M clock=396 profruns=0,1,0 timeout=600
+```
+
+These jobs fail by themselves (a `status` line, exit 4) when the clock changed on the way or cannot be measured. Any job
+with `sram=1|2` fails when the on-chip memory was refused; the `note sram:` line says what it got.
+
+The times are the core's: no picture is put on the LCD, and the server's screen stands still while frames are timed.
+
+**The model's side** is the same runner on the speed model, so both print the same lines:
+
+```
+make arm-autotest plugin pc
+ENGINE=core NDS_BENCH_PREBUILT=1 CORE_ARMBIN=build/arm-autotest/nds4nspire.elf TIMINGS=$(cat tools/calib/measured_timings.txt) \
+  tools/speed/calc_speed.sh LABEL ROM 19360 19060 $(grep -v '^#' tools/speed/shipped.txt) \
+  args=tools/speed/games/platinum.keys state=19049 profclock=1
+tools/calib/step2.py build/calc_run/result.txt build/speed-arm/runs/LABEL
+```
+
+The ROM of any job may be a packed `.ndz.tns` (split ones too). It is read as the program reads a game, through the
+page cache (`cache=`, 4 MB unless given).
+
 ## Status answers
 
 When the server does not run a job it answers with a `status` line, and the script reports FAIL with it.
@@ -130,6 +191,12 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `job_too_long` | the job file is over 2046 bytes |
 | `job_file_stuck` | the server could not delete the job file, so it did not run it |
 | `battery_low` | the battery reading is under the limit (3.5 V; command `lowbat N`, 0 turns the check off) |
+| `clock_set REASON` | `clock=set396`: the switch was refused or did not reach 396 MHz; the calculator is at its own speed again |
+| `clock_wait` | `clock=`: the calculator did not come to that clock in 5 minutes, or Esc was pressed |
+| `clock_changed` | a timed job: the CPU's clock was not the same all the way. The times are no good |
+| `no_clock` | a timed job: the clock is neither 288 nor 396 MHz, or there is no timer to read |
+| `sram_off`, `sram_level2_refused` | the job asked for on-chip memory (`sram=`) and did not get it. After a job with it that did not end, the server refuses it until it is started again (`note sram refused`) |
+| `no_memory_dlcache`, `no_memory_geomskip` | timed jobs: the heap had no room for the 3D engine's display-list cache (443 KB) or the geometry skip's recordings (456 KB). The pictures are the same and the frames slower: give the ROM cache less (`cache=3M`; the default is 4 MB) |
 | `link_busy` | data channel only: a connection to the server's service did not end in time, so the job was not run. Send it again (the same `job_id` is taken) |
 | `no_result_file` | the result file could not be written on the calculator |
 | `previous_run_did_not_end` | said at the server's start: the job before hung or crashed and the calculator restarted |

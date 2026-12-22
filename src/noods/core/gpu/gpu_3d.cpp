@@ -6151,7 +6151,7 @@ uint32_t Gpu3D::readVecMtxResult(int index) {
 
 // ---- dec06-plat60: static Main-RAM DMA3 display-list cache + sub-chunk AABB frustum culling ----
 extern "C" { int nds_gxq = 1; } // geom-lazy (headless gxq=0|1): the GXFIFO word stage (gxqAttach, read when a thunk is made)
-extern "C" { int nds_dlcache = 1, nds_dlcull = 1, nds_gx32 = 1, nds_dlcoal = 1, nds_dlwatch = 1; uint32_t nds_dl_opens, nds_dl_extends, nds_dl_culled, nds_dl_cchunks; } // dec12 dlport A/B switches
+extern "C" { int nds_dlcache = 1, nds_dlcull = 1, nds_gx32 = 1, nds_dlcoal = 1, nds_dlwatch = 1; uint32_t nds_dl_opens, nds_dl_extends, nds_dl_culled, nds_dl_cchunks, nds_dl_nomem; } // dec12 dlport A/B switches
 extern "C" { int nds_dlretry = 1, nds_dlquads = 1, nds_dlreclaim = 1; }
 // One last invalidation per 4 KiB Main RAM page, following the hash.
 static constexpr size_t DL_AGES = 1024 * sizeof(uint16_t);
@@ -6173,7 +6173,7 @@ bool Gpu3D::dlAlloc() {
     size_t szHash = (size_t)DL_HASH_N * sizeof(uint16_t) + DL_AGES;
     size_t total = ((szEntries + 15) & ~15u) + ((szChunks + 15) & ~15u) + ((szCmds + 15) & ~15u) + szWords + szHash;
     dlArena = malloc(total + sizeof(DlQuadBank));
-    if (!dlArena) { dlAllocFail = true; return false; }
+    if (!dlArena) { dlAllocFail = true; nds_dl_nomem++; return false; }
     uint8_t *p = static_cast<uint8_t *>(dlArena);
     dlEntries = reinterpret_cast<DlEntry *>(p); p += ((szEntries + 15) & ~15u);
     dlChunks = reinterpret_cast<DlChunk *>(p); p += ((szChunks + 15) & ~15u);

@@ -3,6 +3,8 @@
 # this one (ENGINE=core), so that the bench measures the code that ships; make arm-qemu stays without the profile, for
 # the unit suites, which link its objects. Only the default configuration has it (VIEWCACHE=1, CPU=block, PGO=1), as
 # make tns. A module the counters do not match is compiled without them, with a warning, as in make tns.
+# The autotest runner's ROM reader (here and mk/tns.mk): the frontend's, so a job's ROM may be a packed .ndz.
+AUTOTEST_ROM := src/fe/autotest_rom.c src/fe/autotest_probe.c src/app/romsrc.c src/rom/rom_cache.c src/rom/ndz.c src/rom/inflate.c
 ifneq ($(PGO_OBJS),)
 ARMP_OBJ  := $(BUILD)/arm-pgo/obj$(OBJ_SUFFIX)
 ARMP_OBJS := $(patsubst $(ARM_OBJ)/%,$(ARMP_OBJ)/%,$(ARM_OBJS))
@@ -37,6 +39,21 @@ arm-pgo: $(BUILD)/arm-pgo/nds4nspire.elf
 	@tools/pgo_cc.sh report $(ARMP_PGO_OBJS)
 	@tools/pgo_cc.sh stale $(ARMP_PGO_OBJS) > $(BUILD)/arm-pgo/nopgo.txt   # (bench.sh names them in its table)
 -include $(ARMP_OBJS:.o=.d)
+
+# make arm-autotest: the same program with the calculator autotest's runner (NDS_AUTOTEST: timed jobs, the frontend's
+# ROM reader), for the model's side of a timed job (docs/CALC-AUTOTEST.md). The bench's own binary is arm-pgo's.
+ARMA_DIR  := $(BUILD)/arm-autotest
+ARMA_ROM  := $(patsubst %.c,$(ARMA_DIR)/%.o,src/fe/headless_main.c $(AUTOTEST_ROM))
+ARMA_LINK := $(filter-out $(ARMP_OBJ)/src/fe/headless_main.o $(ARMP_OBJ)/src/fe/rom_flat.o,$(ARMP_LINK_OBJS))
+$(ARMA_DIR)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(ARM_CC) -std=gnu11 $(ARM_CFLAGS) -Wall -Wextra -Wno-unused-parameter $(INCLUDES) $(APP_INCLUDES) -DNDS_AUTOTEST -MMD -MP -c $< -o $@
+.PHONY: arm-autotest
+arm-autotest: $(ARMA_DIR)/nds4nspire.elf
+$(ARMA_DIR)/nds4nspire.elf: $(ARMP_OBJS) $(ARMP_WRAP_OBJ) $(SHIMS) $(HOT_LD_ARMP) $(ARMA_ROM)
+	$(ARM_LINK) $(ARMA_ROM) $(ARMA_LINK) $(ARMP_WRAP_OBJ) $(SHIMS) $(subst $(HOT_LD_ARM),$(HOT_LD_ARMP),$(ARM_LDFLAGS)) \
+	    -Wl,--wrap=fwrite,--wrap=fread $(CS_WRAP_LD) -o $@
+-include $(wildcard $(ARMA_DIR)/src/*/*.d)
 else
 .PHONY: arm-pgo
 arm-pgo:
