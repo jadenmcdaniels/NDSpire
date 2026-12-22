@@ -39,6 +39,9 @@
  *   ndspire_autotest_cmd.txt.tns      sent by the PC: a test of the wait itself (run_cmd), one line ending in a
  *                                     newline (taken only when that is there), answered by
  *   ndspire_autotest_say_TEXT.tns     an empty file whose name is the answer (a listing shows it: no download).
+ *                                     A job, a command and the quit sent over the data channel make none of these
+ *                                     (each file a PC sends or deletes is a message box on the calculator when no
+ *                                     program runs, and one more thing for the OS's link while one does).
  *   (no file)                         the data channel: a service of the server's own in the OS's link, over which
  *                                     tools/calc_nn.c reads the result whole and sends a job (DATA CHANNEL below,
  *                                     nn_proto.h, docs/CALC-CHANNEL.md). Up from the start; cmd "nn" says if it is.
@@ -667,6 +670,10 @@ static void names_drop(void)
     names_nn = 0;
 }
 
+/* Whether a result also goes out as file names: not when its job came over the data channel (the PC reads it there).
+ * A PC that then finds the channel dead asks for them (cmd "names"): the result held now, and every one after it. */
+static int names_always, from_nn;
+
 static void result_names(void)
 {
     static char text[OUT_MOST + 1], tail[OUT_TAIL];
@@ -901,7 +908,7 @@ static void result_publish(void)
     remove(p_result);
     rename(p_part, p_result);
     if (nn_on) nn_take_result();
-    result_names();
+    if (!from_nn || names_always) result_names();
 }
 
 /* 1 when the result's file can be written. Asked before stdout is moved onto it: a freopen that fails closes the
@@ -981,6 +988,7 @@ static void at_exit(void)
 {
     if (in_job) {
         printf("exit via_exit\nnote frames %lu\nautotest_end\n", (unsigned long) frames_seen);
+        names_always = 1;   /* (no server to ask after this) */
         result_publish();
         remove(p_mark);
         wd_off();
@@ -1031,7 +1039,7 @@ static void job_run(char *text, const char *copy);
  * service's answer to it was lost. That copy is dropped, once, whether whole (by its job_id, in job_run) or cut off
  * by the calculator leaving the bus for the job (left_copy: a job file was there when the job was over). */
 static char last_id[sizeof job_id], last_text[NN_JOB_MOST + 1];
-static int last_nn, from_nn, left_copy;
+static int last_nn, left_copy;
 
 /* last_chance: a job file without its JOB_END line is not waited for (there is no next look) */
 static uint32_t partial_s;
@@ -1185,6 +1193,7 @@ static void job_run(char *text, const char *copy)
 
 /* Tests from the PC (ndspire_autotest_cmd.txt.tns, one word), answered with say(): what the wait is like after each
  * thing the server does, one at a time. diag: the CPU's interrupt mask, the watchdog's words, the timer's mode.
+ * quit: as the quit file. names: results as file names too, from now on (the PC cannot use the data channel).
  * cal: the watchdog's measure now. spin: two seconds without the OS (as cal waits) and nothing else. */
 static uint32_t cmd_count;
 
@@ -1258,14 +1267,25 @@ static void drain(void)
 static uint32_t cmd_partial_s;
 static int cmd_partial;   /* as run_job's: a command file seen without its line's end */
 
-/* 5 s off the bus in OS sleeps; by the clock's seconds if the OS's sleep is refused (it then returns at once) */
-static void detach_wait(void)
+/* s seconds off the bus in OS sleeps; by the clock's seconds if the OS's sleep is refused (it then returns at once) */
+static void detach_wait(uint32_t s)
 {
     uint32_t s0 = RTC_S;
-    for (int i = 0; i < 500 && RTC_S - s0 < 6; i++) {
-        if (!nspire_os_sleep()) { for (uint32_t n = 0; RTC_S - s0 < 5 && n < 2000000000u; n++) { } break; }
+    for (uint32_t i = 0; i < s * 100 && RTC_S - s0 < s + 1; i++) {
+        if (!nspire_os_sleep()) { for (uint32_t n = 0; RTC_S - s0 < s && n < 2000000000u; n++) { } break; }
         scr_keep();
     }
+}
+
+static int quit_asked;
+
+/* a command's answer: over the data channel when it came there, else as a file's name */
+static void cmd_run(const char *text, int nn_cmd);
+static void cmd_answer(const char *out, int nn_cmd)
+{
+    if (!nn_cmd) { say(out); return; }
+    nn_cmd_reply(&nn, out);
+    snprintf(scr_say, sizeof scr_say, "%s", out);
 }
 
 static void run_cmd(void)
@@ -1288,7 +1308,28 @@ static void run_cmd(void)
         scr_draw(NULL);
         return;
     }
-    if (!strncmp(text, "diag", 4)) {
+    cmd_run(text, 0);
+}
+
+static void run_cmd_nn(void)
+{
+    char text[NN_CMD_MOST + 1];
+    if (!nn_cmd_take(&nn, text)) return;
+    cmd_count++;
+    cmd_run(text, 1);
+}
+
+static void cmd_run(const char *text, int nn_cmd)
+{
+    char out[64];
+    if (!strncmp(text, "quit", 4)) {
+        quit_asked = 1;
+        snprintf(out, sizeof out, "%lu_quit", (unsigned long) cmd_count);
+    } else if (!strncmp(text, "names", 5)) {   /* the PC cannot use the data channel: results as file names from here on */
+        names_always = 1;
+        if (!names_n) result_names();
+        snprintf(out, sizeof out, "%lu_names", (unsigned long) cmd_count);
+    } else if (!strncmp(text, "diag", 4)) {
         uint32_t cpsr;
         __asm__ volatile ("mrs %0, cpsr" : "=r" (cpsr));
         snprintf(out, sizeof out, "%lu_diag_cpsr%02lx_wc%lx_wl%lx_wc0%lx_wl0%lx_tm%d_os%d", (unsigned long) cmd_count,
@@ -1299,7 +1340,7 @@ static void run_cmd(void)
         snprintf(out, sizeof out, "%lu_cal_%lu", (unsigned long) cmd_count, (unsigned long) wd_per_s);
     } else if (!strncmp(text, "detach", 6)) {   /* off the bus for 5 s of OS sleeps, then back: the PC watches it go and come */
         int did = usb_detach();
-        if (did) detach_wait();
+        if (did) detach_wait(5);
         usb_attach();
         snprintf(out, sizeof out, "%lu_detach_%s_phy%lx_otg%lx", (unsigned long) cmd_count, did ? "done" : "not_a_device",
                  (unsigned long) REG(FOTG_PHYTMSR), (unsigned long) REG(FOTG_OTGCSR_AT));
@@ -1333,7 +1374,7 @@ static void run_cmd(void)
         rtc_next_second(); rtc_next_second();
         snprintf(out, sizeof out, "%lu_spin_done", (unsigned long) cmd_count);
     } else snprintf(out, sizeof out, "%lu_unknown", (unsigned long) cmd_count);
-    say(out);
+    cmd_answer(out, nn_cmd);
     scr_draw(NULL);
 }
 
@@ -1378,15 +1419,27 @@ int main(int argc, char **argv)
     uintptr_t event_at;
     drain_on = drain_resolve(&event_at);   /* (without it the link stops answering after some 60 of the PC's sessions) */
     nn_start();
+    /* Off the bus for 2 s and back, as round a job: a PC that waits for the server sees that on its own side of the
+     * cable, and need not ask the calculator again and again (each ping file was a message box on it). */
+    if (usb_detach()) detach_wait(2);
+    usb_attach();
+    uint32_t looks = 0;
     uint32_t pings = 0, shown_s = 0, key_s = RTC_S, nn_reqs_seen = 0;
     for (;;) {
-        if (file_exists(p_job)) { run_job(0); contact_s = RTC_S; } else partial = 0;
+        /* With the data channel up the files are the way for a PC without it: looked at every eighth time (4 s), and
+         * each time while one of them is half there. */
+        int files = !nn_on || !(looks++ % 8) || partial || cmd_partial;
+        if (files) { if (file_exists(p_job)) { run_job(0); contact_s = RTC_S; } else partial = 0; }
         if (nn_on && nn.job_ready) { run_job_nn(); contact_s = RTC_S; }
         if (nn.reqs != nn_reqs_seen) { nn_reqs_seen = nn.reqs; contact_s = RTC_S; }   /* (a request is the PC being there) */
         if (nn.done) { if (nn.done == names_nn) names_drop(); nn.done = 0; }   /* the PC has the result: its names go */
-        if (file_exists(p_ping)) { remove(p_ping); pings++; contact_s = RTC_S; }
-        if (file_exists(p_cmd)) { run_cmd(); contact_s = RTC_S; } else cmd_partial = 0;
-        if (file_exists(p_quit)) { remove(p_quit); break; }
+        if (nn_on && nn.cmd_ready) { run_cmd_nn(); contact_s = RTC_S; }
+        if (files) {
+            if (file_exists(p_ping)) { remove(p_ping); pings++; contact_s = RTC_S; }
+            if (file_exists(p_cmd)) { run_cmd(); contact_s = RTC_S; } else cmd_partial = 0;
+            if (file_exists(p_quit)) { remove(p_quit); break; }
+        }
+        if (quit_asked) break;
         if (idle_quit_s && RTC_S - contact_s >= idle_quit_s) { say("idle_quit"); break; }
         scr_set("WAITING", COLOR_GOOD);
         int quit = 0, refused = 0;
@@ -1401,8 +1454,8 @@ int main(int argc, char **argv)
                 bat_poll();
                 if (quiet >= CARE_DIM_S && RTC_S - key_s >= CARE_DIM_S) care_dim(); else care_bright();
                 if (drain_on) drain();
-                q = put_s(t, "for a job over USB   pings ");
-                q = put_u(q, pings);
+                q = put_s(t, "for a job over USB   asked ");
+                q = put_u(q, pings + nn.reqs);
                 if (drain_on) { q = put_s(q, "   events "); q = put_u(q, drained); }
                 if (idle_quit_s) { q = put_s(q, "   quits in "); q = put_u(q, idle_quit_s > quiet ? idle_quit_s - quiet : 0); put_s(q, " s"); }
                 shown_s = RTC_S;

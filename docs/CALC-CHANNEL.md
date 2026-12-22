@@ -121,11 +121,13 @@ the file-name result work as before. One request, one answer, each one link pack
 
 | Request | Answer |
 |---|---|
-| `'P'` | `'P'`, `ndspire`, the protocol's version (2) |
+| `'P'` | `'P'`, `ndspire`, the protocol's version (3) |
 | `'S'` | `'S'`, state (0 waiting, 1 running), seq, total, file, jobs: the result held is number `seq` (0: none) and `total` bytes; `file` is the result file's length (more than `total` when it is over 64 KB); `jobs` run since the start |
 | `'R'`, seq, at, want | `'R'`, seq, total, at, then up to `want` bytes (1400 at most) of result `seq` from `at`. seq 0 asks for whichever is held. `'B'` when the result is being changed or is not `seq` any more |
 | `'J'`, at, total, bytes | `'J'`, bytes held: a piece of a job's text (2046 bytes at most, pieces in order, `at` 0 starts one). When all are there the server runs it as a job from the file. `'B'` while an earlier one is not taken yet |
 | `'D'`, seq | `'D'`: the PC has result `seq` whole, and the server deletes the file names it made of it. `'B'` when `seq` is not the one held |
+| `'C'`, text | `'C'`, n: a command (63 characters at most) for the server, `quit` among them; `n` is its number. `'B'` while an earlier one is not taken yet |
+| `'A'`, n | `'A'`, n, text: the answer to command `n`. `'B'` while there is none, or when `n` is not the last one |
 | anything else | `'E'` and a code (unknown, cut short, out of range, out of order) |
 
 A request is under 255 bytes, so it fits the small packet of every calculator. The PC says how many bytes of a
@@ -160,6 +162,9 @@ small packet until bigger ones have been seen to work.
   once: whole, by its `job_id`, or cut off by the calculator leaving the bus. Any other job sent again runs again. A job
   that was refused (`link_busy`, `battery_low`, `no_result_file`) did not run and may be sent again; when its copy is
   there as a file already, `link_busy` is not said and the copy is run.
+- **A job that came over the channel makes no file names** (`from_nn`). A PC that then finds the channel dead sends the
+  command `names` as a file: the result held goes out as names, and every later one of that run.
+- **The files are looked at every 4 s**, not twice a second, while the service is on.
 - **The file names go when the PC has the result** (`names_drop`, on the request `'D'`, which `calc_nn result` sends
   in the same connection). Left to the PC, a result of 1536 bytes or more costs 65 sessions of `nspire-link rm`
   before the next job ([The link's limit](#the-links-limit)). They stay when the PC did not
@@ -315,7 +320,12 @@ out from these numbers, not read in the OS.
    minutes and was ended; the same command went through in 5 s a minute later. Not explained.
 6. **The server left a file name at its exit** (`ndspire_autotest_nnq_...`, the callbacks' counters). Taken out with the
    other diagnostics made for the link's limit: `nn_note`, `nnheal`, `calc_nn pad` and `many`. The log names them.
-7. **Not run on a calculator yet:** a job sent both ways (the copy dropped), `link_busy`, a result over 64 KB,
+7. **The calculator froze (2026-12-21), cause not known.** The server of PR 31, waiting after a 120-frame job run with
+   `CALC_NN=0`, while the PC deleted the result's 65 file names one by one: it stopped after some 17, with WAITING on
+   the screen and nothing moving, and had to be reset. The 46 names left were deleted in 18 s with no server running.
+   Suspects: the server's looks at its files while the OS's link deletes some, and `drain`. The change to no files
+   takes away the first in normal use; it does not explain the freeze.
+8. **Not run on a calculator yet:** protocol 3 (no files, commands, the two seconds off the bus at the start), a job sent both ways (the copy dropped), `link_busy`, a result over 64 KB,
    two callbacks at once, a service that is not stopped at the exit (`nl_set_resident`).
 
 ## If way A works: what to build next

@@ -92,6 +92,34 @@ static size_t done(nn_proto_t *p, const uint8_t *req, size_t n, uint8_t *out)
     return 1;
 }
 
+static size_t command(nn_proto_t *p, const uint8_t *req, size_t n, uint8_t *out)
+{
+    if (n < 2) return error(p, out, NN_E_SHORT);
+    if (n - 1 > NN_CMD_MOST) return error(p, out, NN_E_RANGE);
+    if (p->cmd_ready) return busy(p, out);
+    memcpy(p->cmd, req + 1, n - 1);
+    p->cmd[n - 1] = 0;
+    uint32_t c = p->cmd_n + 1;
+    p->cmd_n = c ? c : 1;
+    out[0] = 'C';
+    put32(out + 1, p->cmd_n);
+    p->cmd_ready = 1;   /* the main task's from here */
+    return 5;
+}
+
+static size_t answer(nn_proto_t *p, const uint8_t *req, size_t n, uint8_t *out)
+{
+    if (n < 5) return error(p, out, NN_E_SHORT);
+    uint32_t want = be32(req + 1), k = 0;
+    if (!want) return error(p, out, NN_E_RANGE);
+    if (want != p->reply_n) return busy(p, out);
+    while (k < NN_CMD_MOST && p->reply[k]) k++;
+    out[0] = 'A';
+    put32(out + 1, want);
+    memcpy(out + 5, p->reply, k);
+    return 5 + k;
+}
+
 size_t nn_proto_request(nn_proto_t *p, const uint8_t *req, size_t n, uint8_t *out)
 {
     p->reqs++;
@@ -106,6 +134,8 @@ size_t nn_proto_request(nn_proto_t *p, const uint8_t *req, size_t n, uint8_t *ou
     case 'R': return result(p, req, n, out);
     case 'J': return job(p, req, n, out);
     case 'D': return done(p, req, n, out);
+    case 'C': return command(p, req, n, out);
+    case 'A': return answer(p, req, n, out);
     default:  return error(p, out, NN_E_UNKNOWN);
     }
 }
@@ -139,4 +169,22 @@ int nn_job_take(nn_proto_t *p, char *text, size_t room)
     p->job_total = 0;
     p->job_ready = 0;   /* the callback's again */
     return room != 0;
+}
+
+int nn_cmd_take(nn_proto_t *p, char *text)
+{
+    if (!p->cmd_ready) return 0;
+    memcpy(text, p->cmd, NN_CMD_MOST + 1);
+    text[NN_CMD_MOST] = 0;
+    return 1;   /* (held until its answer: cmd_n is still its number then) */
+}
+
+void nn_cmd_reply(nn_proto_t *p, const char *text)
+{
+    uint32_t k = 0;
+    p->reply_n = 0;
+    while (k < NN_CMD_MOST && text[k]) { p->reply[k] = text[k]; k++; }
+    p->reply[k] = 0;
+    p->reply_n = p->cmd_n;
+    p->cmd_ready = 0;   /* the callback's again */
 }

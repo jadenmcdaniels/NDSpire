@@ -47,7 +47,7 @@ may do alone and where it must ask a person.
    shows WAITING, then RUNNING with the frame count.
 
 5. The script prints the result and `PASS` or `FAIL`. Send more jobs the same way; the server stays up. It quits by
-   itself after 5 minutes without a job or ping, on Esc, or on `tools/calc_run.sh --quit`.
+   itself after 5 minutes without a word from the PC, on Esc, or on `tools/calc_run.sh --quit`.
 
 While a job runs the calculator is off the USB bus. That is how it should be: nothing can be sent until the result is
 ready.
@@ -104,6 +104,7 @@ them after `--quit`.
 tools/calc_run.sh JOB [GOLDEN]     one job
 tools/calc_run.sh --ping           exit 0 if the server answers
 tools/calc_run.sh --quit           ask the server to quit
+tools/calc_run.sh --cmd TEXT       a command for the server, its answer printed
 ```
 
 | Exit | Meaning |
@@ -170,15 +171,17 @@ are the limits.
 
 ## Commands for testing the server itself
 
-A file `ndspire_autotest_cmd.txt.tns` with one line ending in a newline is a command; the answer is an empty file
-`ndspire_autotest_say_N_....tns`, seen in a listing.
-
 ```
-printf 'idle 900\n' > cmd.txt && nspire-link put -f cmd.txt /nds/ndspire_autotest_cmd.txt.tns && nspire-link ls /nds
+tools/calc_run.sh --cmd 'idle 900'
 ```
 
-`idle N` (seconds without the PC before the server quits, 0 never), `lowbat N` (mV, 0 never), `batt`, `diag`, `cal`,
-`detach`, `drain` (the OS's events taken: on from the start, `drain 0` off), `count` (how many), `spin`: see `run_cmd` in `src/fe/tns_autotest.c`.
+The answer is printed (`1_idle_900`). Commands: `idle N` (seconds without the PC before the server quits, 0 never),
+`lowbat N` (mV, 0 never), `batt`, `diag`, `cal`, `detach`, `drain` (the OS's events taken: on from the start,
+`drain 0` off), `count` (how many), `names` (results as file names too), `spin`: see `cmd_run` in
+`src/fe/tns_autotest.c`.
+
+Without `calc_nn` a command is a file `ndspire_autotest_cmd.txt.tns` with one line ending in a newline, and its answer an
+empty file `ndspire_autotest_say_N_....tns`, seen in a listing.
 
 ## Whole results: the data channel
 
@@ -192,22 +195,28 @@ It has run on a CX II with OS 6.4.0.74 only.
    make calc-nn LIBNSPIRE=/path/to/libnspire
    ```
 
-2. Run jobs as before. The script finds the tool, prints `data channel up`, and at the end `(the result came over the data channel: N bytes)`. `CALC_NN=0` in front of the command turns it off.
+2. Run jobs as before. The script finds the tool, prints `data channel up`, and at the end
+   `(the result came over the data channel: N bytes)`.
 
-When the channel does not answer, the script says so in a `note:` line and uses the file names, with their limit.
+**With it no file goes to or from the calculator but the program itself.** The job, its result, the pings, the commands
+and the quit all go over the channel, so the calculator shows no "document received" or "deleted" boxes. While the script
+waits for you to start the server it does not contact the calculator at all: the server goes off USB for two seconds when
+it starts, and the script watches for that on the PC's side.
 
-| Note | What to do |
+`CALC_NN=0` in front of the command does everything by files, with their 1536-byte limit. It is the way for a server whose
+OS has no data channel. When the channel stops answering during a job, the script says so in a `note:` line and asks the
+server for the file names.
+
+| Message | What to do |
 |---|---|
 | `results over 1536 bytes come whole with build/pc/calc_nn` | step 1 |
-| `the server did not answer the command nn` | the server on the calculator is an old build: `--quit`, then run the script again (it sends the new one) |
-| `the server could not start the service (...)` | `nn_not_started_...`: this OS is not one the server knows. `rc-6`: an earlier run's service is still there, restart the calculator |
-| `the server speaks version N, this tool M` | the server and `calc_nn` are of different versions: build both again, `--quit`, run again |
-| `the service is started but does not answer a ping` | `--quit`, start the server again |
+| `the server did not start in ...` and the calculator says WAITING | the server is up without the channel: `--cmd` cannot reach it either. Run with `CALC_NN=0` |
+| `the server speaks version N, this tool M` | the server and `calc_nn` are of different versions: build both again, quit it with Esc, run again |
 
 By hand, with the server waiting (one `nspire-link` or `calc_nn` at a time):
 
 ```
-build/pc/calc_nn ping                          # "ndspire 2"
+build/pc/calc_nn ping                          # "ndspire 3"
 build/pc/calc_nn status                        # state waiting seq 2 total N file N jobs 1
 build/pc/calc_nn result out.txt                # the last result, whole
 ```

@@ -5,6 +5,7 @@
 #                                      must equal it
 #   tools/calc_run.sh --ping           exit 0 if the server answers
 #   tools/calc_run.sh --quit           ask the server to quit
+#   tools/calc_run.sh --cmd TEXT       a command for the server (docs/CALC-AUTOTEST.md), its answer printed
 #
 # JOB: a text file with the headless runner's arguments (ROM FRAMES key=value ..., as with
 #      build/pc/nds4nspire-headless; relative paths are taken in the calculator folder), and optionally timeout=SECONDS
@@ -31,8 +32,9 @@
 #
 # With build/pc/calc_nn (make calc-nn; CALC_NN_BIN names another) none of that applies: the job goes to the server, and
 # its result comes back whole, over the server's own service in the calculator's link (the data channel,
-# docs/CALC-CHANNEL.md). Only a result over 64 KB is cut, in the same way. Whenever the service does not answer, the
-# script goes on with the job file and the file names. CALC_NN=0: not tried.
+# docs/CALC-CHANNEL.md), and so do pings, commands and the quit: no file is sent but the program. Only a result over
+# 64 KB is cut, in the same way. When the service stops answering during a job, the script goes on with the file names.
+# CALC_NN=0: everything by files (a server whose OS has no data channel).
 #
 # Exit: 0 passed, 1 failed (status line, exit not 0, or differs from GOLDEN), 2 usage or USB, 3 timeout or restart.
 # Environment: NSPIRE_LINK (default ~/nspire/build/tools/nspire-link), CALC_DIR (default /nds), START_WAIT seconds to
@@ -118,37 +120,15 @@ nn_seq() {
     case $st in ''|*[!0-9]*) return 1 ;; esac
     printf '%s\n' "$st"
 }
-# 0 when the service is up. The server starts it with itself, so it is just tried; when it does not answer the server is
-# asked why (the command "nn", which tries again; its answer is a file's name, N_nn_start_rc1_on1 when the OS started it).
-nn_up() {
-    local l say="" err
-    err=$(CALC_NN_WAIT=${CALC_NN_WAIT:-5} nn ping 2>&1 > /dev/null) && return 0
-    case $err in *"speaks version"*) echo "note: $err (build both again, --quit, run again): the file names are used" >&2; return 1 ;; esac
-    # (an answer left by an earlier run of the server would be taken for this one's: gone first)
-    l=$(listing) || return 1
-    for say in $(awk '{print $1}' <<< "$l" | grep "^${P}_say_"); do link rm "$DIR/$say"; done
-    say=""
-    printf 'nn\n' > "$OUT/cmd.txt"
-    give "$OUT/cmd.txt" "$DIR/$P""_cmd.txt.tns" || { echo "note: could not send the command nn: the file names are used" >&2; return 1; }
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-        sleep 1
-        l=$(listing) || continue
-        say=$(awk '{print $1}' <<< "$l" | grep "^${P}_say_[0-9]*_nn_" | head -1)
-        [ -n "$say" ] && break
-    done
-    case $say in
-        *_nn_start_rc*_on1.tns) ;;
-        '') echo "note: the server did not answer the command nn (an older build?): the file names are used" >&2; return 1 ;;
-        *) echo "note: the server could not start the service ($say): the file names are used" >&2; return 1 ;;
-    esac
-    nn ping > /dev/null 2>&1 || { echo "note: the service is started but does not answer a ping: the file names are used" >&2; return 1; }
-    return 0
-}
+# 0 when the server answers over the data channel. Nothing of it is a file on the calculator. NN_SAID: why not.
+NN_SAID=""
+nn_up() { NN_SAID=$(CALC_NN_WAIT=${CALC_NN_WAIT:-5} nn ping 2>&1 > /dev/null); }
 
 drop_results() { local f; for f in $(listing | awk '{print $1}' | grep "^${P}_o[0-9]"); do link rm "$DIR/$f"; done; }
 
-# The server deletes a ping file within about a second while it waits for jobs.
-ping_server() {
+# The same by a file, for a server without the data channel: it deletes a ping file within a few seconds while it waits
+# for jobs. (With no program running the calculator shows a message box for the file: only when there is no other way.)
+ping_file() {
     : > "$OUT/ping"
     give "$OUT/ping" "$DIR/$P""_ping.tns" || return 1
     for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -159,29 +139,63 @@ ping_server() {
     return 1
 }
 
-case "${1:-}" in
-    --ping) ping_server && { echo "server up"; exit 0; }; echo "no server"; exit 1 ;;
-    --quit) : > "$OUT/quit"; give "$OUT/quit" "$DIR/$P""_quit.tns" && echo "quit sent"; exit 0 ;;
-esac
-[ $# -ge 1 ] && [ -f "$1" ] || { echo "usage: $0 JOB [GOLDEN] | --ping | --quit" >&2; exit 2; }
-JOB=$1 GOLDEN=${2:-}
-connected || { echo "no calculator on USB" >&2; exit 2; }
+# With the data channel nothing is asked by files, and with CALC_NN=0 (or no calc_nn) everything is.
+by_nn=0
+if [ "${CALC_NN:-1}" != 0 ]; then
+    if [ -x "$NN" ]; then by_nn=1
+    elif [ "${CALC_NN:-}" = 1 ] || [ -n "${CALC_NN_BIN:-}" ]; then
+        echo "note: $NN is missing (make calc-nn LIBNSPIRE=DIR): files are used" >&2
+    fi
+fi
+# An older server (another protocol) is there all the same: files, for this run.
+server_up() {
+    if [ "$by_nn" = 1 ]; then
+        nn_up && return 0
+        case $NN_SAID in *"speaks version"*) echo "note: $NN_SAID (build both again, --quit, run again): files are used" >&2; by_nn=0; return 0 ;; esac
+        return 1
+    fi
+    ping_file
+}
+# The calculator's place on the bus: a new number each time it comes back; nothing while it is away. The server goes
+# off the bus for 2 s when it starts, so waiting for it is waiting for a new number: the calculator is not asked
+# anything until then (asked again and again it could not even install Ndless).
+bus_place() { lsusb -d "${CALC_USB_ID:-0451:e022}" 2>/dev/null | sed -n '1s/: ID.*//p'; }
 
-if ! ping_server; then
+case "${1:-}" in
+    --ping) server_up && { echo "server up"; exit 0; }; echo "no server"; exit 1 ;;
+    --quit)
+        if [ "$by_nn" = 1 ]; then nn quit && { echo "quit sent"; exit 0; }; echo "no server took it (CALC_NN=0: by a file)" >&2; exit 1; fi
+        : > "$OUT/quit"; give "$OUT/quit" "$DIR/$P""_quit.tns" && echo "quit sent"; exit 0 ;;
+    --cmd) [ "$by_nn" = 1 ] || { echo "--cmd needs $NN" >&2; exit 2; }; nn cmd "${2:-}"; exit ;;
+esac
+[ $# -ge 1 ] && [ -f "$1" ] || { echo "usage: $0 JOB [GOLDEN] | --ping | --quit | --cmd TEXT" >&2; exit 2; }
+JOB=$1 GOLDEN=${2:-}
+on_bus || { echo "no calculator on USB" >&2; exit 2; }
+
+started=0
+if ! server_up; then
     if [ "${NO_SEND:-0}" != 1 ]; then
         [ -f "$PROG" ] || { echo "$PROG missing: make tns-autotest" >&2; exit 2; }
         link put -f "$PROG" "$DIR/_NDSpire_autotest.tns" || { echo "could not send the program ($DIR exists?)" >&2; exit 2; }
     fi
+    place=$(bus_place)
     echo "Start _NDSpire_autotest on the calculator (in $DIR), once; it then waits for jobs (Esc quits it)."
+    echo "(nothing is sent to the calculator until it starts)"
     start=$(date +%s)
-    until ping_server; do
-        [ $(( $(date +%s) - start )) -ge "$START_WAIT" ] && { echo "the server did not start in ${START_WAIT}s" >&2; exit 3; }
+    while :; do
+        now=$(bus_place)
+        if [ -n "$now" ] && [ "$now" != "$place" ]; then
+            place=$now
+            sleep "${SETTLE:-2}"   # (just back: the calculator's link needs a moment)
+            server_up && break
+            sleep 2
+            [ "$(bus_place)" = "$place" ] && server_up && break
+        fi
+        [ $(( $(date +%s) - start )) -ge "$START_WAIT" ] && { echo "the server did not start in ${START_WAIT}s (one that is up and has no data channel: CALC_NN=0)" >&2; exit 3; }
+        sleep 1
     done
+    started=1
     echo "server up"
-    # a result left by the start (a job that hung before a restart) is shown, not taken for this job's
-    if take_result "$OUT/previous.txt" && grep -q '^status previous_run_did_not_end' "$OUT/previous.txt"; then
-        echo "note: the last job before the restart did not end:"; cat "$OUT/previous.txt"
-    fi
 fi
 
 # (comment lines as the server takes them: a # after any white space)
@@ -192,15 +206,24 @@ case $timeout_s in
 esac
 [ "$((10#$timeout_s))" -ge 1 ] || { echo "bad timeout=$timeout_s in $JOB (whole seconds, 1 or more)" >&2; exit 2; }
 timeout_s=$((10#$timeout_s))
-drop_results
 seq0=0
-if [ "${CALC_NN:-1}" != 0 ]; then
-    if [ -x "$NN" ]; then
-        if nn_up && seq0=$(nn_seq); then use_nn=1; echo "data channel up (the result held is $seq0)"; fi
-    elif [ "${CALC_NN:-}" = 1 ] || [ -n "${CALC_NN_BIN:-}" ]; then
-        echo "note: $NN is missing (make calc-nn LIBNSPIRE=DIR): the file names are used" >&2
+if [ "$by_nn" = 1 ] && seq0=$(nn_seq); then use_nn=1; echo "data channel up (the result held is $seq0)"; else seq0=0; fi
+# a result left by the start (a job that hung before a restart) is shown, not taken for this job's
+if [ "$started" = 1 ]; then
+    rm -f -- "$OUT/previous.txt"
+    if [ "$use_nn" = 1 ]; then [ "$seq0" = 0 ] || nn result "$OUT/previous.txt" "$seq0" 2> /dev/null; else take_result "$OUT/previous.txt"; fi
+    if grep -qs '^status previous_run_did_not_end' "$OUT/previous.txt"; then
+        echo "note: the last job before the restart did not end:"; cat "$OUT/previous.txt"
     fi
 fi
+drop_results
+# From the data channel to the file names, in the middle of a job: the server makes none of a job that came over the
+# channel, so it is asked to.
+to_names() {
+    use_nn=0
+    printf 'names\n' > "$OUT/cmd.txt"
+    give "$OUT/cmd.txt" "$DIR/$P""_cmd.txt.tns" || echo "note: could not ask for the file names" >&2
+}
 # the job as sent: its name for this run first (in a half-arrived file too), and the last line the server waits for
 # before it takes the file (so never half of it)
 ID=$(date +%s)x$$
@@ -257,7 +280,7 @@ while :; do
             *) nn_fails=$(( nn_fails + 1 )) ;;
         esac
         if [ "$nn_fails" -ge "$NN_FAILS" ] || [ "$nn_absent" -ge 10 ]; then
-            use_nn=0
+            to_names
             echo "note: the data channel stopped answering: the file names are read" >&2
             continue   # (at once, whatever the time: the wait is not ended before a look at them)
         fi
@@ -273,11 +296,12 @@ while :; do
     if [ $(( $(date +%s) - start - nn_reading )) -ge $(( timeout_s + SLACK )) ]; then
         # never given up on without a look at the file names: the result may be there
         if [ "$use_nn" = 1 ] && on_bus; then
-            use_nn=0
+            to_names
+            start=$(( $(date +%s) - timeout_s - SLACK + 20 - nn_reading ))   # (time for the server to make them)
             echo "note: no result over the data channel in time: the file names are read" >&2
             continue
         fi
-        if on_bus && connected && ! ping_server; then
+        if on_bus && connected && ! server_up; then
             echo "the calculator answers but the server is gone: the job hung and the watchdog restarted it" >&2
             echo "(start _NDSpire_autotest again; it will report the job)" >&2
         else

@@ -225,15 +225,61 @@ void suite_run(void)
     CHECK(k == 18 && out[1] == NN_RUNNING);
     CHECK_EQ_U32(be32(out + 14), 0x01020304);
 
+    /* a command: held until answered, its answer by its number only, both cut at their length */
+    {
+        char c[NN_CMD_MOST + 1], longest[1 + NN_CMD_MOST + 1], many[200];
+        uint8_t a[5] = { 'A' };
+        CHECK(!nn_cmd_take(&p, c));
+        k = ask((const uint8_t *) "Cidle 900", 9);
+        CHECK(k == 5 && out[0] == 'C');
+        uint32_t n = be32(out + 1);
+        memcpy(a + 1, out + 1, 4);
+        CHECK(n != 0);
+        k = ask(a, 5);
+        CHECK(k == 1 && out[0] == 'B');
+        k = ask((const uint8_t *) "Cquit", 5);
+        CHECK(k == 1 && out[0] == 'B');
+        CHECK(nn_cmd_take(&p, c) && !strcmp(c, "idle 900"));
+        nn_cmd_reply(&p, "1_idle_900");
+        CHECK(!nn_cmd_take(&p, c));
+        k = ask(a, 5);
+        CHECK(k == 15 && out[0] == 'A' && be32(out + 1) == n);
+        CHECK_MEM(out + 5, "1_idle_900", 10);
+        memset(longest, 'c', sizeof longest);
+        longest[0] = 'C';
+        k = ask((const uint8_t *) longest, sizeof longest);
+        CHECK(k == 2 && out[0] == 'E' && out[1] == NN_E_RANGE);
+        k = ask((const uint8_t *) longest, sizeof longest - 1);
+        CHECK(k == 5 && be32(out + 1) == n + 1);
+        k = ask(a, 5);   /* (the one before is still the last answered) */
+        CHECK(k == 15);
+        CHECK(nn_cmd_take(&p, c) && strlen(c) == NN_CMD_MOST);
+        memset(many, 'r', sizeof many - 1);
+        many[sizeof many - 1] = 0;
+        nn_cmd_reply(&p, many);
+        k = ask(a, 5);
+        CHECK(k == 1 && out[0] == 'B');
+        a[4]++;
+        k = ask(a, 5);
+        CHECK(k == 5 + NN_CMD_MOST);
+        k = ask((const uint8_t *) "C", 1);
+        CHECK(k == 2 && out[1] == NN_E_SHORT);
+        k = ask((const uint8_t *) "A\0\0\0", 4);
+        CHECK(k == 2 && out[1] == NN_E_SHORT);
+        k = ask((const uint8_t *) "A\0\0\0\0", 5);
+        CHECK(k == 2 && out[1] == NN_E_RANGE);
+    }
+
     /* any bytes at all: an answer inside its room, nothing written outside the struct's fields (the guards hold) */
     srand(1);
     for (int i = 0; i < 200000; i++) {
         uint8_t r[NN_REQUEST_MOST];
         size_t n = (size_t) rand() % (NN_REQUEST_MOST + 1);
         for (size_t j = 0; j < n; j++) r[j] = (uint8_t) rand();
-        if (n && (i & 1)) r[0] = "PSRJD"[(i >> 1) % 5];
+        if (n && (i & 1)) r[0] = "PSRJDCA"[(i >> 1) % 7];
         k = ask(r, n);
         if (p.job_ready) { CHECK(p.job_total <= NN_JOB_MOST && p.job_len == p.job_total); nn_job_take(&p, text, sizeof text); }
+        if (p.cmd_ready) { char c[NN_CMD_MOST + 1]; CHECK(nn_cmd_take(&p, c) && strlen(c) <= NN_CMD_MOST); nn_cmd_reply(&p, c); }
         if (p.job_len > p.job_total || p.job_total > NN_JOB_MOST) { CHECK(!"the job's counts left their bounds"); break; }
     }
 }
