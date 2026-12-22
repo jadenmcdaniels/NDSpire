@@ -5,15 +5,59 @@ status: measured
 area: cpu
 date: 2026-12-21
 branch: step2-cpu-gap
-result: "CPU and events 19.9 ms a frame on the calculator, about 15 on the model in the same buckets. Not a matched run: the cause is still open"
+result: "No CPU gap. Matched runs at 396 MHz: a Platinum frame takes 27.9 ms on the calculator, 30.1 on the model; its cpu bucket 10.6 against 13.4. The model is too slow, and leaves out 1.9 ms of file reads"
 ---
 
 Step 2 of the plan "Platinum at 60 with no frameskip": explain the calculator's CPU time. It is done when one save
 state, run on the model and on the calculator with the same build and settings, agrees within 10% in every subsystem,
-or the cause of the difference is known. **It is not done.** This is what the runs we already have say, and what the
-matched run needs.
+or the cause of the difference is known. **The matched runs are made (next section): the calculator is not slower than
+the model.** Agreement within 10% is not reached: the model is too slow, and why is open. The sections after the next
+one are the first look, from runs that did not match; their 5 to 6 ms gap is not real.
 
 Report: [targeting performance improvements with autotesting](https://claude.ai/artifact/C52eaghHiopeWXdKgxcSBS).
+
+## The matched runs (2026-12-22)
+
+One save state, the settings of `tools/speed/shipped.txt` with a 3 MB ROM cache, 299 frames from 19061, 396 MHz, the
+same runner on both sides (branch `autotest-timing`). Every calculator run drew the model's pictures and sound (the same
+hashes).
+
+| ms a frame | Calculator | Model |
+|---|---:|---:|
+| Profiler off, on battery | 27.94, 28.05 | 30.06 |
+| Profiler off, cable in, the autotest's own 396 MHz | 27.92 | 30.06 |
+| Profiler on (`profclock=1`), cable in | 29.27, 29.24 | 32.04 |
+
+| Bucket (`profclock=1`) | Calculator | Model | Difference |
+|---|---:|---:|---:|
+| `cpu` | 10.57 | 13.35 | -21% |
+| `evt` | 0.41 | 0.60 | -32% |
+| `vline` | 0.74 | 1.01 | -27% |
+| `3d` | 9.89 | 10.62 | -7% |
+| `geom` | 3.05 | 3.46 | -12% |
+| `2d` | 1.24 | 1.43 | -13% |
+| `spu` | 0.69 | 0.73 | -5% |
+| `dma` | 0.46 | 0.55 | -18% |
+| `romf` (file reads) | 1.93 | 0.01 | not in the model |
+
+- **CPU and events take 11.7 ms on the calculator and 15.0 on the model.** The model is the slow side.
+- **The whole frames look closer than they are**: the model has no file reads. Without them it is about 15% too slow.
+- **It is not a problem of one bucket**: all of them are too slow on the model, `cpu` the most. The cause is not known.
+- The calculator repeats itself within 0.5%, and 396 MHz set by the autotest gives the battery's times.
+- These frames hold no LCD time.
+
+### Two ways to lose speed without a word
+
+Found because runs that should have been equal were not. The pictures stay the same in both.
+
+| | A frame, profiler off | Why |
+|---|---:|---|
+| As it should be | 27.9 ms | |
+| Level 2 on-chip memory refused for the arena | 32.0 ms | the arena's heap block fell in the megabyte at 0x13E00000, which the OS maps with small pages: 8 KB go on-chip, not 76 |
+| No room for the 3D engine's display-list cache (443 KB) | 37.1 against 35.2 ms, both without on-chip memory | one failed `malloc`, not tried again |
+
+The refusal came in 2 of 7 runs that asked for on-chip memory. **Not checked in the app**, but it uses the same code, and `heapneed.c` does not count the
+display-list cache: `app.c` cuts the ROM cache until what is counted fits.
 
 ## What was compared
 
@@ -71,28 +115,8 @@ buckets, with it on. The same scene on the model with the profiler on (`profcloc
   calculator's 41.06 ms frame is not its true speed: only a `profclock=0` run says that.
 - Build, frames, screens and sound still differ from the calculator's run: this is still a lead, not a result.
 
-## What the matched run needs
+## Still open
 
-Branch `autotest-timing` gives the autotest (`docs/CALC-AUTOTEST.md`, "Timed jobs") what it lacked: times by bucket in
-CPU cycles, packed ROMs, a failure when the clock changes or the on-chip memory is refused, and the build's name in
-every result. Its runner is also built for the model, so both sides time the same code round the same frames. It has
-not run on a calculator yet.
-
-**The run is made on battery.** With the cable in the CX II runs at 288 MHz, not 396 (EXP-0050). Cycles carry over for
-the CPU and the memory, but not for timers, file reads and the LCD, so a cabled run converted to 396 is an estimate.
-`clock=396` makes the calculator wait for the cable to be pulled and keep the result until it is back.
-
-One job (`profruns=0,1,0`) from the bench's `boot.state`, on one clean commit, with the settings of
-`tools/speed/shipped.txt`:
-
-| Run | Setting | What it answers |
-|---|---|---|
-| 1 | `profclock=0` | the true time of a frame |
-| 2 | `profclock=1` | which bucket holds the difference; less run 1, the profiler's cost |
-| 3 | run 1 again | how much the calculator varies between runs (not measured yet) |
-
-`tools/calib/step2.py` compares its buckets with the model's and says which are off by more than 10%. The same job with
-the cable in then says how well cycles at 288 MHz stand for 396.
-
-If the difference stays in `cpu`, repeat on both sides with `sram=0`, then with `audio=0` (which turns sound off only
-from PR #32 on). A setting that changes the difference points to its cause.
+- Why the model is too slow, `cpu` first. Its memory timings were fitted earlier (`tools/calib/stream_timings.txt`).
+- File reads in the model, or taken off the calculator's side when the two are compared.
+- How often the app loses the on-chip memory or the display-list cache in real games.
