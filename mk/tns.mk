@@ -24,7 +24,10 @@ TNS_LDFLAGS += -Wl,--section-ordering-file=$(HOT_LD_TNS)   # M7: the hot stretch
 # color-support marks the program as supporting the CX II screen (no compatibility-mode dialog). --name stays "ndspire",
 # the program's own message boxes' title (tns_main.c, platform_nspire.c); only the file's name changed (fe/trim)
 TNS_ZEHN    := --name "ndspire" --author "ndspire" --version 1 --color-support=true --clickpad-support=false \
-               --compress --ndless-min 31 --ndless-rev-min 2001
+               --240x320-support=true --compress --ndless-min 31 --ndless-rev-min 2001
+# (240x320-support is said, not left to genzehn: it guesses it from the program's own drawing calls, and without it Ndless
+# puts the CX II's screen in the CX's compatibility mode, also for a program started by this one. ZEHN_CX2: checked)
+ZEHN_CX2     = genzehn --info --input $(1) | grep -q "supports the HW-W 240x320 LCD" || { echo "$(1): not marked for the CX II's screen" >&2; exit 1; }
 
 TNS_OUT     := $(if $(filter 1,$(VIEWCACHE)),,$(BUILD)/tns/)_NDSpire.tns
 tns: $(TNS_OUT)
@@ -51,6 +54,7 @@ $(BUILD)/tns/nds4nspire.elf: $(TNS_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS)
 	$(TNS_LD) $(TNS_OBJS) -o $@ $(TNS_LDFLAGS) -Wl,-Map=$(BUILD)/tns/nds4nspire.map   # (the map: tools/cpu/core_stack_audit.py)
 $(TNS_OUT): $(BUILD)/tns/nds4nspire.elf
 	genzehn --input $< --output $(BUILD)/tns/nds4nspire.zehn $(TNS_ZEHN)
+	@$(call ZEHN_CX2,$(BUILD)/tns/nds4nspire.zehn)
 	make-prg $(BUILD)/tns/nds4nspire.zehn $@
 -include $(TNS_OBJS:.o=.d)
 
@@ -90,6 +94,7 @@ $(BUILD)/tns/autotest.elf: $(AUTOTEST_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS)
 	$(TNS_LD) $(AUTOTEST_OBJS) -o $@ $(TNS_LDFLAGS) -Wl,--wrap=time,--wrap=localtime
 $(AUTOTEST_OUT): $(BUILD)/tns/autotest.elf
 	genzehn --input $< --output $(BUILD)/tns/autotest.zehn $(subst "ndspire","ndspire-autotest",$(TNS_ZEHN))
+	@$(call ZEHN_CX2,$(BUILD)/tns/autotest.zehn)
 	make-prg $(BUILD)/tns/autotest.zehn $@
 	sed -n 's/^#define AUTOTEST_BUILD "\(.*\)"/\1/p' $(AUTOTEST_ID_H) > $(BUILD)/tns/_NDSpire_autotest.build
 -include $(TNS_OBJ)/autotest/headless_main.d
@@ -98,6 +103,7 @@ tns-autotest: $(BUILD)/tns/_NDSpire_loop.tns
 $(BUILD)/tns/_NDSpire_loop.tns: src/fe/autotest_loop.c src/fe/autotest_loop.h
 	nspire-gcc -Os -marm -Wall -Wextra $< -o $(BUILD)/tns/autotest_loop.elf
 	genzehn --input $(BUILD)/tns/autotest_loop.elf --output $(BUILD)/tns/autotest_loop.zehn $(subst "ndspire","ndspire-loop",$(TNS_ZEHN))
+	@$(call ZEHN_CX2,$(BUILD)/tns/autotest_loop.zehn)
 	make-prg $(BUILD)/tns/autotest_loop.zehn $@
 # (the server's own objects: tns_autotest.o and nn_proto.o share nn_proto.h's struct and must be rebuilt together)
 -include $(TNS_OBJ)/src/fe/tns_autotest.d $(TNS_OBJ)/src/fe/nn_proto.d
