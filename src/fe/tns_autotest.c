@@ -72,6 +72,7 @@
 #include "fe_api.h"
 #include "autotest.h"
 #include "autotest_clock.h"
+#include "autotest_loop.h"
 #include "build_id.h"
 #include "nn_proto.h"
 #include "../core/cpu/cpu_select.h"   /* the core's paths set from a job's arguments (run_job) */
@@ -1499,7 +1500,7 @@ static void detach_wait(uint32_t s)
     }
 }
 
-static int quit_asked;
+static int quit_asked, in_loop, again;   /* in_loop: autotest_loop.c started this; again: it is to start the next */
 
 /* a command's answer: over the data channel when it came there, else as a file's name */
 static void cmd_run(const char *text, int nn_cmd);
@@ -1559,6 +1560,9 @@ static void cmd_run(const char *text, int nn_cmd)
     if (!strncmp(text, "quit", 4)) {
         quit_asked = 1;
         snprintf(out, sizeof out, "%lu_quit", (unsigned long) cmd_count);
+    } else if (!strncmp(text, "restart", 7)) {   /* the program again, as its file is now; not without the loop to do it */
+        if (in_loop) quit_asked = again = 1;
+        snprintf(out, sizeof out, "%lu_restart_%s", (unsigned long) cmd_count, in_loop ? "now" : "needs_the_loop");
     } else if (!strncmp(text, "names", 5)) {   /* the PC cannot use the data channel: results as file names from here on */
         names_always = 1;
         /* (names of an earlier result say nothing of this one. Asked twice for the same result, they are made once) */
@@ -1644,6 +1648,7 @@ int main(int argc, char **argv)
     P(p_job, JOB_NAME); P(p_result, RESULT_NAME); P(p_part, PART_NAME); P(p_idle, IDLE_NAME); P(p_idle2, IDLE2_NAME); P(p_err, ERR_NAME);
     P(p_mark, MARK_NAME); P(p_sram, SRAM_NAME); P(p_ping, PING_NAME); P(p_quit, QUIT_NAME); P(p_cmd, CMD_NAME);
 
+    in_loop = argc > 1 && !strcmp(argv[1], AUTOTEST_LOOP_ARG);
     if (!is_cx2) { show_msgbox("ndspire autotest", "This needs a TI-Nspire CX II."); return 0; }
     freopen(p_idle, "wb", stdout);
     freopen(p_idle2, "wb", stderr);
@@ -1727,5 +1732,5 @@ int main(int argc, char **argv)
     }
     scr_set("QUITTING", COLOR_VALUE);
     scr_draw(NULL);
-    return 0;
+    return again ? AUTOTEST_AGAIN : 0;
 }

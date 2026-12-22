@@ -953,6 +953,12 @@ int main(int argc, char **argv)
     headless_timing = 0;
     const char *bad = NULL;        /* why the job cannot stand although it ran */
 #endif
+#ifdef NDS_AUTOTEST
+    if (argc > 1 && !strcmp(strrchr(argv[1], '/') ? strrchr(argv[1], '/') + 1 : argv[1], "memprobe")) {
+        timing_frame_mark(0);   /* (the model counts from the first mark) */
+        return autotest_probe();
+    }
+#endif
     if (argc < 3) {
         fprintf(stderr, "usage: %s ROM FRAMES [args=FILE] [keys=SPEC] [dump=N+N] [out=PREFIX] [quiet=1] [hash=all] "
                         "[measure=N] [savestate=N:FILE] [loadstate=FILE] [rom=stream cache=2M] [audio=1] [wav=FILE]\n", argv[0]);

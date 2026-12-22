@@ -126,6 +126,17 @@ send the server program again), `CALC_USB_ID` (default `0451:e022`), `CALC_NN=0`
 `PING_EVERY` (30 s: the pings over the data channel while waiting for the start; 0 none),
 `FILE_PING_EVERY` (120 s: the same by a file, when the data channel is not used; 0 none).
 
+## A new build without a hand on the calculator
+
+Start `_NDSpire_loop` (from the same folder) instead of `_NDSpire_autotest`: it starts the server, and starts it again when
+the PC says so. `tools/calc_run.sh --update` then sends the program built here and has the server start again as it. Esc,
+`--quit` and being left alone (`--cmd idle SECONDS`) end both.
+
+## The memory's costs
+
+The job `memprobe 1` (add `clock=set396`) runs no game: it times single kinds of memory access (`src/fe/autotest_probe.c`),
+in hundredths of a CPU cycle. `tools/calib/memprobe.sh` runs the same machine code under the speed model.
+
 ## Timed jobs
 
 `profclock=0|1|2` with `measure=N` times the frames after N, in CPU cycles: 0 the frame's true time, 1 the logger's

@@ -23,6 +23,9 @@ extern int headless_timing;
 #define HEADLESS_SWITCHES_MOST 512u
 uint32_t headless_switches(uint8_t *store, int save);
 
+/* ---- memprobe (autotest_probe.c): the memory's costs, instead of a game; the runner's exit ---- */
+int autotest_probe(void);
+
 /* ---- the ROM (autotest_rom.c): the frontend's reader (src/app/romsrc.c), so packed games (.ndz) open too ---- */
 int autotest_rom_open(const char *path, uint32_t cache_kb);
 void autotest_rom_close(void);

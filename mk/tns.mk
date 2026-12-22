@@ -93,6 +93,12 @@ $(AUTOTEST_OUT): $(BUILD)/tns/autotest.elf
 	make-prg $(BUILD)/tns/autotest.zehn $@
 	sed -n 's/^#define AUTOTEST_BUILD "\(.*\)"/\1/p' $(AUTOTEST_ID_H) > $(BUILD)/tns/_NDSpire_autotest.build
 -include $(TNS_OBJ)/autotest/headless_main.d
+# _NDSpire_loop.tns, which starts it again after an update (src/fe/autotest_loop.c)
+tns-autotest: $(BUILD)/tns/_NDSpire_loop.tns
+$(BUILD)/tns/_NDSpire_loop.tns: src/fe/autotest_loop.c src/fe/autotest_loop.h
+	nspire-gcc -Os -marm -Wall -Wextra $< -o $(BUILD)/tns/autotest_loop.elf
+	genzehn --input $(BUILD)/tns/autotest_loop.elf --output $(BUILD)/tns/autotest_loop.zehn $(subst "ndspire","ndspire-loop",$(TNS_ZEHN))
+	make-prg $(BUILD)/tns/autotest_loop.zehn $@
 # (the server's own objects: tns_autotest.o and nn_proto.o share nn_proto.h's struct and must be rebuilt together)
 -include $(TNS_OBJ)/src/fe/tns_autotest.d $(TNS_OBJ)/src/fe/nn_proto.d
 

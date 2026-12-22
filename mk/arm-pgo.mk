@@ -4,7 +4,7 @@
 # the unit suites, which link its objects. Only the default configuration has it (VIEWCACHE=1, CPU=block, PGO=1), as
 # make tns. A module the counters do not match is compiled without them, with a warning, as in make tns.
 # The autotest runner's ROM reader (here and mk/tns.mk): the frontend's, so a job's ROM may be a packed .ndz.
-AUTOTEST_ROM := src/fe/autotest_rom.c src/app/romsrc.c src/rom/rom_cache.c src/rom/ndz.c src/rom/inflate.c
+AUTOTEST_ROM := src/fe/autotest_rom.c src/fe/autotest_probe.c src/app/romsrc.c src/rom/rom_cache.c src/rom/ndz.c src/rom/inflate.c
 ifneq ($(PGO_OBJS),)
 ARMP_OBJ  := $(BUILD)/arm-pgo/obj$(OBJ_SUFFIX)
 ARMP_OBJS := $(patsubst $(ARM_OBJ)/%,$(ARMP_OBJ)/%,$(ARM_OBJS))

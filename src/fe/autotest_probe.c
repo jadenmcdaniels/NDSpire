@@ -1,0 +1,168 @@
+/* memprobe: what the CPU pays for its memory, one kind of access at a time, by the same machine code on the calculator
+ * and under the speed model (a job, or the model's program, with the ROM named "memprobe"; tools/calib/memprobe.py
+ * compares the two). The kernels are written into a buffer as words, so that no compiler and no link order is in them.
+ *   i_*  code that is never in the instruction cache: 2,048 lines of 32 bytes (64 KB) run in a mixed order, each
+ *        N instructions, the last a branch to the next line; i_seq: the 64 KB straight on
+ *   d_*  loads, s_* stores, over data that is never in the data cache, from a loop that always is in its own
+ * A line of the result: "probe NAME ops N cyc100 M": M hundredths of a cycle per op (a line, or an access), the least of
+ * the rounds; "med" the median. */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "autotest.h"
+
+#define LINES   2048u
+#define CODE    (LINES * 32u)
+#define CHASE   8192u          /* lines of the pointer chase (256 KB) */
+#define ROUNDS  7
+#define NOP     0xE1A00000u    /* mov r0, r0 */
+#define BXLR    0xE12FFF1Eu
+#define PUSH    0xE92D4FF0u    /* push {r4-r11, lr} */
+#define POP     0xE8BD8FF0u    /* pop {r4-r11, pc} */
+#define LDR32   0xE4913020u    /* ldr r3, [r1], #32 */
+#define STR32   0xE4813020u    /* str r3, [r1], #32 */
+
+typedef void (*kernel)(uint32_t n, void *a, void *b);
+static uint32_t *code;
+static uint8_t *data;
+
+static void code_ready(void)
+{
+#ifdef _TINSPIRE
+    for (uint32_t a = (uint32_t) code; a < (uint32_t) code + CODE + 4096; a += 32)
+        __asm__ volatile ("mcr p15, 0, %0, c7, c10, 1" : : "r" (a) : "memory");
+    __asm__ volatile ("mcr p15, 0, %0, c7, c10, 4\n\tmcr p15, 0, %0, c7, c5, 0" : : "r" (0) : "memory");
+#else
+    __builtin___clear_cache((char *) code, (char *) code + CODE + 4096);
+#endif
+}
+
+static int up(const void *a, const void *b)
+{
+    uint32_t x = *(const uint32_t *) a, y = *(const uint32_t *) b;
+    return x < y ? -1 : x > y;
+}
+static void time_it(const char *name, uint32_t ops, uint32_t n, void *a, void *b)
+{
+    uint32_t t[ROUNDS];
+    kernel k = (kernel) (uintptr_t) code;
+    k(n, a, b);
+    for (int i = 0; i < ROUNDS; i++) {
+        uint32_t t0 = autotest_clock();
+        k(n, a, b);
+        t[i] = (uint32_t) (autotest_cycles(autotest_clock() - t0) * 100u / ops);
+    }
+    qsort(t, ROUNDS, sizeof t[0], up);
+    printf("probe %s ops %lu cyc100 %lu med %lu\n", name, (unsigned long) ops, (unsigned long) t[0], (unsigned long) t[ROUNDS / 2]);
+}
+
+/* lines in a mixed order, each: the n words of ins, a branch to the next line */
+static void hop(const char *name, const uint32_t *ins, uint32_t n)
+{
+    uint32_t at = 0;
+    for (uint32_t i = 0; i < CODE / 4; i++) code[i] = NOP;
+    for (uint32_t k = 0; k < LINES; k++) {
+        uint32_t next = (at * 1021u + 331u) & (LINES - 1), w = at * 8;
+        for (uint32_t i = 0; i < n; i++) code[w++] = ins[i];
+        code[w] = k == LINES - 1 ? BXLR : 0xEA000000u | ((next * 8 - (w + 2)) & 0xFFFFFFu);
+        at = next;
+    }
+    code_ready();
+    time_it(name, LINES, 0, data, 0);
+}
+/* a loop of `times` copies of body, n times; r1 = a, r2 = b, r11 = c */
+static void loop(const char *name, const uint32_t *body, uint32_t len, uint32_t times, uint32_t n, uint32_t ops, void *a, void *b)
+{
+    uint32_t w = 0, top;
+    code[w++] = PUSH;
+    code[w++] = 0xE3A0C000u;                    /* mov r12, #0 */
+    code[w++] = 0xE59FB000u;                    /* ldr r11, [pc]: the word after the branch */
+    code[w++] = 0xEA000000u;                    /* b over it */
+    code[w++] = CHASE * 32u - 1;
+    while (w % 8) code[w++] = NOP;
+    top = w;
+    for (uint32_t t = 0; t < times; t++)
+        for (uint32_t i = 0; i < len; i++) code[w++] = body[i];
+    code[w++] = 0xE2500001u;                    /* subs r0, r0, #1 */
+    code[w] = 0x1A000000u | ((top - (w + 2)) & 0xFFFFFFu);
+    w++;
+    code[w++] = POP;
+    code_ready();
+    time_it(name, ops, n, a, b);
+}
+#define LOOP(name, times, n, per, a, b, ...) do { static const uint32_t bd[] = { __VA_ARGS__ }; \
+        loop(name, bd, sizeof bd / 4, times, n, (times) * (n) * (per), a, b); } while (0)
+#define HOP(name, ...) do { static const uint32_t bd[] = { __VA_ARGS__ }; hop(name, bd, sizeof bd / 4); } while (0)
+
+int autotest_probe(void)
+{
+    void *raw = malloc(CODE + 4096 + 64), *raw2 = malloc(CHASE * 64u + 64);   /* data: 512 KB */
+    if (!raw || !raw2) { free(raw); free(raw2); printf("status no_memory\n"); return 3; }
+    code = (uint32_t *) (((uintptr_t) raw + 63) & ~(uintptr_t) 63);
+    data = (uint8_t *) (((uintptr_t) raw2 + 63) & ~(uintptr_t) 63);
+    memset(data, 0, CHASE * 64u);
+    if (!autotest_clock_begin()) { printf("status no_clock\n"); free(raw); free(raw2); return 4; }
+    headless_timing = 1;
+
+    /* the cached loop itself: is a cycle a cycle */
+    LOOP("base_nop", 64, 512, 1, data, 0, NOP);
+    LOOP("base_load_hit", 64, 512, 1, data, 0, 0xE5913000u);                     /* ldr r3, [r1] */
+    LOOP("base_load_use", 32, 512, 1, data, 0, 0xE5913000u, 0xE2833001u);         /* ..., add r3, r3, #1 */
+
+    for (uint32_t i = 0; i < CODE / 4; i++) code[i] = NOP;
+    code[CODE / 4] = BXLR;
+    code_ready();
+    time_it("i_seq", LINES, 0, 0, 0);
+    hop("i_hop_1", NULL, 0);
+    HOP("i_hop_2", NOP);
+    HOP("i_hop_4", NOP, NOP, NOP);
+    HOP("i_hop_8", NOP, NOP, NOP, NOP, NOP, NOP, NOP);
+    HOP("i_hop_4_load_hit", NOP, 0xE5913000u, NOP);
+    HOP("i_hop_4_load_miss", NOP, LDR32, NOP);
+    HOP("i_hop_4_store_miss", NOP, STR32, NOP);
+    HOP("i_hop_8_store2", NOP, STR32, NOP, NOP, STR32, NOP, NOP);
+
+    LOOP("d_line", 16, 128, 1, data, 0, LDR32);
+    LOOP("d_line_use", 16, 128, 1, data, 0, LDR32, 0xE2833001u);
+    LOOP("d_line_last", 16, 128, 1, data + 28, 0, LDR32);
+    LOOP("d_line_work16", 16, 128, 1, data, 0, LDR32, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP);
+    LOOP("d_words", 32, 512, 1, data, 0, 0xE4913004u);                           /* ldr r3, [r1], #4 */
+    LOOP("d_ldm8", 16, 128, 1, data, 0, 0xE8B107F8u);                            /* ldmia r1!, {r3-r10} */
+    {
+        uint32_t at = 0;
+        for (uint32_t k = 0; k < CHASE; k++) {
+            uint32_t next = (at * 1021u + 331u) & (CHASE - 1);
+            *(uint32_t *) (data + at * 32) = (uint32_t) (uintptr_t) (data + next * 32);
+            at = next;
+        }
+    }
+    LOOP("d_chase", 32, 256, 1, data, 0, 0xE5911000u);                           /* ldr r1, [r1] */
+
+    LOOP("s_words", 32, 512, 1, data, 0, 0xE4813004u);                           /* str r3, [r1], #4 */
+    LOOP("s_line", 16, 128, 1, data, 0, STR32);
+    LOOP("s_line_work8", 16, 128, 1, data, 0, STR32, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP);
+    LOOP("s_line_work32", 16, 128, 1, data, 0, STR32, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP,
+         NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP);
+    LOOP("s_stm4", 16, 256, 1, data, 0, 0xE8A10078u);                            /* stmia r1!, {r3-r6} */
+    LOOP("s_stm8", 16, 128, 1, data, 0, 0xE8A107F8u);                            /* stmia r1!, {r3-r10} */
+    /* r12 += r2, kept under 256 KB: 65 lines apart */
+    LOOP("s_far", 16, 256, 1, data, (void *) 2080, 0xE08CC002u, 0xE00CC00Bu, 0xE781300Cu);
+    LOOP("s_far2", 16, 256, 1, data, (void *) 2080, 0xE08CC002u, 0xE00CC00Bu, 0xE781300Cu, NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP,
+         NOP, NOP, NOP, NOP, NOP, NOP, NOP, NOP);
+    LOOP("ds_dirty_line", 16, 128, 1, data, 0, 0xE5913000u, STR32);              /* ldr r3, [r1]; str r3, [r1], #32 */
+    LOOP("ds_far", 16, 256, 1, data, (void *) 2080, 0xE08CC002u, 0xE00CC00Bu, 0xE791300Cu);   /* ldr r3, [r1, r12] */
+    LOOP("ds_copy32", 16, 128, 1, data, data + CHASE * 32u, 0xE8B107F8u, 0xE8A207F8u);         /* ldmia r1!; stmia r2! */
+#ifdef _TINSPIRE
+    /* the on-chip memory, read only: the boot loader's pages, 64 KB (EXP-0050) */
+    LOOP("sram_d_line", 16, 128, 1, (void *) 0xA4008000u, 0, LDR32);
+    LOOP("sram_d_ldm8", 16, 128, 1, (void *) 0xA4008000u, 0, 0xE8B107F8u);
+#endif
+    const char *why = autotest_clock_end();
+    headless_timing = 0;
+    free(raw);
+    free(raw2);
+    if (why) { printf("status %s\n", why); return 4; }
+    printf("done probes\n");
+    return 0;
+}

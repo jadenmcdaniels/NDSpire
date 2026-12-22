@@ -5,6 +5,8 @@
 #                                      must equal it
 #   tools/calc_run.sh --ping           exit 0 if the server answers
 #   tools/calc_run.sh --quit           ask the server to quit
+#   tools/calc_run.sh --update         put the program built here on the calculator and have the server start again as it
+#                                      (it was started by _NDSpire_loop.tns), or say that a person has to
 #   tools/calc_run.sh --cmd TEXT...    a command for the server (docs/CALC-AUTOTEST.md), its answer printed
 #
 # JOB: a text file with the headless runner's arguments (ROM FRAMES key=value ..., as with
@@ -186,8 +188,20 @@ case "${1:-}" in
         if [ "$by_nn" = 1 ]; then nn quit && { echo "quit sent"; exit 0; }; echo "no server took it (CALC_NN=0: by a file)" >&2; exit 1; fi
         : > "$OUT/quit"; give "$OUT/quit" "$DIR/$P""_quit.tns" && echo "quit sent"; exit 0 ;;
     --cmd) [ "$by_nn" = 1 ] || { echo "--cmd needs $NN" >&2; exit 2; }; shift; nn cmd "$*"; exit ;;
+    --update)
+        [ "$by_nn" = 1 ] && server_up || { echo "no server answers over the data channel: start _NDSpire_loop on the calculator" >&2; exit 1; }
+        LINK_T=90 link put -f "$PROG" "$DIR/_NDSpire_autotest.tns" || { echo "could not send the program" >&2; exit 2; }
+        place=$(bus_place) said=$(nn cmd restart)
+        case $said in *_restart_now) ;; *) echo "the server cannot start itself again (${said:-no answer}): the program is sent; start _NDSpire_loop" >&2; exit 1 ;; esac
+        for _ in $(seq 30); do
+            sleep 1
+            now=$(bus_place); [ -n "$now" ] && [ "$now" != "$place" ] || continue
+            sleep 2; said=$(nn cmd build 2>/dev/null) || continue
+            case $said in *_build_"$(cat "${PROG%.tns}.build")") echo "server up again: ${said#*_}"; exit 0 ;; esac
+        done
+        echo "the server did not come back as the new build (${said:-no answer})" >&2; exit 3 ;;
 esac
-[ $# -ge 1 ] && [ -f "$1" ] || { echo "usage: $0 JOB [GOLDEN] | --ping | --quit | --cmd TEXT..." >&2; exit 2; }
+[ $# -ge 1 ] && [ -f "$1" ] || { echo "usage: $0 JOB [GOLDEN] | --ping | --quit | --update | --cmd TEXT..." >&2; exit 2; }
 JOB=$1 GOLDEN=${2:-}
 on_bus || { echo "no calculator on USB" >&2; exit 2; }
 
