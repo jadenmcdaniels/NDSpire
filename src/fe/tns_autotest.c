@@ -1327,7 +1327,8 @@ static void cmd_run(const char *text, int nn_cmd)
         snprintf(out, sizeof out, "%lu_quit", (unsigned long) cmd_count);
     } else if (!strncmp(text, "names", 5)) {   /* the PC cannot use the data channel: results as file names from here on */
         names_always = 1;
-        if (!names_n) result_names();
+        /* (names of an earlier result say nothing of this one. Asked twice for the same result, they are made once) */
+        if (!names_n || names_nn != nn.seq) result_names();
         snprintf(out, sizeof out, "%lu_names", (unsigned long) cmd_count);
     } else if (!strncmp(text, "diag", 4)) {
         uint32_t cpsr;
@@ -1339,11 +1340,29 @@ static void cmd_run(const char *text, int nn_cmd)
         wd_calibrate();
         snprintf(out, sizeof out, "%lu_cal_%lu", (unsigned long) cmd_count, (unsigned long) wd_per_s);
     } else if (!strncmp(text, "detach", 6)) {   /* off the bus for 5 s of OS sleeps, then back: the PC watches it go and come */
-        int did = usb_detach();
-        if (did) detach_wait(5);
-        usb_attach();
-        snprintf(out, sizeof out, "%lu_detach_%s_phy%lx_otg%lx", (unsigned long) cmd_count, did ? "done" : "not_a_device",
+        const char *how = "not_a_device";
+        int answered = 0;
+        if (usb_is_device()) {
+            if (nn_cmd) {   /* the connection that asked ends with the bus: answered first, and given time to read it and go */
+                snprintf(out, sizeof out, "%lu_detach_starts", (unsigned long) cmd_count);
+                cmd_answer(out, 1);
+                answered = 1;
+                for (uint32_t s0 = RTC_S; nn_tasks && RTC_S - s0 < NN_LEAVE_S; scr_keep()) if (!nspire_os_sleep()) break;
+            }
+            how = "link_busy";
+            if (nn_quiet()) {   /* (as before a job: no callback on a connection when the bus goes) */
+                if (usb_detach()) { detach_wait(5); how = "done"; }
+                usb_attach();
+            }
+            nn_resume();
+        }
+        snprintf(out, sizeof out, "%lu_detach_%s_phy%lx_otg%lx", (unsigned long) cmd_count, how,
                  (unsigned long) REG(FOTG_PHYTMSR), (unsigned long) REG(FOTG_OTGCSR_AT));
+        if (answered) {   /* (on the screen only: a second reply could be taken for the next command's) */
+            snprintf(scr_say, sizeof scr_say, "%s", out);
+            scr_draw(NULL);
+            return;
+        }
     } else if (!strncmp(text, "drain", 5)) {
         uintptr_t found = 0;
         int off = text[5] == ' ' && text[6] == '0';

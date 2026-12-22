@@ -163,7 +163,8 @@ small packet until bigger ones have been seen to work.
   that was refused (`link_busy`, `battery_low`, `no_result_file`) did not run and may be sent again; when its copy is
   there as a file already, `link_busy` is not said and the copy is run.
 - **A job that came over the channel makes no file names** (`from_nn`). A PC that then finds the channel dead sends the
-  command `names` as a file: the result held goes out as names, and every later one of that run.
+  command `names` as a file: the result held goes out as names (once, however often it is asked), and every
+  later one of that run. The script asks again until the file is delivered, then waits 20 s at least (`NAMES_T`).
 - **The files are looked at every 4 s**, not twice a second, while the service is on.
 - **The file names go when the PC has the result** (`names_drop`, on the request `'D'`, which `calc_nn result` sends
   in the same connection). Left to the PC, a result of 1536 bytes or more costs 65 sessions of `nspire-link rm`

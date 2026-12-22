@@ -115,7 +115,8 @@ tools/calc_run.sh --cmd TEXT       a command for the server, its answer printed
 | 3 | no result in the job's timeout + `SLACK`, or the server did not start in `START_WAIT` |
 
 Environment: `NSPIRE_LINK`, `CALC_DIR` (default `/nds`), `START_WAIT` (600 s), `SLACK` (120 s), `NO_SEND=1` (do not
-send the server program again), `CALC_USB_ID` (default `0451:e022`), `CALC_NN=0` (do not use the data channel, below).
+send the server program again), `CALC_USB_ID` (default `0451:e022`), `CALC_NN=0` (do not use the data channel, below),
+`PING_EVERY` (30 s: the pings over the data channel while waiting for the start; 0 none).
 
 ## Status answers
 
@@ -142,6 +143,7 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `could not send the job: the calculator is not on USB` | the cable, or a job is still running (the calculator is off the bus until it ends) |
 | `the server did not start in 600s` | nobody started `_NDSpire_autotest` on the calculator |
 | `the calculator answers but the server is gone` | the job hung and the watchdog restarted the calculator. Start the server again; its first result names the job |
+| `no result after ..., but the server is up` | the job's result did not reach the PC. `--quit`, then fetch `ndspire_autotest_result.txt.tns` |
 | `no result after ...; the calculator does not answer` | hung without a restart. Press the reset button on the back, start the server again |
 | `no server` from `--ping` right after a run | it quit after 5 minutes without the PC (it leaves `ndspire_autotest_say_idle_quit.tns`) |
 | the USB link stops answering after about 60 runs of `nspire-link` (or `calc_nn`) | the server is not taking the OS's events: an old build, or an OS it does not know (the command `drain` answers `drain_refused_...`; [CALC-CHANNEL.md](CALC-CHANNEL.md#the-links-limit)). Esc on the calculator (`--quit` cannot arrive), or wait for its idle quit, then start the server again |
@@ -178,7 +180,8 @@ tools/calc_run.sh --cmd 'idle 900'
 The answer is printed (`1_idle_900`). Commands: `idle N` (seconds without the PC before the server quits, 0 never),
 `lowbat N` (mV, 0 never), `batt`, `diag`, `cal`, `detach`, `drain` (the OS's events taken: on from the start,
 `drain 0` off), `count` (how many), `names` (results as file names too), `spin`: see `cmd_run` in
-`src/fe/tns_autotest.c`.
+`src/fe/tns_autotest.c`. `detach` over the channel answers `N_detach_starts` before it leaves the bus (the connection
+ends with it); how it went is on the calculator's screen.
 
 Without `calc_nn` a command is a file `ndspire_autotest_cmd.txt.tns` with one line ending in a newline, and its answer an
 empty file `ndspire_autotest_say_N_....tns`, seen in a listing.
@@ -200,12 +203,13 @@ It has run on a CX II with OS 6.4.0.74 only.
 
 **With it no file goes to or from the calculator but the program itself.** The job, its result, the pings, the commands
 and the quit all go over the channel, so the calculator shows no "document received" or "deleted" boxes. While the script
-waits for you to start the server it does not contact the calculator at all: the server goes off USB for two seconds when
-it starts, and the script watches for that on the PC's side.
+waits for you to start the server it sends no file: the server goes off USB for two seconds when it starts, and the
+script watches for that on the PC's side. It also pings over the channel every 30 s (`PING_EVERY`), for a server that was
+up all along.
 
 `CALC_NN=0` in front of the command does everything by files, with their 1536-byte limit. It is the way for a server whose
 OS has no data channel. When the channel stops answering during a job, the script says so in a `note:` line and asks the
-server for the file names.
+server for the file names, again until the request arrives.
 
 | Message | What to do |
 |---|---|
