@@ -143,7 +143,7 @@ not. So a cabled job is good for comparing two builds, and a frame rate comes fr
 ```
 platinum.ndz.tns 19360 measure=19060 loadstate=platinum.state.tns args=platinum.keys.tns
 rom=stream r3d=fast shown=top render=1 slices=1 jit=1 geomskip=1 audio=1 sndhle=3 out565=1 sram=2
-clock=396 profruns=0,1,0 timeout=600
+cache=3M clock=396 profruns=0,1,0 timeout=600
 ```
 
 These jobs fail by themselves (a `status` line, exit 4) when the clock changed on the way or cannot be measured. Any job
@@ -178,7 +178,8 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `clock_wait` | `clock=`: the calculator did not come to that clock in 5 minutes, or Esc was pressed |
 | `clock_changed` | a timed job: the CPU's clock was not the same all the way. The times are no good |
 | `no_clock` | a timed job: the clock is neither 288 nor 396 MHz, or there is no timer to read |
-| `sram_off`, `sram_level2_refused` | the job asked for on-chip memory (`sram=`) and did not get it |
+| `sram_off`, `sram_level2_refused` | the job asked for on-chip memory (`sram=`) and did not get it. After a job with it that did not end, the server refuses it until it is started again (`note sram refused`) |
+| `no_memory_dlcache`, `no_memory_geomskip` | timed jobs: the heap had no room for the 3D engine's display-list cache (443 KB) or the geometry skip's recordings (456 KB). The pictures are the same and the frames slower: give the ROM cache less (`cache=3M`; the default is 4 MB) |
 | `link_busy` | data channel only: a connection to the server's service did not end in time, so the job was not run. Send it again (the same `job_id` is taken) |
 | `no_result_file` | the result file could not be written on the calculator |
 | `previous_run_did_not_end` | said at the server's start: the job before hung or crashed and the calculator restarted |

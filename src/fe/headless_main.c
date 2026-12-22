@@ -926,6 +926,17 @@ uint32_t headless_switches(uint8_t *store, int save)
     return at;
 }
 
+/* The core goes on without its display-list cache (443 KB) or the geometry skip's recordings when the heap has no room for
+ * them, slower and with the same pictures: a timed job says so (cache=N gives room). The first counts over all runs. */
+extern uint32_t nds_dl_nomem;
+static const char *memory_missing(uint32_t nomem0)
+{
+    geom_stats_t g = { 0 };
+    if (noods_geom_stats) noods_geom_stats(&g);
+    if (nds_dl_nomem != nomem0) return "no_memory_dlcache";
+    return g.record_fail ? "no_memory_geomskip" : NULL;
+}
+
 /* sram=1|2 asked for and not there: NULL, or why. Without it a job runs slower and says nothing. */
 static const char *sram_missing(void)
 {
@@ -1225,6 +1236,7 @@ int main(int argc, char **argv)
 #endif
 #ifdef NDS_AUTOTEST
     bad = sram_missing();
+    uint32_t nomem0 = nds_dl_nomem;
 #endif
     uint32_t done = nds_core_run(frames);
 #ifdef NDS_AUTOTEST
@@ -1232,6 +1244,7 @@ int main(int argc, char **argv)
     if (&nds_sram && nds_sram && sram_state) printf("note %s\n", sram_state());
     if (timed >= 0) {
         const char *why = autotest_clock_end();
+        if (!bad) bad = memory_missing(nomem0);
         if (why) bad = why;
         timed_print();
         prof_start(NULL, 0, PB_CPU);

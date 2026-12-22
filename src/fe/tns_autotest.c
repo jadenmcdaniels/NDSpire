@@ -45,6 +45,8 @@
  *   (no file)                         the data channel: a service of the server's own in the OS's link, over which
  *                                     tools/calc_nn.c reads the result whole and sends a job (DATA CHANNEL below,
  *                                     nn_proto.h, docs/CALC-CHANNEL.md). Up from the start; cmd "nn" says if it is.
+ *   ndspire_autotest_sram.tns         marker present while a job has the on-chip SRAM mapped (sram_marker). Found at start:
+ *                                     no job of that server gets the SRAM
  *   ndspire_autotest_running.tns      marker holding the job, present while a job runs. Found at start (the job hung
  *                                     and the watchdog restarted the calculator, or it crashed): a result
  *                                     "status previous_run_did_not_end" with the job is written, the marker removed,
@@ -78,6 +80,9 @@ int headless_main(int argc, char **argv);   /* headless_main.c, compiled with -D
 extern int nds_sram __attribute__((weak));   /* the on-chip SRAM's quit, as headless_main.c's end (src/core/sram/sram.c) */
 int sram_active(void) __attribute__((weak));
 void sram_quit(void) __attribute__((weak));
+int sram_boot(void) __attribute__((weak));
+void sram_set_marker(int (*fn)(int on)) __attribute__((weak));
+const char *sram_state(void) __attribute__((weak));
 
 #define REG(a) (*(volatile uint32_t *) (a))
 #define STR_(x) #x
@@ -89,6 +94,7 @@ void sram_quit(void) __attribute__((weak));
 #define IDLE2_NAME  "ndspire_autotest_idle2.txt.tns"
 #define ERR_NAME    "ndspire_autotest_err.txt.tns"
 #define MARK_NAME   "ndspire_autotest_running.tns"
+#define SRAM_NAME   "ndspire_autotest_sram.tns"
 #define PING_NAME   "ndspire_autotest_ping.tns"
 #define QUIT_NAME   "ndspire_autotest_quit.tns"
 #define CMD_NAME    "ndspire_autotest_cmd.txt.tns"
@@ -105,7 +111,7 @@ void sram_quit(void) __attribute__((weak));
 #define SLEEPS_PER_CHECK  50          /* OS ticks (10 ms) between looks at the files */
 
 static char dir[256];
-static char p_job[300], p_result[300], p_part[300], p_idle[300], p_idle2[300], p_err[300], p_mark[300], p_ping[300], p_quit[300], p_cmd[300], p_say[360];
+static char p_job[300], p_result[300], p_part[300], p_idle[300], p_idle2[300], p_err[300], p_mark[300], p_sram[300], p_ping[300], p_quit[300], p_cmd[300], p_say[360];
 static int in_job;
 
 /* ---- the screen: what the server is doing, so someone looking at the calculator can tell waiting from running from
@@ -1200,6 +1206,32 @@ static void run_job_nn(void)
     left_copy = last_nn && file_exists(p_job);
 }
 
+/* The on-chip SRAM (sram=N), as the frontend's start has it (src/app/srammode.c): the core maps nothing on the calculator
+ * unless a marker file is on flash first, and removes it when all is put back. A marker found at the start, or a mapping
+ * a dead program left, means a run with it did not end: this server refuses it (the job ends in sram_off), and the next
+ * start may have it again. */
+static const char *sram_no;   /* why this server refuses */
+static int sram_marker(int on)
+{
+    if (!on) { remove(p_sram); return 1; }
+    if (sram_no) { printf("note sram refused: %s\n", sram_no); return 0; }
+    FILE *f = fopen(p_sram, "wb");
+    if (!f) return 0;
+    int ok = fputs("A job has the on-chip memory mapped. Found at the server's start: that job did not end.\n", f) >= 0;
+    return fclose(f) == 0 && ok;
+}
+/* once, before anything of the core */
+static void sram_begin(void)
+{
+    if (!&nds_sram || !sram_boot || !sram_set_marker) return;
+    int b = sram_boot();   /* (1 ours undone, 2 gpSP's undone, 4 one left on) */
+    if (b & 4) sram_no = "a mapping was left on (restart the calculator)";
+    else if (b & 1) sram_no = "a run with it did not end (undone; start the server again)";
+    else if (file_exists(p_sram)) sram_no = "a job with it did not end (start the server again)";
+    remove(p_sram);
+    sram_set_marker(sram_marker);
+}
+
 /* One run of the runner with the job's arguments: everything a run before it left set is put back first */
 static int run_once(void)
 {
@@ -1561,11 +1593,12 @@ int main(int argc, char **argv)
     if (slash) slash[1] = 0; else dir[0] = 0;
 #define P(var, name) snprintf(var, sizeof var, "%s%s", dir, name)
     P(p_job, JOB_NAME); P(p_result, RESULT_NAME); P(p_part, PART_NAME); P(p_idle, IDLE_NAME); P(p_idle2, IDLE2_NAME); P(p_err, ERR_NAME);
-    P(p_mark, MARK_NAME); P(p_ping, PING_NAME); P(p_quit, QUIT_NAME); P(p_cmd, CMD_NAME);
+    P(p_mark, MARK_NAME); P(p_sram, SRAM_NAME); P(p_ping, PING_NAME); P(p_quit, QUIT_NAME); P(p_cmd, CMD_NAME);
 
     if (!is_cx2) { show_msgbox("ndspire autotest", "This needs a TI-Nspire CX II."); return 0; }
     freopen(p_idle, "wb", stdout);
     freopen(p_idle2, "wb", stderr);
+    sram_begin();
     runner_snapshot();
     switches_snapshot();
     timer_init();
