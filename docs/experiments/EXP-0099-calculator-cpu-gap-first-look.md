@@ -11,7 +11,7 @@ result: "No CPU gap. Matched runs at 396 MHz: a Platinum frame takes 27.9 ms on 
 Step 2 of the plan "Platinum at 60 with no frameskip": explain the calculator's CPU time. It is done when one save
 state, run on the model and on the calculator with the same build and settings, agrees within 10% in every subsystem,
 or the cause of the difference is known. **The matched runs are made (next section): the calculator is not slower than
-the model.** **The cause is known: the model charged too much for memory** (EXP-0100, PR #35). The sections after the next
+the model.** **The cause is known: the model charged too much for memory** (EXP-0100 and EXP-0101, PR #35). The sections after the next
 one are the first look, from runs that did not match; their 5 to 6 ms gap is not real.
 
 Report: [targeting performance improvements with autotesting](https://claude.ai/artifact/C52eaghHiopeWXdKgxcSBS).
@@ -49,22 +49,22 @@ hashes).
 ### Why the model was too slow
 
 Its memory costs were fitted, not measured. Timing tests on the calculator (EXP-0100, PR #35) give 104 to 115 cycles
-for a line of code from normal memory where the model had 214, and 104 to 121 for a line of data where it had 158. With
-the measured costs and the same scene (2 MB ROM cache, file reads left out):
+for a line of code from normal memory where the model had 214, and 104 to 121 for a line of data where it had 158. It
+also held 64 recent addresses where the calculator has 8 for code and 8 for data (EXP-0101). With the measured costs and the same scene (2 MB ROM cache, file reads left out):
 
 | Bucket | Calculator | Model, measured costs | Difference |
 |---|---:|---:|---:|
-| Whole frame, profiler off | 25.90 | 24.95 | -4% |
-| `cpu` | 10.56 | 9.89 | -6% |
+| Whole frame, profiler off | 25.90 | 25.73 | -1% |
+| `cpu` | 10.56 | 10.55 | 0% |
 | `evt` | 0.41 | 0.40 | -2% |
-| `vline` | 0.70 | 0.68 | -3% |
-| `3d` | 9.90 | 9.60 | -3% |
-| `geom` | 3.04 | 2.86 | -6% |
-| `2d` | 1.24 | 1.19 | -4% |
+| `vline` | 0.70 | 0.76 | +9% |
+| `3d` | 9.90 | 9.62 | -3% |
+| `geom` | 3.04 | 2.92 | -4% |
+| `2d` | 1.24 | 1.20 | -3% |
 | `spu` | 0.69 | 0.77 | +12% |
-| `dma` | 0.43 | 0.38 | -12% |
+| `dma` | 0.43 | 0.46 | +7% |
 
-`spu` and `dma` are off by more than 10%, but by less than 0.1 ms.
+Only `spu` is off by more than 10%, by less than 0.1 ms.
 
 ### Two ways to lose speed without a word
 
@@ -76,8 +76,9 @@ Found because runs that should have been equal were not. The pictures stay the s
 | Level 2 on-chip memory refused for the arena | 32.0 ms | the arena's heap block fell in the megabyte at 0x13E00000, which the OS maps with small pages: 8 KB go on-chip, not 76 |
 | No room for the 3D engine's display-list cache (443 KB) | 37.1 against 35.2 ms, both without on-chip memory | one failed `malloc`, not tried again |
 
-The refusal came in 2 of 7 runs that asked for on-chip memory. **Not checked in the app**, but it uses the same code, and `heapneed.c` does not count the
-display-list cache: `app.c` cuts the ROM cache until what is counted fits.
+The refusal came in 2 of 7 runs that asked for on-chip memory. The app uses the same code, and its memory check did not
+count the display-list cache. PR #36 mends both; on the calculator the same scene then takes 26.8 ms, not 30.4 (1 MB ROM
+cache).
 
 ## What was compared
 
@@ -137,5 +138,4 @@ buckets, with it on. The same scene on the model with the profiler on (`profcloc
 
 ## Still open
 
-- The new costs are not in the bench yet, and the model is now about 5% too fast (EXP-0100).
-- How often the app loses the on-chip memory or the display-list cache in real games.
+- Nothing of step 2. How often the app lost the on-chip memory or the display-list cache in real games was not counted.
