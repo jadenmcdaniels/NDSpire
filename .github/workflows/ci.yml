@@ -98,6 +98,9 @@ jobs:
       - name: make test
         run: make -j"$(nproc)" test
 
+      - name: tools/calc_run.sh against a fake calculator
+        run: tests/calc_run_test.sh
+
       - name: ccache stats
         if: always()
         run: ccache -s || true

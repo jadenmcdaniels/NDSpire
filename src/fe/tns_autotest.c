@@ -574,7 +574,7 @@ static int read_text(const char *path, char *text, size_t size)
 }
 
 /* ---- the job's arguments: jargv[0] = "headless", the rest allocated (job_free) ---- */
-static char *jargv[MAX_ARGS];
+static char *jargv[MAX_ARGS + 1];   /* (one more: job_once's profclock= after a full list, then the NULL) */
 static int jargc, job_has_out;
 static int job_clock_set;                 /* clock=set396: the server switches to it itself (autotest_clock.c) */
 static uint32_t job_timeout, job_clock;   /* job_clock: clock=MHZ, 0: whatever it is */

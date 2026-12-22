@@ -11,7 +11,12 @@
 #define CACHE_KB 4096u
 
 int autotest_rom_open(const char *path, uint32_t cache_kb) { return romsrc_open(path, cache_kb ? cache_kb : CACHE_KB); }
-void autotest_rom_close(void) { romsrc_close(); }
+void autotest_rom_close(void)
+{
+    romsrc_close();
+    if (romsrc_trace_file) fclose(romsrc_trace_file);   /* (romtrace=: this job's only) */
+    romsrc_trace_file = NULL;
+}
 
 /* romsrc.c's drive side: never there */
 usbfile *usbfile_open(const char *path) { (void) path; return NULL; }
