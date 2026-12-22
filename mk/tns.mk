@@ -24,7 +24,10 @@ TNS_LDFLAGS += -Wl,--section-ordering-file=$(HOT_LD_TNS)   # M7: the hot stretch
 # color-support marks the program as supporting the CX II screen (no compatibility-mode dialog). --name stays "ndspire",
 # the program's own message boxes' title (tns_main.c, platform_nspire.c); only the file's name changed (fe/trim)
 TNS_ZEHN    := --name "ndspire" --author "ndspire" --version 1 --color-support=true --clickpad-support=false \
-               --compress --ndless-min 31 --ndless-rev-min 2001
+               --240x320-support=true --compress --ndless-min 31 --ndless-rev-min 2001
+# (240x320-support is said, not left to genzehn: it guesses it from the program's own drawing calls, and without it Ndless
+# puts the CX II's screen in the CX's compatibility mode, also for a program started by this one. ZEHN_CX2: checked)
+ZEHN_CX2     = genzehn --info --input $(1) | grep -q "supports the HW-W 240x320 LCD" || { echo "$(1): not marked for the CX II's screen" >&2; exit 1; }
 
 TNS_OUT     := $(if $(filter 1,$(VIEWCACHE)),,$(BUILD)/tns/)_NDSpire.tns
 tns: $(TNS_OUT)
@@ -51,6 +54,7 @@ $(BUILD)/tns/nds4nspire.elf: $(TNS_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS)
 	$(TNS_LD) $(TNS_OBJS) -o $@ $(TNS_LDFLAGS) -Wl,-Map=$(BUILD)/tns/nds4nspire.map   # (the map: tools/cpu/core_stack_audit.py)
 $(TNS_OUT): $(BUILD)/tns/nds4nspire.elf
 	genzehn --input $< --output $(BUILD)/tns/nds4nspire.zehn $(TNS_ZEHN)
+	@$(call ZEHN_CX2,$(BUILD)/tns/nds4nspire.zehn)
 	make-prg $(BUILD)/tns/nds4nspire.zehn $@
 -include $(TNS_OBJS:.o=.d)
 
@@ -59,8 +63,9 @@ $(TNS_OUT): $(BUILD)/tns/nds4nspire.elf
 # has them; none of the frontend's (the runner has its own fe_vblank and rom_read). Unlike make tns it has the core's
 # fixed date (rtc_fixed.cpp and its --wrap=time,localtime, as the PC and arm-qemu runners): a job's hashes are compared
 # with theirs, and must not depend on the calculator's clock.
+# Its ROM reader is the frontend's (AUTOTEST_ROM, mk/arm-pgo.mk).
 AUTOTEST_OUT  := $(BUILD)/tns/_NDSpire_autotest.tns
-AUTOTEST_OBJS := $(TNS_OBJ)/src/fe/tns_autotest.o $(TNS_OBJ)/src/fe/nn_proto.o $(TNS_OBJ)/autotest/headless_main.o $(TNS_OBJ)/src/fe/rom_flat.o \
+AUTOTEST_OBJS := $(TNS_OBJ)/src/fe/tns_autotest.o $(TNS_OBJ)/src/fe/autotest_clock.o $(TNS_OBJ)/src/fe/clock_switch_timing.o $(TNS_OBJ)/src/fe/nn_proto.o $(TNS_OBJ)/autotest/headless_main.o $(patsubst %.c,$(TNS_OBJ)/%.o,$(AUTOTEST_ROM)) \
                  $(TNS_OBJ)/src/app/dev/nspire_os.o $(TNS_OBJ)/src/app/ptimer.o $(TNS_OBJ)/src/app/draw.o $(TNS_OBJ)/src/platform/arm_qemu/atomic_shim.o \
                  $(TNS_OBJ)/src/core/sram/core_stack_wrap.o \
                  $(patsubst %.c,$(TNS_OBJ)/%.o,$(filter %.c,$(CORE_SRCS))) $(patsubst %.cpp,$(TNS_OBJ)/%.o,$(TNS_CORE)) \
@@ -69,19 +74,37 @@ AUTOTEST_OBJS := $(TNS_OBJ)/src/fe/tns_autotest.o $(TNS_OBJ)/src/fe/nn_proto.o $
 tns-autotest: $(AUTOTEST_OUT)
 $(TNS_OBJ)/autotest/headless_main.o: src/fe/headless_main.c $(BUILD)/tns/.sound
 	@mkdir -p $(dir $@)
-	$(TNS_CC) -std=gnu11 $(TNS_CFLAGS) -Dmain=headless_main -MMD -MP -c $< -o $@
+	$(TNS_CC) -std=gnu11 $(TNS_CFLAGS) -Dmain=headless_main -DNDS_AUTOTEST -MMD -MP -c $< -o $@
 	@# its globals in two sections of their own (hl_data, hl_bss), which tns_autotest.c puts back between jobs.
 	@# hl_bss is made PROGBITS (its zeros in the file): genzehn keeps room for one NOBITS section only, the last one
 	@# (skipped_nobits = size, not +=), so a second NOBITS section after .bss leaves .bss's room out at load
 	@# (no section renamed: objcopy would do nothing and say nothing; the link then fails on __start_hl_data, tns_autotest.c)
 	arm-none-eabi-objcopy $$(arm-none-eabi-objdump -h $@ | awk '$$2 ~ /^\.data\./ {printf " --rename-section %s=hl_data", $$2} $$2 ~ /^\.bss\./ {printf " --rename-section %s=hl_bss,alloc,load,contents,data", $$2}') $@
-$(TNS_OBJ)/src/fe/tns_autotest.o: XFLAGS = -Isrc/app/dev -Isrc/app
+$(TNS_OBJ)/src/fe/tns_autotest.o: XFLAGS = -Isrc/app/dev -Isrc/app -I$(BUILD)/gen/autotest
+$(TNS_OBJ)/src/fe/autotest_rom.o: XFLAGS = $(APP_INCLUDES)
+# the build's name: in the program (the "note build" line, cmd "build") and beside it, for tools/calc_run.sh
+AUTOTEST_ID_H := $(BUILD)/gen/autotest/build_id.h
+$(AUTOTEST_ID_H): FORCE
+	@mkdir -p $(dir $@)
+	@sh tools/build_id.sh autotest $(if $(filter 1,$(PGO)),,-nopgo) > $@.new
+	@cmp -s $@.new $@ || mv -f $@.new $@
+$(TNS_OBJ)/src/fe/tns_autotest.o: $(AUTOTEST_ID_H)
+$(TNS_OBJ)/src/fe/clock_switch_timing.o: src/app/dev/clock_switch_nspire.S
 $(BUILD)/tns/autotest.elf: $(AUTOTEST_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS)
 	$(TNS_LD) $(AUTOTEST_OBJS) -o $@ $(TNS_LDFLAGS) -Wl,--wrap=time,--wrap=localtime
 $(AUTOTEST_OUT): $(BUILD)/tns/autotest.elf
 	genzehn --input $< --output $(BUILD)/tns/autotest.zehn $(subst "ndspire","ndspire-autotest",$(TNS_ZEHN))
+	@$(call ZEHN_CX2,$(BUILD)/tns/autotest.zehn)
 	make-prg $(BUILD)/tns/autotest.zehn $@
+	sed -n 's/^#define AUTOTEST_BUILD "\(.*\)"/\1/p' $(AUTOTEST_ID_H) > $(BUILD)/tns/_NDSpire_autotest.build
 -include $(TNS_OBJ)/autotest/headless_main.d
+# _NDSpire_loop.tns, which starts it again after an update (src/fe/autotest_loop.c)
+tns-autotest: $(BUILD)/tns/_NDSpire_loop.tns
+$(BUILD)/tns/_NDSpire_loop.tns: src/fe/autotest_loop.c src/fe/autotest_loop.h
+	nspire-gcc -Os -marm -Wall -Wextra $< -o $(BUILD)/tns/autotest_loop.elf
+	genzehn --input $(BUILD)/tns/autotest_loop.elf --output $(BUILD)/tns/autotest_loop.zehn $(subst "ndspire","ndspire-loop",$(TNS_ZEHN))
+	@$(call ZEHN_CX2,$(BUILD)/tns/autotest_loop.zehn)
+	make-prg $(BUILD)/tns/autotest_loop.zehn $@
 # (the server's own objects: tns_autotest.o and nn_proto.o share nn_proto.h's struct and must be rebuilt together)
 -include $(TNS_OBJ)/src/fe/tns_autotest.d $(TNS_OBJ)/src/fe/nn_proto.d
 

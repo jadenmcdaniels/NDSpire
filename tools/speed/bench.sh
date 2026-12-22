@@ -13,7 +13,7 @@ if [ -z "$CAPMEM_IN" ]; then d=$(cd "$(dirname "$0")" && pwd); while [ ! -x "$d/
 # harness tools/speed/headless.cpp; `ENGINE=core` measures this repo's own core instead (see
 # DEVNOTES "WI-3: benching the WI-2 core").
 # ENGINE=core runs what the calculator runs (tools/speed/shipped.txt: its settings, before the scene line's own words,
-# which win; a scene line with a jit= word names all of its settings and gets none of them), with the calibrated memory timings (tools/calib/stream_timings.txt) and the
+# which win; a scene line with a jit= word names all of its settings and gets none of them), with the calibrated memory timings (tools/calib/measured_timings.txt) and the
 # profile-guided binary (make arm-pgo). For another configuration: SHIPPED=0 (the scene lines alone: the interpreter
 # and the exact 3D renderer), TIMINGS=..., PGO=0 (make arm-qemu's binary), CORE_ARMBIN=FILE (a binary of your own).
 # The table's "engine:" line (one per configuration, with its scenes, when they differ) says which it was: core/shipped-N, or core/bare for the scene lines alone, then what else
@@ -44,7 +44,7 @@ if [ "${ENGINE:-noods}" = core ]; then
         [ -n "$BASE_CONFIG" ] || { echo "tools/speed/shipped.txt has no \"# config:\" line" >&2; exit 1; }
     fi
     # what else differs from the shipped configuration goes into its name
-    timings=$(<tools/calib/stream_timings.txt)
+    timings=$(<tools/calib/measured_timings.txt)
     export TIMINGS=${TIMINGS:-$timings}
     if [ -n "${CORE_ARMBIN:-}" ]; then VARIANT=+armbin
     elif [ "$PGO" != 1 ]; then VARIANT=+nopgo

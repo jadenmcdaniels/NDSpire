@@ -1,0 +1,32 @@
+/* What the headless runner (headless_main.c compiled with -DNDS_AUTOTEST) and the calculator autotest's server
+ * (tns_autotest.c) ask of each other. The same runner is built for the speed model too (make arm-autotest), so that a
+ * job's times and the model's are taken by the same code round the same frames. */
+#ifndef AUTOTEST_H
+#define AUTOTEST_H
+#include <stdint.h>
+
+/* ---- the clock of a timed job (profclock=0|1|2) ----
+ * autotest_clock: counts, going up, wrapping at 2^32 (the calculator: its SP804 as it runs; the model: CPU cycles).
+ * autotest_clock_begin / _end: measure the counts in 16M CPU cycles, before and after the job's frames. begin: 0 when
+ * there is no such clock. end: NULL, or why the times cannot be used (the CPU's clock changed on the way).
+ * autotest_cycles: counts as CPU cycles by that measure, whatever the CPU's clock is. */
+uint32_t autotest_clock(void);
+int autotest_clock_begin(void);
+const char *autotest_clock_end(void);
+uint64_t autotest_cycles(uint64_t counts);
+
+/* 1 from a timed job's first mark on: the server then leaves the screen alone (its drawing would be in the times) */
+extern int headless_timing;
+
+/* The core's switches a job's arguments set, which nothing puts back: copied into store (save 1: at the server's
+ * start) or from it (save 0: before every job). Returns the bytes used; store NULL: only counts them. */
+#define HEADLESS_SWITCHES_MOST 512u
+uint32_t headless_switches(uint8_t *store, int save);
+
+/* ---- memprobe (autotest_probe.c): the memory's costs, instead of a game; the runner's exit ---- */
+int autotest_probe(void);
+
+/* ---- the ROM (autotest_rom.c): the frontend's reader (src/app/romsrc.c), so packed games (.ndz) open too ---- */
+int autotest_rom_open(const char *path, uint32_t cache_kb);
+void autotest_rom_close(void);
+#endif

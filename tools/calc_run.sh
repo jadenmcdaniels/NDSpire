@@ -5,6 +5,8 @@
 #                                      must equal it
 #   tools/calc_run.sh --ping           exit 0 if the server answers
 #   tools/calc_run.sh --quit           ask the server to quit
+#   tools/calc_run.sh --update         put the program built here on the calculator and have the server start again as it
+#                                      (it was started by _NDSpire_loop.tns), or say that a person has to
 #   tools/calc_run.sh --cmd TEXT...    a command for the server (docs/CALC-AUTOTEST.md), its answer printed
 #
 # JOB: a text file with the headless runner's arguments (ROM FRAMES key=value ..., as with
@@ -35,6 +37,11 @@
 # docs/CALC-CHANNEL.md), and so do pings, commands and the quit: no file is sent but the program. Only a result over
 # 64 KB is cut, in the same way. When the service stops answering during a job, the script goes on with the file names.
 # CALC_NN=0: everything by files (a server whose OS has no data channel).
+#
+# A result also fails when it is not from the program built here (its "note build" line; ANY_BUILD=1: not asked), or is
+# cut ("note truncated"; ALLOW_CUT=1: the exit code alone will do). A server that runs another build is told before
+# the job is sent. clock=396 in JOB: the calculator asks for the cable to be pulled, and put back for the result;
+# clock=set396: the server switches to 396 MHz itself, the cable stays in.
 #
 # Exit: 0 passed, 1 failed (status line, exit not 0, or differs from GOLDEN), 2 usage or USB, 3 timeout or restart.
 # Environment: NSPIRE_LINK (default ~/nspire/build/tools/nspire-link), CALC_DIR (default /nds), START_WAIT seconds to
@@ -181,8 +188,21 @@ case "${1:-}" in
         if [ "$by_nn" = 1 ]; then nn quit && { echo "quit sent"; exit 0; }; echo "no server took it (CALC_NN=0: by a file)" >&2; exit 1; fi
         : > "$OUT/quit"; give "$OUT/quit" "$DIR/$P""_quit.tns" && echo "quit sent"; exit 0 ;;
     --cmd) [ "$by_nn" = 1 ] || { echo "--cmd needs $NN" >&2; exit 2; }; shift; nn cmd "$*"; exit ;;
+    --update)
+        [ "$by_nn" = 1 ] && server_up || { echo "no server answers over the data channel: start _NDSpire_loop on the calculator" >&2; exit 1; }
+        for try in 1 2 3; do LINK_T=90 link put -f "$PROG" "$DIR/_NDSpire_autotest.tns" && break; try=; sleep 3; done
+        [ -n "$try" ] || { echo "could not send the program" >&2; exit 2; }
+        place=$(bus_place) said=$(nn cmd restart)
+        case $said in *_restart_now) ;; *) echo "the server cannot start itself again (${said:-no answer}): the program is sent; start _NDSpire_loop" >&2; exit 1 ;; esac
+        for _ in $(seq 30); do
+            sleep 1
+            now=$(bus_place); [ -n "$now" ] && [ "$now" != "$place" ] || continue
+            sleep 2; said=$(nn cmd build 2>/dev/null) || continue
+            case $said in *_build_"$(cat "${PROG%.tns}.build")") echo "server up again: ${said#*_}"; exit 0 ;; esac
+        done
+        echo "the server did not come back as the new build (${said:-no answer})" >&2; exit 3 ;;
 esac
-[ $# -ge 1 ] && [ -f "$1" ] || { echo "usage: $0 JOB [GOLDEN] | --ping | --quit | --cmd TEXT..." >&2; exit 2; }
+[ $# -ge 1 ] && [ -f "$1" ] || { echo "usage: $0 JOB [GOLDEN] | --ping | --quit | --update | --cmd TEXT..." >&2; exit 2; }
 JOB=$1 GOLDEN=${2:-}
 on_bus || { echo "no calculator on USB" >&2; exit 2; }
 
@@ -220,6 +240,18 @@ if ! server_up; then
     echo "server up"
 fi
 
+# The server that is up must be the program built here, or its times and hashes are another commit's
+WANT=$(cat "${PROG%.tns}.build" 2>/dev/null)
+[ "${ANY_BUILD:-0}" != 1 ] || WANT=""
+if [ -n "$WANT" ] && [ "$by_nn" = 1 ]; then
+    said=$(nn cmd build 2>/dev/null)
+    case $said in
+        *_build_"$WANT") ;;
+        '') echo "note: the server did not say its build: the result's own line is checked" >&2 ;;
+        *) echo "the server on the calculator is another build (${said#*_}), not $WANT: $0 --quit, then run this again (ANY_BUILD=1: take it)" >&2; exit 2 ;;
+    esac
+fi
+
 # (comment lines as the server takes them: a # after any white space)
 timeout_s=$(grep -v '^[[:space:]]*#' "$JOB" | tr -s ' \t\r' '\n\n\n' | sed -n 's/^timeout=//p' | tail -1)
 timeout_s=${timeout_s:-600}
@@ -228,6 +260,11 @@ case $timeout_s in
 esac
 [ "$((10#$timeout_s))" -ge 1 ] || { echo "bad timeout=$timeout_s in $JOB (whole seconds, 1 or more)" >&2; exit 2; }
 timeout_s=$((10#$timeout_s))
+# (clock=: the wait for the cable to be pulled, 300 s at most, and for it to be put back)
+if grep -v '^[[:space:]]*#' "$JOB" | grep -qE '(^|[[:space:]])clock=[0-9]'; then
+    SLACK=$(( SLACK + 1200 ))
+    echo "This job needs a clock of its own: do what the calculator's screen says about the cable, and plug it back in when it is done."
+fi
 seq0=0
 if [ "$by_nn" = 1 ]; then
     for _ in 1 2 3; do   # (one lost answer does not send a long result to the file names, which cut it)
@@ -361,10 +398,17 @@ cat "$RES"
 if [ ! -x "$NN" ] && grep -q '^note truncated ' "$RES"; then
     echo "note: results over 1536 bytes come whole with $NN: make calc-nn LIBNSPIRE=DIR (docs/CALC-AUTOTEST.md)" >&2
 fi
+built=$(sed -n 's/^note build //p' "$RES" | head -1)
+if [ -n "$WANT" ] && grep -q '^mhz ' "$RES" && [ "$built" != "$WANT" ]; then
+    echo "FAIL: the result is from build ${built:-unknown}, not $WANT"; exit 1
+fi
 grep -q '^status ' "$RES" && { echo "FAIL: $(grep '^status ' "$RES")"; exit 1; }
 grep -q '^exit 0$' "$RES" || { echo "FAIL: the runner did not exit 0"; exit 1; }
 if [ -n "$GOLDEN" ] && grep -q '^note truncated ' "$RES"; then
     echo "FAIL: the result is too long to come whole ($(grep '^note truncated ' "$RES")): it cannot be compared with $GOLDEN"
+    exit 1
+elif [ "${ALLOW_CUT:-0}" != 1 ] && grep -q '^note truncated ' "$RES"; then
+    echo "FAIL: the result is not whole ($(grep '^note truncated ' "$RES")); ALLOW_CUT=1 takes its exit code alone"
     exit 1
 elif [ -n "$GOLDEN" ]; then
     if diff <(grep -v -e '^mhz ' -e '^note ' -e '^job_id ' "$RES") <(grep -v -e '^mhz ' -e '^note ' -e '^job_id ' "$GOLDEN") > "$OUT/diff.txt"; then

@@ -225,7 +225,8 @@ run_plain() {
     [ "$ENGINE" = core ] && [ -n "$(sym "$RUN/game_test" sram_model_mark)" ] && jx="$jx,fastmark=$(sym "$RUN/game_test" sram_model_mark)"
     if (( LCD_RUN )); then jx="$jx,presentmark=$(sym "$RUN/game_test" present_model_sample),presentwait=$(sym "$RUN/game_test" present_model_wait)"; fi
     # dec12-calib: the logger's buckets on the model's clock (the runner's profclock=1)
-    if (( LCD_RUN )) && [ -n "$(sym "$RUN/game_test" prof_model_clock_hook)" ]; then jx="$jx,profclock=$(sym "$RUN/game_test" prof_model_clock_hook)"; fi
+    # (or make arm-autotest's: a timed job of the calculator autotest, no lcd=device)
+    if [ -n "$(sym "$RUN/game_test" prof_model_clock_hook)" ]; then jx="$jx,profclock=$(sym "$RUN/game_test" prof_model_clock_hook)"; fi
     if (( LCD_RUN )) && [ "$NDS_PRESENT_EXACT" = 1 ]; then jx+=",presentcycles=1"; fi
     if [ -n "$BOOT_PCM" ]; then jx+=",$BOOT_PCM,presentcycles=1"; fi
     run "$RUN/game_test" "$RUN/model.out" "$jx" "$RUN/run.txt" "$RUN/args.txt"

@@ -48,6 +48,12 @@
  *                as drawing (S9xPerfTicks, S9xPerfRenderDone): the cycles and
  *                instructions between them are listed per frame too
  *   fill=N write=N word=N writeback=N    memory timings (cycles)
+ *   first=N ...  the measured memory (memprobe, EXP-0100), instead of ifill=, scatter= and the lcd's: a line's words
+ *                come in one after the other. first= cycles from a miss to its line's first word, beat= to each next
+ *                one; fill= is what the line takes on the bus. rowread=, rowgap=: a read, a write in another row of
+ *                an SDRAM bank. wrong=: the line after a taken branch in a line's last two words, fetched for nothing.
+ *                iline=: going on into the next line, also a cached one. entry=: words a write buffer entry holds.
+ *                ifastfill=: a line of code from fast lines
  *   scatter=N    extra bus cycles when successive SDRAM write buffer entries start more than a
  *                cache line apart. Empirical cost of switching write streams (default 0).
  *   dfastlo=ADDR dfasthi=ADDR dfill=N dwrite=N dwt=0|1   (WI-3) a data fast region: guest data
@@ -115,6 +121,9 @@
  *   tlbsdram=LO[-HI]  (dec12-calib) megabytes (hex MB numbers, HI included; repeatable) mapped by 4 KB pages whose
  *                second-level table is in SDRAM (tlb=1: a miss costs tlbpage): the calculator's stack (MB 0x17f, 32 small
  *                pages, its coarse table at 0x12137c00: Part 44 P1b) stands at the qemu stack's MB
+ *   utlb=N utlbsec=N utlbpage=N  what the fetches and the data accesses each look in before the main TLB (tlb=1): utlb
+ *                entries (8 measured, EXP-0101; default 0: none), replaced in turn; a miss that the main TLB has costs
+ *                utlbsec (a section, default 10) or utlbpage (a 4 KB or 64 KB page, default 12), else the walk
  *   lcdperiod=N lcdbusy=M  (dec12-calib) the LCD controller's refresh reads: the bus is busy for M cycles at the start of
  *                every N cycles of the cycle counter; a line fill (or table walk) that would start inside one waits
  *                for its end (the write buffer's drain is not delayed: a lower bound)
@@ -216,6 +225,11 @@ static uint8_t tlb_last_ivalid, tlb_last_dvalid;
  * forgotten whenever the main TLB changes (a fill or a flush), so a lookup gives the same hits, misses and state */
 static uint32_t tlb_last_d2base, tlb_last_d2mask;
 static uint8_t tlb_last_d2valid;
+/* utlb=N: what the fetches and the data accesses each look in first: N entries, any page or section in any of them, taken
+ * in turn (8 measured on the calculator: with 8 megabytes in turn every access misses, with 7 and the loop's own none) */
+static int p_utlb, utlb_next[2], utlb_last[2];
+static uint64_t p_utlb_sec = 10, p_utlb_page = 12, stat_utlb[2];
+static struct { uint32_t base, mask; } utlb[2][16];	/* (mask 0: empty) */
 static uint64_t stat_tlb_imiss, stat_tlb_dmiss, stat_tlb_stall;
 static GHashTable *tlb_miss_map;	/* pages=1 && tlb=1: (base | kind) -> misses */
 static GHashTable *sline_miss;	/* causes=1: line address -> store misses */
@@ -780,6 +794,51 @@ static void wb_retire(void)
     }
 }
 
+static int p_wrong_fills;	/* wrongfills=1: and that line is then in the cache */
+static uint64_t stream_stall;	/* line_stream: what its caller waited */
+static uint64_t p_first, p_beat = 3, p_rowread, p_rowgap, p_wrong, p_iline, p_ifastfill, p_entry = 8, stat_wrong, stat_rowread, stat_rowwrite;
+/* the lines that last came in: from when their words count (first= added), and which */
+static uint64_t dstream_t, dstream_line = ~(uint64_t) 0, istream_t, istream_line = ~(uint64_t) 0;
+/* the SDRAM's open rows: 4 banks of 2 KB rows, by the strides memprobe found slow (8 KB and up always, 4 KB half) */
+static uint64_t row_open[4], row_used[4], row_block;
+
+/* 1: another row than the bank's open one, and not simply the next 2 KB */
+static int row_change(uint64_t addr)
+{
+    uint64_t block = addr >> 11;
+    int b = block & 3, other = row_open[b] != block >> 2 && block != row_block + 1;
+    row_open[b] = block >> 2;
+    row_block = block;
+    return other;
+}
+
+/* a line from the SDRAM with first=: the caller waits for its word only; returns when the first word is there */
+static uint64_t line_stream(struct insn *in, uint64_t addr, int word, uint64_t ahead)
+{
+    uint64_t start = now > ahead ? now - ahead : 0, before = now, t;
+    if (wb_count && wb_done[wb_count - 1] > start)
+	start = wb_done[wb_count - 1];
+    if (bus_free > start)
+	start = bus_free;
+    if (start > now)
+    {
+	stat_fill_wait += start - now;
+	in->fwait += start - now;
+    }
+    if (row_change(addr))
+    {
+	start += p_rowread;
+	stat_rowread++;
+    }
+    t = start + p_first;
+    bus_free = start + p_fill;
+    row_used[addr >> 11 & 3] = bus_free;
+    wb_count = 0;
+    stall_to(t + p_beat * word, in);
+    stream_stall = now - before;
+    return t;
+}
+
 /* A line fill (instruction or data read miss): the write buffer is emptied
  * first, then the line comes in. */
 static uint64_t line_fill(struct insn *in, uint64_t cost)
@@ -808,6 +867,7 @@ static uint64_t line_fill(struct insn *in, uint64_t cost)
 
 static void tlb_flush_main(void)
 {
+    memset(utlb, 0, sizeof utlb);
     memset(tlb_main, 0, sizeof tlb_main);
     memset(tlb_victim, 0, sizeof tlb_victim);
     tlb_last_ivalid = tlb_last_dvalid = tlb_last_d2valid = 0;
@@ -870,7 +930,29 @@ static void tlb_model_event(uint32_t va, uint32_t arg, uint32_t op)
 
 static inline void tlb_access(struct insn *in, uint32_t va, int is_data)
 {
-    if (!is_data)
+    if (p_utlb)
+    {
+	int k = utlb_last[is_data];
+	if (utlb[is_data][k].mask && (va & utlb[is_data][k].mask) == utlb[is_data][k].base)
+	    return;
+	for (k = 0; k < p_utlb; k++)
+	    if (utlb[is_data][k].mask && (va & utlb[is_data][k].mask) == utlb[is_data][k].base)
+	    {
+		utlb_last[is_data] = k;
+		return;
+	    }
+	uint32_t m;
+	int sh;
+	uint64_t c;
+	tlb_geom(va, &m, &sh, &c);
+	k = utlb_next[is_data];
+	utlb_next[is_data] = (k + 1) % p_utlb;
+	utlb[is_data][k].base = va & m;
+	utlb[is_data][k].mask = m;
+	utlb_last[is_data] = k;
+	stat_utlb[is_data]++;
+    }
+    else if (!is_data)
     {
 	if (tlb_last_ivalid && (va & tlb_last_imask) == tlb_last_ibase)
 	    return;
@@ -908,6 +990,13 @@ static inline void tlb_access(struct insn *in, uint32_t va, int is_data)
     {
 	if (tlb_main[set][w].valid && tlb_main[set][w].mask == mask && tlb_main[set][w].base == base)
 	{
+	    if (p_utlb)
+	    {
+		uint64_t c = shift == 20 ? p_utlb_sec : p_utlb_page;
+		stat_tlb_stall += c;
+		in->tlbstall += c;
+		stall_to(now + c, in);
+	    }
 	    if (!is_data)
 	    {
 		tlb_last_ibase = base;
@@ -973,7 +1062,7 @@ static void store_miss(struct insn *in, uint64_t addr, uint64_t wcost)
 {
     wb_retire();
     /* The next word of the same STM joins the newest entry */
-    if (wb_count && wb_last_insn == in && addr == wb_last_addr + 4 && wb_last_words < 8 &&
+    if (wb_count && wb_last_insn == in && addr == wb_last_addr + 4 && wb_last_words < (int) p_entry &&
 	wb_done[wb_count - 1] > now)
     {
 	wb_done[wb_count - 1] += wcost == p_write ? p_word : 1;
@@ -1008,6 +1097,16 @@ static void store_miss(struct insn *in, uint64_t addr, uint64_t wcost)
 	}
 	scatter_seen = 1;
 	scatter_last = addr;
+    }
+    if (p_first && !IS_FAST(addr) && !(addr >= dfast_lo && addr < dfast_hi))
+    {
+	int b = addr >> 11 & 3;
+	if (row_change(addr) && row_used[b] + p_rowgap > start)
+	{
+	    start = row_used[b] + p_rowgap;
+	    stat_rowwrite++;
+	}
+	row_used[b] = start + wcost;
     }
     wb_done[wb_count++] = start + wcost;
     bus_free = start + wcost;
@@ -1046,6 +1145,12 @@ static inline void vcpu_mem_access(struct insn *in, int store, uint64_t vaddr)
 	last_dset = set;
 	last_dway = way;
     }
+    if (p_first && vaddr >> LINE_SHIFT == dstream_line && way >= 0)
+    {
+	uint64_t before = now;
+	stall_to(dstream_t + p_beat * (vaddr >> 2 & 7), in);	/* (its line is still coming in) */
+	in->dstall += now - before;
+    }
     if (store)
     {
 	if (dfast_hi && p_dwt && in_dfast(vaddr))
@@ -1077,7 +1182,14 @@ static inline void vcpu_mem_access(struct insn *in, int store, uint64_t vaddr)
 	    stat_dmiss++;
 	    in->dmiss++;
 	    stat_fast_dfill += fast;
-	    w = line_fill(in, in_dfast(vaddr) ? p_dfill : fast ? p_fast_fill : p_fill);
+	    if (p_first && !fast && !in_dfast(vaddr))
+	    {
+		dstream_t = line_stream(in, vaddr, vaddr >> 2 & 7, 0);
+		dstream_line = vaddr >> LINE_SHIFT;
+		w = stream_stall;
+	    }
+	    else
+		w = line_fill(in, in_dfast(vaddr) ? p_dfill : fast ? p_fast_fill : p_fill);
 	    in->dstall += w;
 	    if (p_pages)
 		page_count((uint32_t) vaddr >> 12, w, 0);
@@ -1984,6 +2096,24 @@ static void vcpu_ctxirqfn_insn(unsigned int vcpu, void *udata)
     vcpu_insn(vcpu, udata);
 }
 
+/* wrong=: a taken branch in a line's last two words: the fetches ahead of it had asked for the line after */
+static void wrong_path(struct insn *br)
+{
+    int set, fast = IS_FAST(br->pc);
+    uint64_t line = (br->ipc >> LINE_SHIFT) + 1;
+    if (line == last_iline || cache_find(&icache, line << LINE_SHIFT, &set) >= 0)
+	return;
+    stat_wrong++;
+    uint64_t cost = fast ? p_wrong * (p_ifastfill ? p_ifastfill : p_fast_fill) / p_fill : p_wrong, start = now;
+    if (last_iline == istream_line && istream_t + p_beat * 7 > start)
+	start = istream_t + p_beat * 7;
+    if (bus_free > start)
+	start = bus_free;
+    bus_free = start + cost;
+    if (p_wrong_fills)
+	cache_fill(&icache, line << LINE_SHIFT, set);
+}
+
 /* An instruction fetch's TLB lookup and instruction cache (pc and ipc are in's: given, so the per-TB path's callers
  * need not read the record unless the fetch misses) */
 static inline void fetch_model(struct insn *in, uint64_t pc, uint64_t ipc)
@@ -2002,7 +2132,19 @@ static inline void fetch_model(struct insn *in, uint64_t pc, uint64_t ipc)
 	tlb_access(in, (uint32_t) pc, 0);
     if ((ipc >> LINE_SHIFT) != last_iline)
     {
-	int set;
+	int set, seq = prev && pc == prev->pc + 4;
+	if (p_first && prev)
+	{
+	    uint64_t before = now;
+	    if (last_iline == istream_line)	/* the line just left: its last word that ran had to come in first */
+		stall_to(istream_t + p_beat * (prev->pc >> 2 & 7), prev);
+	    prev->istall += now - before;
+	    if (seq)
+	    {
+		now += p_iline;
+		in->cycles += p_iline;
+	    }
+	}
 	last_iline = ipc >> LINE_SHIFT;	/* (in the cache after this fetch: a hit, or the fill below) */
 	if (cache_find(&icache, ipc, &set) < 0)
 	{
@@ -2012,7 +2154,14 @@ static inline void fetch_model(struct insn *in, uint64_t pc, uint64_t ipc)
 	    stat_imiss++;
 	    in->imiss++;
 	    stat_fast_ifill += fast;
-	    w = line_fill(in, fast ? p_fast_fill : p_ifill ? p_ifill : p_fill);
+	    if (p_first && !fast)
+	    {
+		istream_t = line_stream(in, pc, pc >> 2 & 7, seq ? 10 : 0);	/* (seq: asked for by the fetches ahead) */
+		istream_line = last_iline;
+		w = stream_stall;
+	    }
+	    else
+		w = line_fill(in, fast ? p_ifastfill ? p_ifastfill : p_fast_fill : p_ifill ? p_ifill : p_fill);
 	    in->istall += w;
 	    if (p_pages)
 		page_count((uint32_t) pc >> 12, w, 1);
@@ -2118,6 +2267,8 @@ static inline void insn_model(struct insn *in)
 	{
 	    prev->cycles += prev->taken;
 	    now += prev->taken;
+	    if (p_wrong && !prev->thumb && (prev->pc >> 2 & 7) >= 6)
+		wrong_path(prev);
 	}
 	if (rtag_on && (in->rtag & 1))
 	    rtag_close();	/* (after the branch's refill, which belongs to the tag's return) */
@@ -2375,10 +2526,45 @@ static gboolean pc_word_equal(gconstpointer a, gconstpointer b)
     return x->pc == y->pc && x->word == y->word;
 }
 
+/* first=, as memprobe measured them: MLA and SMLAL take no longer than MUL and SMULL, and the instruction after a
+ * multiply waits a cycle more when it reads the result; the flags, shifted offsets. last: the one before in the block (a record is made once:
+ * its cycle stays with it) */
+static void insn_timing(struct insn *in, const struct insn *last)
+{
+    uint32_t w = in->word, d = 0;
+    if (w >> 28 == 0xf)
+	return;
+    if ((w & 0x0fe000f0) == 0x00200090 || (w & 0x0fa000f0) == 0x00a00090)
+	in->base--;
+    else if ((w & 0x0fff0ff0) == 0x016f0f10)
+	in->base = 1;					/* CLZ (decoded as a shift by a register) */
+    else if ((w & 0x0fbf0fff) == 0x010f0000)
+	in->base = 2;					/* MRS */
+    else if ((w & 0x0fb0fff0) == 0x0120f000 || (w & 0x0fb0f000) == 0x0320f000)
+	in->base = (w & 0x00070000) ? 3 : 1;		/* MSR: more than the flags */
+    else if ((w & 0x0e000010) == 0x06000000 && (w & 0xfe0))
+	in->base++;					/* LDR, STR (B): an offset with a shift */
+    else if ((w & 0x0e108000) == 0x08108000 && !(w & 0x7fff))
+	in->base = 1;					/* LDM of the pc alone: as LDR */
+    if (!last || last->thumb || last->pc + 4 != in->pc)
+	return;
+    w = last->word;
+    if (w >> 28 == 0xf)
+	return;
+    if ((w & 0x0fc000f0) == 0x00000090 || (w & 0x0f900090) == 0x01000080)
+	d = 1u << (w >> 16 & 15);
+    else if ((w & 0x0f8000f0) == 0x00800090)
+	d = 1u << (w >> 16 & 15) | 1u << (w >> 12 & 15);
+    w = in->word;
+    if (((w & 0x0f900090) == 0x01000080 ? 1u << (w & 15) | 1u << (w >> 8 & 15) : in->reads) & d)	/* (SMULxy: decoded as if it read its result) */
+	in->base++;
+}
+
 /* The record of instruction i of a block being translated (made at its first translation) */
 static struct insn *insn_record(struct qemu_plugin_insn *qi, uint64_t *pc_out)
 {
     uint64_t pc = qemu_plugin_insn_vaddr(qi);
+    static struct insn *last;	/* the record asked for before this one */
     struct insn key, *in;
     uint32_t w = 0;
     size_t size = qemu_plugin_insn_data(qi, &w, sizeof w);
@@ -2401,7 +2587,11 @@ static struct insn *insn_record(struct qemu_plugin_insn *qi, uint64_t *pc_out)
 		wi_refresh(in);
 	    }
 	if (qemu_plugin_insn_size(qi) == 4 && size == 4)
+	{
 	    decode_arm(in, w);
+	    if (p_first)
+		insn_timing(in, last);
+	}
 	else
 	{
 	    in->thumb = 1;
@@ -2418,6 +2608,7 @@ static struct insn *insn_record(struct qemu_plugin_insn *qi, uint64_t *pc_out)
 	g_hash_table_insert(by_pc_word, in, in);
 	g_ptr_array_add(all_insns, in);
     }
+    last = in;
     return in;
 }
 
@@ -2921,10 +3112,14 @@ static void plugin_exit(qemu_plugin_id_t id, void *p)
     if (profclock_addr || p_lcd_period)
 	fprintf(f, "calib profclock %" PRIu64 " clockcost %" PRIu64 " lcdperiod %" PRIu64 " lcdbusy %" PRIu64
 		" lcdwait %" PRIu64 "\n", stat_profclock, p_clockcost, p_lcd_period, p_lcd_busy, stat_lcd_wait);
+    if (p_utlb)
+	fprintf(f, "utlb %d imiss %" PRIu64 " dmiss %" PRIu64 "\n", p_utlb, stat_utlb[0], stat_utlb[1]);
     if (p_tlb)
 	fprintf(f, "tlb sec %" PRIu64 " page %" PRIu64 " spage %" PRIu64 " imiss %" PRIu64 " dmiss %" PRIu64
 		" stall %" PRIu64 "\n", p_tlb_sec, p_tlb_page, p_tlb_spage,
 		stat_tlb_imiss, stat_tlb_dmiss, stat_tlb_stall);
+    if (p_first)
+	fprintf(f, "memory rows_read %" PRIu64 " rows_written %" PRIu64 " wrong_path %" PRIu64 "\n", stat_rowread, stat_rowwrite, stat_wrong);
     if (p_scatter)
 	fprintf(f, "scatter cost %" PRIu64 " count %" PRIu64 "\n", p_scatter, scatter_count);
     fprintf(f, "frames");
@@ -3327,6 +3522,24 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
 	    p_write = strtoull(v, NULL, 0);
 	else if (!strcmp(argv[i], "word"))
 	    p_word = strtoull(v, NULL, 0);
+	else if (!strcmp(argv[i], "first"))
+	    p_first = strtoull(v, NULL, 0);
+	else if (!strcmp(argv[i], "beat"))
+	    p_beat = strtoull(v, NULL, 0);
+	else if (!strcmp(argv[i], "rowread"))
+	    p_rowread = strtoull(v, NULL, 0);
+	else if (!strcmp(argv[i], "rowgap"))
+	    p_rowgap = strtoull(v, NULL, 0);
+	else if (!strcmp(argv[i], "wrong"))
+	    p_wrong = strtoull(v, NULL, 0);
+	else if (!strcmp(argv[i], "wrongfills"))
+	    p_wrong_fills = strtoull(v, NULL, 0);
+	else if (!strcmp(argv[i], "iline"))
+	    p_iline = strtoull(v, NULL, 0);
+	else if (!strcmp(argv[i], "ifastfill"))
+	    p_ifastfill = strtoull(v, NULL, 0);
+	else if (!strcmp(argv[i], "entry"))
+	    p_entry = strtoull(v, NULL, 0);
 	else if (!strcmp(argv[i], "scatter"))
 	    p_scatter = strtoull(v, NULL, 0);
 	else if (!strcmp(argv[i], "writeback"))
@@ -3349,6 +3562,19 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
 	    p_lcd_period = strtoull(v, NULL, 0);
 	else if (!strcmp(argv[i], "lcdbusy"))
 	    p_lcd_busy = strtoull(v, NULL, 0);
+	else if (!strcmp(argv[i], "utlb"))
+	{
+	    p_utlb = atoi(v);
+	    if (p_utlb < 0 || p_utlb > 16)
+	    {
+		fprintf(stderr, "arm926: utlb=0 to 16\n");
+		return -1;
+	    }
+	}
+	else if (!strcmp(argv[i], "utlbsec"))
+	    p_utlb_sec = strtoull(v, NULL, 0);
+	else if (!strcmp(argv[i], "utlbpage"))
+	    p_utlb_page = strtoull(v, NULL, 0);
 	else if (!strcmp(argv[i], "tlbsdram"))
 	{
 	    char *e;

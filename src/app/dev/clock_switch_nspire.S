@@ -52,6 +52,9 @@ clock_switch_code:
     mov     r11, #0                 @ r11: the result
     and     r0, r0, #0x3F000000     @ r0: the target multiplier, in place
     ldr     r9, [r6, #0x74]         @ r9, r10: memory timings
+#ifdef CLOCK_SWITCH_TIMING              /* the autotest's (src/fe/clock_switch_timing.S) */
+    mov     r9, r2                  @ register 0x74 for the speed it goes to
+#endif
     ldr     r10, [r6, #0x1C]
     mov     lr, #0x10000000
     orr     lr, lr, #0x100          @ lr: what starts a switch
