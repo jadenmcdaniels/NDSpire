@@ -2489,13 +2489,25 @@ static gboolean pc_word_equal(gconstpointer a, gconstpointer b)
 }
 
 /* first=, as memprobe measured them: MLA and SMLAL take no longer than MUL and SMULL, and the instruction after a
- * multiply waits a cycle more when it reads the result. last: the one before in the block (a record is made once:
+ * multiply waits a cycle more when it reads the result; the flags, shifted offsets. last: the one before in the block (a record is made once:
  * its cycle stays with it) */
-static void mul_timing(struct insn *in, const struct insn *last)
+static void insn_timing(struct insn *in, const struct insn *last)
 {
     uint32_t w = in->word, d = 0;
+    if (w >> 28 == 0xf)
+	return;
     if ((w & 0x0fe000f0) == 0x00200090 || (w & 0x0fa000f0) == 0x00a00090)
 	in->base--;
+    else if ((w & 0x0fff0ff0) == 0x016f0f10)
+	in->base = 1;					/* CLZ (decoded as a shift by a register) */
+    else if ((w & 0x0fbf0fff) == 0x010f0000)
+	in->base = 2;					/* MRS */
+    else if ((w & 0x0fb0fff0) == 0x0120f000 || (w & 0x0fb0f000) == 0x0320f000)
+	in->base = (w & 0x00070000) ? 3 : 1;		/* MSR: more than the flags */
+    else if ((w & 0x0e000010) == 0x06000000 && (w & 0xfe0))
+	in->base++;					/* LDR, STR (B): an offset with a shift */
+    else if ((w & 0x0e108000) == 0x08108000 && !(w & 0x7fff))
+	in->base = 1;					/* LDM of the pc alone: as LDR */
     if (!last || last->thumb || last->pc + 4 != in->pc)
 	return;
     w = last->word;
@@ -2540,7 +2552,7 @@ static struct insn *insn_record(struct qemu_plugin_insn *qi, uint64_t *pc_out)
 	{
 	    decode_arm(in, w);
 	    if (p_first)
-		mul_timing(in, last);
+		insn_timing(in, last);
 	}
 	else
 	{

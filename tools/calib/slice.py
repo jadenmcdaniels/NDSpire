@@ -5,7 +5,7 @@
 
 A scene reads little of its game. The autotest's runner (make arm-autotest) plays it under qemu from its state and
 lists every read; the game's other pages are made zeros, and tools/ndz.py packs the rest: a few MB. The slice is then
-played too, and must give the full game's pictures and sound, or it is not kept.
+played too, and must give the full game's pictures (every frame's) and sound, or it is not kept.
 Into DIR/NAME (default build/calib/slices): ndcut_NAME.ndz.tns, .state.tns, .keys.tns, job.txt, want.txt (the result's
 "done" line). They hold parts of your own game dumps: never commit or share them.
 DIR of the states: a run folder of tools/speed/bench.sh (NAME/boot.state)."""
@@ -66,6 +66,7 @@ def one(name, s, states, outdir):
     full = os.path.join(d, "full.nds")
     os.symlink(os.path.realpath(s["rom"]), full)
     want = play(d, "full.nds", s, ["romtrace=trace"])
+    pictures = play(d, "full.nds", s, ["hash=all"])   # (a timed run hashes the sound, and the pictures before its frames only)
     rom = open(full, "rb").read()
     size = len(rom)
     keep = {0, 1}
@@ -84,11 +85,12 @@ def one(name, s, states, outdir):
     small = os.path.join(d, PRE + name + ".ndz.tns")
     open(small, "wb").write(stream)
     got = play(d, os.path.basename(small), s, [])
+    got_pictures = play(d, os.path.basename(small), s, ["hash=all"])
     for f in ("trace", "full.nds", "args"):
         os.remove(os.path.join(d, f))
-    if got != want:
+    if got != want or got_pictures != pictures:
         shutil.rmtree(d)
-        return "%s: FAILED, the slice does not play as the game\n  %s\n  %s" % (name, want, got)
+        return "%s: FAILED, the slice does not play as the game\n  %s\n  %s" % (name, want + "\n  " + pictures, got + "\n  " + got_pictures)
     os.rename(os.path.join(d, "state"), os.path.join(d, PRE + name + ".state.tns"))
     job = "%s.ndz.tns %d measure=%d loadstate=%s.state.tns" % (PRE + name, s["frames"], s["measure"], PRE + name)
     if s["keys"]:

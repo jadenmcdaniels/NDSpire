@@ -14,7 +14,7 @@ bad=0
 fresh() {   # the server again, with its memory in one piece (_NDSpire_loop starts it); nothing without the loop
     case $(timeout 20 build/pc/calc_nn cmd restart 2> /dev/null) in *_restart_now) ;; *) return 1 ;; esac
     sleep 6
-    for _ in $(seq 20); do timeout 10 build/pc/calc_nn cmd idle 7200 > /dev/null 2>&1 && return 0; sleep 1; done
+    for _ in $(seq 20); do timeout 10 build/pc/calc_nn cmd "idle 7200" > /dev/null 2>&1 && return 0; sleep 1; done
     return 1
 }
 for n; do
@@ -24,7 +24,9 @@ for n; do
     sent=1
     for f in "$S/$n"/ndcut_*; do
         for try in 1 2 3; do
-            said=$(timeout 120 "$LINK" put -f "$f" "$DIR/${f##*/}" 2>&1) && break
+            said=$(timeout 60 "$LINK" put -f "$f" "$DIR/${f##*/}" 2>&1) && break
+            # (the file can be there whole and only the last answer lost)
+            timeout 20 "$LINK" ls "$DIR" 2> /dev/null | grep -q "^ *${f##*/}  *$(stat -c %s "$f")\$" && break
             [ "$try" -lt 3 ] || { echo "$n: ${f##*/} not sent: $said"; sent=0; }
             sleep 2
         done
