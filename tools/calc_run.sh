@@ -190,7 +190,8 @@ case "${1:-}" in
     --cmd) [ "$by_nn" = 1 ] || { echo "--cmd needs $NN" >&2; exit 2; }; shift; nn cmd "$*"; exit ;;
     --update)
         [ "$by_nn" = 1 ] && server_up || { echo "no server answers over the data channel: start _NDSpire_loop on the calculator" >&2; exit 1; }
-        LINK_T=90 link put -f "$PROG" "$DIR/_NDSpire_autotest.tns" || { echo "could not send the program" >&2; exit 2; }
+        for try in 1 2 3; do LINK_T=90 link put -f "$PROG" "$DIR/_NDSpire_autotest.tns" && break; try=; sleep 3; done
+        [ -n "$try" ] || { echo "could not send the program" >&2; exit 2; }
         place=$(bus_place) said=$(nn cmd restart)
         case $said in *_restart_now) ;; *) echo "the server cannot start itself again (${said:-no answer}): the program is sent; start _NDSpire_loop" >&2; exit 1 ;; esac
         for _ in $(seq 30); do

@@ -180,6 +180,44 @@ int autotest_probe(void)
     }
     LOOP("s_two_streams", 16, 512, 2, data, data + CHASE * 32u, 0xE4813004u, 0xE4823004u);
     LOOP("s_two_streams_8k", 16, 512, 2, data, data + 32768 + 8192, 0xE4813004u, 0xE4823004u);
+    /* is the line fetched for nothing kept? A (branch at word E), X, the line after A, ... : ops are the three */
+    for (uint32_t e = 4; e <= 7; e += 3) {
+        for (uint32_t i = 0; i < CODE / 4; i++) code[i] = NOP;
+        uint32_t at = 0;
+        for (uint32_t k = 0; k < 512; k++) {
+            uint32_t next = (at * 237u + 91u) & 511u, a = at * 16, x = (1024 + at) * 8;
+            code[a + e] = 0xEA000000u | ((x - (a + e + 2)) & 0xFFFFFFu);
+            code[x] = 0xEA000000u | ((a + 8 - (x + 2)) & 0xFFFFFFu);
+            code[a + 8] = k == 511 ? BXLR : 0xEA000000u | ((next * 16 - (a + 10)) & 0xFFFFFFu);
+            at = next;
+        }
+        code_ready();
+        time_it(e == 4 ? "i_pair_5" : "i_pair_8", 512, 0, 0, 0);
+    }
+    /* instructions, their code and data in the caches (r3 to r7 are free, r1 the data) */
+    LOOP("again_nop", 64, 512, 1, data, 0, NOP);
+    LOOP("again_nop_256", 256, 128, 1, data, 0, NOP);
+    LOOP("again_nop_1024", 1024, 32, 1, data, 0, NOP);
+    LOOP("c_branch_next", 32, 512, 1, data, 0, 0xEAFFFFFFu);                     /* b to the next instruction */
+    LOOP("c_not_taken", 32, 512, 1, data, 0, 0xE1500000u, 0x1AFFFFFFu);          /* cmp r0, r0; bne */
+    LOOP("c_mul", 32, 512, 1, data, 0, 0xE0030594u);                             /* mul r3, r4, r5 */
+    LOOP("c_mul_use", 32, 512, 1, data, 0, 0xE0030594u, 0xE0836003u);            /* ..., add r6, r3, r3 */
+    LOOP("c_mla", 32, 512, 1, data, 0, 0xE0236594u);                             /* mla r3, r4, r5, r6 */
+    LOOP("c_smull", 32, 512, 1, data, 0, 0xE0C76594u);                           /* smull r6, r7, r4, r5 */
+    LOOP("c_smull_use", 32, 512, 1, data, 0, 0xE0C76594u, 0xE0873006u);          /* ..., add r3, r7, r6 */
+    LOOP("c_smlal", 32, 512, 1, data, 0, 0xE0E76594u);
+    LOOP("c_smulbb", 32, 512, 1, data, 0, 0xE1630584u);
+    LOOP("c_shift_reg", 32, 512, 1, data, 0, 0xE1A03514u);                       /* mov r3, r4, lsl r5 */
+    LOOP("c_ldrb_use", 32, 512, 1, data, 0, 0xE5D13000u, 0xE0834003u);
+    LOOP("c_ldrh_use", 32, 512, 1, data, 0, 0xE1D130B0u, 0xE0834003u);
+    LOOP("c_ldrb_1_use", 32, 512, 1, data, 0, 0xE5D13000u, NOP, 0xE0834003u);
+    LOOP("c_ldr_hit_last", 32, 512, 1, data, 0, 0xE591301Cu);                    /* word 7 of the line */
+    LOOP("c_ldm4_hit", 32, 512, 1, data, 0, 0xE8910078u);                        /* ldmia r1, {r3-r6} */
+    LOOP("c_str_hit", 32, 512, 1, data, 0, 0xE5913000u, 0xE5813000u);            /* ldr r3, [r1]; str r3, [r1] */
+    LOOP("c_str_ldr_hit", 32, 512, 1, data, 0, 0xE5813000u, 0xE5914004u);
+    LOOP("c_str_hit_twice", 32, 512, 1, data, 0, 0xE5914000u, 0xE5813000u, 0xE5813004u);
+    LOOP("c_strh_hit", 32, 512, 1, data, 0, 0xE5914000u, 0xE1C130B0u, 0xE1C130B2u);
+    LOOP("c_stm4_hit", 32, 512, 1, data, 0, 0xE5913000u, 0xE8810078u);
 #ifdef _TINSPIRE
     LOOP("tlb_flush_nops", 16, 256, 1, data, 0, 0xEE083F17u, NOP, NOP, NOP, NOP, NOP, NOP, NOP);   /* mcr p15, 0, r3, c8, c7, 0 */
     LOOP("tlb_flush_load", 16, 256, 1, data, 0, 0xEE083F17u, NOP, NOP, 0xE5913000u, NOP, NOP, NOP, NOP);
