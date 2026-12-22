@@ -999,6 +999,10 @@ int main(int argc, char **argv)
 #ifdef NDS_AUTOTEST
         else if (!strcmp(a, "profclock=0") || !strcmp(a, "profclock=1") || !strcmp(a, "profclock=2")) timed = a[10] - '0';
         else if (!strcmp(a, "profframes=1")) tf_lines = 1;
+        else if (!strncmp(a, "romtrace=", 9)) {   /* every read of the ROM, "frame offset length" (tools/calib/slice.py) */
+            extern FILE *romsrc_trace_file;
+            if (!(romsrc_trace_file = fopen(a + 9, "w"))) { fprintf(stderr, "cannot write %s\n", a + 9); return 2; }
+        }
 #endif
         else if (!strncmp(a, "measure=", 8)) measure_from = (uint32_t) strtoul(a + 8, NULL, 10);
         else if (!strncmp(a, "savestate=", 10)) {
