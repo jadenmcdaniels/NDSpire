@@ -189,8 +189,11 @@ static int do_job(const char *path)
     return 0;
 }
 
-/* The server takes a command between two of its looks (half a second) and may be a few seconds at it. */
-#define ANSWER_TRIES 50
+/* The server takes a command between two of its looks (half a second) and may be a few seconds at it. Asked again well
+ * within the callback's read (NN_READ_MS, 100 ms): with 200 ms between the askings 7 of 25 commands got no answer on a
+ * CX II, with 20 ms none of 25 (2026-12-21). It looks as if a request that comes between two reads can be lost. */
+#define ANSWER_TRIES 400
+#define ANSWER_PAUSE_US 20000
 static int do_cmd(const char *text)
 {
     uint8_t req[1 + NN_CMD_MOST], a[5 + NN_CMD_MOST + 1];
@@ -205,7 +208,7 @@ static int do_cmd(const char *text)
     req[0] = 'A';
     memcpy(req + 1, a + 1, 4);
     for (int i = 0; i < ANSWER_TRIES; i++) {
-        usleep(200000);
+        usleep(ANSWER_PAUSE_US);
         if (ask(req, 5, a, sizeof a - 1, &got)) return 1;
         if (a[0] != 'A' || got < 5) continue;
         a[got] = 0;
