@@ -2066,7 +2066,7 @@ static void wrong_path(struct insn *br)
     if (line == last_iline || cache_find(&icache, line << LINE_SHIFT, &set) >= 0)
 	return;
     stat_wrong++;
-    uint64_t cost = fast ? p_wrong * p_ifastfill / p_fill : p_wrong, start = now;
+    uint64_t cost = fast ? p_wrong * (p_ifastfill ? p_ifastfill : p_fast_fill) / p_fill : p_wrong, start = now;
     if (last_iline == istream_line && istream_t + p_beat * 7 > start)
 	start = istream_t + p_beat * 7;
     if (bus_free > start)
@@ -2488,10 +2488,33 @@ static gboolean pc_word_equal(gconstpointer a, gconstpointer b)
     return x->pc == y->pc && x->word == y->word;
 }
 
+/* first=, as memprobe measured them: MLA and SMLAL take no longer than MUL and SMULL, and the instruction after a
+ * multiply waits a cycle more when it reads the result. last: the one before in the block (a record is made once:
+ * its cycle stays with it) */
+static void mul_timing(struct insn *in, const struct insn *last)
+{
+    uint32_t w = in->word, d = 0;
+    if ((w & 0x0fe000f0) == 0x00200090 || (w & 0x0fa000f0) == 0x00a00090)
+	in->base--;
+    if (!last || last->thumb || last->pc + 4 != in->pc)
+	return;
+    w = last->word;
+    if (w >> 28 == 0xf)
+	return;
+    if ((w & 0x0fc000f0) == 0x00000090 || (w & 0x0f900090) == 0x01000080)
+	d = 1u << (w >> 16 & 15);
+    else if ((w & 0x0f8000f0) == 0x00800090)
+	d = 1u << (w >> 16 & 15) | 1u << (w >> 12 & 15);
+    w = in->word;
+    if (((w & 0x0f900090) == 0x01000080 ? 1u << (w & 15) | 1u << (w >> 8 & 15) : in->reads) & d)	/* (SMULxy: decoded as if it read its result) */
+	in->base++;
+}
+
 /* The record of instruction i of a block being translated (made at its first translation) */
 static struct insn *insn_record(struct qemu_plugin_insn *qi, uint64_t *pc_out)
 {
     uint64_t pc = qemu_plugin_insn_vaddr(qi);
+    static struct insn *last;	/* the record asked for before this one */
     struct insn key, *in;
     uint32_t w = 0;
     size_t size = qemu_plugin_insn_data(qi, &w, sizeof w);
@@ -2514,7 +2537,11 @@ static struct insn *insn_record(struct qemu_plugin_insn *qi, uint64_t *pc_out)
 		wi_refresh(in);
 	    }
 	if (qemu_plugin_insn_size(qi) == 4 && size == 4)
+	{
 	    decode_arm(in, w);
+	    if (p_first)
+		mul_timing(in, last);
+	}
 	else
 	{
 	    in->thumb = 1;
@@ -2531,6 +2558,7 @@ static struct insn *insn_record(struct qemu_plugin_insn *qi, uint64_t *pc_out)
 	g_hash_table_insert(by_pc_word, in, in);
 	g_ptr_array_add(all_insns, in);
     }
+    last = in;
     return in;
 }
 

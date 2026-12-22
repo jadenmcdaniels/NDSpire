@@ -218,6 +218,33 @@ int autotest_probe(void)
     LOOP("c_str_hit_twice", 32, 512, 1, data, 0, 0xE5914000u, 0xE5813000u, 0xE5813004u);
     LOOP("c_strh_hit", 32, 512, 1, data, 0, 0xE5914000u, 0xE1C130B0u, 0xE1C130B2u);
     LOOP("c_stm4_hit", 32, 512, 1, data, 0, 0xE5913000u, 0xE8810078u);
+    /* jumps to the next instruction, the flags, addresses with a shift, short LDM and STM */
+    LOOP("j_bx_lr", 32, 512, 1, data, 0, 0xE28FE000u, 0xE12FFF1Eu);   /* add lr, pc, #0; bx lr */
+    LOOP("j_mov_pc", 32, 512, 1, data, 0, 0xE28FE000u, 0xE1A0F00Eu);   /* ..., mov pc, lr */
+    LOOP("j_ldr_pc", 32, 512, 1, data, 0, 0xE28F3004u, 0xE5813000u, 0xE591F000u);   /* add r3, pc, #4; str r3, [r1]; ldr pc, [r1] */
+    LOOP("j_ldm_pc", 32, 512, 1, data, 0, 0xE28F3004u, 0xE5813000u, 0xE8918000u);   /* ..., ldmia r1, {pc} */
+    LOOP("j_add_str", 32, 512, 1, data, 0, 0xE28F3004u, 0xE5813000u);   /* (those two alone) */
+    LOOP("f_mrs", 32, 512, 1, data, 0, 0xE10F3000u);   /* mrs r3, cpsr */
+    LOOP("f_mrs_msr_f", 32, 512, 1, data, 0, 0xE10F3000u, 0xE128F003u);   /* ..., msr cpsr_f, r3 */
+    LOOP("f_mrs_msr_c", 32, 512, 1, data, 0, 0xE10F3000u, 0xE121F003u);   /* ..., msr cpsr_c, r3 */
+    LOOP("f_mrs_use", 32, 512, 1, data, 0, 0xE10F3000u, 0xE0856003u);   /* mrs r3; add r6, r5, r3 */
+    LOOP("a_shift_use", 32, 512, 1, data, 0, 0xE0833103u);   /* add r3, r3, r3, lsl #2 */
+    LOOP("a_adcs", 32, 512, 1, data, 0, 0xE0B33004u);   /* adcs r3, r3, r4 */
+    LOOP("a_clz", 32, 512, 1, data, 0, 0xE16F3F14u);   /* clz r3, r4 */
+    LOOP("m_ldr_reg", 32, 512, 1, data, 0, 0xE3A05000u, 0xE7913005u);   /* mov r5, #0; ldr r3, [r1, r5] */
+    LOOP("m_ldr_lsl2", 32, 512, 1, data, 0, 0xE3A05000u, 0xE7913105u);   /* ... lsl #2] */
+    LOOP("m_ldr_lsl2_use", 32, 512, 1, data, 0, 0xE3A05000u, 0xE7913105u, 0xE0834003u);   /* ..., add r4, r3, r3 */
+    LOOP("m_ldrb_reg", 32, 512, 1, data, 0, 0xE3A05000u, 0xE7D13005u);   /* ldrb */
+    LOOP("m_ldrb_lsr3", 32, 512, 1, data, 0, 0xE3A05000u, 0xE7D131A5u);   /* ldrb, lsr #3 */
+    LOOP("m_ldrh_reg", 32, 512, 1, data, 0, 0xE3A05000u, 0xE19130B5u);   /* ldrh */
+    LOOP("m_str_lsl2", 32, 512, 1, data, 0, 0xE3A05000u, 0xE7813105u);   /* str, lsl #2 */
+    LOOP("m_ldm1", 32, 512, 1, data, 0, 0xE8910008u);   /* ldmia r1, {r3} */
+    LOOP("m_ldm2", 32, 512, 1, data, 0, 0xE8910018u);   /* {r3, r4} */
+    LOOP("m_ldm2_use", 32, 512, 1, data, 0, 0xE8910018u, 0xE0835004u);   /* ..., add r5, r3, r4 */
+    LOOP("m_ldrd", 32, 512, 1, data, 0, 0xE1C140D0u);   /* ldrd r4, [r1] */
+    LOOP("m_strd", 32, 512, 1, data, 0, 0xE1C140F0u);   /* strd */
+    LOOP("m_stm1", 32, 512, 1, data, 0, 0xE8810008u);   /* stmia r1, {r3} */
+    LOOP("m_stm2", 32, 512, 1, data, 0, 0xE8810018u);   /* {r3, r4} */
 #ifdef _TINSPIRE
     LOOP("tlb_flush_nops", 16, 256, 1, data, 0, 0xEE083F17u, NOP, NOP, NOP, NOP, NOP, NOP, NOP);   /* mcr p15, 0, r3, c8, c7, 0 */
     LOOP("tlb_flush_load", 16, 256, 1, data, 0, 0xEE083F17u, NOP, NOP, 0xE5913000u, NOP, NOP, NOP, NOP);

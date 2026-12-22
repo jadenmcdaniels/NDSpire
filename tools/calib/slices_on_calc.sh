@@ -32,7 +32,7 @@ for n; do
     [ "$sent" = 1 ] || { bad=1; clean; continue; }
     { cat "$S/$n/job.txt"; echo "$JOB_WORDS timeout=300"; } > "$R/$n.job"
     for try in 1 2; do
-        NO_SEND=1 START_WAIT=5 tools/calc_run.sh "$R/$n.job" > "$R/$n.log" 2>&1; rc=$?
+        NO_SEND=1 START_WAIT=45 tools/calc_run.sh "$R/$n.job" > "$R/$n.log" 2>&1; rc=$?
         # no room for a cache, or the switch to 396 MHz not made: once more in a server just started
         [ "$rc" = 1 ] && [ "$try" = 1 ] && grep -qE '^status (no_memory|clock_set)' build/calc_run/result.txt && fresh || break
     done
