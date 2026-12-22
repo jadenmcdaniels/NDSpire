@@ -581,6 +581,7 @@ static void test_prof(void)
     CHECK(run("python3 tools/proflog.py " P "/bk/nds4nspire_log.txt.tns > " P "/bktable.txt") == 0);
     CHECK(has_in(P "/bktable.txt", "  diagnostics over "));
     CHECK(run("python3 -I tools/test_proflog.py 2> " P "/test_proflog.txt") == 0);
+    CHECK(run("python3 -I tools/speed/test_scoreboard.py 2> " P "/test_scoreboard.txt") == 0);   /* (the bench's tables) */
     /* part B over the PC back end: every interval has all seven lines; the pad's span is 33 ticks a scan and the
      * flip's 100 a present (each interval's microseconds cut once: within 1 us an interval); the frames split into
      * changed and held, their extremes inside the interval; the pacer waited; the fake clock register's MHz */

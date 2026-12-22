@@ -6,12 +6,14 @@
 #       changed, or another GCC version reads the counters), compile the whole module again without it, as PGO=0
 #       would: ARGS less -dumpdir DIR and the words of $PGO_USE_FLAGS and -Wno-invalid-offsetof, plus ADD; and mark it
 #   pgo_cc.sh report OBJ...                     name the modules built without their profile
+#   pgo_cc.sh stale OBJ...                      only their names, on stdout, one line (empty: none)
 # The mark is OBJ.nopgo beside the object; the module's next compile with its profile removes it.
 mode=$1
 shift
-if [ "$mode" = report ]; then
+if [ "$mode" = report ] || [ "$mode" = stale ]; then
     stale=
     for o in "$@"; do [ -f "${o%.o}.nopgo" ] && stale="$stale $(basename "${o%.o}")"; done
+    [ "$mode" = stale ] && { echo "${stale# }"; exit 0; }
     [ -z "$stale" ] && exit 0
     echo "warning: PGO: built without the profile in pgo/ (it does not match this source or GCC):$stale" >&2
     echo "warning: PGO: retrain it before a release (README \"Building from source\"); make tns RELEASE=1 stops on these" >&2

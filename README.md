@@ -171,8 +171,7 @@ once, and reads and checks each result ([docs/CALC-AUTOTEST.md](docs/CALC-AUTOTE
 and agents). The server shows its state and
 each job's progress on the screen, leaves the USB bus for the length of a job, and quits by itself after 5 minutes
 without the PC. The ROM must already be in the calculator folder. The DS clock reads the same fixed date as on the
-PC, so hashes can be compared. Known fault: about ten minutes after the server
-starts the calculator's USB link can stop answering until the server quits.
+PC, so hashes can be compared. With `make calc-nn` built, results come whole up to 64 KB, else up to 1536 bytes.
 
 `qemu-arm` (user mode) must be on `PATH` or named by `QEMU`. Test ROMs are not part of the tree; point the build at
 them with environment variables:

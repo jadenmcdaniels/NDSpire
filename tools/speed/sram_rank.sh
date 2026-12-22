@@ -34,7 +34,8 @@ runs=()
 if [ -n "${RUNS:-}" ]; then
     read -r -a runs <<< "$RUNS"
 else
-    SCENES=tools/speed/sram_scenes.txt tools/speed/bench.sh "$LABEL" > "$R/bench.log" 2>&1 || {
+    # (PGO=0 for the bench only: make tns above builds the program as it ships)
+    PGO=0 SCENES=tools/speed/sram_scenes.txt tools/speed/bench.sh "$LABEL" > "$R/bench.log" 2>&1 || {
         echo "benchmark failed: $R/bench.log" >&2
         exit 1
     }

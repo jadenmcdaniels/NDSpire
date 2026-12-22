@@ -34,6 +34,7 @@
  *     savestate=N:FILE  after frame N write a state (may repeat)
  *     loadstate=FILE    start from a state: the run goes on at the saved frame + 1, frame numbers absolute
  *     rom=stream cache=SIZE[K|M]   read the ROM through rom_read() with a page cache (WI-5; recorded in options)
+ *     rom=ram           the ROM copied to memory (the default; after an earlier rom=stream, off again)
  *     audio=1           set NDS_OPT_AUDIO and drain the sound ring at every fe_vblank (FE_API 2)
  *     wav=FILE          implies audio=1: write everything drained as a 32728 Hz stereo 16-bit WAV (header fixed at exit)
  *     cpu=noods|block   CPU=block builds: NooDS's interpreter or the M3a block interpreter (default block)
@@ -836,9 +837,10 @@ int main(int argc, char **argv)
             saves[nsaves++].path = c + 1;
         }
         else if (!strncmp(a, "loadstate=", 10)) loadstate = a + 10;
-        else if (!strncmp(a, "audio=", 6)) { if (atoi(a + 6)) audio_on = 1; }
+        else if (!strncmp(a, "audio=", 6)) audio_on = atoi(a + 6) != 0;   /* (the last one wins) */
         else if (!strncmp(a, "wav=", 4)) { wav_path = a + 4; audio_on = 1; }
         else if (!strcmp(a, "rom=stream")) opt.flags |= NDS_OPT_ROM_STREAM;
+        else if (!strcmp(a, "rom=ram")) opt.flags &= ~(uint32_t) NDS_OPT_ROM_STREAM;
 #ifdef NDS_CPU_BLOCK
         else if (!strncmp(a, "cpu=", 4)) nds_cpu_block = !strcmp(a + 4, "block");
         else if (!strncmp(a, "lockstep=", 9)) nds_lockstep = atoi(a + 9);

@@ -1,4 +1,4 @@
-/* EXPERIMENT, the PC side of the calculator autotest's data channel (src/fe/tns_autotest.c, "EXPERIMENT (cmd nn)";
+/* The PC side of the calculator autotest's data channel (src/fe/tns_autotest.c, "DATA CHANNEL";
  * the requests are src/fe/nn_proto.h's): connects to the server's own service in the calculator's link.
  *
  *   calc_nn ping                    "ndspire" and the protocol's version, if the service answers
@@ -6,6 +6,8 @@
  *   calc_nn result [FILE] [SEQ]     the result held (or only result SEQ), whole, to FILE ("-" or none: standard output);
  *                                   the server is then told, and deletes the file names it made of the same result
  *   calc_nn job FILE                FILE's text to the server as a job, in place of the job file
+ *   calc_nn cmd TEXT                a command for the server (cmd_run in tns_autotest.c), its answer to standard output
+ *   calc_nn quit                    the server quits
  *
  * CALC_NN_CHUNK: a result's bytes asked for in one answer (default 240, one small link packet; up to 1400 on a
  * CX II: answers of that length arrived whole, 2026-12-21).
@@ -187,12 +189,42 @@ static int do_job(const char *path)
     return 0;
 }
 
+/* The server takes a command between two of its looks (half a second) and may be a few seconds at it. Asked again well
+ * within the callback's read (NN_READ_MS, 100 ms): with 200 ms between the askings 7 of 25 commands got no answer on a
+ * CX II, with 20 ms none of 25 (2026-12-21). It looks as if a request that comes between two reads can be lost. */
+#define ANSWER_TRIES 400
+#define ANSWER_PAUSE_US 20000
+static int do_cmd(const char *text)
+{
+    uint8_t req[1 + NN_CMD_MOST], a[5 + NN_CMD_MOST + 1];
+    size_t got, n = strlen(text);
+    if (!n || n > NN_CMD_MOST) { fprintf(stderr, "a command is 1 to %u characters\n", NN_CMD_MOST); return 2; }
+    req[0] = 'C';
+    memcpy(req + 1, text, n);
+    if (ask(req, 1 + n, a, sizeof a - 1, &got)) return 1;
+    if (a[0] == 'B') { fprintf(stderr, "the server holds a command it has not taken yet\n"); return 1; }
+    if (a[0] != 'C' || got < 5) { fprintf(stderr, "the command was not taken\n"); return 1; }
+    if (!strcmp(text, "quit")) return 0;   /* (the service ends with the server: no answer is waited for) */
+    req[0] = 'A';
+    memcpy(req + 1, a + 1, 4);
+    for (int i = 0; i < ANSWER_TRIES; i++) {
+        usleep(ANSWER_PAUSE_US);
+        if (ask(req, 5, a, sizeof a - 1, &got)) return 1;
+        if (a[0] != 'A' || got < 5) continue;
+        a[got] = 0;
+        printf("%s\n", (const char *) a + 5);
+        return 0;
+    }
+    fprintf(stderr, "the server took the command and did not answer it\n");
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     const char *cmd = argc > 1 ? argv[1] : "";
-    int ok = !strcmp(cmd, "ping") || !strcmp(cmd, "status") ? argc == 2 : !strcmp(cmd, "result") ? argc <= 4 : !strcmp(cmd, "job") && argc == 3;
+    int ok = !strcmp(cmd, "ping") || !strcmp(cmd, "status") || !strcmp(cmd, "quit") ? argc == 2 : !strcmp(cmd, "result") ? argc <= 4 : (!strcmp(cmd, "job") || !strcmp(cmd, "cmd")) && argc == 3;
     if (!ok) {
-        fprintf(stderr, "usage: calc_nn ping | status | result [FILE] [SEQ] | job FILE\n");
+        fprintf(stderr, "usage: calc_nn ping | status | result [FILE] [SEQ] | job FILE | cmd TEXT | quit\n");
         return 2;
     }
     int trace = getenv("CALC_NN_TRACE") != NULL;   /* (where a call that never returns was: the last word printed) */
@@ -210,7 +242,8 @@ int main(int argc, char **argv)
     else if (!strcmp(cmd, "ping")) result = do_ping();
     else if (!strcmp(cmd, "status")) result = do_status();
     else if (!strcmp(cmd, "result")) result = do_result(argc > 2 ? argv[2] : NULL, argc > 3 ? (uint32_t) strtoul(argv[3], NULL, 10) : 0);
-    else result = do_job(argv[2]);
+    else if (!strcmp(cmd, "job")) result = do_job(argv[2]);
+    else result = do_cmd(!strcmp(cmd, "quit") ? "quit" : argv[2]);
     its_done(result);
     disconnect();
     nspire_free(handle);
