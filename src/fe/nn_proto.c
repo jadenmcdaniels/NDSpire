@@ -52,12 +52,13 @@ static size_t result(nn_proto_t *p, const uint8_t *req, size_t n, uint8_t *out)
     if (want > NN_CHUNK_MOST) want = NN_CHUNK_MOST;
     uint32_t k = at < total ? total - at : 0;
     if (k > want) k = want;
-    memcpy(out + 9, p->result + (k ? at : 0), k);
+    memcpy(out + NN_R_HEAD, p->result + (k ? at : 0), k);
     if (p->seq != seq) return busy(p, out);   /* changed under the copy: not sent */
     out[0] = 'R';
     put32(out + 1, seq);
     put32(out + 5, total);
-    return 9 + k;
+    put32(out + 9, at);
+    return NN_R_HEAD + k;
 }
 
 static size_t job(nn_proto_t *p, const uint8_t *req, size_t n, uint8_t *out)

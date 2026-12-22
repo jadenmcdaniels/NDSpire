@@ -141,15 +141,16 @@ static int do_result(const char *path, uint32_t want_seq)
             seq = 0; at = 0; total = 1;
             continue;
         }
-        if (a[0] != 'R' || got < 9) { fprintf(stderr, "not a result's piece (%zu bytes, '%c')\n", got, a[0]); return 1; }
-        uint32_t s = be32(a + 1), t = be32(a + 5), k = (uint32_t) got - 9;
+        if (a[0] != 'R' || got < NN_R_HEAD) { fprintf(stderr, "not a result's piece (%zu bytes, '%c')\n", got, a[0]); return 1; }
+        uint32_t s = be32(a + 1), t = be32(a + 5), k = (uint32_t) got - NN_R_HEAD;
         if (seq && s != seq) { fprintf(stderr, "a piece of another result (%lu, asked %lu)\n", (unsigned long) s, (unsigned long) seq); return 1; }
+        if (be32(a + 9) != at) { fprintf(stderr, "a late answer: the piece at %lu, asked for %lu\n", (unsigned long) be32(a + 9), (unsigned long) at); return 1; }
         if (t > NN_RESULT_MOST || (at && t != total)) { fprintf(stderr, "the result's length changed (%lu, was %lu)\n", (unsigned long) t, (unsigned long) total); return 1; }
         seq = s;
         total = t;
         if (!total) break;
         if (!k || k > total - at) { fprintf(stderr, "a piece of %lu bytes at %lu of %lu\n", (unsigned long) k, (unsigned long) at, (unsigned long) total); return 1; }
-        memcpy(all + at, a + 9, k);
+        memcpy(all + at, a + NN_R_HEAD, k);
         at += k;
     }
     if (!total) at = 0;

@@ -209,7 +209,7 @@ tools/calc_run.sh job.txt                      # a job first, so there is a resu
 printf 'nn\n' > cmd.txt
 nspire-link put -f cmd.txt /nds/ndspire_autotest_cmd.txt.tns
 nspire-link ls /nds | grep say_                # ..._nn_start_rc1_on1: the OS started the service
-build/pc/calc_nn ping                          # "ndspire 1": a PC can reach it
+build/pc/calc_nn ping                          # "ndspire 2": a PC can reach it
 build/pc/calc_nn status                        # state waiting seq 2 total N file N jobs 1
 build/pc/calc_nn result out.txt                # the last result, whole
 nspire-link ls /nds                            # the file link still answers

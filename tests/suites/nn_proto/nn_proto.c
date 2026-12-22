@@ -81,26 +81,28 @@ void suite_run(void)
         memset(got, 0, sizeof got);
         while (at < total && rounds++ < 6000) {
             k = ask_r(seq, at, wants[w]);
-            if (out[0] != 'R' || k <= 9) { CHECK(!"a piece did not come"); break; }
+            if (out[0] != 'R' || k <= NN_R_HEAD) { CHECK(!"a piece did not come"); break; }
             CHECK_EQ_U32(be32(out + 1), seq);
             total = be32(out + 5);
-            CHECK(k - 9 <= wants[w] && k - 9 <= NN_CHUNK_MOST);
-            memcpy(got + at, out + 9, k - 9);
-            at += (uint32_t) (k - 9);
+            CHECK_EQ_U32(be32(out + 9), at);   /* (which piece it is) */
+            CHECK(k - NN_R_HEAD <= wants[w] && k - NN_R_HEAD <= NN_CHUNK_MOST);
+            memcpy(got + at, out + NN_R_HEAD, k - NN_R_HEAD);
+            at += (uint32_t) (k - NN_R_HEAD);
         }
         CHECK_EQ_U32(at, 5000);
         CHECK_MEM(got, big, 5000);
     }
     /* at the end and past it: an answer with no bytes; a want of 0: refused; seq 0: whichever is held */
     k = ask_r(seq, 5000, 100);
-    CHECK(k == 9 && out[0] == 'R');
+    CHECK(k == NN_R_HEAD && out[0] == 'R');
     k = ask_r(seq, 0xFFFFFFF0u, 100);
-    CHECK(k == 9 && out[0] == 'R');
+    CHECK(k == NN_R_HEAD && out[0] == 'R');
+    CHECK_EQ_U32(be32(out + 9), 0xFFFFFFF0u);
     k = ask_r(seq, 0, 0);
     CHECK(k == 2 && out[0] == 'E' && out[1] == NN_E_RANGE);
     k = ask_r(0, 4990, 100);
-    CHECK(k == 19 && out[0] == 'R' && be32(out + 1) == seq);
-    CHECK_MEM(out + 9, big + 4990, 10);
+    CHECK(k == NN_R_HEAD + 10 && out[0] == 'R' && be32(out + 1) == seq);
+    CHECK_MEM(out + NN_R_HEAD, big + 4990, 10);
 
     /* a new result: the old seq is refused, the new one is another number; while one is written every read is busy */
     set_result("second", 6, 6);
@@ -110,7 +112,7 @@ void suite_run(void)
     uint32_t seq2 = be32(out + 2);
     CHECK(seq2 != seq && seq2 && !(seq2 & 1));
     k = ask_r(seq2, 0, 100);
-    CHECK(k == 15 && !memcmp(out + 9, "second", 6));
+    CHECK(k == NN_R_HEAD + 6 && !memcmp(out + NN_R_HEAD, "second", 6));
     nn_result_begin(&p);
     k = ask_r(0, 0, 100);
     CHECK(k == 1 && out[0] == 'B');
@@ -120,7 +122,7 @@ void suite_run(void)
     CHECK_EQ_U32(be32(out + 2), 0);
     nn_result_end(&p, 0, 0);
     k = ask_r(0, 0, 100);   /* an empty result is a result */
-    CHECK(k == 9 && out[0] == 'R' && be32(out + 5) == 0);
+    CHECK(k == NN_R_HEAD && out[0] == 'R' && be32(out + 5) == 0);
 
     /* the largest result, and a file longer than what is held */
     set_result(big, NN_RESULT_MOST, NN_RESULT_MOST + 123);
@@ -128,8 +130,8 @@ void suite_run(void)
     CHECK_EQ_U32(be32(out + 6), NN_RESULT_MOST);
     CHECK_EQ_U32(be32(out + 10), NN_RESULT_MOST + 123);
     k = ask_r(0, NN_RESULT_MOST - 5, 1400);
-    CHECK(k == 14);
-    CHECK_MEM(out + 9, big + NN_RESULT_MOST - 5, 5);
+    CHECK(k == NN_R_HEAD + 5);
+    CHECK_MEM(out + NN_R_HEAD, big + NN_RESULT_MOST - 5, 5);
     nn_result_begin(&p);
     nn_result_end(&p, NN_RESULT_MOST + 999, 0);   /* (more than there is room for is not believed) */
     CHECK_EQ_U32(p.total, NN_RESULT_MOST);

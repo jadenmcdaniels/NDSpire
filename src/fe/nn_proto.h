@@ -13,8 +13,10 @@
  *                                       every result, and is 0 when there is none. total: its bytes held here;
  *                                       file: the result file's bytes (more than total: the end is only on the
  *                                       calculator). jobs: jobs run since the start.
- *   'R' seq:4 at:4 want:2            -> 'R' seq:4 total:4 bytes   up to want bytes of result seq from at (seq 0: of
- *                                       the result held now; the answer says which). No bytes: at is at the end.
+ *   'R' seq:4 at:4 want:2            -> 'R' seq:4 total:4 at:4 bytes   up to want bytes of result seq from at (seq
+ *                                       0: of the result held now; the answer says which). No bytes: at is at the
+ *                                       end. at is said again so that the PC can tell a late answer to an earlier
+ *                                       request from the one it waits for.
  *                                    -> 'B'                       the result is being changed, or is not seq any more
  *   'J' at:2 total:2 bytes           -> 'J' have:2                a piece of a job's text (at 0 starts one, total
  *                                       1..NN_JOB_MOST, pieces in order); have is what is held. With have == total
@@ -34,11 +36,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define NN_VERSION      1
+#define NN_VERSION      2        /* 2: 'R' answers say their at */
+#define NN_R_HEAD       13u      /* an 'R' answer's bytes before the result's */
 #define NN_RESULT_MOST  65536u
 #define NN_JOB_MOST     2046u    /* as a job file's (tns_autotest.c) */
 #define NN_CHUNK_MOST   1400u    /* a result's bytes in one answer (a CX II's link packet takes 1440) */
-#define NN_ANSWER_MOST  (9u + NN_CHUNK_MOST)
+#define NN_ANSWER_MOST  (NN_R_HEAD + NN_CHUNK_MOST)
 #define NN_REQUEST_MOST 254u
 
 enum { NN_WAITING = 0, NN_RUNNING = 1 };

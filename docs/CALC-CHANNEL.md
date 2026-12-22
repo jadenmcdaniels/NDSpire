@@ -120,9 +120,9 @@ the file-name result work as before. One request, one answer, each one link pack
 
 | Request | Answer |
 |---|---|
-| `'P'` | `'P'`, `ndspire`, the protocol's version (1) |
+| `'P'` | `'P'`, `ndspire`, the protocol's version (2) |
 | `'S'` | `'S'`, state (0 waiting, 1 running), seq, total, file, jobs: the result held is number `seq` (0: none) and `total` bytes; `file` is the result file's length (more than `total` when it is over 64 KB); `jobs` run since the start |
-| `'R'`, seq, at, want | `'R'`, seq, total, then up to `want` bytes (1400 at most) of result `seq` from `at`. seq 0 asks for whichever is held. `'B'` when the result is being changed or is not `seq` any more |
+| `'R'`, seq, at, want | `'R'`, seq, total, at, then up to `want` bytes (1400 at most) of result `seq` from `at`. seq 0 asks for whichever is held. `'B'` when the result is being changed or is not `seq` any more |
 | `'J'`, at, total, bytes | `'J'`, bytes held: a piece of a job's text (2046 bytes at most, pieces in order, `at` 0 starts one). When all are there the server runs it as a job from the file. `'B'` while an earlier one is not taken yet |
 | `'D'`, seq | `'D'`: the PC has result `seq` whole, and the server deletes the file names it made of it. `'B'` when `seq` is not the one held |
 | anything else | `'E'` and a code (unknown, cut short, out of range, out of order) |
@@ -151,8 +151,12 @@ small packet until bigger ones have been seen to work.
 - **Before a job** the main task asks the callbacks to leave and waits for them in OS sleeps (`nn_quiet`: 5 s, or
   70 s if one is inside a write), because a job gives the OS no time and takes the calculator off the bus. The wait
   comes before the job's clock starts. If one does not leave, the job is not run: `status link_busy`.
-- **A job_id runs once.** A job with the `job_id` of the last job that ran is dropped. `tools/calc_run.sh` sends a
-  job as a file when the service did not say it took it; the answer may have been lost with the job taken. A job
+- **A late answer is seen.** An `'R'` answer says which piece it is (`at`), and `calc_nn` ends with an error when it is
+  not the one it asked for, before it says the PC has the result. (Version 1 did not say; a late answer made a wrong
+  result that looked whole, on the PC with a stand-in. Not seen on a calculator.)
+- **A job sent both ways runs once.** `tools/calc_run.sh` sends a job as a file when the service did not say it took
+  it; the answer may have been lost with the job taken. The file copy of a job that ran over the channel is dropped,
+  once: whole, by its `job_id`, or cut off by the calculator leaving the bus. Any other job sent again runs again. A job
   that was refused (`link_busy`, `battery_low`, `no_result_file`) did not run and may be sent again; when its copy is
   there as a file already, `link_busy` is not said and the copy is run.
 - **The file names go when the PC has the result** (`names_drop`, on the request `'D'`, which `calc_nn result` sends
@@ -163,7 +167,8 @@ small packet until bigger ones have been seen to work.
   `note truncated N of M bytes left out` line, and its last whole lines (4 KB of them, with `exit N`).
 - **At the exit** (`nn_end`, from `at_exit`): the same wait, two more OS sleeps, then `TI_NN_StopService`. After
   the exit the program's code is unloaded: the OS must hold no pointer into it. When the OS does not answer 1 to
-  the stop (tried four times), Ndless is told to leave the program in memory (`nl_set_resident`), so the pointer
+  the stop (tried four times), or a callback did not leave (the stop is then not asked: it would wait with no end),
+  Ndless is told to leave the program in memory (`nl_set_resident`), so the pointer
   stays good; restart the calculator then. Not seen: every stop that was looked at answered 1.
 - **The result is guarded as a sequence lock.** The main task makes `seq` odd, fills the buffer, sets the length and
   makes `seq` the next even number. A read that finds `seq` odd, or changed after its copy, is answered `'B'`, and
@@ -306,8 +311,8 @@ out from these numbers, not read in the OS.
 6. **The server leaves a file name at its exit** when the service was on (`ndspire_autotest_nnq_...`: the callbacks'
    counters). The next `CALC_NN=1` run shows and deletes it. To be taken out with the other diagnostics (`nn_note`,
    `nnheal`, `calc_nn pad` and `many`) once the limit is understood.
-7. **Not run on a calculator yet:** a job sent twice (the `job_id` check), `link_busy`, a result over 64 KB, an
-   answer over 309 bytes, two callbacks at once, `calc_nn many`, a stop the OS refuses (`nl_set_resident`).
+7. **Not run on a calculator yet:** a job sent both ways (the copy dropped), `link_busy`, a result over 64 KB, an
+   answer over 309 bytes, two callbacks at once, `calc_nn many`, a service that is not stopped at the exit (`nl_set_resident`).
 
 ## If way A works: what to build next
 

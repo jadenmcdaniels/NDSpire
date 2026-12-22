@@ -865,8 +865,9 @@ static void nn_note(const char *when)
     if (f) fclose(f);
 }
 
-/* At the exit: no call into this program after it. nn_on stays 1 when the OS did not stop the service (at_exit
- * then keeps the program in memory). */
+/* At the exit: no call into this program after it. nn_on stays 1 when the service was not stopped (at_exit then
+ * keeps the program in memory): the OS did not do it, or a callback did not leave. The OS's stop waits for that
+ * one with no end, and at the exit nothing would end the wait (no watchdog, no keys), so it is not asked then. */
 static void nn_end(void)
 {
     if (!nn_on) return;
@@ -875,14 +876,12 @@ static void nn_end(void)
     if (!nn_healing) nn_note(left ? "b1" : "b0");
     nspire_os_sleep();
     nspire_os_sleep();
-    /* (a callback that did not leave: stopped all the same, as gpSP does. The OS's stop then waits for it.) */
-    for (int tries = 0; tries < 4; tries++) {
+    for (int tries = 0; left && tries < 4; tries++) {
         nn_stop_rc = (int16_t) TI_NN_StopService(NN_SID);
         if (nn_stop_rc > 0) break;
         for (int i = 0; i < 4; i++) nspire_os_sleep();
     }
-    if (!left) nn_quiet();
-    if (nn_stop_rc > 0) nn_on = 0;
+    if (left && nn_stop_rc > 0) nn_on = 0;
     if (!nn_healing) nn_note("c");
 }
 
@@ -1035,7 +1034,7 @@ static void at_exit(void)
     }
     usb_attach();
     nn_end();
-    /* The OS did not stop the service, so it still has nn_serve's address: Ndless is told not to free the program,
+    /* The service was not stopped, so the OS still has nn_serve's address: Ndless is told not to free the program,
      * and a connection finds the callback there (it leaves at once: nn_leave) and not freed memory. The next start's
      * "nn" then answers rc-6 (a service of that number is there) until the calculator is restarted. */
     if (nn_on) nl_set_resident();
@@ -1075,6 +1074,12 @@ static int job_whole(char *text)
 
 static void job_run(char *text, const char *copy);
 
+/* The last job that ran, when it came over the data channel: tools/calc_run.sh sends a job as a file too when the
+ * service's answer to it was lost. That copy is dropped, once, whether whole (by its job_id, in job_run) or cut off
+ * by the calculator leaving the bus for the job (left_copy: a job file was there when the job was over). */
+static char last_id[sizeof job_id], last_text[NN_JOB_MOST + 1];
+static int last_nn, from_nn, left_copy;
+
 /* last_chance: a job file without its JOB_END line is not waited for (there is no next look) */
 static uint32_t partial_s;
 static int partial;   /* a job file seen without its last line, since partial_s (main: 0 again when the file is gone) */
@@ -1096,6 +1101,7 @@ static void run_job(int last_chance)
     partial = 0;
     memcpy(copy, text, sizeof copy);
     for (char *c = copy; *c; c++) if (*c == '\n' || *c == '\r') *c = ' ';
+    int again = left_copy && !strncmp(last_text, text, strlen(text));   /* (cut anywhere, or empty) */
     /* Never run with its file still there: the next look would run it again, and so on, off the bus each time. The
      * OS may hold the file a moment yet (nspire-link's check after the upload): tried again at each look; after
      * JOB_WAIT_S the PC is told once (job_file_stuck), and the job is dropped, not run, when the file does go. */
@@ -1103,11 +1109,13 @@ static void run_job(int last_chance)
     static int stuck;
     if (remove(p_job) && file_exists(p_job)) {
         if (!stuck) { stuck = 1; stuck_s = RTC_S; }
-        if (stuck == 1 && RTC_S - stuck_s >= JOB_WAIT_S) { stuck = 2; result_direct("job_file_stuck", copy); }
+        if (stuck == 1 && RTC_S - stuck_s >= JOB_WAIT_S) { stuck = 2; if (!again) result_direct("job_file_stuck", copy); }
         return;
     }
     if (stuck == 2) { stuck = 0; return; }
     stuck = 0;
+    left_copy = 0;
+    if (!whole && again) { snprintf(scr_last, sizeof scr_last, "the rest of a job sent twice: dropped"); return; }
     if (!whole) { result_status(too_long ? "job_too_long" : "job_incomplete", copy); return; }
     job_run(text, copy);
 }
@@ -1117,21 +1125,25 @@ static void run_job_nn(void)
 {
     static char text[NN_JOB_MOST + 1], copy[NN_JOB_MOST + 1];
     if (!nn_job_take(&nn, text, sizeof text)) return;
+    memcpy(last_text, text, sizeof last_text);
+    last_nn = 0;   /* (1 again when it runs) */
     job_whole(text);   /* (calc_run.sh's last line, when it is there, is not an argument) */
     memcpy(copy, text, sizeof copy);
     for (char *c = copy; *c; c++) if (*c == '\n' || *c == '\r') *c = ' ';
+    from_nn = 1;
     job_run(text, copy);
+    from_nn = 0;
+    left_copy = last_nn && file_exists(p_job);
 }
 
 /* text: the job's words (cut up here); copy: the same on one line, for the marker and a status */
 static void job_run(char *text, const char *copy)
 {
     if (parse_job(text) < 3) { job_free(); result_status("bad_job", copy); return; }
-    /* The job just before this one, again (its job_id): dropped. tools/calc_run.sh sends a job as a file when the
-     * data channel did not say it took it, and it may have: the same job must not run, and go off the bus, twice.
-     * Only a job that ran counts (last_id is set below): one that was refused may be sent again. */
-    static char last_id[sizeof job_id];
-    if (job_id[0] && !strcmp(job_id, last_id)) {
+    /* The file copy of a job that ran over the data channel (last_nn above): the same job must not run, and go off
+     * the bus, twice. A job that was refused did not run, and one sent again on purpose as it was sent before runs. */
+    if (!from_nn && last_nn && job_id[0] && !strcmp(job_id, last_id)) {
+        last_nn = 0;
         snprintf(scr_last, sizeof scr_last, "a job sent twice (%.32s): run once", job_id);
         job_free();
         return;
@@ -1171,6 +1183,7 @@ static void job_run(char *text, const char *copy)
         return;
     }
     memcpy(last_id, job_id, sizeof last_id);   /* it runs from here */
+    last_nn = from_nn;
     freopen(p_err, "wb", stderr);
     printf("autotest_begin\n");
     if (job_id[0]) printf("job_id %s\n", job_id);
