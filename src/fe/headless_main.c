@@ -1213,7 +1213,16 @@ int main(int argc, char **argv)
     }
 #endif
     if (strips_on) nds_core_set_strips(fe_strip_sink);   /* draw5 (FE_API 8) */
-    if (nds_core_open(&opt)) { fprintf(stderr, "core open failed\n"); return 3; }
+    if (nds_core_open(&opt)) {
+        fprintf(stderr, "core open failed\n");
+#ifdef NDS_AUTOTEST
+        /* (its largest block is the Core's, 9.2 MB: the OS's heap in pieces after many jobs has room, but not in one) */
+        uint32_t kb = 16384;
+        for (void *p; kb; kb -= 64) if ((p = malloc(kb << 10))) { free(p); break; }
+        printf("status core_open_failed the largest free block is %lu KB beside the ROM cache\n", (unsigned long) kb);
+#endif
+        return 3;
+    }
     if (loadstate && nds_core_state_load(loadstate)) { fprintf(stderr, "cannot load state %s\n", loadstate); return 3; }
 #ifdef NDS_PRESENT_MODEL
     if (device_present) {   /* the frontend's own turn (app.c turn_next); turn=0 turns it off */
