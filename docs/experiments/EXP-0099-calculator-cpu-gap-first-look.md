@@ -20,6 +20,7 @@ Report: [targeting performance improvements with autotesting](https://claude.ai/
 | | Calculator | Model |
 |---|---|---|
 | Source | speed test log of 2026-12-16 | `tools/speed/bench.sh`, the standing scene (`platinum`) of PR #32, before its final commit |
+| Clock | 396 MHz, on battery | 396 MHz |
 | Build | `5a3ac9b` | PR #32's branch |
 | Frames | 18426-19025 | 19060-19359 |
 | Screens drawn | both | top |
@@ -62,8 +63,10 @@ lacks:
    lines, which `tools/calc_run.sh` leaves out of a golden compare.
 2. **Packed ROMs.** `src/fe/rom_flat.c` opens a plain `.nds` only. Platinum's is 128 MB, more than the calculator's
    storage; packed it is 54 MB. The app's reader (`src/app/romsrc.c`) has to be linked in.
-3. **A clock check.** `tools/calc_run.sh` ignores the `mhz` line, so a run at another speed passes. A timing job has to
-   fail unless it says 396.
+3. **Times in cycles.** The autotest runs with the cable in, and the CX II then runs at 288 MHz, not the 396 it has on
+   battery (EXP-0050). The goal, 60 fps, is at 396. Memory speeds up with the CPU clock (`src/app/dev/nspire_clock.c`),
+   so a job has to print its clock and its times in cycles, which compare with the model's: ms at 396 = ms at 288 x
+   288 / 396. A job whose clock is neither 288 nor 396, or changed on the way, has to fail.
 
 Then three jobs from the bench's `boot.state`, on one clean commit, with the settings of `tools/speed/shipped.txt`
 (PR #32), `rom=stream` among them:
@@ -73,6 +76,9 @@ Then three jobs from the bench's `boot.state`, on one clean commit, with the set
 | 1 | `profclock=0` | the true time of a frame |
 | 2 | `profclock=1` | which bucket holds the difference; less job 1, the profiler's cost |
 | 3 | job 1 again | how much the calculator varies between runs (not measured yet) |
+
+The conversion is itself to be checked: one speed test on battery, at 396 MHz, of a scene the autotest also timed. What
+does not follow the CPU clock (timers, flash reads, the LCD) would show there.
 
 If the difference stays in `cpu`, repeat on both sides with `sram=0`, then with `audio=0` (which turns sound off only
 from PR #32 on). A setting that changes the difference points to its cause.
