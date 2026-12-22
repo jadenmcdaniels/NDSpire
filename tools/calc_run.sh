@@ -29,11 +29,10 @@
 # standard error stays on the calculator (ndspire_autotest_err.txt.tns: fetch it after --quit). One nspire-link at a
 # time: a second one running finds no device.
 #
-# CALC_NN=1 (an experiment, docs/CALC-CHANNEL.md): the job goes to the server, and its result comes back whole, over
-# the server's own service in the calculator's link (build/pc/calc_nn: make calc-nn; CALC_NN_BIN names another), with
-# no 1536-byte cap (a result over 64 KB comes as its first and last lines with a "note truncated" line between,
-# as one over 1536 bytes does by file names). The script asks the server to start the service (the command "nn") and, whenever the service
-# does not answer, goes on with the job file and the file names as without it.
+# With build/pc/calc_nn (make calc-nn; CALC_NN_BIN names another) none of that applies: the job goes to the server, and
+# its result comes back whole, over the server's own service in the calculator's link (the data channel,
+# docs/CALC-CHANNEL.md). Only a result over 64 KB is cut, in the same way. Whenever the service does not answer, the
+# script goes on with the job file and the file names. CALC_NN=0: not tried.
 #
 # Exit: 0 passed, 1 failed (status line, exit not 0, or differs from GOLDEN), 2 usage or USB, 3 timeout or restart.
 # Environment: NSPIRE_LINK (default ~/nspire/build/tools/nspire-link), CALC_DIR (default /nds), START_WAIT seconds to
@@ -101,7 +100,7 @@ take_result() {
     for f in $names; do link rm "$DIR/$f"; done
     return 0
 }
-# The data channel (CALC_NN=1). nn: one call of the PC tool, its time capped (it is never run at the same time as
+# The data channel. nn: one call of the PC tool, its time capped (it is never run at the same time as
 # nspire-link: one connection to the calculator at a time).
 NN=${CALC_NN_BIN:-build/pc/calc_nn}
 NN_T=${NN_T:-20}        # seconds one short call may take (ping, status, job)
@@ -119,11 +118,12 @@ nn_seq() {
     case $st in ''|*[!0-9]*) return 1 ;; esac
     printf '%s\n' "$st"
 }
-# 0 when the service is up: asked of the server first (the command "nn"; its answer is a file's name, N_nn_start_rc1_on1
-# when the OS started it), and only then tried: a service that was never started is not connected to.
+# 0 when the service is up. The server starts it with itself, so it is just tried; when it does not answer the server is
+# asked why (the command "nn", which tries again; its answer is a file's name, N_nn_start_rc1_on1 when the OS started it).
 nn_up() {
-    local l say=""
-    [ -x "$NN" ] || { echo "note: CALC_NN=1 but $NN is missing (make calc-nn LIBNSPIRE=DIR): the file names are used" >&2; return 1; }
+    local l say="" err
+    err=$(CALC_NN_WAIT=${CALC_NN_WAIT:-5} nn ping 2>&1 > /dev/null) && return 0
+    case $err in *"speaks version"*) echo "note: $err (build both again, --quit, run again): the file names are used" >&2; return 1 ;; esac
     # (an answer left by an earlier run of the server would be taken for this one's: gone first)
     l=$(listing) || return 1
     for say in $(awk '{print $1}' <<< "$l" | grep "^${P}_say_"); do link rm "$DIR/$say"; done
@@ -194,7 +194,13 @@ esac
 timeout_s=$((10#$timeout_s))
 drop_results
 seq0=0
-if [ "${CALC_NN:-0}" = 1 ] && nn_up && seq0=$(nn_seq); then use_nn=1; echo "data channel up (the result held is $seq0)"; fi
+if [ "${CALC_NN:-1}" != 0 ]; then
+    if [ -x "$NN" ]; then
+        if nn_up && seq0=$(nn_seq); then use_nn=1; echo "data channel up (the result held is $seq0)"; fi
+    elif [ "${CALC_NN:-}" = 1 ] || [ -n "${CALC_NN_BIN:-}" ]; then
+        echo "note: $NN is missing (make calc-nn LIBNSPIRE=DIR): the file names are used" >&2
+    fi
+fi
 # the job as sent: its name for this run first (in a half-arrived file too), and the last line the server waits for
 # before it takes the file (so never half of it)
 ID=$(date +%s)x$$
@@ -221,8 +227,12 @@ nn_reading=0            # seconds spent in reads of a result over the data chann
 while :; do
     # The server takes the calculator off the USB bus for the job and puts it back when the result is there: while
     # it is gone nothing is sent (a transfer would hang; a port reset then loses the calculator until the cable is
-    # pulled: never reset it from here).
-    if on_bus && [ "$use_nn" = 1 ]; then
+    # pulled: never reset it from here). Asked once a round: it may come back between two askings, and the file names
+    # would then be read, cut, with the data channel up.
+    if ! on_bus; then
+        nn_fails=0 nn_absent=0   # (gone for the job: what went unanswered before it says nothing of after it)
+        sleep 1
+    elif [ "$use_nn" = 1 ]; then
         # the result over the data channel: a new seq is a new result, read whole by that seq
         # A look is a status and, when it names a new result, that result's read. A look the service leaves
         # unanswered counts; after NN_FAILS in a row the file names are read. A look that finds no calculator to
@@ -252,16 +262,13 @@ while :; do
             continue   # (at once, whatever the time: the wait is not ended before a look at them)
         fi
         sleep 3
-    elif on_bus; then
+    else
         if take_result "$RES"; then
             if mine "$RES"; then break; fi
             echo "note: a result that is not this job's dropped ($(sed -n 2p "$RES"))"
             rm -f -- "$RES"
         fi
         sleep 3
-    else
-        nn_fails=0 nn_absent=0   # (gone for the job: what went unanswered before it says nothing of after it)
-        sleep 1
     fi
     if [ $(( $(date +%s) - start - nn_reading )) -ge $(( timeout_s + SLACK )) ]; then
         # never given up on without a look at the file names: the result may be there
@@ -281,6 +288,10 @@ while :; do
 done
 echo "result after $(( $(date +%s) - start ))s:"
 cat "$RES"
+# (the way to all of it, said when it matters)
+if [ ! -x "$NN" ] && grep -q '^note truncated ' "$RES"; then
+    echo "note: results over 1536 bytes come whole with $NN: make calc-nn LIBNSPIRE=DIR (docs/CALC-AUTOTEST.md)" >&2
+fi
 grep -q '^status ' "$RES" && { echo "FAIL: $(grep '^status ' "$RES")"; exit 1; }
 grep -q '^exit 0$' "$RES" || { echo "FAIL: the runner did not exit 0"; exit 1; }
 if [ -n "$GOLDEN" ] && grep -q '^note truncated ' "$RES"; then

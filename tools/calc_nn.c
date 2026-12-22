@@ -1,4 +1,4 @@
-/* EXPERIMENT, the PC side of the calculator autotest's data channel (src/fe/tns_autotest.c, "EXPERIMENT (cmd nn)";
+/* The PC side of the calculator autotest's data channel (src/fe/tns_autotest.c, "DATA CHANNEL";
  * the requests are src/fe/nn_proto.h's): connects to the server's own service in the calculator's link.
  *
  *   calc_nn ping                    "ndspire" and the protocol's version, if the service answers

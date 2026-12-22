@@ -85,7 +85,7 @@ $(AUTOTEST_OUT): $(BUILD)/tns/autotest.elf
 # (the server's own objects: tns_autotest.o and nn_proto.o share nn_proto.h's struct and must be rebuilt together)
 -include $(TNS_OBJ)/src/fe/tns_autotest.d $(TNS_OBJ)/src/fe/nn_proto.d
 
-# make calc-nn LIBNSPIRE=DIR: build/pc/calc_nn, the PC side of the autotest's data-channel experiment (tools/calc_nn.c;
+# make calc-nn LIBNSPIRE=DIR: build/pc/calc_nn, the PC side of the autotest's data channel (tools/calc_nn.c;
 # docs/CALC-AUTOTEST.md). DIR: libnspire's source (github.com/Vogtinator/libnspire), compiled in (its service and data
 # layers are not in its installed header; its config.h, which its ./configure would write, is made here: only the byte
 # order is asked of it). Needs libusb-1.0 (LIBUSB_CFLAGS, LIBUSB_LIBS if pkg-config has no libusb-1.0).

@@ -39,9 +39,9 @@
  *   ndspire_autotest_cmd.txt.tns      sent by the PC: a test of the wait itself (run_cmd), one line ending in a
  *                                     newline (taken only when that is there), answered by
  *   ndspire_autotest_say_TEXT.tns     an empty file whose name is the answer (a listing shows it: no download).
- *   (cmd "nn")                        an experiment: a service of the server's own in the OS's link, over which
- *                                     tools/calc_nn.c reads the result whole and sends a job with no file (the
- *                                     EXPERIMENT below, nn_proto.h, docs/CALC-CHANNEL.md). Off until asked for.
+ *   (no file)                         the data channel: a service of the server's own in the OS's link, over which
+ *                                     tools/calc_nn.c reads the result whole and sends a job (DATA CHANNEL below,
+ *                                     nn_proto.h, docs/CALC-CHANNEL.md). Up from the start; cmd "nn" says if it is.
  *   ndspire_autotest_running.tns      marker holding the job, present while a job runs. Found at start (the job hung
  *                                     and the watchdog restarted the calculator, or it crashed): a result
  *                                     "status previous_run_did_not_end" with the job is written, the marker removed,
@@ -607,7 +607,7 @@ static int parse_job(char *text)
 /* The result made visible whole: stdout and stderr moved off the files (closing them, not the streams: closing
  * stdout itself hung the quit on the calculator), the part renamed. */
 static uint32_t out_seq;
-static nn_proto_t nn;   /* the data channel's (EXPERIMENT, below) */
+static nn_proto_t nn;   /* the data channel's (DATA CHANNEL, below) */
 static int nn_on;
 
 /* The result to the PC without a download: while the server runs, the OS never finishes sending a file (any file:
@@ -698,7 +698,7 @@ static void result_names(void)
     names_put(text, n);
 }
 
-/* ---- EXPERIMENT (cmd "nn"): a data channel of our own inside the OS's link ----
+/* ---- DATA CHANNEL: a service of our own inside the OS's link ----
  * The result goes to the PC as file names because the OS never finishes sending a file while the server has its main
  * task; that caps a result at OUT_MOST bytes. The OS's link (NavNet) is a set of services, each with a number, that a
  * PC connects to (files are 0x4060, the screenshot 0x4021), and a program may start one of its own
@@ -721,11 +721,12 @@ static void result_names(void)
  * - TI_NN_StopService waits, with no end, for a callback that is still on a channel: it is called only once the
  *   callback has left (nn_quiet), and two more OS sleeps after that (the OS's wrapper round the callback lets go
  *   of it then).
- * Run on a CX II with OS 6.4.0.74 only (docs/CALC-CHANNEL.md's log). So it is off unless the PC sends
- * cmd "nn"; the file names and the job file work as before with it on. One connection is served at a time: a newer
- * one makes the older one's callback leave (nn_gen, as gpSP's; the PC's tools connect one after another, and what
- * the OS does to a callback's read when the PC disconnects is not known). The callbacks' buffers are static (their
- * stack is the OS's, of unknown size), two pairs for the moment both run; a third connection then is turned away. */
+ * Run on a CX II with OS 6.4.0.74 only (docs/CALC-CHANNEL.md's log). It is started with the server where nn_resolve
+ * finds what it needs; the file names and the job file work as before with it on, and are all there is without it.
+ * One connection is served at a time: a newer one makes the older one's callback leave (nn_gen, as gpSP's; the PC's
+ * tools connect one after another, and what the OS does to a callback's read when the PC disconnects is not known).
+ * The callbacks' buffers are static (their stack is the OS's, of unknown size), two pairs for the moment both run; a
+ * third connection then is turned away. */
 #define NN_SID       0x4E44u   /* "ND" (the OS takes 0x4000 to 0x7FFF; its own are 0x40xx and 0x5000) */
 #define NN_READ_MS   100u      /* one read's wait: how soon the callback sees nn_leave */
 #define NN_IDLE_MS   3000u     /* a connection with no request this long is left */
@@ -828,6 +829,7 @@ static int nn_quiet(void)
 
 static void nn_resume(void) { nn_leave = 0; }   /* connections are served again */
 
+static void nn_take_result(void);
 static int nn_start(void)   /* the OS's answer (1: started); 0 when it was not asked (nn_resolve says why) */
 {
     if (nn_on) return nn_start_rc;
@@ -835,6 +837,7 @@ static int nn_start(void)   /* the OS's answer (1: started); 0 when it was not a
     nn_leave = 0;
     nn_start_rc = (int16_t) TI_NN_StartService(NN_SID, NULL, nn_serve);
     nn_on = nn_start_rc > 0;   /* (1: started. Negative: refused; -6 is "there already", a service this run did not start) */
+    if (nn_on && !nn.seq) nn_take_result();   /* (the last result there is; the PC tells an old one by its seq) */
     return nn_start_rc;
 }
 
@@ -1321,10 +1324,9 @@ static void run_cmd(void)
         snprintf(out, sizeof out, "%lu_nn_on%d_c%lu_q%lu_b%lu_y%lu_x%lu_t%lu_rc%d_s%lu", (unsigned long) cmd_count, nn_on,
                  (unsigned long) nn_conns, (unsigned long) nn.reqs, (unsigned long) nn.bad, (unsigned long) nn.busy,
                  (unsigned long) nn_refused, (unsigned long) nn_tasks, nn_last_rc, (unsigned long) nn.seq);
-    } else if (!strncmp(text, "nn", 2)) {   /* the data channel's service on (EXPERIMENT above); the answer is the OS's return */
+    } else if (!strncmp(text, "nn", 2)) {   /* the data channel's service: on already, or tried again; the answer is the OS's return */
         const char *why = nn_resolve();
         int rc = why ? 0 : nn_start();
-        if (nn_on && !nn.seq) nn_take_result();
         if (why) snprintf(out, sizeof out, "%lu_nn_not_started_%s", (unsigned long) cmd_count, why);
         else snprintf(out, sizeof out, "%lu_nn_start_rc%d_on%d", (unsigned long) cmd_count, rc, nn_on);
     } else if (!strncmp(text, "spin", 4)) {
@@ -1375,6 +1377,7 @@ int main(int argc, char **argv)
     }
     uintptr_t event_at;
     drain_on = drain_resolve(&event_at);   /* (without it the link stops answering after some 60 of the PC's sessions) */
+    nn_start();
     uint32_t pings = 0, shown_s = 0, key_s = RTC_S, nn_reqs_seen = 0;
     for (;;) {
         if (file_exists(p_job)) { run_job(0); contact_s = RTC_S; } else partial = 0;

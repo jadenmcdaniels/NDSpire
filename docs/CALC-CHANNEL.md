@@ -107,14 +107,15 @@ stopped the service without waiting for the callback.
 | File | What |
 |---|---|
 | `src/fe/nn_proto.h`, `nn_proto.c` | the protocol: a request and its answer, from memory only. The calculator's callback and the unit test run the same code |
-| `src/fe/tns_autotest.c`, "EXPERIMENT (cmd nn)" | the service: `nn_resolve`, `nn_serve` (the callback), `nn_start`, `nn_quiet`, `nn_end`, `nn_take_result`; `run_job_nn`; commands `nn` and `nncount` |
+| `src/fe/tns_autotest.c`, "DATA CHANNEL" | the service: `nn_resolve`, `nn_serve` (the callback), `nn_start`, `nn_quiet`, `nn_end`, `nn_take_result`; `run_job_nn`; commands `nn` and `nncount` |
 | `tools/calc_nn.c` | the PC tool: `calc_nn ping`, `status`, `result [FILE] [SEQ]`, `job FILE` |
-| `tools/calc_run.sh`, `CALC_NN=1` | the job and its result over the channel, with the job file and the file names as the way back |
+| `tools/calc_run.sh` | the job and its result over the channel, with the job file and the file names as the way back |
 | `tests/suites/nn_proto` | the protocol's unit test (PC and arm-qemu) |
 | `mk/tns.mk`, `calc-nn` | builds `build/pc/calc_nn` against libnspire's source (`LIBNSPIRE=DIR`; `LIBUSB_CFLAGS`, `LIBUSB_LIBS` when pkg-config has no libusb-1.0) |
 | `docs/CALC-AUTOTEST.md`, last section | the steps of a run |
 
-**The service** is number 0x4E44 ("ND"). It is off until the PC sends the command `nn`; with it on, the job file and
+**The service** is number 0x4E44 ("ND"). The server starts it with itself (the command `nn` says
+whether it is up, and tries again if not); with it on, the job file and
 the file-name result work as before. One request, one answer, each one link packet; numbers big-endian
 (`src/fe/nn_proto.h` is the reference):
 
@@ -188,7 +189,7 @@ a status that answers with a read that fails; each of the last three ends with t
 names); the cutting of a long result, as its function compiled alone on the PC. None of it says anything about the
 OS's side.
 
-**How `tools/calc_run.sh` falls back** (`CALC_NN=1`): a look at the service is a status and, when it names a new
+**How `tools/calc_run.sh` falls back**: `calc_nn` missing or `CALC_NN=0`, and only the file names are used. Else a look at the service is a status and, when it names a new
 result, that result's read. Two looks in a row that the service leaves unanswered (`NN_FAILS`; a short call may
 take 20 s, `NN_T`, a result's read 180 s, `NN_RT`), or ten that find no calculator to connect to, and the script
 reads the file names from then on. The calculator leaving the bus for the job starts both counts again, and the
@@ -326,8 +327,8 @@ answers up to 1400 bytes on request.
 Left, in this order; each step can be a pull request of its own:
 
 0. **The link's limit**: done ([above](#the-links-limit)).
-1. **On at start, and the default.** The server starts the service by itself, `tools/calc_run.sh` uses it without
-   `CALC_NN=1`. The log has the rows for questions 1 to 5.
+1. **On at start, and the default**: done. The server starts the service by itself, and `tools/calc_run.sh` uses it when
+   `calc_nn` is built.
 2. **Commands the same way.** A request in place of the command file, its answer in place of the `say_` name.
 3. **Bigger answers by default**, once question 6 is answered, then the runner's standard error and `dump=`
    pictures on request.
@@ -355,7 +356,7 @@ Write the failing step into the log first. Then:
 
 ## For a reviewer
 
-What to look at in the experiment as it stands:
+What to look at:
 
 - **The callback's context.** `nn_serve` and everything it calls (`nn_proto.c`) must make no syscall and call
   nothing that is not safe from another of the OS's tasks: no `printf`, no file call, no `malloc`, no screen
@@ -367,8 +368,7 @@ What to look at in the experiment as it stands:
 - **Returns.** 1 is done, under 0 is an error. A new call into the OS's link must not test for 0.
 - **Lifetime.** Every exit goes through `at_exit`, which calls `nn_end`. A watchdog restart needs no stop. Check a
   new exit path for the same.
-- **Off by default.** Nothing of the service runs unless `nn` was sent (`CALC_NN=1` sends it). A change that turns
-  it on at start belongs to step 1 above and needs a calculator run in its description.
+- **On from the start.** The service runs in every server, so a change to it needs a calculator run in its description.
 - **The PC tool** uses libnspire's inner layers, which may change with its version.
 - **Claims.** A description that says the channel "works" must name the log row that shows it. PC builds and PC
   tests show nothing about the calculator's side.
