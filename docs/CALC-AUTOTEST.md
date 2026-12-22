@@ -142,7 +142,7 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `the calculator answers but the server is gone` | the job hung and the watchdog restarted the calculator. Start the server again; its first result names the job |
 | `no result after ...; the calculator does not answer` | hung without a restart. Press the reset button on the back, start the server again |
 | `no server` from `--ping` right after a run | it quit after 5 minutes without the PC (it leaves `ndspire_autotest_say_idle_quit.tns`) |
-| the USB link stops answering some ten minutes after the server starts | a known fault: after about 60 runs of `nspire-link` (or `calc_nn`) since the server's start, whatever they did ([CALC-CHANNEL.md](CALC-CHANNEL.md#the-links-limit)). Esc on the calculator (`--quit` cannot arrive), or wait for its idle quit, then start the server again |
+| the USB link stops answering after about 60 runs of `nspire-link` (or `calc_nn`) | the server is not taking the OS's events: an old build, or an OS it does not know (the command `drain` answers `drain_refused_...`; [CALC-CHANNEL.md](CALC-CHANNEL.md#the-links-limit)). Esc on the calculator (`--quit` cannot arrive), or wait for its idle quit, then start the server again |
 | `FAIL: the result is too long to come whole` | the job's output is over 1536 bytes: shorten it |
 
 ## Rules for agents
@@ -177,7 +177,7 @@ printf 'idle 900\n' > cmd.txt && nspire-link put -f cmd.txt /nds/ndspire_autotes
 ```
 
 `idle N` (seconds without the PC before the server quits, 0 never), `lowbat N` (mV, 0 never), `batt`, `diag`, `cal`,
-`detach`, `drain`, `count`, `spin`: see `run_cmd` in `src/fe/tns_autotest.c`.
+`detach`, `drain` (the OS's events taken: on from the start, `drain 0` off), `count` (how many), `spin`: see `run_cmd` in `src/fe/tns_autotest.c`.
 
 ## Experiment: a data channel in place of file names
 
@@ -188,8 +188,7 @@ The calculator's link is a set of numbered services that a PC connects to (files
 start one of its own. With the command `nn` the server starts one (number 0x4E44). `build/pc/calc_nn` on the PC
 connects to it: it reads the last result whole (up to 64 KB) and can send a job with no job file. How the OS treats
 such a service is known from gpSP's link between two calculators, and since 2026-12-21 from runs on a CX II with
-OS 6.4.0.74: a job and its result went over it. It is not the default because of the link's known fault (above),
-which it does not cure. [CALC-CHANNEL.md](CALC-CHANNEL.md) is the working document: what is known and from where, the open
+OS 6.4.0.74: a job and its result went over it. It is not the default yet. [CALC-CHANNEL.md](CALC-CHANNEL.md) is the working document: what is known and from where, the open
 questions, the log of runs, and what to build next. See also "EXPERIMENT" in `src/fe/tns_autotest.c` and
 `src/fe/nn_proto.h`.
 

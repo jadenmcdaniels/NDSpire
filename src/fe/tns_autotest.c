@@ -721,7 +721,7 @@ static void result_names(void)
  * - TI_NN_StopService waits, with no end, for a callback that is still on a channel: it is called only once the
  *   callback has left (nn_quiet), and two more OS sleeps after that (the OS's wrapper round the callback lets go
  *   of it then).
- * Not seen yet: a PC reaching the service on this OS (docs/CALC-CHANNEL.md's log). So it is off unless the PC sends
+ * Run on a CX II with OS 6.4.0.74 only (docs/CALC-CHANNEL.md's log). So it is off unless the PC sends
  * cmd "nn"; the file names and the job file work as before with it on. One connection is served at a time: a newer
  * one makes the older one's callback leave (nn_gen, as gpSP's; the PC's tools connect one after another, and what
  * the OS does to a callback's read when the PC disconnects is not known). The callbacks' buffers are static (their
@@ -1222,20 +1222,69 @@ static void job_run(char *text, const char *copy)
  * cal: the watchdog's measure now. spin: two seconds without the OS (as cal waits) and nothing else. */
 static uint32_t cmd_count;
 
-/* The OS's events taken and dropped (cmd "drain": on from then on, once a second while waiting). The server has the
- * OS's main task, the one that handles its events; nothing takes them while it waits, and after some tens of file
- * operations over USB the OS's file service stopped answering until the server quit (2026-12-19: every time). Tried
- * here: whether taking them keeps it answering. get_event may wait when there is none (gpSP's exit, nspire_exit.c:
- * not proven): the screen says "asking the OS for events" while inside, and any key is an event that ends the wait. */
+/* The OS's events taken and dropped, once a second while waiting (from the start; cmd "drain 0": off, "drain": on
+ * again, and the answer says why not on an OS that is not in the table: "refused"). The server has the
+ * OS's main task, the one that handles its events; nothing takes them while it waits, and after some 60 sessions of
+ * the PC the calculator's link stopped answering until the server quit. With them taken it answered 154 sessions
+ * (2026-12-21, docs/CALC-CHANNEL.md). That run used Ndless's get_event, which waits when there is no event: the
+ * server stood in it and took no command and no job. So now the OS's get_internal_event(wait, event) with wait 0:
+ * 1 and an event, or 0 at once (read in a CX CAS's 4.5.0 code, where get_event is a call of it with wait 1).
+ * It is no syscall: its address is Ndless's table's (MakeSyscalls/idc), taken only when get_event's own code leads
+ * to the same one. */
+typedef int (*event_fn)(int wait, struct s_ns_event *ev);
 static int drain_on;
 static uint32_t drained, drain_calls;
+static event_fn event_take;
+
+/* Where the ARM "bl" at w goes; 0: not one */
+static uintptr_t bl_target(const volatile uint32_t *w)
+{
+    if ((*w & 0xff000000) != 0xeb000000) return 0;
+    return (uintptr_t) w + 8 + (uintptr_t) (intptr_t) ((int32_t) (*w << 8) >> 6);
+}
+static int in_os_code(uintptr_t at) { return !(at & 3) && at >= 0x10000000 && at < 0x14000000; }
+
+/* get_event's inner call is "mov r0, #1; bl X", and X's first call is get_internal_event: its address, or 0 */
+static uintptr_t event_find(uintptr_t get_event_at)
+{
+    if (!in_os_code(get_event_at)) return 0;
+    const volatile uint32_t *w = (const volatile uint32_t *) get_event_at;
+    for (int i = 0; i < 24; i++) {
+        uintptr_t x = w[i] == 0xe3a00001 ? bl_target(w + i + 1) : 0;
+        if (!in_os_code(x)) continue;
+        const volatile uint32_t *v = (const volatile uint32_t *) x;
+        for (int k = 0; k < 8; k++) {
+            uintptr_t t = bl_target(v + k);
+            if (t) return in_os_code(t) ? t : 0;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+static const struct { uintptr_t get_event, get_internal_event; } event_table[] = {
+    { 0x102ff938, 0x1042bf54 },   /* 6.4.0.74 CX II */
+    { 0x102ffea8, 0x1042c694 },   /* 6.4.0.74 CX II-T */
+    { 0x10300708, 0x1042cf74 },   /* 6.4.0.74 CAS CX II */
+};
+
+/* 1 when events can be taken without waiting; *found: where get_event's code led (said in the answer) */
+static int drain_resolve(uintptr_t *found)
+{
+    uintptr_t at = SYSCALL_ADDRESS(e_get_event);
+    *found = event_find(at);
+    for (unsigned i = 0; i < sizeof event_table / sizeof event_table[0]; i++)
+        if (event_table[i].get_event == at && event_table[i].get_internal_event == *found) event_take = (event_fn) *found;
+    return event_take != NULL;
+}
+
 static void drain(void)
 {
     struct s_ns_event ev;
     for (int i = 0; i < 64; i++) {
         memset(&ev, 0, sizeof ev);
         drain_calls++;
-        if (!get_event(&ev)) break;
+        if (!event_take(0, &ev)) break;
         drained++;
     }
 }
@@ -1289,8 +1338,10 @@ static void run_cmd(void)
         snprintf(out, sizeof out, "%lu_detach_%s_phy%lx_otg%lx", (unsigned long) cmd_count, did ? "done" : "not_a_device",
                  (unsigned long) REG(FOTG_PHYTMSR), (unsigned long) REG(FOTG_OTGCSR_AT));
     } else if (!strncmp(text, "drain", 5)) {
-        drain_on = 1;
-        snprintf(out, sizeof out, "%lu_drain_on", (unsigned long) cmd_count);
+        uintptr_t found = 0;
+        int off = text[5] == ' ' && text[6] == '0';
+        drain_on = !off && drain_resolve(&found);
+        snprintf(out, sizeof out, "%lu_drain_%s_%lx", (unsigned long) cmd_count, off ? "off" : drain_on ? "on" : "refused", (unsigned long) found);
     } else if (!strncmp(text, "count", 5)) {
         snprintf(out, sizeof out, "%lu_count_events%lu_calls%lu", (unsigned long) cmd_count, (unsigned long) drained, (unsigned long) drain_calls);
     } else if (!strncmp(text, "idle", 4)) {
@@ -1363,6 +1414,8 @@ int main(int argc, char **argv)
         else result_status("no_os_sleep", NULL);
         return 0;
     }
+    uintptr_t event_at;
+    drain_on = drain_resolve(&event_at);   /* (without it the link stops answering after some 60 of the PC's sessions) */
     uint32_t pings = 0, shown_s = 0, key_s = RTC_S, nn_reqs_seen = 0;
     for (;;) {
         if (file_exists(p_job)) { run_job(0); contact_s = RTC_S; } else partial = 0;

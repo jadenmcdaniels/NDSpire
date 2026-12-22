@@ -9,9 +9,9 @@ Keep this page current: when a run on a calculator answers one of the open quest
 
 **State (2026-12-21, after the first runs on a calculator):** way A works. On a CX II with OS 6.4.0.74 the OS starts
 the service, a PC reaches it, and a job and its result went over it, by hand and through `CALC_NN=1
-tools/calc_run.sh` ([The log](#the-log)). What stands in the way of making it the default is not the channel: it is
-the autotest's known fault, the calculator's link standing still after some 60 PC sessions since the server's start,
-which the channel's tests ran into within a minute ([The link's limit](#the-links-limit)). The cause is not known.
+tools/calc_run.sh` ([The log](#the-log)). What stood in the way of making it the default, the calculator's link standing
+still after some 60 PC sessions since the server's start, was the OS's event queue filling up; the server now empties it
+([The link's limit](#the-links-limit)).
 
 ## The problem
 
@@ -157,7 +157,7 @@ small packet until bigger ones have been seen to work.
   there as a file already, `link_busy` is not said and the copy is run.
 - **The file names go when the PC has the result** (`names_drop`, on the request `'D'`, which `calc_nn result` sends
   in the same connection). Left to the PC, a result of 1536 bytes or more costs 65 sessions of `nspire-link rm`
-  before the next job, more than the link has ([The link's limit](#the-links-limit)). They stay when the PC did not
+  before the next job ([The link's limit](#the-links-limit)). They stay when the PC did not
   say so, and when the result was made before the service was on.
 - **A result over 64 KB** is held as the file names hold one over 1536 bytes: its first whole lines, a
   `note truncated N of M bytes left out` line, and its last whole lines (4 KB of them, with `exit N`).
@@ -258,42 +258,40 @@ instead of three, and has not run on a calculator. A "session" below is one run 
 | 2026-12-21 | B, fresh start | the same, after 6 sessions of files | 57 answered, the 58th did not. At the quit: `i57_o57_x0_c57_q57_d0_t0_at00_w0_rc-257_wrc1`, `st1`: 57 callbacks came and left, none turned away, none still in a read or write, the last write taken; the 58th connection never reached the callback | the link's limit; 4; 7 |
 | 2026-12-21 | B, fresh start | the same, `calc_nn` with a connection number of its own each run (libnspire starts every run at 0x8000), after some 10 sessions of files | 51 answered, the 52nd did not; `i51_o51_x0` | the number is not it (the change was taken out again) |
 | 2026-12-21 | C, fresh start | the same with `CALC_NN_TRACE=1` and `nnheal 20`, after 8 sessions of files | 53 answered; the 54th stood in `[init]`: libnspire's handshake with the calculator, before any connection. Nothing answered in the 5.5 minutes after (the idle quit was at 900 s). Whether the heal ran was not read: its note is a file name on the calculator, `..._nnq_h1_...` | the link's limit: it is under the services, and stopping the service did not visibly free it |
+| 2026-12-21 | C (the row above, read later) | the notes it left | `nnq_h1_i53_o53...`, and at the quit `i53_o53`, `st1`: the heal ran, the OS stopped the service and started it again, and no connection came after | the link's limit: not the service |
+| 2026-12-21 | D: the review's fixes, `drain` with `get_event` | command `drain`, then pings | 154 sessions, all answered; the command `count` was taken only minutes later (`events1344_calls1344`: never a call without an event). The person then found the calculator frozen and reset it | the link's limit: the events |
+| 2026-12-21 | E: D with `get_internal_event` | the same | 152 sessions, all answered; `drain_on_1042bf54`, `count_events1246_calls1307`, answered at once | the link's limit |
+| 2026-12-21 | E, same start | `CALC_NN=1 tools/calc_run.sh`, 60 frames | PASS in 46 s, 298 bytes, `all=cfa36105` as in the run of A | |
+| 2026-12-21 | E, same start | the same, 120 frames with `hash=all` | PASS in 70 s, 4870 bytes whole over the channel; its 65 file names were deleted by the server (17 left at a first look, 0 at the next) | the request `'D'` |
+| 2026-12-21 | F: E with the draining on from the start | 150 pings, `drain 0`, then pings | all 150 answered (`count_events1262_calls1345`); with it off the 62nd was not | the link's limit: shown |
 
 Testing stopped there at the person's word. The calculator was left with build C in `/nds` and the server running
 (it quits after 900 s without the PC, or at Esc).
 
 ## The link's limit
 
-The autotest had a known fault before this work ([CALC-AUTOTEST.md](CALC-AUTOTEST.md), "the USB link stops
-answering"; `drain` in `src/fe/tns_autotest.c`: "after some tens of file operations over USB the OS's file service
-stopped answering until the server quit"). The channel's tests hit it within a minute, and this is what they add:
+**Found and fixed (2026-12-21).** The calculator's link stood still after some 60 PC sessions (runs of `nspire-link` or
+`calc_nn`) since the server's start, and answered again once the server had quit. The OS sends its main task events, some
+8 for each session (1262 in about 154). The server has the main task and took none, so their queue filled. The server now
+takes them and drops them once a second while it waits (`drain` in `src/fe/tns_autotest.c`).
 
-- **It seems to count sessions, not minutes.** In the three runs where the sessions since the server's start can be
-  counted (to within a few: the pings that waited for the start are not all known), the link stood still at about
-  the 62nd to 64th (6 + 58, some 10 + 52, 8 + 54), some 30 to 40 seconds after the server first answered. That
-  file operations and connections to the service count alike is read from those sums, not tested apart.
-- **It looks to be under the services.** In the one run that was traced the PC stood in libnspire's handshake, which
-  comes before any connection. In the two runs with counters every callback had come and left, and the next
-  connection never reached one.
-- **The server's main loop goes on** (its idle quit comes on time), and **the link answers again once the server
-  has quit**.
-- **Not it:** a request's length, the job request, a callback that stayed, the PC's connection number.
-- That this is the same fault as the one known before (no service then) is likely, not shown: no run here counted
-  sessions with the service off.
+What shows it: one start of the server, 150 pings answered with the draining on; then the command `drain 0`, and the 62nd
+ping after it was not answered. 8 events for each of some 62 sessions is about 500, so the queue likely holds 512: worked
+out from these numbers, not read in the OS.
 
-Not known: what the count is of (handshakes or connections: `calc_nn many N` makes N connections in one
-handshake, and has not been run); why about 60 (it looks like a queue of 64 that the server, holding the OS's main
-task, never empties: a guess); whether the server's `drain` command (the OS's events taken once a second) moves
-it, which is the next thing to try; whether stopping the service helps (the `nnheal` run above, unread).
-
-What it means for the channel, by estimate: a job through `CALC_NN=1 tools/calc_run.sh` is some 10 to 15 sessions
-(the ping, the `nn` command and its listings, each `calc_nn` call), so a server would do four or five jobs before
-it must be started again. A job through the file names was not counted. Until the limit is gone, sessions are what to save: one run of
-one PC tool for a whole job.
+- **How it takes them.** Ndless's `get_event` waits when there is no event: with it the link lived, but the server came
+  back to its own loop only after every 64 events, and took no command or job until then. In a CX CAS's OS 4.5.0
+  `get_event` is `get_internal_event(1, event)`; with 0 it returns at once when there is none. That function is no
+  syscall, so its address comes from Ndless's tables and is used only when the code of `get_event` leads to the same one.
+- **Where it works.** OS 6.4.0.74 on the three CX II kinds is in the table; it has run on the CX II (not CAS, not T). On
+  another OS the command `drain` answers `drain_refused_...`, and the limit is there as before.
+- **Not it:** a request's length, the job request, a callback that stayed, the PC's connection number, the service (it
+  was stopped and started again by `nnheal` with the link standing still, and nothing changed).
+- Not known: what the events are, and whether the OS misses any of them after the server quits. Nothing was seen.
 
 ## Problems seen in the first runs
 
-1. **The link's limit**, above. The one that matters.
+1. **The link's limit**, above. Fixed.
 2. **A job that started three minutes late.** The first plain job's clock started 189 s after the script had
    printed `server up` and sent the job; the person at the calculator had started the server late. Likeliest: the
    script took the server for up before it was (a ping file that a listing did not show), and the job file waited.
@@ -309,8 +307,7 @@ one PC tool for a whole job.
    counters). The next `CALC_NN=1` run shows and deletes it. To be taken out with the other diagnostics (`nn_note`,
    `nnheal`, `calc_nn pad` and `many`) once the limit is understood.
 7. **Not run on a calculator yet:** a job sent twice (the `job_id` check), `link_busy`, a result over 64 KB, an
-   answer over 309 bytes, two callbacks at once, `calc_nn many`, the request `'D'` and the names deleted by the
-   server, a stop the OS refuses (`nl_set_resident`).
+   answer over 309 bytes, two callbacks at once, `calc_nn many`, a stop the OS refuses (`nl_set_resident`).
 
 ## If way A works: what to build next
 
@@ -320,8 +317,8 @@ answers up to 1400 bytes on request.
 
 Left, in this order; each step can be a pull request of its own:
 
-0. **The link's limit first** ([above](#the-links-limit)): `drain` with the service on, then `calc_nn many`, then
-   a job in one session of one PC tool. The channel as the default makes little sense while a server does four or five jobs.
+0. **The link's limit**: done ([above](#the-links-limit)). The diagnostics made for it (`nn_note`, `nnheal`, `calc_nn pad` and
+   `many`) can go.
 1. **On at start, and the default.** The server starts the service by itself, `tools/calc_run.sh` uses it without
    `CALC_NN=1`. The log has the rows for questions 1 to 5.
 2. **Commands the same way.** A request in place of the command file, its answer in place of the `say_` name.
@@ -341,8 +338,7 @@ Write the failing step into the log first. Then:
 
 - **Fails at question 1 or 2** (the OS will not start or route the service): the OS's link is not open to a PC
   for a program's service on this OS version. Go to B or C.
-- **Fails at question 3** (it stalls): before giving up on A, try the server's `drain` command (it takes the OS's
-  events once a second) with the service on.
+- **Fails at question 3** (it stalls): see first that the server takes the OS's events (command `drain`: `drain_on`).
 - **Fails at question 5** (gone after a job): stop the service before the job and start it after, and try again.
 - **B, in short:** the server already detaches and attaches the controller (`usb_detach`, the FOTG210's soft
   disconnect at 0xB0000114). A device of its own needs the controller's endpoint set-up, the standard requests of
