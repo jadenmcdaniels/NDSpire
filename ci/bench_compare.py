@@ -50,7 +50,15 @@ def main():
     base, pr = read_table(a.base), read_table(a.pr)
     if not base or not pr:
         sys.exit('bench_compare: no scene rows in %s' % (a.base if not base else a.pr))
-    bands, why = bands_for([table_engine(a.base) or a.engine, table_engine(a.pr) or a.engine])
+    engines = [table_engine(a.base) or a.engine, table_engine(a.pr) or a.engine]
+    if None not in engines and engines[0] != engines[1]:
+        print('Not compared: %s was benched as %s and %s as %s (tools/speed/shipped.txt), so a difference would not be '
+              'the change\'s. %s alone:\n' % (base_name, engines[0], pr_name, engines[1], pr_name))
+        print('| scene | host/frame | ms/frame |\n|---|---:|---:|')
+        for scene, (insns, ms) in pr.items():
+            print('| %s | %.0f | %.1f |' % (scene, insns, ms))
+        return
+    bands, why = bands_for(engines)
     out = ['| scene | host/frame %s | host/frame %s | change | ms/frame %s | ms/frame %s | change | noise band |'
            % (base_name, pr_name, base_name, pr_name),
            '|---|---:|---:|---:|---:|---:|---:|---|']

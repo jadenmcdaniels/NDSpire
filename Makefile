@@ -216,6 +216,7 @@ include mk/app.mk
 include mk/host.mk
 include mk/arm-qemu.mk
 include mk/pgo.mk   # (before tns.mk: it can name the calculator's link order)
+include mk/arm-pgo.mk   # (after pgo.mk: the same modules and order for the bench's model binary)
 include mk/tns.mk
 include mk/present-model.mk
 ifneq ($(VIEW_DEFS),)
@@ -223,12 +224,12 @@ ARM_CFLAGS += $(VIEW_DEFS)
 TNS_CFLAGS += $(VIEW_DEFS)
 endif
 # perf/snd-hle2: the cold objects without unwind tables (SND_COLD_SRCS)
-$(addprefix $(ARM_OBJ)/,$(SND_COLD_SRCS:.cpp=.o)) $(addprefix $(TNS_OBJ)/,$(SND_COLD_SRCS:.cpp=.o)): ARM_CXXFLAGS += $(SND_COLD_FLAGS)
+$(addprefix $(ARM_OBJ)/,$(SND_COLD_SRCS:.cpp=.o)) $(if $(ARMP_OBJ),$(addprefix $(ARMP_OBJ)/,$(SND_COLD_SRCS:.cpp=.o))) $(addprefix $(TNS_OBJ)/,$(SND_COLD_SRCS:.cpp=.o)): ARM_CXXFLAGS += $(SND_COLD_FLAGS)
 # -Os for the driver model (perf/snd-hle2 4): its iteration every 5.33 ms finds the caches cold, and at -O3 its code was
 # 2.7 times the size (51 KB against 19 KB). Not snd_hle.cpp: at -Os it calls Memory::read<uint8_t> out of line, and
 # the linker then keeps an earlier object's copy of it inside the hot stretch (+128 bytes there with the key off).
 SND_OS_SRCS := src/noods/core/hle/snd_drv.cpp src/noods/core/hle/snd_shadow.cpp
-$(addprefix $(ARM_OBJ)/,$(SND_OS_SRCS:.cpp=.o)) $(addprefix $(TNS_OBJ)/,$(SND_OS_SRCS:.cpp=.o)): ARM_CXXFLAGS += -Os
+$(addprefix $(ARM_OBJ)/,$(SND_OS_SRCS:.cpp=.o)) $(if $(ARMP_OBJ),$(addprefix $(ARMP_OBJ)/,$(SND_OS_SRCS:.cpp=.o))) $(addprefix $(TNS_OBJ)/,$(SND_OS_SRCS:.cpp=.o)): ARM_CXXFLAGS += -Os
 # (sound/r4) the same flags for the lockstep objects jit_fuzz and jit_mem link (tests/suites/jit_fuzz/jit_fuzz.mk has
 # its own rules for them): at -O3 with unwind tables their cold code took 60,888 of the cold tail's fixed 61,440 bytes
 # at master cf022e0, and the snd-games merge passed it (cold_tail_arm.ld's ASSERT stopped both links)
@@ -247,8 +248,8 @@ CORE_CXX_DEPS := $(wildcard $(CORE_CXX_OBJS:.o=.d))
 $(filter-out $(CORE_CXX_DEPS:.d=.o),$(wildcard $(CORE_CXX_OBJS))): FORCE
 
 # Assembly rules do not generate header dependencies.
-$(ARM_OBJ)/src/video/r3d/r3df_scan_arm.o $(TNS_OBJ)/src/video/r3d/r3df_scan_arm.o: src/video/r3d/r3df_scan_job.h
-$(ARM_OBJ)/src/video/r3d/r3df_palette_arm.o $(TNS_OBJ)/src/video/r3d/r3df_palette_arm.o: src/video/r3d/r3df_scan_job.h
+$(ARM_OBJ)/src/video/r3d/r3df_scan_arm.o $(if $(ARMP_OBJ),$(ARMP_OBJ)/src/video/r3d/r3df_scan_arm.o) $(TNS_OBJ)/src/video/r3d/r3df_scan_arm.o: src/video/r3d/r3df_scan_job.h
+$(ARM_OBJ)/src/video/r3d/r3df_palette_arm.o $(if $(ARMP_OBJ),$(ARMP_OBJ)/src/video/r3d/r3df_palette_arm.o) $(TNS_OBJ)/src/video/r3d/r3df_palette_arm.o: src/video/r3d/r3df_scan_job.h
 
 # ---- the ARM926 cache-model plugin for qemu-arm (tools/calc_speed/arm926.c, forked in WI-3) ------
 QEMU_PLUGIN_DIR ?= $(HOME)/nspire/build/tools/qemu-plugins/qemu-10.2.1/build

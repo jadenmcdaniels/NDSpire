@@ -63,16 +63,17 @@ RUN=$B/runs/$NAME
 mkdir -p "$RUN"
 # a run that fails part way leaves no results of an earlier run in RUN for tools/calib/drift.py to take as its own.
 # args_state.txt says which frame boot.state was saved after: it goes where this run's state stops being that one (below)
-rm -f "$RUN/build" "$RUN/model.out" "$RUN/report.txt"
+rm -f "$RUN/build" "$RUN/config" "$RUN/model.out" "$RUN/report.txt"
 echo "$ENGINE" > "$RUN/engine"
+if [ -n "${NDS_BENCH_CONFIG:-}" ]; then echo "$NDS_BENCH_CONFIG" > "$RUN/config"; fi   # (bench.sh: shipped.txt's name)
 # the build id as the calculator's log prints it (tools/build_id.sh): tools/calib/drift.py matches the two. Only the
 # binary make just built from this tree is known to be that build: here, or by tools/speed/bench.sh, which builds once
 # for all its scenes and says which build (NDS_BENCH_BUILD). Another prebuilt binary, or another one (CORE_ARMBIN),
 # is "unknown"
-if [ -n "${CORE_ARMBIN:-}" ]; then
-    BUILD_ID=unknown
-elif [ "${NDS_BENCH_PREBUILT:-0}" = 1 ]; then
+if [ "${NDS_BENCH_PREBUILT:-0}" = 1 ]; then
     BUILD_ID=${NDS_BENCH_BUILD:-unknown}
+elif [ -n "${CORE_ARMBIN:-}" ]; then
+    BUILD_ID=unknown
 else
     BUILD_ID=$(sh tools/build_id.sh | sed 's/.*"\(.*\)".*/\1/')
 fi

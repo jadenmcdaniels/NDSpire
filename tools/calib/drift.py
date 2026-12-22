@@ -7,7 +7,8 @@ same frames of the same build with the same settings.
 Model: the run build/speed-arm/runs/LABEL/SCENE (--runs: another runs folder) that
   ENGINE=core tools/speed/bench.sh LABEL SCENE
 made (or tools/speed/calc_speed.sh LABEL/SCENE ...), with the calculator's configuration among the scene's harness
-arguments: slices=1 jit=1 r3d=fast spusilent=1 out565=1 sram=2 (bench.sh: a SCENES= list whose lines end with them).
+arguments: slices=1 jit=1 r3d=fast spusilent=1 out565=1 sram=2 (bench.sh: a SCENES= list whose lines end with them;
+bench.sh's own settings, tools/speed/shipped.txt, show one screen, and way 1 draws both).
 Its figure is the cache model's cycles of each timed frame at the report's MHz: model.out's "frames" line, one entry
 for each frame after measure=M's (frame M + 1 first: the plugin counts between the marks at the frames' ends, and
 frame M's is the first mark).

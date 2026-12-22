@@ -92,11 +92,14 @@ PART_RE = [(n, re.compile(r)) for n, r in PARTS]
 
 
 def run_engine(run):
-    """The engine a run measured (RUN/engine, tools/speed/calc_speed.sh); None if the run does not say"""
-    try:
-        return open(os.path.join(run, 'engine')).read().strip() or None
-    except OSError:
-        return None
+    """What a run measured: its engine (RUN/engine, tools/speed/calc_speed.sh) and, for a run in bench.sh's own
+    configuration, that one's name (RUN/config), as "core/shipped-1"; None if the run does not say"""
+    def word(name):
+        try:
+            return open(os.path.join(run, name)).read().strip()
+        except OSError:
+            return ''
+    return '/'.join(filter(None, [word('engine'), word('config')])) or None
 
 
 def use_engine(run):
@@ -259,8 +262,9 @@ def print_table(runs):
           '(whole frame); ARM9/ARM7: share of host instructions inside that CPU\'s opcodes (split builds); then '
           'shares by function' % (CPI, MHZ))
     # the engine measured (calc_speed.sh's RUN/engine): the noise bands hold for the engine they were measured with
-    if run_engine(runs[0]):
-        print('engine: %s' % run_engine(runs[0]))
+    engines = {run_engine(run) for run in runs} - {None}
+    if engines:
+        print('engine: %s' % (engines.pop() if len(engines) == 1 else 'mixed'))
 
 
 def read_table(path):
@@ -362,7 +366,12 @@ def verdict(dm, band):
 def compare(base_path, new_path, pct, engine=None):
     """engine: the engine of a table that does not state its own (one from before bench.sh's tables did)"""
     base, new = read_table(base_path), read_table(new_path)
-    bands, why = bands_for([table_engine(base_path) or engine, table_engine(new_path) or engine])
+    engines = [table_engine(base_path) or engine, table_engine(new_path) or engine]
+    if None not in engines and engines[0] != engines[1]:
+        print('not comparable: %s is of %s, %s of %s (tools/speed/shipped.txt). Bench both the same way'
+              % (base_path, engines[0], new_path, engines[1]))
+        return 1
+    bands, why = bands_for(engines)
     bad = 0
     faster, unbanded = [], []
     print('%-15s %11s %11s %7s %8s %8s %7s %6s  %s' % ('scene', 'base host', 'new host', 'delta', 'base ms', 'new ms',

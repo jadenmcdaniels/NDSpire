@@ -1,0 +1,10 @@
+# What tools/speed/bench.sh runs a scene with (ENGINE=core): the calculator's own settings, so that the bench times what
+# is shipped. src/app opens a game so (app.c, config.h: JIT, fast 3D, RGB565, sndhle 3, the on-chip memory's level 2),
+# here with the top screen shown, a USB sound adapter in and every frame drawn (render=1: the goal is 60 with no
+# frame skip). Added to every scene line that does not name its own (one with a jit= word).
+# With it go the calibrated memory timings (tools/calib/stream_timings.txt) and the profile-guided build (make arm-pgo).
+#
+# The name goes into every table and run (RUN/config): the compare tools do not judge tables of two configurations.
+# Change a word here, the timings or the build, and the name must change too, then tools/speed/noise_band.sh be run.
+# config: shipped-1
+r3d=fast shown=top render=1 slices=1 jit=1 geomskip=1 audio=1 sndhle=3 out565=1 sram=2

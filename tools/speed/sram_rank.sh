@@ -25,7 +25,7 @@ set -eu
 cd "$(dirname "$0")/../.." || exit 2
 LABEL=$1; BUDGET=${2:-65536}
 export JOBS=${JOBS:-4}
-export ENGINE=core TIMINGS=${TIMINGS:-fill=118,write=6,word=6,writeback=60,fastfill=34,pages=1,dlines=1}
+export ENGINE=core PGO=0 TIMINGS=${TIMINGS:-fill=118,write=6,word=6,writeback=60,fastfill=34,pages=1,dlines=1}
 command -v arm-none-eabi-nm >/dev/null || { echo "no Ndless toolchain on PATH (. \"\$NSPIRE_TOOLS\")"; exit 1; }
 R=build/speed-arm/runs/$LABEL
 mkdir -p "$R"

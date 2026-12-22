@@ -7,14 +7,16 @@
 # also covers the fixed settings that scoreboard.sh enforces (scoreboard.py FIXED): ENGINE=core, calc_speed.sh's
 # default memory timings, CPI 2.58, 396 MHz, the normal link order.
 #
-# calc-1 (2026-12-20): the calculator's default configuration, as tools/speed/present_speed.sh runs it without the
-# LCD: the fast 3D renderer, top screen shown, 1 frame in 3 drawn, JIT, geometry skip, silent SPU, RGB565 output,
-# on-chip SRAM level 2. The four scenes of the recent docs/BENCH.md sections (the bench games of
-# tools/speed/games.txt with their key scripts and states).
+# calc-2 (2026-12-21): the calculator's configuration as tools/speed/shipped.txt has it (shipped-1): every frame drawn, a
+# sound adapter in, the calibrated memory timings and the profile-guided binary. The four Platinum scenes decide a
+# speed change (Platinum at 60 with no frame skip is the goal); nsmb and mkds must not get slower. It replaces calc-1
+# (1 frame in 3 drawn, no sound, other timings, no profile), which was never benched.
 #
-# config: calc-1 752bf2354c2f
+# config: calc-2 44610429f861
 # NAME      ROM                FRAMES MEASURE HARNESS ARGS (as tools/speed/bench.sh reads them)
-nsmb        games/nsmb.nds      3700  3400 args=tools/speed/games/nsmb.keys state=3390 r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1 spusilent=1 out565=1 sram=2
-nsmb-intro  games/nsmb.nds      1600  1300 state=1290 r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1 spusilent=1 out565=1 sram=2
-mkds        games/mkds.nds      2460  2160 args=tools/speed/games/mkds.keys state=2150 r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1 spusilent=1 out565=1 sram=2
-platinum    games/platinum.nds 19360 19060 args=tools/speed/games/platinum.keys state=19049 r3d=fast shown=top render=3 slices=1 jit=1 geomskip=1 spusilent=1 out565=1 sram=2
+platinum games/platinum.nds 19360 19060 args=tools/speed/games/platinum.keys state=19049 r3d=fast shown=top render=1 slices=1 jit=1 geomskip=1 audio=1 sndhle=3 out565=1 sram=2
+plat-walk-long games/platinum.nds 20308 19123 args=tools/speed/games/plat-walk-long.keys state=19049 r3d=fast shown=top render=1 slices=1 jit=1 geomskip=1 audio=1 sndhle=3 out565=1 sram=2
+plat-door games/platinum.nds 20050 19550 args=tools/speed/games/plat-door.keys state=19540 r3d=fast shown=top render=1 slices=1 jit=1 geomskip=1 audio=1 sndhle=3 out565=1 sram=2
+plat-bag games/platinum.nds 19500 19200 args=tools/speed/games/plat-bag.keys state=19190 r3d=fast shown=top render=1 slices=1 jit=1 geomskip=1 audio=1 sndhle=3 out565=1 sram=2
+nsmb games/nsmb.nds 3700 3400 args=tools/speed/games/nsmb.keys state=3390 r3d=fast shown=top render=1 slices=1 jit=1 geomskip=1 audio=1 sndhle=3 out565=1 sram=2
+mkds games/mkds.nds 2460 2160 args=tools/speed/games/mkds.keys state=2150 r3d=fast shown=top render=1 slices=1 jit=1 geomskip=1 audio=1 sndhle=3 out565=1 sram=2

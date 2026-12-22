@@ -40,7 +40,7 @@ for s in $SEEDS; do
 done
 (( ${#tables[@]} >= 2 )) || { echo "SEEDS needs at least two layouts" >&2; exit 1; }
 # relink in the normal order, so a later bench.sh does not measure the last shuffle by accident
-make -s LAYOUT_SEED= arm-qemu || exit 1
+make -s LAYOUT_SEED= arm-qemu arm-pgo || exit 1
 new=$(python3 tools/speed/speed_report.py --noise "${tables[@]}") || exit 1
 {
     echo "# The bench's noise band per scene (issue #11), from tools/speed/noise_band.sh: this tree's core linked in"

@@ -12,6 +12,11 @@ if [ -z "$CAPMEM_IN" ]; then d=$(cd "$(dirname "$0")" && pwd); while [ ! -x "$d/
 # The measured program is unmodified NooDS (NOODS=DIR, default nds-nspire, read in place) through the
 # harness tools/speed/headless.cpp; `ENGINE=core` measures this repo's own core instead (see
 # DEVNOTES "WI-3: benching the WI-2 core").
+# ENGINE=core runs what the calculator runs (tools/speed/shipped.txt: its settings, for every scene line that does not
+# name its own with a jit= word), with the calibrated memory timings (tools/calib/stream_timings.txt) and the
+# profile-guided binary (make arm-pgo). For another configuration: SHIPPED=0 (the scene lines alone: the interpreter
+# and the exact 3D renderer), TIMINGS=..., PGO=0 (make arm-qemu's binary), CORE_ARMBIN=FILE (a binary of your own).
+# The table's "engine:" line says which it was.
 # Needs the Ndless toolchain (. "$NSPIRE_TOOLS") and the qemu-arm with plugins (QEMU=...).
 set -uo pipefail
 { # (bash reads all of this before running it)
@@ -26,8 +31,19 @@ for list in $SCENES; do
 done
 QEMU=${QEMU:-$HOME/nspire/build/tools/qemu-plugins/qemu-10.2.1/build/qemu-arm}
 # Build once. Parallel scene workers share these binaries and generated headers.
+SHIPPED_ARGS= CONFIG=
 if [ "${ENGINE:-noods}" = core ]; then
-    make -s -j4 pc arm-qemu plugin QEMU_PLUGIN_DIR="${QEMU%/qemu-arm}" || exit 1
+    PGO=${PGO:-1}
+    if [ "$PGO" = 1 ]; then model=arm-pgo; else model=arm-qemu; fi
+    make -s -j4 pc "$model" plugin PGO="$PGO" QEMU_PLUGIN_DIR="${QEMU%/qemu-arm}" || exit 1
+    if [ "${SHIPPED:-1}" = 1 ]; then
+        SHIPPED_ARGS=$(grep -v '^#' tools/speed/shipped.txt) || exit 1
+        # named only when all of it is as shipped.txt says
+        if [ "$PGO" = 1 ] && [ -z "${TIMINGS:-}${CORE_ARMBIN:-}" ]; then
+            CONFIG=$(sed -n 's/^# config: //p' tools/speed/shipped.txt)
+        fi
+    fi
+    export TIMINGS=${TIMINGS:-$(<tools/calib/stream_timings.txt)}
 else
     make -s -f tools/speed/Makefile -j4 pc arm plugin QEMU="$QEMU" 2>&1 |
         sed -E '/__sync_synchronize|sync-\{none|specify exactly|note: the message|in function/d' || exit 1
@@ -35,6 +51,8 @@ fi
 # the build id of the binaries make just built from this tree (tools/build_id.sh, as the calculator's log prints it):
 # calc_speed.sh writes it to each RUN/build for tools/calib/drift.py, which it cannot tell of a prebuilt binary itself
 BENCH_BUILD=$(sh tools/build_id.sh | sed 's/.*"\(.*\)".*/\1/')
+if [ -n "${CORE_ARMBIN:-}" ]; then BENCH_BUILD=   # (not the binary built here)
+elif [ "${ENGINE:-noods}" = core ]; then export CORE_ARMBIN=build/$model/nds4nspire.elf; fi
 mkdir -p "build/speed-arm/runs/$LABEL" build/bench || exit 1
 runs=()
 pids=()
@@ -51,10 +69,12 @@ while read -r name rom frames measure args; do
     case "$name" in ''|'#'*) continue;; esac
     if [ $# -gt 0 ] && ! printf '%s\n' "$@" | grep -Fx -- "$name" >/dev/null; then continue; fi
     [ "$args" = - ] && args=
+    config=$CONFIG
+    case " $args " in *" $SHIPPED_ARGS "*) ;; *" jit="*) config=;; *) args="$args $SHIPPED_ARGS";; esac
     if (( ${#pids[@]} - next >= JOBS )); then wait_scene; fi
     echo "$name: $frames frames, timing $measure-$((frames - 1))"
     # shellcheck disable=SC2086
-    NDS_BENCH_PREBUILT=1 NDS_BENCH_BUILD="$BENCH_BUILD" tools/speed/calc_speed.sh "$LABEL/$name" "$ROMS/$rom" "$frames" "$measure" $args > "build/speed-arm/runs/$LABEL/$name.log" 2>&1 &
+    NDS_BENCH_PREBUILT=1 NDS_BENCH_BUILD="$BENCH_BUILD" NDS_BENCH_CONFIG="$config" tools/speed/calc_speed.sh "$LABEL/$name" "$ROMS/$rom" "$frames" "$measure" $args > "build/speed-arm/runs/$LABEL/$name.log" 2>&1 &
     pids+=("$!")
     runs+=("build/speed-arm/runs/$LABEL/$name")
 done < <(cat $SCENES)
@@ -71,4 +91,5 @@ table=$(python3 tools/speed/speed_report.py --table "${runs[@]}") || exit 1
 printf '%s\n' "$table" | tee "build/bench/$LABEL.txt"
 # the same runs as CSV, one row per scene (tools/speed/scoreboard.py csv: the scoreboard's columns)
 python3 -I tools/speed/scoreboard.py csv "${runs[@]}" > "build/bench/$LABEL.csv" || exit 1
+exit 0   # (inside the braces: bash must not read on in a file edited meanwhile)
 }

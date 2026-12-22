@@ -32,7 +32,9 @@ MHZ = 396.0
 CPI = 2.58
 # The settings outside the scene lines that the numbers depend on; scoreboard.sh enforces them and the digest covers
 # them, so changing one also needs a new config name
-FIXED = 'ENGINE=core TIMINGS=fill=118,write=6,word=6,writeback=60 CPI=2.58 MHZ=396 LAYOUT_SEED='
+FIXED = ('ENGINE=core PGO=1 TIMINGS=fill=150,write=6,word=3,writeback=30,fastfill=26,tlb=1,tlbsec=10,tlbpage=110,'
+         'tlbspage=20,ifill=200,clockcost=80,lcdperiod=3000,lcdbusy=200,tlbsdram=407,scatter=28 CPI=2.58 MHZ=396 '
+         'LAYOUT_SEED=')
 COLUMNS = ['config', 'commit', 'date', 'setup', 'scene', 'frames', 'model_ms', 'model_ms_p95', 'host_insns', 'imiss',
            'dmiss']
 METRICS = COLUMNS[5:]
