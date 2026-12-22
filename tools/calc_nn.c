@@ -10,7 +10,7 @@
  *   calc_nn many N                  for testing the link: N connections in one run of this tool
  *
  * CALC_NN_CHUNK: a result's bytes asked for in one answer (default 240, one small link packet; up to 1400 on a
- * CX II: one answer of 309 bytes arrived whole, 2026-12-21).
+ * CX II: answers of that length arrived whole, 2026-12-21).
  * CALC_NN_WAIT: seconds the handshake or one answer may take (default 15, 0 no limit). What comes after the command's
  * work is done (the disconnect) gets 5 at most, and running out of them does not change the exit code.
  * CALC_NN_TRACE: the steps to standard error ([init], [write], [read]): where a call that never returns was.

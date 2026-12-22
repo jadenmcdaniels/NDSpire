@@ -219,12 +219,12 @@ In the order a first run answers them. Each has a row in the log.
    came back, with the new result's seq, twice.* A job takes the calculator off the bus and puts it back. `calc_nn
    status` after it: the same service, with the new result's seq. If not, the server must stop and start the
    service round a job.
-6. **Do answers over 254 bytes arrive?** *One of 309 bytes did (2026-12-21), the same bytes. Nothing longer was
-   tried: no result was longer.* `CALC_NN_CHUNK=1400 build/pc/calc_nn result`, compared with the 240-byte
+6. **Do answers over 254 bytes arrive?** *Yes (2026-12-21): a result of 4870 bytes in answers of up to 1413, the same
+   bytes as in 240-byte pieces.* `CALC_NN_CHUNK=1400 build/pc/calc_nn result`, compared with the 240-byte
    read of the same result.
-7. **Does stopping the service work?** *In part (2026-12-21): at the idle quit `TI_NN_StopService` answered 1 with no
-   callback left, both times it was looked at, and the server could be started again. A ping after the quit was not
-   tried.* After Esc: the calculator returns to its file browser, and a `calc_nn ping`
+7. **Does stopping the service work?** *Yes (2026-12-21): `TI_NN_StopService` answered 1 with no callback left each time
+   it was looked at, the server could be started again, and a ping after the quit was not answered while the file link
+   was.* After Esc: the calculator returns to its file browser, and a `calc_nn ping`
    then fails cleanly instead of reaching freed code.
 
 Answered since the first version (see the table of facts): which function `TI_NN_StartService` reaches, what the
@@ -269,6 +269,10 @@ instead of three, and has not run on a calculator. A "session" below is one run 
 | 2026-12-21 | E, same start | `CALC_NN=1 tools/calc_run.sh`, 60 frames | PASS in 46 s, 298 bytes, `all=cfa36105` as in the run of A | |
 | 2026-12-21 | E, same start | the same, 120 frames with `hash=all` | PASS in 70 s, 4870 bytes whole over the channel; its 65 file names were deleted by the server (17 left at a first look, 0 at the next) | the request `'D'` |
 | 2026-12-21 | F: E with the draining on from the start | 150 pings, `drain 0`, then pings | all 150 answered (`count_events1262_calls1345`); with it off the 62nd was not | the link's limit: shown |
+| 2026-12-21 | G: F with the second review's fixes (protocol 2) | `CALC_NN=1 tools/calc_run.sh`, 120 frames with `hash=all` | PASS in 72 s, 4870 bytes, the frames' hashes as in the run of E; no file name of it left | |
+| 2026-12-21 | G, same start | `CALC_NN_CHUNK=1400 calc_nn result` | the same 4870 bytes | 6: yes, up to 1413 bytes |
+| 2026-12-21 | G, same start | one job file with a fixed `job_id`, sent twice by `nspire-link put` | ran both times (`jobs 2`, `jobs 3`) | |
+| 2026-12-21 | G, same start | `--quit`, then `calc_nn ping`, then a listing | `i10_o10`, `st1`; the ping was not answered (5 s), the listing was | 7: yes |
 
 Testing stopped there at the person's word. The calculator was left with build C in `/nds` and the server running
 (it quits after 900 s without the PC, or at Esc).
@@ -311,8 +315,8 @@ out from these numbers, not read in the OS.
 6. **The server leaves a file name at its exit** when the service was on (`ndspire_autotest_nnq_...`: the callbacks'
    counters). The next `CALC_NN=1` run shows and deletes it. To be taken out with the other diagnostics (`nn_note`,
    `nnheal`, `calc_nn pad` and `many`) once the limit is understood.
-7. **Not run on a calculator yet:** a job sent both ways (the copy dropped), `link_busy`, a result over 64 KB, an
-   answer over 309 bytes, two callbacks at once, `calc_nn many`, a service that is not stopped at the exit (`nl_set_resident`).
+7. **Not run on a calculator yet:** a job sent both ways (the copy dropped), `link_busy`, a result over 64 KB,
+   two callbacks at once, `calc_nn many`, a service that is not stopped at the exit (`nl_set_resident`).
 
 ## If way A works: what to build next
 
