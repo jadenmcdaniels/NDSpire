@@ -277,7 +277,7 @@ int an_is_idle_loop(const an_rec_t *rec, int count, int thumb)
 }
 
 /* Return the number of decoded records, including any discarded by the loop-head cut. */
-static int an_scan(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm9, an_fetch_fn fetch, void *ctx)
+static int an_scan(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm9, an_fetch_fn fetch, void *ctx, int join)
 {
     uint32_t isize = thumb ? 2 : 4;
     int n = 0, zeros = 0;
@@ -314,7 +314,18 @@ static int an_scan(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm
         zeros = (thumb ? r->hw : r->word) == 0 ? zeros + 1 : 0;
         n++;
         if (zeros == 4) { b->end = AN_END_ZEROS; break; }
-        if ((r->flags & AF_BRANCH) && !(r->flags & AF_COND)) { b->end = AN_END_BRANCH; break; }
+        if ((r->flags & AF_BRANCH) && !(r->flags & AF_COND)) {
+            /* join: `Bcc +0; B +0; X` is X under cc; go on when X is there to be the block's next record */
+            uint32_t nx = addr + 4;
+            if (join && !thumb && n > 1 && n < AN_MAX_INSNS && !((nx ^ pc) & ~(AN_PAGE - 1)) &&
+                an_join_head(buf[n - 2].word, r->word)) {
+                an_rec_t t;
+                an_decode_arm(&t, fetch(ctx, nx, 4), nx, arm9);
+                if (an_join_body(&t)) continue;
+            }
+            b->end = AN_END_BRANCH;
+            break;
+        }
         if (r->flags & AF_SYSTEM) { b->end = AN_END_SYSTEM; break; }
     }
     b->count = (uint16_t) n;
@@ -328,14 +339,20 @@ static int an_scan(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm
 
 int an_scan_block(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm9, an_fetch_fn fetch, void *ctx)
 {
-    an_scan(b, buf, pc, thumb, arm9, fetch, ctx);
+    an_scan(b, buf, pc, thumb, arm9, fetch, ctx, 0);
+    return b->count;
+}
+
+int an_scan_join(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm9, an_fetch_fn fetch, void *ctx)
+{
+    an_scan(b, buf, pc, thumb, arm9, fetch, ctx, 1);
     return b->count;
 }
 
 int an_analyze(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm9, an_fetch_fn fetch, void *ctx)
 {
     b->idle = 0;
-    int scanned = an_scan(b, buf, pc, thumb, arm9, fetch, ctx);
+    int scanned = an_scan(b, buf, pc, thumb, arm9, fetch, ctx, 0);
     int n = b->count;
     /* Preserve per-record timing for the decoded tail as well as the retained block. */
     uint16_t prev_load = 0;

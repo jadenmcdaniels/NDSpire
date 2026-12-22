@@ -59,6 +59,7 @@ uint32_t blk_test_jit_io_thunk(void *c, int cpu, uint32_t a, int size, int store
 /* dec05 io7t: the CPU's live LDM / STM run thunks (jit.c jit_ioblk_try's), which blk_test_jit_thunks counts with the
  * single-access ones */
 uint32_t blk_test_jit_ioblk(void *c, int cpu);
+uint32_t *blk_test_gxq(void *c, int words);   /* jit_send: the GXFIFO word stage with `words` held; < 0: the next free word */
 /* dec05 arm7-io: the time moved on by `cycles` with no CPU running, the events due run in order (returns how many) */
 uint32_t blk_test_advance(void *c, uint32_t cycles);
 /* stage 6: a hot-zone count started (start 1) / ended with its promotions (0) / nothing (-1) on a CPU; returns the bytes

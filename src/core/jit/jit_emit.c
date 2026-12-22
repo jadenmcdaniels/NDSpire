@@ -1139,6 +1139,133 @@ static __attribute__((noinline)) uint32_t jit_sdk_emit(E *e, const jit_sdk_sig_t
     return decline;
 }
 
+/* join (analyze.h an_scan_join): records i, i + 1, i + 2 are `Bcc +0; B +0; X`, X's class one that is emitted under a
+ * condition. Then *x = X with the condition cc, and the triple is 3 static cycles (cc: the taken Bcc; not cc: 1 + 3 for the
+ * two branches, whose 4th cycle is the 1 of X's failed condition) and *x. The slice can only stop in or after X (forward
+ * branches are not check points), where the time and the next PC are the guest's. Returns X's class, 0 = no triple */
+static int jit_join_at(const interp_cpu_t *st, const interp_blk_t *b, uint32_t i, uint32_t count, interp_rec_t *x)
+{
+    if (!nds_cpu_join || b->thumb || i + 2 >= count || !an_join_head(b->rec[i].word, b->rec[i + 1].word)) return 0;
+    int cls = classify(st, b, i + 2);
+    if (b->rec[i + 2].cond != AL || !((1ull << cls) & (1ull << JC_ALU | 1ull << JC_MUL | 1ull << JC_MULL | 1ull << JC_LIT |
+                                                       1ull << JC_LDST | 1ull << JC_HALF | 1ull << JC_LDM | 1ull << JC_STM)))
+        return 0;
+    if (classify(st, b, i) != JC_B || classify(st, b, i + 1) != JC_B) return 0;   /* (jitnative masks) */
+    *x = b->rec[i + 2];
+    x->cond = b->rec[i].cond;
+    return cls;
+}
+
+/* ---- a word-send loop to the GXFIFO, in runs (JSDK_SEND) ----
+ * The block is the whole loop of MIi_CpuSend32, from its head:
+ *     cmp r0, ip;  ldmia r0!, {r2} LT;  str r2, [r1] LT;  blt head
+ * with each LT instruction as it is or as a joined triple (jit_join_at: Platinum's SDK). Returns the cycles of an iteration
+ * that goes on to the next one, 0 = another block. (MIi_CpuCopy16 to OAM is not worth a run: Platinum copies 2 halfwords a
+ * call, EXP-0102) */
+static uint32_t jit_send_match(interp_cpu_t *st, const interp_blk_t *b, uint32_t count)
+{
+    static const uint32_t body[2] = { 0x08B00004u, 0x05812000u };   /* ldmia r0!, {r2}; str r2, [r1] (without the condition) */
+    uint32_t i = 1, cy;
+    if (!(nds_jit_sdk & JSDK_SEND) || st->arm7 || b->thumb || jit_log_stores || !st->jit || !st->ctx || !st->ctx->slices ||
+        count < 4 || b->rec[0].word != 0xE150000Cu || classify(st, b, 0) != JC_ALU) return 0;
+    cy = jit_rec_cycles(st, &b->rec[0]);
+    for (uint32_t k = 0; k < 2; k++, i++) {
+        interp_rec_t xj;
+        const interp_rec_t *x;
+        if (i >= count) return 0;
+        x = &b->rec[i];
+        if (jit_join_at(st, b, i, count, &xj)) { x = &xj; i += 2; cy += 3; }
+        if (x->cond != 11 || (x->word & 0x0FFFFFFFu) != body[k] || classify(st, b, i) != (k ? JC_LDST : JC_LDM)) return 0;
+        cy += jit_rec_cycles(st, x);
+    }
+    if (i >= count || b->rec[i].cond != 11 || classify(st, b, i) != JC_B || (b->rec[i].word & 0x0F000000u) != 0x0A000000u ||
+        b->rec[i].imm != b->pc) return 0;
+    cy += 3;
+    if (cy > 32 || jit_sdk_slot(st->jit, (uint32_t) (b - st->blocks)) < 0 || !jit_io_thunk_ok(st, 0x04000208u)) return 0;
+    return cy;   /* (0x04000208: GXFIFO's page, which jit_epoch checks for every listed block) */
+}
+/* At P + 8, before the loop's translation: n whole iterations at once, then on into the translation at the loop's head,
+ * where they would have led. n is the least of the words left, the words to the end of the source's 16 KB page, the
+ * stage's room and the iterations after which the budget is still not negative (each one's blt is a check point), 0 when
+ * anything is not as the per-word path would find it at every one of them:
+ *   - r1 is GXFIFO, the direct I/O path is on, the stage is open with room, IF bit 21 set, IE & IF 0: the store thunk's
+ *     own tests (JIO_W_GXQ). No event runs between two check points that both pass, and the words change none of it;
+ *   - the source is word-aligned and its page read-fast in the TLB: what stub9_blkr tests.
+ *   - the block's own str has its stage thunk: jit.c switches the run on as it makes that thunk and off as it undoes it
+ *     (jit_send_gate). Without the thunk the first word goes through C, which writes Core::globalCycles (the ARM7's
+ *     slice can see that time) and the thunk's words do not.
+ * After them r0, r2, the stage's pointer and the budget are as the translation leaves them. The flags are dead at the
+ * head (its cmp writes NZCV; nothing here writes Q). r0-r3, lr scratch; r4, r5, r6 = guest r0, r1, r2 */
+static __attribute__((noinline)) void jit_send_emit(E *e, uint32_t cy)
+{
+    jit_out_t *o = e->o;
+    uint32_t out[10], nout = 0, sh = cy <= 16 ? 4 : 5;                     /* (budget / 16 or / 32: never too many) */
+#define OUT(c) do { out[nout++] = o->n | (uint32_t) (c) << 28; SW(e, 0); } while (0)
+    SW(e, 0xE2450301u);                                                    /* sub r0, r5, #0x04000000 */
+    OUT(14);                                                               /* P + 12: off; on: cmp r0, #0x400 (jit_send_gate) */
+    OUT(1);
+    SW(e, 0xE59B1000u | R11_OFF(jit_gxq));                                 /* ldr r1, [r11, #jit_gxq] */
+    SW(e, 0xE3110C01u);                                                    /* tst r1, #0x100: open with room */
+    OUT(0);
+    SW(e, 0xE59B0030u);                                                    /* ldr r0, [r11, #48]: guest ip, the end */
+    SW(e, 0xE0503004u);                                                    /* subs r3, r0, r4: the bytes left */
+    OUT(13);                                                               /* le */
+    SW(e, 0xE59B2000u | R11_OFF(jit_iep));                                 /* ldr r2, [r11, #jit_iep] */
+    SW(e, 0xE5920008u);                                                    /* ldr r0, [r2, #8]: irf lo */
+    SW(e, 0xE5922000u);                                                    /* ldr r2, [r2]: ie lo */
+    SW(e, 0xE3100602u);                                                    /* tst r0, #0x200000 */
+    OUT(0);
+    SW(e, 0xE1100002u);                                                    /* tst r0, r2 */
+    OUT(1);
+    SW(e, 0xE5DB0000u | R11_OFF(jit_iod));                                 /* ldrb r0, [r11, #jit_iod] */
+    SW(e, 0xE59BE000u | R11_OFF(tlb));                                     /* ldr lr, [r11, #tlb] */
+    SW(e, 0xE3500000u);                                                    /* cmp r0, #0 */
+    OUT(0);
+    SW(e, 0xE1A02724u);                                                    /* mov r2, r4, lsr #14 */
+    SW(e, 0xE79EE102u);                                                    /* ldr lr, [lr, r2, lsl #2]: the page's entry */
+    SW(e, 0xE1A00904u);                                                    /* mov r0, r4, lsl #18 */
+    SW(e, 0xE31E0001u);                                                    /* tst lr, #1: read-slow */
+    SW(e, 0x03140003u);                                                    /* tsteq r4, #3: unaligned */
+    OUT(1);
+    SW(e, 0xE2833003u);                                                    /* add r3, r3, #3: (the last word may end after ip) */
+    SW(e, 0xE2600000u);                                                    /* rsb r0, r0, #0 */
+    SW(e, 0xE1A00920u);                                                    /* mov r0, r0, lsr #18: bytes to the page's end, */
+    SW(e, 0xE3500000u);                                                    /* cmp r0, #0                       0 = all 16 KB */
+    SW(e, 0x03A00901u);                                                    /* moveq r0, #0x4000 */
+    SW(e, 0xE1530000u);                                                    /* cmp r3, r0 */
+    SW(e, 0x81A03000u);                                                    /* movhi r3, r0 */
+    SW(e, 0xE2610000u);                                                    /* rsb r0, r1, #0 */
+    SW(e, 0xE20000FCu);                                                    /* and r0, r0, #0xFC: the stage's room, 4 to 252 bytes */
+    SW(e, 0xE1530000u);                                                    /* cmp r3, r0 */
+    SW(e, 0x81A03000u);                                                    /* movhi r3, r0 */
+    SW(e, 0xE153000Cu | (sh - 2) << 7 | 0x40u);                            /* cmp r3, r12, asr #(sh - 2) */
+    SW(e, 0xC1A0304Cu | (sh - 2) << 7);                                    /* movgt r3, r12, asr #(sh - 2) */
+    SW(e, 0xE1B03143u);                                                    /* movs r3, r3, asr #2: n */
+    OUT(13);                                                               /* le */
+    SW(e, 0xE3CEE007u);                                                    /* bic lr, lr, #7 */
+    SW(e, 0xE08E0004u);                                                    /* add r0, lr, r4: the source */
+    SW(e, 0xE0844103u);                                                    /* add r4, r4, r3, lsl #2 */
+    SW(e, 0xE3A02000u | cy);                                               /* mov r2, #cy */
+    SW(e, 0xE00E0392u);                                                    /* mul lr, r2, r3 */
+    SW(e, 0xE04CC00Eu);                                                    /* sub r12, r12, lr */
+    SW(e, 0xE3130001u);                                                    /* tst r3, #1 */
+    SW(e, 0x14906004u);                                                    /* ldrne r6, [r0], #4 */
+    SW(e, 0x14816004u);                                                    /* strne r6, [r1], #4 */
+    SW(e, 0xE1B030A3u);                                                    /* movs r3, r3, lsr #1 */
+    SW(e, 0x0A000003u);                                                    /* beq 2f */
+    SW(e, 0xE8B00044u);                                                    /* 1: ldmia r0!, {r2, r6} */
+    SW(e, 0xE2533001u);                                                    /* subs r3, r3, #1 */
+    SW(e, 0xE8A10044u);                                                    /* stmia r1!, {r2, r6} */
+    SW(e, 0x1AFFFFFBu);                                                    /* bne 1b */
+    SW(e, 0xE58B1000u | R11_OFF(jit_gxq));                                 /* 2: str r1, [r11, #jit_gxq] */
+#undef OUT
+    for (uint32_t k = 0; k < nout; k++) {
+        uint32_t at = out[k] & 0x0FFFFFFFu;
+        if (at < o->max) o->w[at] = jit_enc_b(out[k] >> 28, 0, o->addr + 4 * at, HERE(e));
+    }
+    o->sdk = 1;
+}
+
 uint32_t jit_emit_block(interp_cpu_t *st, const interp_blk_t *b, uint32_t count, jit_out_t *o)
 {
     E es, *e = &es;
@@ -1157,6 +1284,7 @@ uint32_t jit_emit_block(interp_cpu_t *st, const interp_blk_t *b, uint32_t count,
     {
         const jit_sdk_sig_t *g = o->nosdk ? 0 : jit_sdk_find(st, b, count);   /* sdk-leaf: the intrinsic, then its return (i) */
         if (g) { sdk_decl = jit_sdk_emit(e, g); i = count - 1; }
+        else if (!o->nosdk) { uint32_t cy = jit_send_match(st, b, count); if (cy) jit_send_emit(e, cy); }
     }
     /* r0 never survives a call. The only exceptions below seed it
      * afresh after a completed load. All state writes are retained. */
@@ -1168,6 +1296,18 @@ uint32_t jit_emit_block(interp_cpu_t *st, const interp_blk_t *b, uint32_t count,
         if (o->recoff) o->recoff[i] = (uint16_t) o->n;         /* jit-dense: the map's record offsets (measurement) */
 #endif
         int cls = classify(st, b, i);
+        interp_rec_t xj;
+        if (cls == JC_B) {
+            int k = jit_join_at(st, b, i, count, &xj);
+            if (k) {
+#ifndef _TINSPIRE
+                if (o->recoff) o->recoff[i + 1] = o->recoff[i + 2] = (uint16_t) o->n;
+#endif
+                e->pend += 3u << e->sh;
+                o->native += 2;
+                cls = k; x = &xj; i += 2;
+            }
+        }
         if (!(nds_jit_memreg & JMR_TEMP) || st->arm7 ||
             (cls != JC_ALU && cls != JC_LDST && cls != JC_HALF)) e->temp = -1;
         uint32_t op = rec_op(x);

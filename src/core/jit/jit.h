@@ -88,7 +88,8 @@ extern int nds_jit_fmt;                 /* dec06 jitfmt (jitfmt=MASK, default JF
 extern int nds_jit_sdk;                 /* sdk-leaf (sdkleaf=MASK, default JSDK_ALL): known NitroSDK leaf routines done whole
                                          * by a helper when their every word matches (jit_emit.c jit_sdk_sigs) */
 #define JSDK_IRQ  1u                    /* the interrupt-mask leaves (OS_EnableIrqMask & co., jit_emit.c jit_sdk_emit) */
-#define JSDK_ALL  JSDK_IRQ
+#define JSDK_SEND 2u                    /* a word-send loop to the GXFIFO moves runs into the stage (jit_emit.c jit_send_emit) */
+#define JSDK_ALL  (JSDK_IRQ | JSDK_SEND)
 extern int nds_jit_x;                   /* stage 3 (jitx=MASK, default all): 1 per-site I/O thunks, 2 the ARM7's stores to
                                          * its WRAM pages with code (code-page thunks, single and block), 4 msr cpsr_c in the
                                          * stubs (stub_msrcf; with mode changes since step 5), 8 LDM/STM runs to I/O

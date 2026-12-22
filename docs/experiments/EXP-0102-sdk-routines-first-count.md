@@ -1,19 +1,82 @@
 ---
 id: EXP-0102
-title: "Common Nintendo SDK routines run natively: a first count, and where to go next"
-status: measured
+title: "Common Nintendo SDK routines run natively: the count, and the one loop that was worth building"
+status: partial
 area: jit
 date: 2026-12-22
 branch: sdk-count
 bar: 2 ms a frame to gain, or step 3 is not built as a whole
-result: "About 2.5 ms a frame is spent in the candidate routines on Platinum's long walk; an estimated 1.0 to 1.3 ms of it can go, under the bar. Next: a fresh count, then the copy loops as a general JIT change"
+predicted: "0.4 ms a frame on Platinum from the copy loops (a goal set from the first count, not a what-if)"
+result: "0.39 to 0.43 ms on three of four Platinum scenes at two memory layouts, ratio 1.0; plat-bag, NSMB and Mario Kart gain nothing. All of it is the word-send loop. Under the 2 ms bar: step 3 stops here"
 ---
 
 Step 3 of the plan "Platinum at 60 with no frameskip": recognise SDK routines that many games share and run native
-code in place of their translation. The plan says to count first and to build only for 2 ms a frame or more. This is a
-first count from an existing profile. Nothing was built.
+code in place of their translation. The plan says to count first and to build only for 2 ms a frame or more. The first
+count, from an existing profile, put the likely gain at 1.0 to 1.3 ms. The copy loops were built anyway, to see.
 
-## The count
+## What was built
+
+| Target | Outcome |
+|---|---|
+| `MIi_CpuSend32`, words to the 3D engine | **Kept: about 0.4 ms a frame** |
+| A branch around one instruction, joined into its block (any game) | Kept: no gain alone (+0.9 to -0.03%). The send run also takes the loop in this form |
+| `MIi_CpuCopy16` to sprite memory | Built and removed: no gain. Platinum copies about 2 halfwords a call |
+| Setup of the 3D send; interrupts off / on | Not built (goals 0.3 and 0.1 ms) |
+
+- **The send run** (`src/core/jit/jit_emit.c` `jit_send_match`, `jit_send_emit`). At the loop's head, whole iterations go
+  at once: as many as the words left, the source page, the 3D word stage and the time slice allow. It matches the
+  loop's exact instructions, with Platinum's branches or with conditional instructions.
+- **Switches**: `join=0|1`, and bit 2 of `sdkleaf=` for the send run. Both are on by default.
+- EXP-0082's cap of 0.48 ms on sending 3D words in bulk no longer holds as it was reasoned: the words now go to a stage
+  in memory first. The gain is still close to it.
+
+## Result
+
+Model ms a frame, the same program with both parts off and on, in the normal link order and a shuffled one
+(`LAYOUT_SEED=1`):
+
+| Scene | Off | On | Gain | Gain, second layout |
+|---|---:|---:|---:|---:|
+| platinum | 25.842 | 25.453 | **0.39** | **0.41** |
+| plat-walk-long | 19.859 | 19.447 | **0.41** | **0.43** |
+| plat-door | 15.905 | 15.516 | **0.39** | **0.38** |
+| plat-bag | 8.347 | 8.362 | -0.02 | -0.01 |
+| nsmb | 25.697 | 25.686 | 0.01 | 0.02 |
+| mkds | 100.770 | 100.842 | -0.07 | -0.06 |
+
+Predicted / measured: 0.4 / 0.39 to 0.43 ms, ratio 1.0, on the three Platinum scenes that draw 3D.
+
+**Against `main` the branch gains less, and two scenes are slower:**
+
+| Scene | main | Branch | Change | Noise band |
+|---|---:|---:|---:|---:|
+| platinum | 25.648 | 25.453 | -0.76% | 0.33% |
+| plat-walk-long | 19.768 | 19.447 | -1.62% | 0.39% |
+| plat-door | 15.787 | 15.516 | -1.72% | 0.47% |
+| plat-bag | 8.305 | 8.362 | **+0.69%** | 0.36% |
+| nsmb | 25.616 | 25.686 | +0.27% | 0.61% |
+| mkds | 100.421 | 100.842 | **+0.42%** | 0.36% |
+
+- **Mario Kart: the lost profile.** `analyze` and `interp` changed, so their GCC profile no longer matches and they are
+  built without it. With no profile on either side Mario Kart is level (+0.05%).
+- **plat-bag: code placement.** It stays slower without a profile (+1.24%), yet runs 0.2% fewer instructions. Most of the
+  extra time is in functions that execute exactly as many instructions as on `main` (`sram_io_check`,
+  `Dma::transfer`). What moved them was not looked for.
+- The two comparisons without a profile were made just before the last change to the run's on / off switch.
+
+## Checks
+
+- **Same output, off against on:** pictures, sound and two save states each on all six scenes.
+- **Lockstep:** 11 scenes, 0 diverged. Its programs log every store, and the send run steps aside for that log, so
+  this covers the join. The send run rests on the identity runs above and on the suite `jit_send`.
+- **Unit tests:** 74 suites, 0 failed (`noods_memmap` skipped, it needs the reference tree). New suite `jit_send`.
+- **Independent review: three rounds, two timing defects found and fixed.** Both let the run start before the loop's own
+  store had its direct path. That skipped a write of the emulated time, which can move an ARM7 interrupt. The run is now
+  switched on only while that store has it (`jit_send_gate`). The last round found nothing.
+- **Not covered:** no test promotes a block to on-chip memory with the run on; the review found it safe by reading.
+  Nothing has run on the calculator yet.
+
+## The first count
 
 Model ms a frame, CPU side only (translated code, stubs, C helpers); 3D engine, sound and other device work is left out.
 It is the time spent in the routines, **not the saving**.
@@ -46,27 +109,24 @@ It is the time spent in the routines, **not the saving**.
   block that owns the time. They add up to the model's frame. A second profile of the same run did not (64.3 against
   54.7 ms) and was not used.
 
+## The second count
+
+On current `main` with `tools/calib/measured_timings.txt`, `platinum` (300 frames) and `plat-walk-long` (256 frames). The
+profiler accepts the timings, and its instructions and cycles equal the plain run's exactly. On a drawing frame of
+`platinum`:
+
+| Loop | Work | Cost each | Time |
+|---|---:|---:|---:|
+| `MIi_CpuSend32` | 3,391 words | 98 cycles | 0.84 ms |
+| `MIi_CpuCopy16` to sprite memory | 988 halfwords | 150 cycles | 0.37 ms |
+
+The other groups were not sized again, and plat-door, plat-bag, NSMB and Mario Kart were not counted.
+
 ## Where to go
 
-1. **Count again on current `main`.** Four Platinum scenes, NSMB and Mario Kart, with `tools/calib/measured_timings.txt`.
-   Check first that the profiler accepts those timings and that its totals match the model. Size each target below with
-   a what-if.
-2. **Copy loops, as a general JIT change (goal 0.4 ms).** Join a branch around one instruction into its block. No SDK
-   signature is needed, so any game with that shape gains.
-3. **Setup of the 3D send (goal 0.3 ms).** `OS_SetIrqFunction`, `OS_GetIrqFunction` and the send's bookkeeping. One entry
-   per SDK version.
-4. **D as an SDK routine (goal 0.1 ms).** Small, but the same code is in all 8 games.
-5. **Then guest memory through the memory unit (plan step 4).** Estimated at 2.9 ms on a drawing frame and 1.8 on a light one
-   (EXP-0063), for every game. Go there directly if the new count stays under 2 ms, after item 2 at most.
+1. **Stop step 3 here.** The two parts not built had goals of 0.3 and 0.1 ms. With them the total would be about 0.8 ms.
+2. **Guest memory through the memory unit (plan step 4)** is next: estimated at 2.9 ms on a drawing frame and 1.8 on a
+   light one (EXP-0063), for every game.
+3. **Before a release:** retrain the profile (`tools/calib/pgo.py --export`), then bench plat-bag and Mario Kart again.
 
-Not worth another try as they were: interrupt entry and return (EXP-0065, EXP-0084, EXP-0097), and 3D words sent in bulk
-(EXP-0068 was slower, EXP-0082 was capped at 0.48 ms).
-
-Any build keeps pictures, sound, save states and guest timing identical, has a runtime switch, and must beat the noise
-band at two memory layouts with NSMB and Mario Kart no slower. JIT output changes get an independent review before they
-run on the calculator.
-
-## Open decision
-
-If the new count stays under 2 ms: stop step 3, or still build the copy loops? Recommended: build the copy loops only,
-then go to step 4.
+Not worth another try as they were: interrupt entry and return (EXP-0065, EXP-0084, EXP-0097).

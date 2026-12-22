@@ -2438,6 +2438,19 @@ extern "C" uint32_t blk_test_jit_io_thunk(void *p, int cpu, uint32_t a, int size
     int cls = 0;
     return jit_io_thunk(&BlkGlue::ctx(c)->cpu[cpu], a, size, store, &cls);
 }
+/* jit_send: the ARM9's GXFIFO word stage of a test core, taken as if the engine had recorded: `words` held (63: closed), the
+ * engine not told (gxqOpen 0: nothing delivers them), returns its first word; words < 0: returns the next free word */
+extern "C" uint32_t *blk_test_gxq(void *p, int words)
+{
+    Core *c = (Core *) p;
+    interp_cpu_t *st = &BlkGlue::ctx(c)->cpu[0];
+    if (words < 0) return st->jit_gxq;
+    c->gpu3D.gxqSeen = 2;
+    if (!c->gpu3D.gxqBuf && !c->gpu3D.gxqAttach(&st->jit_gxq, gxq_jit_flush)) return nullptr;
+    c->gpu3D.gxqOpen = 0;
+    st->jit_gxq = c->gpu3D.gxqBuf + words;
+    return c->gpu3D.gxqBuf;
+}
 /* dec05 io7t (review2-dec05-E2 N1): a test core's CPU's live LDM / STM run thunks (jit.c jit_test_ioblk) */
 extern "C" uint32_t blk_test_jit_ioblk(void *p, int cpu)
 {

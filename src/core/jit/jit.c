@@ -1297,10 +1297,28 @@ static void jit_thk_compact(struct jit_cpu *j)
     (void) j;
 #endif
 }
+/* a GXFIFO store site gets (on) or loses its stage thunk: when it is the str of the word-send loop whose run is at its
+ * block's head (jit_emit.c jit_send_emit), the run is switched on or off: its second word, P + 12, is `cmp r0, #0x400`
+ * or a branch past the run, to where the bne after it goes. (A copy that is no longer its block's is not found: its
+ * entries are patched, nothing reaches the run.) */
+static __attribute__((noinline)) void jit_send_gate(struct jit_cpu *j, uint32_t site, int on)
+{
+    uint32_t bi;
+    const jit_blk_t *jb = jit_block_at(j, site, &bi);
+    if (!jb || jb->dead || jb->len < 28 || jb->nsites < 2) return;
+    /* (the loop's own str, the block's second call site after its ldm: code after the loop may store there too) */
+    if (((const jit_site_t *) (const void *) &j->meta[jb->meta])[1].off != site + 4 - jb->code) return;
+    const uint32_t *w = jit_ptr(j, jb->code);
+    if (w[2] != 0xE2450301u || w[4] >> 24 != 0x1Au || w[5] != (0xE59B1000u | (uint32_t) offsetof(interp_cpu_t, jit_gxq))) return;
+    uint32_t off = 0xEA000000u | ((w[4] + 1u) & 0x00FFFFFFu);
+    if (w[3] != off && w[3] != 0xE3500B01u) return;
+    jit_patch(j, jb->code + 12, on ? 0xE3500B01u : off);
+}
 static void jit_thunk_undo(struct jit_cpu *j, jit_thunk_t *t)
 {
     if (!t->site) return;
     jit_patch(j, t->site, t->word);
+    if (t->addr == 0x04000400u && !t->type) jit_send_gate(j, t->site, 0);   /* (before a kill's entry patches) */
     struct jit_sitec *c = &j->sc[((t->site + 4) >> 2) & (JIT_SC_N - 1)];
     if (c->lr == t->site + 4) c->tk &= (uint8_t) ~1u;   /* (the site may get a thunk again later) */
     t->site = 0;
@@ -1414,6 +1432,7 @@ static __attribute__((noinline)) void jit_thunk_try(interp_cpu_t *st, const stru
     if (!n || !jit_b_reach(at, t)) return;
     jit_thk_commit(j, in_zone, 4 * n);
     j->thk[j->nthk].site = at; j->thk[j->nthk].word = word; j->thk[j->nthk].addr = addr; j->thk[j->nthk].type = 0; j->thk[j->nthk].blk = 0;
+    if (inl == JIO_W_GXQ && !fnum && addr == 0x04000400u) jit_send_gate(j, at, 1);
     j->nthk++;
     jit_patch(j, at, jit_enc_b(14, 1, at, t));
     j->s.thunks++;

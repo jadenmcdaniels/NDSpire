@@ -336,6 +336,7 @@ const uint8_t *interp_host(const interp_cpu_t *st, uint32_t addr);   /* fetch ho
  * on a page the block is listed in is decoded as a constant; nds_cpu_litfold 0 turns the rule off (both the slice
  * interpreter and the JIT follow the records). interp_blk_lits_ok: the literals still map where they were read. */
 extern int nds_cpu_litfold;
+extern int nds_cpu_join;       /* 1 (default) = blocks under the JIT go on through `Bcc +0; B +0; X` (analyze.h an_scan_join) */
 const uint8_t *interp_g_rhost(interp_cpu_t *st, uint32_t addr);       /* glue: the data map's host pointer or NULL (no fill, no side effect) */
 int interp_blk_lits_ok(interp_cpu_t *st, const interp_blk_t *b);
 void interp_exception(interp_cpu_t *st, uint32_t vector, uint32_t lr);   /* NooDS exception() without HLE */
