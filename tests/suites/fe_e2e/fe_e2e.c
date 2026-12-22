@@ -111,17 +111,17 @@ static int fej(const char *log, const char *args, const char *script)
     return run(cmd);
 }
 /* "memory: the open needs N KB more (... jit J, ..." of a log: N, and J in KB */
-static unsigned geom_kb_of_log;   /* geom2: the geometry skip's heap in the last need_of's line (KB) */
+static unsigned geom_kb_of_log, dl_kb_of_log;   /* geom2: the geometry skip's heap in the last need_of's line (KB); the display-list cache's */
 static void need_of(const char *log, unsigned *kb, unsigned *jit_kb)
 {
     FILE *f = fopen(log, "r");
     char line[512];
     *kb = *jit_kb = 0;
     while (f && fgets(line, sizeof line, f)) {
-        unsigned a, c, e, b, j, r, s, u, g;
+        unsigned a, c, e, b, j, r, s, u, g, d;
         if (sscanf(line, "memory: the open needs %u KB more (core %u, extra %u, block caches %u, jit %u, 3d arena %u, save %u, "
-                   "usb drive %u; geometry skip %u", &a, &c, &e, &b, &j, &r, &s, &u, &g) == 9) {
-            *kb = a; *jit_kb = j >> 10; geom_kb_of_log = g >> 10;
+                   "usb drive %u; geometry skip %u; display lists %u", &a, &c, &e, &b, &j, &r, &s, &u, &g, &d) == 10) {
+            *kb = a; *jit_kb = j >> 10; geom_kb_of_log = g >> 10; dl_kb_of_log = d >> 10;
         }
     }
     if (f) fclose(f);
@@ -376,7 +376,7 @@ static void jit_checks(void)
     CHECK(need > 10000 && jit_kb > 2560 && gkb == 456); /* (geom3: the recordings, the matrix and state logs) */
     program_with(JIT_ON);
     char a[256];
-    snprintf(a, sizeof a, GAME "--heap-kb %u", need - gkb - 1);
+    snprintf(a, sizeof a, GAME "--heap-kb %u", need - gkb - dl_kb_of_log - 1);
     CHECK(fej("short", a, "jit_short") == 0);
     CHECK(!has_in(J "/short.log", "script: FAILED"));
     CHECK(has_in(J "/short.log", "memory: this game opens without the fast cpu"));
@@ -520,7 +520,7 @@ static void test_geomskip(void)
     need_of(G "/on.log", &need, &jit_kb);
     CHECK(need > 10000 && geom_kb_of_log == 456);
     char cmd[1024];
-    snprintf(cmd, sizeof cmd, FEG("noheap", "--heap-kb %u"), need - 1);
+    snprintf(cmd, sizeof cmd, FEG("noheap", "--heap-kb %u"), need - dl_kb_of_log - 1);
     CHECK(run(cmd) == 0);
     CHECK(!has_in(G "/noheap.log", "script: FAILED"));
     CHECK(has_in(G "/noheap.log", "memory: no room for the geometry skip: it is off for this game"));

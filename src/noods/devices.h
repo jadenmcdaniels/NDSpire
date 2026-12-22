@@ -145,6 +145,9 @@ int noods_prof_tasks(int on);
  * the core allocates (malloc) at the first skipped frame: two command recordings, the matrix and state logs, 456 KB; no skip if
  * it cannot. */
 uint32_t nds_geom_skip_heap_bytes(void);
+/* the 3D engine's display-list cache (gpu_3d.cpp dlAlloc): one block taken at the first display list, 443 KB; off until
+ * the next open when it is not there (about 2 ms a Platinum frame slower, EXP-0099), counted in nds_dl_nomem */
+uint32_t nds_dl_cache_heap_bytes(void);
 /* geom2 counters since the core opened: swaps; swaps of lists left unbuilt; leaving skip mode (in: the frame being
  * built, also when nothing was recorded yet: no work) and replays of swapped-out lists (out); commands replayed;
  * RAM_COUNT reads and those that built a skipped list; recordings that filled up; snapshots taken; allocations that

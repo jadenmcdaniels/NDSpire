@@ -19,6 +19,7 @@ uint32_t nds_jit_heap_bytes(void) __attribute__((weak));
 uint32_t blk_heap_bytes_for(int jit) __attribute__((weak));
 uint32_t nds_geom_skip_heap_bytes(void) __attribute__((weak));   /* geom2 (devices.h) */
 uint32_t sram_open_heap_bytes(void) __attribute__((weak));       /* M7 (src/core/sram/sram.h): the mover's copies at the open */
+uint32_t nds_dl_cache_heap_bytes(void) __attribute__((weak));     /* the display-list cache (devices.h) */
 extern int nds_cpu_jit __attribute__((weak));
 
 /* Measured (tests/suites/heap_probe, arm-qemu, CPU=block, 2026-11-28; again on master ba5e353 with CPU stage 2 and
@@ -81,6 +82,7 @@ void heap_need_compute(heap_need *h, uint32_t cache_bytes, uint32_t save_bytes, 
     h->r3d = r3d_fast ? r3df_arena_bytes() : 0;
     h->drive = 0;
     h->geom = 0;
+    h->dl = 0;
     /* review-sram1 (fourth pass): the mover's own copies at the open (On 8 KB, On 2 80 KB; with the hot stretch made at
      * this open 32 / 68 KB more), no longer out of CORE_EXTRA's margin */
     h->sram = sram_open_heap_bytes ? sram_open_heap_bytes() : 0;
@@ -93,6 +95,13 @@ void heap_need_add_geom(heap_need *h)
     h->geom = nds_geom_skip_heap_bytes ? nds_geom_skip_heap_bytes() : 0;
     h->rest += h->geom;
     h->total += h->geom;
+}
+
+void heap_need_add_dl(heap_need *h)
+{
+    h->dl = nds_dl_cache_heap_bytes ? nds_dl_cache_heap_bytes() : 0;
+    h->rest += h->dl;
+    h->total += h->dl;
 }
 
 void heap_need_add_drive(heap_need *h, int game_on_drive, uint32_t open_room)
@@ -108,8 +117,9 @@ int heap_probe(const heap_need *h, uint32_t limit_kb)
     enum { PIECES = 32 };
     void *core = probe_alloc(h->core), *big = h->blk_largest ? probe_alloc(h->blk_largest) : NULL, *piece[PIECES];
     void *arena9 = h->jit_largest ? probe_alloc(h->jit_largest) : NULL, *arena7 = h->jit_second ? probe_alloc(h->jit_second) : NULL;
-    int ok = core && (!h->blk_largest || big) && (!h->jit_largest || arena9) && (!h->jit_second || arena7), n = 0;
-    uint32_t left = h->rest - h->core - h->blk_largest - h->jit_largest - h->jit_second;
+    void *dl = h->dl ? probe_alloc(h->dl) : NULL;
+    int ok = core && (!h->blk_largest || big) && (!h->jit_largest || arena9) && (!h->jit_second || arena7) && (!h->dl || dl), n = 0;
+    uint32_t left = h->rest - h->core - h->blk_largest - h->jit_largest - h->jit_second - h->dl;
     while (ok && left && n < PIECES) {
         uint32_t s = left < (1u << 20) ? left : (1u << 20);
         if (!(piece[n] = probe_alloc(s))) { ok = 0; break; }
@@ -118,6 +128,7 @@ int heap_probe(const heap_need *h, uint32_t limit_kb)
     }
     if (left) ok = 0;
     while (n) free(piece[--n]);
+    free(dl);
     free(arena7);
     free(arena9);
     free(big);

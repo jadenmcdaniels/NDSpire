@@ -250,6 +250,8 @@ def calc_settings(run, test):
     sram = SRAM.get(moved.group(1)) if moved else None
     if sram in (1, 2) and not int(moved.group(2)):
         sram = 0
+    elif sram == 2 and "left out" in moved.group(3):
+        sram = "2 in part"   # (a region in a megabyte the OS keeps: neither of the model's levels)
     elif sram in (2, 4) and "level 2: " in moved.group(3):
         sram -= 1   # (On 2 -> On, Test 2 -> Test)
     return {

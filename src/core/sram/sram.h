@@ -19,6 +19,7 @@ extern "C" {
  * level 2's tables the same way (after level 1's, as level 2). Read by sram_start and at every
  * nds_core_open (the hot stretch follows it there: mapped once, left until the program quits or the switch changes). */
 extern int nds_sram;
+extern uint32_t nds_sram_avoid;  /* measurement knob (headless sramavoid=MASK): regions of level 2's dynamic mapping left out */
 extern uint32_t nds_sram_plan;   /* measurement knob (headless sramplan=MASK): 1 the ARM9 arena's pages, 2 the hot stretch */
 
 /* what may go to the SRAM, in order (the mover takes pages from the first region on while pages and tables last):

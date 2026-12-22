@@ -832,7 +832,7 @@ private:
     const uint32_t *dlOpenPtr = nullptr;
     bool      dlAllocFail = false;
     bool      recHasDlRef[2] = {};
-    bool dlAlloc();
+    bool dlAlloc(); public: static constexpr size_t DL_AGES = 1024 * sizeof(uint16_t); static constexpr size_t dlHeapBytes() { return (((size_t)DL_MAX_ENTRIES * sizeof(DlEntry) + 15) & ~15u) + (((size_t)DL_MAX_CHUNKS * sizeof(DlChunk) + 15) & ~15u) + (((size_t)DL_CMD_ARENA + 16 + 15) & ~15u) + (size_t)DL_WORD_ARENA * sizeof(uint32_t) + (size_t)DL_HASH_N * sizeof(uint16_t) + DL_AGES + sizeof(DlQuadBank); } private:   /* (dlAlloc's block, devices.h nds_dl_cache_heap_bytes. One line: the PGO profile of gpu_3d.cpp holds line numbers) */
     void dlCloseOpen();
     int  dlBuild(DlEntry *e, uint32_t srcAddr, uint32_t initPacked, const uint32_t *words, uint32_t nWords);
     void dlBuildFrustum(DlFrustum &f) const;

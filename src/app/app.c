@@ -1217,10 +1217,15 @@ static void message(const char *a, const char *b) { menu_message(a, b, 600); }
  * room (the free heap measured with the cache held: the shortfall in 256 KB steps, then 256 KB at a time) down to
  * MEM_CACHE_MIN_KB, first with the geometry skip and then without it (the skip is worth more than ROM cache above
  * 1 MB: it saves the geometry of every frame not drawn, the cache only file reads while a game loads); before, the
- * cache went from 4 MB to 1 MB at once (a calculator run: 1 MB where 3.7 MB fitted). Then "Not enough memory". */
+ * cache went from 4 MB to 1 MB at once (a calculator run: 1 MB where 3.7 MB fitted). Then "Not enough memory".
+ * Before those two, the 3D engine's display-list cache as well (443 KB in one block, taken at the first display list):
+ * uncounted, the ROM cache could take its room, and 3D games ran about 2 ms a frame slower without a word. It is given
+ * up before the ROM cache goes under MEM_CACHE_DL_KB. */
 uint32_t app_opt_heap_kb;
 #define MEM_CACHE_MIN_KB 1024u
 #define MEM_CACHE_STEP_KB 256u
+#define MEM_CACHE_DL_KB 2048u
+uint32_t nds_dl_cache_heap_bytes(void) __attribute__((weak));
 static uint32_t mem_limit_kb(void) { return app_opt_heap_kb ? app_opt_heap_kb : heap_model_limit_kb(); }
 static int memory_for(const char *path, int jit)
 {
@@ -1231,44 +1236,50 @@ static int memory_for(const char *path, int jit)
         if (s > 0) save = (uint32_t) s;
     }
     uint32_t asked = romsrc_cache_bytes() >> 10;
-    for (int with_geom = app_opt_geomskip != 0; with_geom >= 0; with_geom--) {
+    /* 2: the skip (when asked for) and the display-list cache, 1: the skip, 0: neither */
+    for (int stage = nds_dl_cache_heap_bytes ? 2 : app_opt_geomskip != 0; stage >= 0; stage--) {
+        int with_geom = stage && app_opt_geomskip;
+        uint32_t least = stage < 2 ? MEM_CACHE_MIN_KB : asked < MEM_CACHE_DL_KB ? asked : MEM_CACHE_DL_KB;
+        if (stage == 1 && !app_opt_geomskip) continue;
         if (!with_geom && geom_heap_bytes() == 0 && app_opt_geomskip) break;   /* (no skip in this core: tried once) */
         for (int tries = 0; tries < 32; tries++) {
             heap_need h;
             heap_need_compute(&h, romsrc_cache_bytes(), save, 1, jit);   /* every open is a fast-3D one (run_game_body) */
             heap_need_add_drive(&h, romsrc_on_drive(), devices_drive_open_room());
             if (with_geom) heap_need_add_geom(&h);   /* geom2: with the geometry skip's heap first */
+            if (stage == 2) heap_need_add_dl(&h);
             platform_log("memory: the open needs %u KB more (core %u, extra %u, block caches %u, jit %u, 3d arena %u, save %u, "
-                         "usb drive %u; geometry skip %u; cache %u KB taken; the drive's driver holds %u)", (unsigned) (h.rest >> 10),
+                         "usb drive %u; geometry skip %u; display lists %u; cache %u KB taken; the drive's driver holds %u)", (unsigned) (h.rest >> 10),
                          (unsigned) h.core, (unsigned) h.core_extra, (unsigned) h.blk, (unsigned) h.jit, (unsigned) h.r3d,
-                         (unsigned) save, (unsigned) h.drive, (unsigned) h.geom, (unsigned) (h.cache >> 10),
+                         (unsigned) save, (unsigned) h.drive, (unsigned) h.geom, (unsigned) h.dl, (unsigned) (h.cache >> 10),
                          (unsigned) devices_drive_mem_held());
             int ok = heap_probe(&h, mem_limit_kb());
             uint32_t cache_kb = h.cache >> 10;
             if (ok) {
                 if (!with_geom && app_opt_geomskip) platform_log("memory: no room for the geometry skip: it is off for this game");
+                if (stage < 2 && nds_dl_cache_heap_bytes) platform_log("memory: no room kept for the display-list cache");
                 if (cache_kb < asked) platform_log("memory: the ROM cache is %u KB (%u asked)", (unsigned) cache_kb, (unsigned) asked);
                 proflog_memory(h.rest >> 10, cache_kb, 1);   /* fe/prof1 */
                 geom_skip = h.geom != 0;
                 return 1;
             }
-            if (cache_kb <= MEM_CACHE_MIN_KB) break;
+            if (cache_kb <= least) break;
             /* how much is missing with the cache held (the free heap in 32 KB pieces): the cut is that, in 256 KB steps;
              * when the open's large blocks still do not fit, the next round cuts on (by the new shortfall or a step) */
             uint32_t need_kb = (h.rest + 1023) >> 10;
             uint32_t free_kb = app_opt_heap_kb ? app_opt_heap_kb : heap_free_kb_in(need_kb + MEM_CACHE_STEP_KB, 32);
             uint32_t cut = free_kb < need_kb ? need_kb - free_kb : MEM_CACHE_STEP_KB;
             cut = (cut + MEM_CACHE_STEP_KB - 1) / MEM_CACHE_STEP_KB * MEM_CACHE_STEP_KB;
-            uint32_t next = cache_kb > MEM_CACHE_MIN_KB + cut ? cache_kb - cut : MEM_CACHE_MIN_KB;
+            uint32_t next = cache_kb > least + cut ? cache_kb - cut : least;
             next = next / MEM_CACHE_STEP_KB * MEM_CACHE_STEP_KB;
-            if (next < MEM_CACHE_MIN_KB) next = MEM_CACHE_MIN_KB;
+            if (next < least) next = least;
             uint32_t got = romsrc_cache_shrink(next) >> 10;
             platform_log("memory: the ROM cache cut to %u KB (%u KB free with %u held, %u needed)", (unsigned) got,
                          (unsigned) free_kb, (unsigned) cache_kb, (unsigned) need_kb);
             if (got >= cache_kb) break;   /* (could not give memory back) */
         }
-        if (!with_geom) break;
-        /* without the skip: the cache as asked again (the open's rest is 464 KB smaller), cut again from there */
+        if (!stage) break;
+        /* with less: the cache as asked again, cut again from there */
         romsrc_close();
         if (romsrc_open(path, asked)) return 0;
     }

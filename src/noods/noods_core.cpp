@@ -805,6 +805,7 @@ extern "C" void noods_draw_stats(uint32_t *out)
     out[0] = g_core->gpu.strips565; out[1] = g_core->gpu.swapped565;
 }
 extern "C" uint32_t nds_geom_skip_heap_bytes(void) { return GEOM_REC_BYTES; }
+extern "C" uint32_t nds_dl_cache_heap_bytes(void) { return (uint32_t) Gpu3D::dlHeapBytes(); }
 extern "C" void noods_geom_stats(noods_geom_stats_t *out)
 {
     memset(out, 0, sizeof *out);
