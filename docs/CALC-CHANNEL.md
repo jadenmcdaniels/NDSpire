@@ -107,8 +107,8 @@ stopped the service without waiting for the callback.
 | File | What |
 |---|---|
 | `src/fe/nn_proto.h`, `nn_proto.c` | the protocol: a request and its answer, from memory only. The calculator's callback and the unit test run the same code |
-| `src/fe/tns_autotest.c`, "EXPERIMENT (cmd nn)" | the service: `nn_resolve`, `nn_serve` (the callback), `nn_start`, `nn_quiet`, `nn_end`, `nn_take_result`; `run_job_nn`; commands `nn` and `nncount`; for finding the link's limit, `nn_note` and the command `nnheal N` (the service stopped and started after N quiet seconds) |
-| `tools/calc_nn.c` | the PC tool: `calc_nn ping`, `status`, `result [FILE] [SEQ]`, `job FILE`; for testing the link, `pad N` and `many N` |
+| `src/fe/tns_autotest.c`, "EXPERIMENT (cmd nn)" | the service: `nn_resolve`, `nn_serve` (the callback), `nn_start`, `nn_quiet`, `nn_end`, `nn_take_result`; `run_job_nn`; commands `nn` and `nncount` |
+| `tools/calc_nn.c` | the PC tool: `calc_nn ping`, `status`, `result [FILE] [SEQ]`, `job FILE` |
 | `tools/calc_run.sh`, `CALC_NN=1` | the job and its result over the channel, with the job file and the file names as the way back |
 | `tests/suites/nn_proto` | the protocol's unit test (PC and arm-qemu) |
 | `mk/tns.mk`, `calc-nn` | builds `build/pc/calc_nn` against libnspire's source (`LIBNSPIRE=DIR`; `LIBUSB_CFLAGS`, `LIBUSB_LIBS` when pkg-config has no libusb-1.0) |
@@ -232,7 +232,7 @@ returns mean, and in which task the callback runs.
 
 ## A first run
 
-Needs a person at the calculator. The steps are in [CALC-AUTOTEST.md](CALC-AUTOTEST.md#experiment-a-data-channel-in-place-of-file-names).
+Needs a person at the calculator. The steps are in [CALC-AUTOTEST.md](CALC-AUTOTEST.md#whole-results-the-data-channel).
 Before it: save anything on the calculator that matters, and know where the reset button on the back is. Stop at the
 first step that does not answer as expected, and write down what happened, including what the calculator's screen
 showed.
@@ -312,11 +312,10 @@ out from these numbers, not read in the OS.
    change the exit code: the work was done. `nspire-link` was run under `timeout` throughout.
 5. **An upload that hung once.** The first `nspire-link put` of a build, a minute after an idle quit, hung for 2
    minutes and was ended; the same command went through in 5 s a minute later. Not explained.
-6. **The server leaves a file name at its exit** when the service was on (`ndspire_autotest_nnq_...`: the callbacks'
-   counters). The next `CALC_NN=1` run shows and deletes it. To be taken out with the other diagnostics (`nn_note`,
-   `nnheal`, `calc_nn pad` and `many`) once the limit is understood.
+6. **The server left a file name at its exit** (`ndspire_autotest_nnq_...`, the callbacks' counters). Taken out with the
+   other diagnostics made for the link's limit: `nn_note`, `nnheal`, `calc_nn pad` and `many`. The log names them.
 7. **Not run on a calculator yet:** a job sent both ways (the copy dropped), `link_busy`, a result over 64 KB,
-   two callbacks at once, `calc_nn many`, a service that is not stopped at the exit (`nl_set_resident`).
+   two callbacks at once, a service that is not stopped at the exit (`nl_set_resident`).
 
 ## If way A works: what to build next
 
@@ -326,8 +325,7 @@ answers up to 1400 bytes on request.
 
 Left, in this order; each step can be a pull request of its own:
 
-0. **The link's limit**: done ([above](#the-links-limit)). The diagnostics made for it (`nn_note`, `nnheal`, `calc_nn pad` and
-   `many`) can go.
+0. **The link's limit**: done ([above](#the-links-limit)).
 1. **On at start, and the default.** The server starts the service by itself, `tools/calc_run.sh` uses it without
    `CALC_NN=1`. The log has the rows for questions 1 to 5.
 2. **Commands the same way.** A request in place of the command file, its answer in place of the `say_` name.

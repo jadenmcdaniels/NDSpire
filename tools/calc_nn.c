@@ -6,8 +6,6 @@
  *   calc_nn result [FILE] [SEQ]     the result held (or only result SEQ), whole, to FILE ("-" or none: standard output);
  *                                   the server is then told, and deletes the file names it made of the same result
  *   calc_nn job FILE                FILE's text to the server as a job, in place of the job file
- *   calc_nn pad N                   for testing the link: a request of N bytes the server does not know (it answers 'E')
- *   calc_nn many N                  for testing the link: N connections in one run of this tool
  *
  * CALC_NN_CHUNK: a result's bytes asked for in one answer (default 240, one small link packet; up to 1400 on a
  * CX II: answers of that length arrived whole, 2026-12-21).
@@ -97,13 +95,6 @@ static int do_ping(void)
     printf("ndspire %u\n", a[8]);
     if (a[8] != NN_VERSION) { fprintf(stderr, "the server speaks version %u, this tool %u\n", a[8], NN_VERSION); return 1; }
     return 0;
-}
-
-static int do_ping_quiet(void)
-{
-    uint8_t a[64];
-    size_t got;
-    return ask((const uint8_t *) "P", 1, a, sizeof a, &got) || got < 9;
 }
 
 static int do_status(void)
@@ -196,48 +187,12 @@ static int do_job(const char *path)
     return 0;
 }
 
-/* A request of N bytes the server does not know ('X' and padding): its answer is 'E', which says a request of
- * that length reached the server's read. For testing the link, not the protocol. */
-static int do_pad(const char *arg)
-{
-    uint8_t req[NN_REQUEST_MOST], a[64];
-    size_t got, n = (size_t) strtoul(arg, NULL, 10);
-    if (!n || n > sizeof req) { fprintf(stderr, "pad: 1 to %u bytes\n", (unsigned) sizeof req); return 2; }
-    memset(req, 'x', sizeof req);
-    req[0] = 'X';
-    got = 0;
-    alarm(wait_s);
-    int err = data_write(handle, req, n);
-    if (!err) err = data_read(handle, a, sizeof a, &got);
-    alarm(0);
-    if (err) { fprintf(stderr, "the service did not answer: %s\n", nspire_strerror(err)); return 1; }
-    printf("pad %zu: answer of %zu bytes, '%c' %d\n", n, got, got ? a[0] : '?', got > 1 ? a[1] : -1);
-    return 0;
-}
-
-/* N connections one after another in this one run (one handshake with the calculator): connect, a ping,
- * disconnect. For telling a limit on handshakes from one on connections (docs/CALC-CHANNEL.md, "The link's
- * limit"). Not yet run on a calculator. */
-static int do_many(const char *arg)
-{
-    unsigned long n = strtoul(arg, NULL, 10), i;
-    for (i = 0; i < n; i++) {
-        if (i && service_connect(handle, NN_SID)) break;
-        if (do_ping_quiet()) break;
-        disconnect();
-        fprintf(stderr, "\r%lu", i + 1);   /* (how far it came, when the next one never returns) */
-    }
-    fprintf(stderr, "\n");
-    printf("many: %lu of %lu answered\n", i, n);
-    return i == n ? 0 : 1;
-}
-
 int main(int argc, char **argv)
 {
     const char *cmd = argc > 1 ? argv[1] : "";
-    int known = !strcmp(cmd, "ping") || !strcmp(cmd, "status") || !strcmp(cmd, "result") || !strcmp(cmd, "job") || !strcmp(cmd, "pad") || !strcmp(cmd, "many");
-    if (!known || ((!strcmp(cmd, "job") || !strcmp(cmd, "pad") || !strcmp(cmd, "many")) && argc != 3) || (strcmp(cmd, "job") && strcmp(cmd, "pad") && strcmp(cmd, "many") && strcmp(cmd, "result") && argc != 2) || argc > 4) {
-        fprintf(stderr, "usage: calc_nn ping | status | result [FILE] [SEQ] | job FILE | pad N | many N\n");
+    int ok = !strcmp(cmd, "ping") || !strcmp(cmd, "status") ? argc == 2 : !strcmp(cmd, "result") ? argc <= 4 : !strcmp(cmd, "job") && argc == 3;
+    if (!ok) {
+        fprintf(stderr, "usage: calc_nn ping | status | result [FILE] [SEQ] | job FILE\n");
         return 2;
     }
     int trace = getenv("CALC_NN_TRACE") != NULL;   /* (where a call that never returns was: the last word printed) */
@@ -255,8 +210,6 @@ int main(int argc, char **argv)
     else if (!strcmp(cmd, "ping")) result = do_ping();
     else if (!strcmp(cmd, "status")) result = do_status();
     else if (!strcmp(cmd, "result")) result = do_result(argc > 2 ? argv[2] : NULL, argc > 3 ? (uint32_t) strtoul(argv[3], NULL, 10) : 0);
-    else if (!strcmp(cmd, "pad")) result = do_pad(argv[2]);
-    else if (!strcmp(cmd, "many")) result = do_many(argv[2]);
     else result = do_job(argv[2]);
     its_done(result);
     disconnect();
