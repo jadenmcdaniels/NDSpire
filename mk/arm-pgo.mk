@@ -1,0 +1,44 @@
+# make arm-pgo: build/arm-pgo/nds4nspire.elf, the arm-qemu program compiled as make tns compiles the calculator's: the
+# modules pgo/profile.mk names with its counters, and the profile's link order (mk/pgo.mk). tools/speed/bench.sh times
+# this one (ENGINE=core), so that the bench measures the code that ships; make arm-qemu stays without the profile, for
+# the unit suites, which link its objects. Only the default configuration has it (VIEWCACHE=1, CPU=block, PGO=1), as
+# make tns. A module the counters do not match is compiled without them, with a warning, as in make tns.
+ifneq ($(PGO_OBJS),)
+ARMP_OBJ  := $(BUILD)/arm-pgo/obj$(OBJ_SUFFIX)
+ARMP_OBJS := $(patsubst $(ARM_OBJ)/%,$(ARMP_OBJ)/%,$(ARM_OBJS))
+ARMP_MK   := $(BUILD)/gen/arm_pgo.mk
+HOT_LD_ARMP := $(BUILD)/gen/hot_arm_pgo.ld
+# profile.mk's rules for these objects, and its link order with the arm-qemu link's cold tail in place of Ndless's
+# (both end the file; rewritten only when they change, as the other ordering files in the Makefile)
+$(shell mkdir -p $(BUILD)/gen; \
+        sed -e 's/PGO_TNS_OBJ/ARMP_OBJ/g; s/PGO_OBJS/ARMP_PGO_OBJS/g; s/TNS_CFLAGS/ARM_CFLAGS/g' pgo/profile.mk > $(ARMP_MK).new; \
+        { sed '/perf\/snd-hle2: the cold tail of the calculator/,$$d' pgo/hot_tns.ld; cat src/core/sram/cold_tail_arm.ld; } > $(HOT_LD_ARMP).new; \
+        for f in $(ARMP_MK) $(HOT_LD_ARMP); do cmp -s $$f.new $$f || cp $$f.new $$f; rm -f $$f.new; done)
+include $(ARMP_MK)
+$(ARMP_PGO_OBJS): $(ARMP_MK)   # (as mk/pgo.mk: a flag changed in profile.mk compiles them again)
+$(ARMP_PGO_OBJS): private PGO_CC = tools/pgo_cc.sh lenient $(if $(filter %.cpp,$<),-w) --
+$(ARMP_OBJ)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(PGO_CC) $(ARM_CC) -std=gnu11 $(ARM_CFLAGS) -Wall -Wextra -Wno-unused-parameter $(INCLUDES) -MMD -MP -c $< -o $@
+$(ARMP_OBJ)/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(PGO_CC) $(ARM_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
+$(ARMP_OBJ)/src/core/jit/jit_stubs.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h
+$(ARMP_OBJ)/%.o: %.S
+	@mkdir -p $(dir $@)
+	$(ARM_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -c $< -o $@
+ARMP_WRAP_OBJ  := $(patsubst $(ARM_OBJ)/%,$(ARMP_OBJ)/%,$(CS_WRAP_OBJ))
+ARMP_LINK_OBJS := $(patsubst $(ARM_OBJ)/%,$(ARMP_OBJ)/%,$(ARM_LINK_OBJS))   # (in LAYOUT_SEED's order)
+$(BUILD)/arm-pgo/nds4nspire.elf: $(ARMP_OBJS) $(ARMP_WRAP_OBJ) $(SHIMS) $(BUILD)/arm-qemu/cpu.txt $(BUILD)/arm-qemu/layout.txt $(HOT_LD_ARMP)
+	$(ARM_LINK) $(ARMP_LINK_OBJS) $(ARMP_WRAP_OBJ) $(SHIMS) $(subst $(HOT_LD_ARM),$(HOT_LD_ARMP),$(ARM_LDFLAGS)) \
+	    -Wl,--wrap=fwrite,--wrap=fread $(CS_WRAP_LD) -o $@
+.PHONY: arm-pgo
+arm-pgo: $(BUILD)/arm-pgo/nds4nspire.elf
+	@tools/pgo_cc.sh report $(ARMP_PGO_OBJS)
+	@tools/pgo_cc.sh stale $(ARMP_PGO_OBJS) > $(BUILD)/arm-pgo/nopgo.txt   # (bench.sh names them in its table)
+-include $(ARMP_OBJS:.o=.d)
+else
+.PHONY: arm-pgo
+arm-pgo:
+	@echo "make arm-pgo needs the profile: PGO=1 (and pgo/profile.mk), VIEWCACHE=1, CPU=block" >&2; exit 1
+endif

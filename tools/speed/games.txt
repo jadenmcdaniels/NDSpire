@@ -12,6 +12,8 @@ nsmb      games/nsmb.nds      3700  3400 args=tools/speed/games/nsmb.keys state=
 platinum  games/platinum.nds 19360 19060 args=tools/speed/games/platinum.keys state=19049
 #   Pokemon Platinum, new game: walking around Twinleaf Town after leaving home (overworld drawn by the 3D
 #   engine, sprites as 3D quads), bottom screen a static 2D background
+plat-walk-long games/platinum.nds 20308 19123 args=tools/speed/games/plat-walk-long.keys state=19049
+#   Platinum: a long walk, Twinleaf Town's pond to the north junction (README's "long walk"; tools/calib/walk_long.py)
 # --- scenes added in WI-3 (made on the PC build; each checked by dumping frames from boot) ---
 nsmb-map  games/nsmb.nds 5100  4800 args=tools/speed/games/nsmb-map.keys state=4790
 #   NSMB: 1-1 finished by the key script, then World 1's 3D map (top) with the world strip (bottom), idle

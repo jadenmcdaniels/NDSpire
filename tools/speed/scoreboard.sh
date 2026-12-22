@@ -18,7 +18,7 @@ CONF=tools/speed/scoreboard.txt
 CSV=${CSV:-docs/bench/scoreboard.csv}
 config=$(python3 -I tools/speed/scoreboard.py config "$CONF") || exit 1
 # What calc_speed.sh and speed_report.py read (the first two lines), then what the Makefile builds differently for
-for v in TIMINGS CPI MHZ LAYOUT_SEED CORE_ARMBIN CORE_PCBIN CORE_PLUGIN NDS_PRESENT_FULL NDS_PRESENT_EXACT_60 \
+for v in TIMINGS PGO SHIPPED CPI MHZ LAYOUT_SEED CORE_ARMBIN CORE_PCBIN CORE_PLUGIN NDS_PRESENT_FULL NDS_PRESENT_EXACT_60 \
          NDS_PRESENT_WORLD NDS_BENCH_NDZ NDS_BENCH_CHECKPOINT \
          CORE CORE_SRCS CPU VIEWCACHE V2D SPU R3D GEOM JITPROF MEMSIM IO7BISECT GEOMPROBE LAZYPROBE GEOMS0 EVPROBE \
          LOCKSTEP STATS PLUGIN_SRC; do
