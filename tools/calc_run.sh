@@ -22,7 +22,8 @@
 # the script waits. A job that hangs restarts the calculator (the watchdog): the script then says to start the server
 # again, and the server's first result names the job that hung.
 # The server quits by itself after 5 minutes without a job, ping or command (so it cannot sit on the calculator
-# unseen and drain it), and refuses a job (status battery_low) when its battery reading is low.
+# unseen and drain it), and refuses a job (status battery_low) when its battery reading is low:
+# the script then waits with the cable in and sends the job again (BATT_WAIT).
 #
 # While the server runs the OS lists folders and takes files but never finishes sending one (a download hangs, and
 # every upload after it, until the server quits): so nothing here downloads. The server gives the result as the names
@@ -46,7 +47,9 @@
 # Exit: 0 passed, 1 failed (status line, exit not 0, or differs from GOLDEN), 2 usage or USB, 3 timeout or restart.
 # Environment: NSPIRE_LINK (default ~/nspire/build/tools/nspire-link), CALC_DIR (default /nds), START_WAIT seconds to
 # wait for the server to be started (default 600), PING_EVERY seconds between the pings meanwhile over the data channel
-# (default 30, 0 none), FILE_PING_EVERY the same by a file, without the data channel (default 120), SLACK seconds past the job's timeout before giving up (default 120).
+# (default 30, 0 none), FILE_PING_EVERY the same by a file, without the data channel (default 120), SLACK seconds past the job's timeout before giving up (default 120),
+# BATT_WAIT seconds to go on sending a job that the server refuses for its battery (default 14400, 0: it fails at once),
+# BATT_EVERY seconds between two sendings (default 240: under the 300 after which the server quits, left alone).
 set -u
 LINK=${NSPIRE_LINK:-$HOME/nspire/build/tools/nspire-link}
 DIR=${CALC_DIR:-/nds}
@@ -54,6 +57,8 @@ START_WAIT=${START_WAIT:-600}
 PING_EVERY=${PING_EVERY:-30}
 FILE_PING_EVERY=${FILE_PING_EVERY:-120}
 SLACK=${SLACK:-120}
+BATT_WAIT=${BATT_WAIT:-14400}
+BATT_EVERY=${BATT_EVERY:-240}
 PROG=build/tns/_NDSpire_autotest.tns
 OUT=build/calc_run
 P=ndspire_autotest
@@ -401,6 +406,17 @@ fi
 built=$(sed -n 's/^note build //p' "$RES" | head -1)
 if [ -n "$WANT" ] && grep -q '^mhz ' "$RES" && [ "$built" != "$WANT" ]; then
     echo "FAIL: the result is from build ${built:-unknown}, not $WANT"; exit 1
+fi
+# Refused for the battery: the job did not run. The cable stays in and it is sent again, by this script from its start.
+if grep -q '^status battery_low' "$RES" && [ "$BATT_WAIT" -gt 0 ]; then
+    now=$(date +%s)
+    export BATT_UNTIL=${BATT_UNTIL:-$(( now + BATT_WAIT ))}
+    if [ $(( now + BATT_EVERY )) -le "$BATT_UNTIL" ]; then
+        echo "the battery is low: the job waits for it to charge, sent again in ${BATT_EVERY}s (for $(( (BATT_UNTIL - now) / 60 )) more minutes at most)"
+        sleep "$BATT_EVERY"
+        exec bash "$0" "$@"
+    fi
+    echo "the battery did not recover in ${BATT_WAIT}s: is the calculator charging?" >&2
 fi
 grep -q '^status ' "$RES" && { echo "FAIL: $(grep '^status ' "$RES")"; exit 1; }
 grep -q '^exit 0$' "$RES" || { echo "FAIL: the runner did not exit 0"; exit 1; }

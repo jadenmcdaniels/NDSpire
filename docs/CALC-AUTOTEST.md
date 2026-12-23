@@ -124,7 +124,9 @@ tools/calc_run.sh --cmd TEXT...    a command for the server, its answer printed
 Environment: `NSPIRE_LINK`, `CALC_DIR` (default `/nds`), `START_WAIT` (600 s), `SLACK` (120 s), `NO_SEND=1` (do not
 send the server program again), `CALC_USB_ID` (default `0451:e022`), `CALC_NN=0` (do not use the data channel, below),
 `PING_EVERY` (30 s: the pings over the data channel while waiting for the start; 0 none),
-`FILE_PING_EVERY` (120 s: the same by a file, when the data channel is not used; 0 none).
+`FILE_PING_EVERY` (120 s: the same by a file, when the data channel is not used; 0 none),
+`BATT_WAIT` (14400 s: how long a job refused with `battery_low` is sent again while the calculator charges; 0: it fails at
+once), `BATT_EVERY` (240 s between two sendings).
 
 ## A new build without a hand on the calculator
 
