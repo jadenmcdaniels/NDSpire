@@ -9,7 +9,7 @@ bar: 2 ms a frame on the short walk from the largest fixable cause, or step 5 st
 result: "Model: never pausing the storing saves 0.84 ms a frame on the short walk and 0.64 on the long one, but costs platinum 0.64. No other single cause can give more than about 1 ms on the short walk. Stopped at stage 2"
 ---
 
-Stages 1 and 2 of `docs/VIEW-MISS-PLAN.md` (step 5 of the plan "Platinum at 60 with no frameskip"). Nothing was shipped and
+The first two stages, recording the causes and the what-if, of step 5 of the old plan "Platinum at 60 with no frameskip". Nothing was shipped and
 nothing ran on the calculator.
 
 ## How it was measured
@@ -67,5 +67,5 @@ Most a fix could give on the short walk, before its own costs: not stored 1.2 ms
 
 ## Where to go
 
-Stop step 5. "Never pause" is not worth shipping: it slows the slowest Platinum scene. Next in the plan: step 6, cut
-geometry on the frames that miss.
+Stopped as single fixes. "Never pause" alone is not worth shipping: it slows the slowest Platinum scene. Step 1 of
+[the roadmap](../ROADMAP.md) looks at the fixes together, with cheaper storing.

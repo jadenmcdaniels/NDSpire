@@ -104,7 +104,7 @@ A heavy frame draws the whole 3D scene. A light one draws none, or takes the bac
 | 2. Calculator's CPU gap | about 7 ms unexplained | No gap: the model's memory costs were too high (EXP-0099 to 0101) |
 | 3. SDK routines run natively | a 2 ms bar; 0.4 ms from the copy loops | 0.34 to 0.40 ms, shipped (EXP-0102) |
 | 4. Guest memory through the MMU | 2.9 ms heavy, 1.8 light | 0.59 ms at most, stopped (EXP-0103) |
-| 5. Fewer view cache misses | a 2 ms bar | 0.84 ms on the short walk, but `platinum` 0.64 slower; stopped (EXP-0104, branch `view-misses`) |
+| 5. Fewer view cache misses | a 2 ms bar | 0.84 ms on the short walk, but `platinum` 0.64 slower; stopped (EXP-0104) |
 
 Steps 4 and 5 came in far under what was hoped for. The roadmap should size each idea on today's code first.
 
