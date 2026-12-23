@@ -114,7 +114,6 @@
   *(.text._ZN5Gpu3D12mtxLoad43CmdEPKj)
   *(.text._ZN3Spu9outputRunEPKij)
   *(.text.an_scan_block)
-  *(.text.an_scan_join)
   *(.text._ZN7DivSqrt6divideEv)
   *(.text._ZN5Gpu3D13gxDrainIfNeedEv)
   *(.text._ZN5Gpu3D17writeGxFifo32WordEj)

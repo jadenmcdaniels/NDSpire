@@ -189,8 +189,20 @@ static void runs(int link)
     for (int k = 0; k < 2; k++) {
         blk_test_irq_regs(cs[k], 0, 0, 0, 0); blk_test_irq_regs(cs[k], 1, 0, 0, 0);
         blk_test_jit_iod(cs[k], 0);
-        CHECK(blk_test_gxq(cs[k], 0) != 0);
     }
+    /* before the engine has recorded there is no stage: the loop is translated plain, and listed once there is one */
+    uint32_t made, dropped, x0 = X0 + 0x5300u;
+    blk_test_cpu_t s0;
+    memset(&s0, 0, sizeof s0);
+    s0.cpsr = 0x1F; s0.r[0] = s0.r[12] = DAT; s0.r[1] = 0x04000400u; s0.r[14] = RET;
+    for (uint32_t i = 0; i < 9; i++) { wr_ef(x0 + 4 * i, plat[i]); wr_ef(x0 + 0x40 + 4 * i, plat[i]); }
+    s0.r[15] = x0; blk_test_set(E, 0, &s0); blk_test_step(E, 0);
+    blk_test_jit_sdk(E, 0, x0, &made, &dropped);
+    CHECK_EQ_U32(made, 0);
+    for (int k = 0; k < 2; k++) CHECK(blk_test_gxq(cs[k], 0) != 0);
+    s0.r[15] = x0 + 0x40; blk_test_set(E, 0, &s0); blk_test_step(E, 0);
+    blk_test_jit_sdk(E, 0, x0 + 0x40, &made, &dropped);
+    CHECK_EQ_U32(made, 1);
     static const uint32_t loop[2] = { X0 + 0x5000u, X0 + 0x5100u };
     for (uint32_t i = 0; i < 9; i++) wr_ef(loop[0] + 4 * i, plat[i]);
     for (uint32_t i = 0; i < 5; i++) wr_ef(loop[1] + 4 * i, cnd[i]);

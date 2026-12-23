@@ -276,6 +276,18 @@ int an_is_idle_loop(const an_rec_t *rec, int count, int thumb)
     return 1;
 }
 
+/* join: the unconditional branch buf[n - 1] ends `Bcc +0; B +0; X`, X under cc: 1 when X is there to be the block's next
+ * record. Not inlined, and not in the ordering file: an_scan's size places the warm code after it (Gpu3D::writeGxFifoRun:
+ * 0.3% on Mario Kart, EXP-0102) */
+static __attribute__((noinline)) int an_join_next(const an_block_t *b, const an_rec_t *buf, int n, an_fetch_fn fetch, void *ctx)
+{
+    uint32_t nx = b->pc + 4u * (uint32_t) n;
+    if (b->thumb || n < 2 || n >= AN_MAX_INSNS || ((nx ^ b->pc) & ~(AN_PAGE - 1)) || !an_join_head(buf[n - 2].word, buf[n - 1].word)) return 0;
+    an_rec_t t;
+    an_decode_arm(&t, fetch(ctx, nx, 4), nx, b->arm9);
+    return an_join_body(&t);
+}
+
 /* Return the number of decoded records, including any discarded by the loop-head cut. */
 static int an_scan(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm9, an_fetch_fn fetch, void *ctx, int join)
 {
@@ -315,14 +327,7 @@ static int an_scan(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm
         n++;
         if (zeros == 4) { b->end = AN_END_ZEROS; break; }
         if ((r->flags & AF_BRANCH) && !(r->flags & AF_COND)) {
-            /* join: `Bcc +0; B +0; X` is X under cc; go on when X is there to be the block's next record */
-            uint32_t nx = addr + 4;
-            if (join && !thumb && n > 1 && n < AN_MAX_INSNS && !((nx ^ pc) & ~(AN_PAGE - 1)) &&
-                an_join_head(buf[n - 2].word, r->word)) {
-                an_rec_t t;
-                an_decode_arm(&t, fetch(ctx, nx, 4), nx, arm9);
-                if (an_join_body(&t)) continue;
-            }
+            if (join && an_join_next(b, buf, n, fetch, ctx)) continue;
             b->end = AN_END_BRANCH;
             break;
         }

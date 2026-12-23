@@ -1181,7 +1181,7 @@ static uint32_t jit_send_match(interp_cpu_t *st, const interp_blk_t *b, uint32_t
     if (i >= count || b->rec[i].cond != 11 || classify(st, b, i) != JC_B || (b->rec[i].word & 0x0F000000u) != 0x0A000000u ||
         b->rec[i].imm != b->pc) return 0;
     cy += 3;
-    if (cy > 32 || jit_sdk_slot(st->jit, (uint32_t) (b - st->blocks)) < 0 || !jit_io_thunk_ok(st, 0x04000208u)) return 0;
+    if (cy > 32 || jit_sdk_slot(st->jit, (uint32_t) (b - st->blocks)) < 0 || !jit_io_thunk_ok(st, 0x04000208u) || !jit_gxq_seen(st)) return 0;
     return cy;   /* (0x04000208: GXFIFO's page, which jit_epoch checks for every listed block) */
 }
 /* At P + 8, before the loop's translation: n whole iterations at once, then on into the translation at the loop's head,

@@ -424,6 +424,7 @@ uint32_t jit_emit_cwthunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t e
 int jit_tlb_in_wram7(interp_cpu_t *st, uint32_t i, uint32_t e);
 /* interp_glue.cpp: the register function a thunk may call for (a, size, store) or 0, and whether it stays valid */
 uint32_t jit_io_thunk(interp_cpu_t *st, uint32_t a, int size, int store, int *cls);
+int jit_gxq_seen(interp_cpu_t *st);
 uint32_t jit_io_operands(interp_cpu_t *st, uint32_t a, uint32_t words, uint32_t *due);   /* cpu4: 0 or the run's host address */
 int jit_io_inline(interp_cpu_t *st, uint32_t a, int size, int store);   /* (jit.h JIO_*) */
 uint32_t jit_io_family(interp_cpu_t *st, uint32_t a, int size, int store, uint32_t *base, uint32_t *lo, uint32_t *n,
