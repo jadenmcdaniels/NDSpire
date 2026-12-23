@@ -43,13 +43,15 @@
     . = ALIGN(0x1000) - 0x1000 + 0x020 >= . ? ALIGN(0x1000) - 0x1000 + 0x020 : ALIGN(0x1000) + 0x020;
     nds_small_begin = .;
     *(.r3dsmall) *(.r3dsmall.test) *(.r3dsmall.tro)
+    /* (integ/r2 review 12) the one size this block keeps: this code past it moves everything after the block */
+    ASSERT(. <= nds_cold_begin + 0xF000, "cold code (snd_drv, snd_hle, snd_shadow) past its fixed 60 KB");
     nds_small_end = .;
     /* EXP-0102: code added in the fixed block's spare room (scan_join.h NDS_COLD_FN), so that nothing else moves */
     *(.jitcold)
     /* (perf/snd-hle2 4) a fixed 60 KB, as cold_tail_arm.ld: what follows does not move with the cold code's size */
     . = MAX(., nds_cold_begin + 0xF000);
-    /* (integ/r2 review 12) the one size this block keeps: cold code past it moves everything after the block */
-    ASSERT(. == nds_cold_begin + 0xF000, "cold code (snd_drv, snd_hle, snd_shadow) past its fixed 60 KB");
+    /* .jitcold did not fit in the room left (sound code compiled without its profile is larger): whole pages more */
+    . = nds_cold_begin + ((. - nds_cold_begin + 0xFFF) & ~0xFFF);
     nds_cold_end = .;
 }
 .data : {

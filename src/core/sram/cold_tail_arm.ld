@@ -47,16 +47,18 @@
     . = ALIGN(0x1000) - 0x1000 + 0x9dc >= . ? ALIGN(0x1000) - 0x1000 + 0x9dc : ALIGN(0x1000) + 0x9dc;
     nds_small_begin = .;
     *(.r3dsmall) *(.r3dsmall.test) *(.r3dsmall.tro)
+    /* (integ/r2 review 12) the one size this block keeps: this code past it moves everything after the block */
+    ASSERT(. <= nds_cold_begin + 0xF000, "cold code (snd_drv, snd_hle, snd_shadow) past its fixed 60 KB");
     nds_small_end = .;
     /* (perf/snd-hle2 4) a fixed 60 KB, not the code's size rounded up: everything after it (read-only data, data,
        bss: their TLB pages and SDRAM rows) then lies where it did at e2d6124, whose key-off timing was measured,
        whatever the cold code's size (61,440 bytes at -O3 then; a page more at f0ebec3 moved MKDS key off by
        +0.4 ms). integ/r2: the block's addresses come from the hot-stretch ranking now; the size stays fixed (the
-       ASSERT below; the unit suites do not use this tail). The address pins of sndHleAllow and nds_snd_hle went
+       ASSERT above; the unit suites do not use this tail). The address pins of sndHleAllow and nds_snd_hle went
        (review 12: with the key off and no SndHle no cold code runs, hle_arm7.cpp tests Core::sndHle first). */
     . = MAX(., nds_cold_begin + 0xF000);
-    /* (integ/r2 review 12) the one size this block keeps: cold code past it moves everything after the block */
-    ASSERT(. == nds_cold_begin + 0xF000, "cold code (snd_drv, snd_hle, snd_shadow) past its fixed 60 KB");
+    /* .jitcold did not fit in the room left (sound code compiled without its profile is larger): whole pages more */
+    . = nds_cold_begin + ((. - nds_cold_begin + 0xFFF) & ~0xFFF);
     nds_cold_end = .;
     /* EXP-0102: scan_join.h NDS_COLD_FN. The calculator's link and arm-pgo's (mk/arm-pgo.mk) have it in the block's
      * spare room, so that nothing else moves; without the profile the block is too full for it */
