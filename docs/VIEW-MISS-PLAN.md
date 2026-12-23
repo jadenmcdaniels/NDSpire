@@ -1,7 +1,10 @@
 # Draw less 3D on each 3D frame: preliminary plan
 
-Step 5 of the plan "Platinum at 60 with no frameskip". Nothing here is built or measured yet, except where a source is
-named.
+**Stopped at stage 2 on December 23: no single cause reaches 2 ms.** The largest, the pause in storing, gives 0.84 ms on the
+short walk and costs `platinum` 0.64 ms. Report: [EXP-0104](experiments/EXP-0104-view-cache-miss-causes.md). The plan below
+is as it was before measuring.
+
+Step 5 of the plan "Platinum at 60 with no frameskip".
 
 ## Goal
 
