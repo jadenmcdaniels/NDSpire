@@ -198,6 +198,8 @@ static void scr_present(void)
 #define BL_STEPS     20
 #define BL_PEEK_S    10u
 #define IDLE_FALL    10
+#define IDLE_LOW     15u   /* left alone, never under this, whatever low_pct is */
+#define BAT_WAIT_S   3u    /* a job's wait for the first reading (the OS measures about once a second) */
 #define BAT_CH       1
 #define BAT_CHARGING 10   /* what the charging adds to the reading */
 static uint32_t idle_quit_s = 300, low_pct = 15, contact_s, bl_os;
@@ -205,6 +207,7 @@ static int bl_ok, bl_dimmed, bl_level = -1;   /* bl_level: + and -'s, 0 off to B
 static uint32_t lit_s, peek_s;                /* the last key or job; the last key that shows the screen at level 0 */
 static int bat_pct = -1, bat_top = -1;   /* bat_top: the highest since the PC's last word */
 static uint32_t bat_sum, bat_n;   /* the readings of a mean */
+static int bat_mean;              /* there was a mean of 8 */
 static uint16_t bat_raw[8];
 #define BAT_LOG 256u
 static uint16_t bat_log[BAT_LOG];   /* channel 1 of the last readings, one a second; 0x1000: off the bus */
@@ -242,16 +245,20 @@ static void bat_poll(void)   /* only reads, and only while the OS has the ADC on
     int v = bat_raw[BAT_CH] - (charging() ? BAT_CHARGING : 0);
     if (v < 700 || v > 1000) return;   /* (not a battery's: another model's channel) */
     bat_sum += (uint32_t) v;
-    if (++bat_n < 8) return;
-    int pct = 10 + ((int) (bat_sum / 8) - 814) * 40 / 32;
+    bat_n++;
+    if (bat_n < 8 && bat_mean) return;   /* (before the first mean of 8: the mean of what there is) */
+    int pct = 10 + ((int) (bat_sum / bat_n) - 814) * 40 / 32;
     bat_pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    if (bat_n < 8) return;
+    bat_mean = 1;
     if (bat_pct > bat_top) bat_top = bat_pct;
     bat_sum = bat_n = 0;
 }
 static int bat_low(void) { return low_pct && bat_pct >= 0 && (uint32_t) bat_pct < low_pct; }
-/* left alone, may it stay? Only while the battery is known and not low, and it charges or holds. (With the charger on the
- * level can still fall slowly: a night of that had it quit, and the PC could reach no server in the morning.) */
-static int bat_holds(void) { return bat_pct >= 0 && !bat_low() && (charging() || bat_pct + IDLE_FALL > bat_top); }
+/* left alone, may it stay? Only while the battery is known and not low ("lowbat 0" is for jobs, not for this), and it
+ * charges or holds. (With the charger on the level can still fall slowly: a night of that had it quit, and the PC could
+ * reach no server in the morning.) */
+static int bat_holds(void) { return bat_pct >= (int) IDLE_LOW && !bat_low() && (charging() || bat_pct + IDLE_FALL > bat_top); }
 
 /* Every OS tick of the wait: the OS has the ADC's clock on only while it measures, which a look a second misses. */
 static void bat_catch(void)
@@ -568,7 +575,13 @@ static int usb_is_device(void)
 #define CHG_BEGIN  0x80u
 static int chg_was, chg_due;       /* it charged before our detach; chg_due 1: to be looked at, 2: CHG_BEGIN is set */
 static uint32_t chg_s, chg_back;   /* since when; how often it was put back */
-static int charging(void) { return (REG(CHG_OUT) & CHG_BITS) == CHG_ON; }
+/* After a clock=396 job the cable is out: nothing is done to the charger until the PC asks something, which it can only
+ * do with the cable in. (chg_look would else give the repair up for good at its first look without a cable.) */
+static int chg_hold;
+static uint32_t chg_hold_reqs;     /* the PC's requests when the hold began */
+/* (The OS's setting stays on when the cable is pulled with us off the bus, so the cable is asked for too: a clock=396 job
+ * read usb_is_device() as 0 with the cable out, a clock=set396 one as 1 with it in and the soft detach on. 2026-12-23) */
+static int charging(void) { return usb_is_device() && (REG(CHG_OUT) & CHG_BITS) == CHG_ON; }
 static int chg_step(uint32_t from, uint32_t to)   /* 1 when the bits were from and are now to; the other bits untouched */
 {
     uint32_t cpsr, v;
@@ -581,7 +594,7 @@ static int chg_step(uint32_t from, uint32_t to)   /* 1 when the bits were from a
 }
 static void chg_look(void)   /* each OS tick of the wait */
 {
-    if (!chg_due || usb_detached) return;
+    if (!chg_due || chg_hold || usb_detached) return;
     uint32_t s = RTC_S - chg_s, now = REG(CHG_OUT) & CHG_BITS;
     if (chg_due == 2) {
         if (s < 1) return;
@@ -595,6 +608,17 @@ static void chg_look(void)   /* each OS tick of the wait */
         else if (now == CHG_BEGIN) { chg_due = 2; chg_s = RTC_S; }   /* (left there by a detach in between) */
         else if (now == CHG_OFF && chg_step(CHG_OFF, CHG_BEGIN)) { chg_due = 2; chg_s = RTC_S; }
     }
+}
+/* At the exit: what is due is done first. The next server would find the charger off and take that for the OS's wish. */
+static void chg_finish(void)
+{
+    uint32_t s0 = RTC_S;
+    for (uint32_t n = 0; chg_due && !chg_hold && !usb_detached && RTC_S - s0 < 10 && n < 200000000u; n++) {
+        nspire_os_sleep();
+        chg_look();
+    }
+    if (chg_due == 2 && !chg_hold && chg_step(CHG_BEGIN, CHG_ON)) chg_back++;   /* (never left half way) */
+    chg_due = 0;
 }
 static int usb_detach(void)
 {
@@ -1175,6 +1199,7 @@ static void at_exit(void)
      * and a connection finds the callback there (it leaves at once: nn_leave) and not freed memory. The next start's
      * "nn" then answers rc-6 (a service of that number is there) until the calculator is restarted. */
     if (nn_on) { nl_set_resident(); heap_track_keep = 1; }
+    chg_finish();   /* (up to 7 s after a job; the service is stopped, so no job is taken and lost meanwhile) */
     care_bright();
     keys_back();
     timer_restore();
@@ -1414,15 +1439,16 @@ static void job_run(char *text, const char *copy)
         job_free();
         return;
     }
-    lit_s = RTC_S;
-    care_light(lit_s);
     bat_poll();
-    if (bat_low()) {
+    for (uint32_t s0 = RTC_S; low_pct && bat_pct < 0 && RTC_S - s0 < BAT_WAIT_S; bat_catch()) if (!nspire_os_sleep()) break;
+    if (bat_low()) {   /* (the screen stays as it is: calc_run.sh sends the job again every few minutes) */
         snprintf(scr_last, sizeof scr_last, "refused: battery about %d%%, under %lu%%", bat_pct, (unsigned long) low_pct);
         job_free();
         result_status("battery_low", copy);
         return;
     }
+    lit_s = RTC_S;
+    care_light(lit_s);
 
     /* The data channel's callbacks out of their connections first, and none served till the job is over: the job
      * gives the OS no time. Before the job's clock starts (a callback inside a write nobody takes is waited for up
@@ -1435,6 +1461,8 @@ static void job_run(char *text, const char *copy)
         return;
     }
     snprintf(scr_job, sizeof scr_job, "%.79s", copy);
+    chg_hold = job_clock == 396 && !job_clock_set;   /* (the cable is asked out) */
+    chg_hold_reqs = nn.reqs;
     if (job_clock_set) {
         const char *why = clock_raise(copy);
         if (why) {
@@ -1835,6 +1863,7 @@ int main(int argc, char **argv)
         int files = !nn_on || !(looks++ % 8) || partial || cmd_partial;
         if (files) { if (file_exists(p_job)) { run_job(0); contact_s = RTC_S; } else partial = 0; }
         if (nn_on && nn.job_ready) { run_job_nn(); contact_s = RTC_S; }
+        if (chg_hold && nn.reqs != chg_hold_reqs) { chg_hold = 0; chg_s = RTC_S; }   /* the cable is in: the 5 s from here */
         if (nn.reqs != nn_reqs_seen) { nn_reqs_seen = nn.reqs; contact_s = RTC_S; }   /* (a request is the PC being there) */
         if (nn.done) { replug_s = 0; if (nn.done == names_nn) names_drop(); nn.done = 0; }   /* the PC has the result: its names go */
         if (nn_on && nn.cmd_ready) { run_cmd_nn(); contact_s = RTC_S; }
@@ -1844,7 +1873,7 @@ int main(int argc, char **argv)
             if (file_exists(p_quit)) { remove(p_quit); break; }
         }
         if (quit_asked) break;
-        if (replug_s && RTC_S - replug_s >= 1800) replug_s = 0;
+        if (replug_s && RTC_S - replug_s >= 1800) replug_s = chg_due = chg_was = 0;
         if (contact_s != top_s) { top_s = contact_s; bat_top = bat_pct; }
         if (idle_quit_s && !replug_s && RTC_S - contact_s >= idle_quit_s && !bat_holds()) { say("idle_quit"); break; }
         scr_set("WAITING", COLOR_GOOD);

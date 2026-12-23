@@ -72,10 +72,12 @@ you like. A line that starts with `#` is a comment.
 The calculator charges from the PC's port while the server waits, and its screen says `CHARGING` or `NOT CHARGING` and about
 how full it is. When the server leaves the USB bus and comes back (at its start, and round a job) the OS turns the charger
 off and leaves it off. So 5 seconds after it is back the server turns it on again, as the OS does for a cable put in by hand:
-only if it was charging before, and once. If that fails the screen asks for the cable to be pulled and put back.
+only if it was charging before, and once (after a `clock=396` job, once the PC has asked something: the cable is in then).
+A server that quits before that does it first, so quitting can take some 7 seconds. If it fails the screen asks for the
+cable to be pulled and put back.
 
-Left alone, the server stays while the charger is on. Under 15%, or with the charger off and 10 points below its highest since the PC's last
-word, it quits after the 5 minutes, and the calculator can sleep.
+Left alone, the server stays while the charger is on. Under 15% (also after `lowbat 0`, which is for jobs only), or with the
+charger off and 10 points below its highest since the PC's last word, it quits after the 5 minutes, and the calculator can sleep.
 
 The screen takes much of what the port gives. While the server waits it dims a minute after the last key or job and goes
 dark after 5; any key lights it again (that press does nothing else). **+** and **-** set the brightness in 20 steps, and 0
