@@ -372,6 +372,7 @@
     *(.text.r3df_w2_mask)
     *(.text.jit_heat_end)
     *(.text.jit_kill_copy)
+    . += 12;   /* EXP-0102: what the functions here lost in size, so that interp_drive and the rest stay where they were */
     *(.text.emit_addi.constprop.0)
     *(.text.g2d_f_copy16n)
     *(.text.classify.isra.0)
@@ -422,6 +423,7 @@
     *(.text._ZN3Rtc8writeRtcEh)
     *_udivsi3.o(.text)
     *(.text.jit_emit_block)
+    . += 208; /* arm-pgo: 0 */
     *(.text.jit_site_fill)
     *(.text.jit_rec_cycles)
     *(.text._Z15interp_run_noneR4Core)
@@ -578,6 +580,7 @@
     *(.text.platform_present_turned)
     *(.text.present_rest)
     *(.text.jit_thunk_try)
+    . += 20;
     *(.text.jit_emit_cwthunk)
     *(.text.jit_tlb_in_wram7)
     *(.text.jit_jump_mark)
@@ -604,6 +607,7 @@
     *(.text.__wrap_localtime)
     /* Keep the shadow fallback here, then group indexed finish and setup on a cache way boundary. */
     *(.text.r3df_k_shadow_pw_c)
+    *(.text.interp_scan_block .text.jit_head .text.jit_head.*)   /* EXP-0102: in the room before the next boundary */
     . = ALIGN(0x1000);
     *(.text.r3df_pal_blend)
     *(.text.r3df_p1_z_arm)
@@ -663,6 +667,8 @@
     nds_small_begin = .;
     *(.r3dsmall) *(.r3dsmall.test) *(.r3dsmall.tro)
     nds_small_end = .;
+    /* EXP-0102: code added in the fixed block's spare room (scan_join.h NDS_COLD_FN), so that nothing else moves */
+    *(.jitcold)
     /* (perf/snd-hle2 4) a fixed 60 KB, as cold_tail_arm.ld: what follows does not move with the cold code's size */
     . = MAX(., nds_cold_begin + 0xF000);
     /* (integ/r2 review 12) the one size this block keeps: cold code past it moves everything after the block */

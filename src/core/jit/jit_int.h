@@ -3,6 +3,7 @@
 #ifndef NDS4_JIT_INT_H
 #define NDS4_JIT_INT_H
 #include "jit.h"
+#include "../cpu/scan_join.h"
 #include "jit_config.h"
 #include "../cpu/interp_ops.h"
 

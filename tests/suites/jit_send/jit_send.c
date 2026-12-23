@@ -4,7 +4,7 @@
  * memory and cycles equal NooDS's interpreter's, the block is one block to its bx lr; two triples in a row; X a branch or
  * a system instruction is not joined; X rewritten after the translation.
  * runs: MIi_CpuSend32's loop as Platinum's SDK has it (joined triples) and with conditional instructions, on two JIT cores,
- * E with runs and F without (sdkleaf=1). Each case is run from the loop's head until it returns or the budget is used up,
+ * E with runs and F without (sdkleaf=5). Each case is run from the loop's head until it returns or the budget is used up,
  * both by the same rule. Registers, CPSR, cycles, the PC and the stage (its pointer and words) must be equal, and E must
  * have needed fewer block entries exactly where a run is allowed. Cases: 0 to 70 words, the end between two words, a
  * source at a 16 KB page's end or unaligned, the stage from empty to full or closed, budgets from 1 to all, IF bit 21
@@ -144,7 +144,7 @@ static void send_on(void *c, int runs, uint32_t x, const send_t *q, sent_t *o)
     blk_test_gxq(c, q->closed ? 63 : (int) q->fill);
     memset(o, 0, sizeof *o);
     int32_t left = (int32_t) q->budget;
-    if (!runs) nds_jit_sdk = JSDK_IRQ;
+    if (!runs) nds_jit_sdk = JSDK_IRQ | JSDK_JOIN;
     do {
         jit_test_dl = (uint32_t) left + 1u;                        /* (the budget at the block's entry is `left`) */
         uint32_t n = blk_test_step(c, 0);

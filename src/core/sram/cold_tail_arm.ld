@@ -58,6 +58,10 @@
     /* (integ/r2 review 12) the one size this block keeps: cold code past it moves everything after the block */
     ASSERT(. == nds_cold_begin + 0xF000, "cold code (snd_drv, snd_hle, snd_shadow) past its fixed 60 KB");
     nds_cold_end = .;
+    /* EXP-0102: scan_join.h NDS_COLD_FN. The calculator's link and arm-pgo's (mk/arm-pgo.mk) have it in the block's
+     * spare room, so that nothing else moves; without the profile the block is too full for it */
+    *(.jitcold)
+    . = nds_cold_end + ((. - nds_cold_end + 0xFFF) & ~0xFFF);
 }
 .rodata : {
     EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.rodata .rodata.* .gnu.linkonce.r.*)

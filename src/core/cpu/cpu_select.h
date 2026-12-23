@@ -15,7 +15,6 @@ extern int nds_lockstep_quiet; /* 1 = print only the summary and the first diver
 extern int nds_cpu_slices;
 extern uint32_t nds_cpu_quantum;
 extern uint32_t nds_cpu_cache_blocks;
-extern int nds_cpu_join;            /* 1 (default) = the JIT's blocks go on through a branch around one instruction (join=; analyze.h an_scan_join) */
 extern int nds_cpu_litfold;         /* cpu4: 1 (default) = slice mode decodes pc-relative literal loads as constants (interp.h) */
 extern int nds_cpu_cache_jit;   /* fe/polish1 (tests): -1 the block cache's sizes follow nds_cpu_jit, 0 / 1 force them */
 /* M4 JIT (src/core/jit/jit.h; read at nds_core_open / reset): jit=1 runs the slices with translated code (needs

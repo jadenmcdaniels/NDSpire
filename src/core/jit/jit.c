@@ -766,6 +766,10 @@ static void jit_epoch(struct jit_cpu *j)
         j->nsdk = 0;
     }
 }
+#if defined(__arm__)
+/* EXP-0102: the bytes jit_epoch lost (jit_thunk_unpatch), so that the code after it, in no ordering file, stays in place */
+__asm__(".pushsection .text.jit_epoch,\"ax\",%progbits\n .space 20\n .popsection");
+#endif
 
 /* zone14: the zone's search for an address in the lent segment (the zone's order entries are one list in address order
  * over both segments: jit_zone_compile) */
@@ -1301,7 +1305,7 @@ static void jit_thk_compact(struct jit_cpu *j)
  * block's head (jit_emit.c jit_send_emit), the run is switched on or off: its second word, P + 12, is `cmp r0, #0x400`
  * or a branch past the run, to where the bne after it goes. (A copy that is no longer its block's is not found: its
  * entries are patched, nothing reaches the run.) */
-static __attribute__((noinline)) void jit_send_gate(struct jit_cpu *j, uint32_t site, int on)
+static NDS_COLD_FN void jit_send_gate(struct jit_cpu *j, uint32_t site, int on)
 {
     uint32_t bi;
     const jit_blk_t *jb = jit_block_at(j, site, &bi);
@@ -1314,11 +1318,17 @@ static __attribute__((noinline)) void jit_send_gate(struct jit_cpu *j, uint32_t 
     if (w[3] != off && w[3] != 0xE3500B01u) return;
     jit_patch(j, jb->code + 12, on ? 0xE3500B01u : off);
 }
+/* jit_patch for a thunk's site that gets its own word back (before a kill's entry patches): a run it held on goes off.
+ * (jit_patch's own arguments here and in jit_thunk_patch: the callers do not grow, the hand-ordered code keeps its place) */
+static NDS_COLD_FN void jit_thunk_unpatch(struct jit_cpu *j, uint32_t site, uint32_t word)
+{
+    jit_send_gate(j, site, 0);
+    jit_patch(j, site, word);
+}
 static void jit_thunk_undo(struct jit_cpu *j, jit_thunk_t *t)
 {
     if (!t->site) return;
-    jit_patch(j, t->site, t->word);
-    if (t->addr == 0x04000400u && !t->type) jit_send_gate(j, t->site, 0);   /* (before a kill's entry patches) */
+    jit_thunk_unpatch(j, t->site, t->word);
     struct jit_sitec *c = &j->sc[((t->site + 4) >> 2) & (JIT_SC_N - 1)];
     if (c->lr == t->site + 4) c->tk &= (uint8_t) ~1u;   /* (the site may get a thunk again later) */
     t->site = 0;
@@ -1390,6 +1400,13 @@ static void jit_cwthunk_try(interp_cpu_t *st, const struct jit_sitec *s, uint32_
     jit_patch(j, at, jit_enc_b(14, 1, at, t));
     j->s.thunks++;
 }
+/* jit_patch for the newest thunk's site, which calls it from now on: a GXFIFO word's stage thunk lets a run start */
+static NDS_COLD_FN void jit_thunk_patch(struct jit_cpu *j, uint32_t at, uint32_t word)
+{
+    if (j->thk[j->nthk - 1].addr == 0x04000400u && (nds_jit_x & JX5_IOX) && jit_io_inline(j->st, 0x04000400u, 4, 1) == JIO_W_GXQ)
+        jit_send_gate(j, at, 1);
+    jit_patch(j, at, word);
+}
 static __attribute__((noinline)) void jit_thunk_try(interp_cpu_t *st, const struct jit_sitec *s, uint32_t addr, uint32_t kind,
                                                     int direct)
 {
@@ -1432,9 +1449,8 @@ static __attribute__((noinline)) void jit_thunk_try(interp_cpu_t *st, const stru
     if (!n || !jit_b_reach(at, t)) return;
     jit_thk_commit(j, in_zone, 4 * n);
     j->thk[j->nthk].site = at; j->thk[j->nthk].word = word; j->thk[j->nthk].addr = addr; j->thk[j->nthk].type = 0; j->thk[j->nthk].blk = 0;
-    if (inl == JIO_W_GXQ && !fnum && addr == 0x04000400u) jit_send_gate(j, at, 1);
     j->nthk++;
-    jit_patch(j, at, jit_enc_b(14, 1, at, t));
+    jit_thunk_patch(j, at, jit_enc_b(14, 1, at, t));
     j->s.thunks++;
 }
 /* the ARM7's STM into its own WRAM page with code (the stack beside the code, 449 a frame on MKDS): stub7_cwblk

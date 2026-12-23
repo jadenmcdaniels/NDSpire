@@ -127,14 +127,6 @@ void an_decode_thumb(an_rec_t *r, uint32_t hw, uint32_t pc, int arm9);
  * Leaves block idle/cycles and per-record cycles/live/nzcv_live untouched. */
 int an_scan_block(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm9, an_fetch_fn fetch, void *ctx);
 
-/* The same, but a block goes on through the triple `Bcc +0; B +0; X` (one instruction X under the condition cc, as some
- * SDK builds expand `Xcc`: Platinum's MIi_Cpu* loops): an unconditional B is then not the last record. X is any
- * instruction without a condition that neither writes the PC nor is a system record. The records are the guest's own: an
- * interpreter runs them as they are, the JIT emits X under cc (jit_emit.c jit_join_at). ARM state only. */
-int an_scan_join(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm9, an_fetch_fn fetch, void *ctx);
-static inline int an_join_head(uint32_t w0, uint32_t w1) { return (w0 >> 28) < 14 && (w0 & 0x0FFFFFFFu) == 0x0A000000u && w1 == 0xEA000000u; }
-static inline int an_join_body(const an_rec_t *r) { return !(r->flags & (AF_COND | AF_BRANCH | AF_SYSTEM)) && r->kind != AK_UNDEF; }
-
 /* Also computes cycle costs, idle-loop classification and liveness. Returns the retained record count. */
 int an_analyze(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm9, an_fetch_fn fetch, void *ctx);
 

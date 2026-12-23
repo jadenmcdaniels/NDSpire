@@ -9,6 +9,7 @@
 #include <cstddef>
 #include "core/core.h"
 #include "interp.h"
+#include "scan_join.h"
 #include "interp_ops.h"
 #include "cpu_select.h"
 #include "noods_tables.h"
@@ -2280,7 +2281,7 @@ static void gxq_jit_flush(uint32_t **p)
 /* EXP-0102 (jit_emit.c jit_send_match): the engine has recorded, so GXFIFO sites get the stage's thunk. Before that, and
  * for a whole game whose engine never records (MKDS), the stage never opens. The next geomPlan then has everything
  * translated again (gxq_jit_flush), unless a site attached the stage first: older loops then stay plain, only slower */
-extern "C" int jit_gxq_seen(interp_cpu_t *st) { return BlkGlue::C(st).gpu3D.gxqSeen != 0; }
+extern "C" NDS_COLD_FN int jit_gxq_seen(interp_cpu_t *st) { return BlkGlue::C(st).gpu3D.gxqSeen != 0; }
 extern "C" int jit_io_inline(interp_cpu_t *st, uint32_t a, int size, int store)
 {
     uint32_t r = a & 0xFFFFFFu;

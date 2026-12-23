@@ -7,7 +7,7 @@ date: 2026-12-22
 branch: sdk-count
 bar: 2 ms a frame to gain, or step 3 is not built as a whole
 predicted: "0.4 ms a frame on Platinum from the copy loops (a goal set from the first count, not a what-if)"
-result: "Against main 0.25 to 0.43 ms on three of four Platinum scenes at two memory layouts, ratio 0.6 to 1.1; plat-bag, NSMB and Mario Kart within the noise band. All of it is the word-send loop. Under the 2 ms bar: step 3 stops here"
+result: "Against main 0.34 to 0.40 ms on three of four Platinum scenes at two memory layouts, ratio 0.9 to 1.0; no scene of 21 slower beyond its noise band. All of it is the word-send loop. Under the 2 ms bar: step 3 stops here"
 ---
 
 Step 3 of the plan "Platinum at 60 with no frameskip": recognise SDK routines that many games share and run native
@@ -19,60 +19,56 @@ count, from an existing profile, put the likely gain at 1.0 to 1.3 ms. The copy 
 | Target | Outcome |
 |---|---|
 | `MIi_CpuSend32`, words to the 3D engine | **Kept: about 0.4 ms a frame** |
-| A branch around one instruction, joined into its block (any game) | Kept: no gain alone (+0.9 to -0.03%). The send run also takes the loop in this form |
+| A branch around one instruction, joined into its block (any game) | Kept: joining only the send loop cost plat-door 0.1 ms of its gain. The send run also takes the loop in this form |
 | `MIi_CpuCopy16` to sprite memory | Built and removed: no gain. Platinum copies about 2 halfwords a call |
 | Setup of the 3D send; interrupts off / on | Not built (goals 0.3 and 0.1 ms) |
 
 - **The send run** (`src/core/jit/jit_emit.c` `jit_send_match`, `jit_send_emit`). At the loop's head, whole iterations go
   at once: as many as the words left, the source page, the 3D word stage and the time slice allow. It matches the
   loop's exact instructions, with Platinum's branches or with conditional instructions.
-- **Switches**: `join=0|1`, and bit 2 of `sdkleaf=` for the send run. Both are on by default.
+- **Switches**: `sdkleaf=`, bit 2 for the send run and bit 4 for the join. Both are on by default.
 - EXP-0082's cap of 0.48 ms on sending 3D words in bulk no longer holds as it was reasoned: the words now go to a stage
   in memory first. The gain is still close to it.
 
 ## Result
 
-Model ms a frame against `main`, both with a profile that matches their source, in the normal link order and a shuffled
-one (`LAYOUT_SEED=1`):
+Model ms a frame against `main` (44a0018), in the normal link order and a shuffled one (`LAYOUT_SEED=1`):
 
-| Scene | main | Branch | Change | Gain, ms | Gain, second layout | Noise band |
-|---|---:|---:|---:|---:|---:|---:|
-| platinum | 25.648 | 25.293 | -1.38% | **0.36** | **0.25** | 0.33% |
-| plat-walk-long | 19.768 | 19.339 | -2.17% | **0.43** | **0.36** | 0.39% |
-| plat-door | 15.787 | 15.413 | -2.37% | **0.37** | **0.35** | 0.47% |
-| plat-bag | 8.305 | 8.328 | +0.28% | -0.02 | -0.01 | 0.36% |
-| nsmb | 25.616 | 25.664 | +0.19% | -0.05 | -0.04 | 0.61% |
-| mkds | 100.421 | 100.606 | +0.18% | -0.19 | -0.10 | 0.36% |
+| Scene | main | Branch | Change | Change, second layout | Noise band |
+|---|---:|---:|---:|---:|---:|
+| platinum | 25.648 | 25.307 | **-1.33%** | **-1.36%** | 0.33% |
+| plat-walk-long | 19.768 | 19.379 | **-1.97%** | **-2.04%** | 0.39% |
+| plat-door | 15.787 | 15.427 | **-2.28%** | **-2.45%** | 0.47% |
+| nsmb-map | 95.783 | 95.058 | **-0.76%** | | 0.31% |
+| nsmb-intro2 | 55.258 | 55.037 | **-0.40%** | | 0.34% |
+| plat-bag | 8.305 | 8.319 | +0.17% | -0.20% | 0.36% |
+| nsmb | 25.616 | 25.638 | +0.08% | -0.33% | 0.61% |
+| mkds | 100.421 | 100.444 | +0.02% | -0.18% | 0.36% |
+| nmap | 16.756 | 16.745 | -0.07% | -0.28% | 3.51% |
+| minecraftds | 37.030 | 36.987 | -0.12% | +0.26% | 0.29% |
 
-Predicted / measured: 0.4 / 0.25 to 0.43 ms, ratio 0.6 to 1.1, on the three Platinum scenes that draw 3D. The low one is
-`platinum` in the second layout. With the parts off and on in one program (before the changes below) it was 0.38 to
-0.43 ms on all three: the rest is placement.
+The other 11 of the PR bench's 21 scenes are inside their bands, the most +0.82% on mkds-boot (band 1.82%).
+Predicted / measured: 0.4 / 0.34 to 0.40 ms, ratio 0.9 to 1.0, on the three Platinum scenes that draw 3D.
 
-NSMB and Mario Kart at five link orders, change against `main` in each:
+## The loss of the first versions, and its cause
 
-| Scene | 0 | 1 | 2 | 3 | 4 | Mean |
-|---|---:|---:|---:|---:|---:|---:|
-| nsmb | +0.19% | +0.14% | +0.10% | +0.08% | +0.21% | +0.14% |
-| mkds | +0.18% | +0.10% | +0.11% | +0.16% | +0.08% | +0.13% |
+Before the last change nmap was 4.7% slower, and NSMB and Mario Kart 0.1 to 0.2% at every link order, with the same
+instruction counts. With both parts switched off nearly all of the NSMB and Mario Kart loss stayed: it was the added code, not what it does.
 
-Each is inside its band, but all are above zero: about 0.1% is probably real, and its cause was not found.
+1. **It moved the hand-ordered code.** `an_scan` and `jit_emit_block` grew inside it, and `interp_drive` lay 1.1 KB further
+   on: 180,000 to 238,000 cycles a frame on nmap. **`LAYOUT_SEED` does not shuffle that code**, so five link orders
+   that agree are not five samples of it.
+2. **`analyze.c` and `interp.c` had changed**, so the profile had to be made again, and the 3D code was compiled differently.
 
-## Three slowdowns found on the way
+Now `analyze.c` is `main`'s and `interp.c` calls another function, so `main`'s profile holds and is not retrained. The new
+code is in the fixed cold block's spare room (`NDS_COLD_FN`, `src/core/cpu/scan_join.h`). No function before the hot code grew;
+what a few lost in size is padded in `pgo/hot_tns.ld`. `interp_drive` and nearly all other code have `main`'s addresses, in the
+calculator's link too. **The paddings are sizes of this source:** when `pgo.py --export` writes `hot_tns.ld` again they and
+the placement of `interp_scan_block`, `jit_head` and `.jitcold` need another look (`tools/speed/symdiff.py`).
 
-The first version was slower than `main` on plat-bag (+0.69%) and Mario Kart (+0.42%).
-
-1. **The profile.** `interp.c` had changed, so GCC compiled it without its profile, and `interp_drive`, not touched
-   here, grew by 30 KB. That moved the code and data after it: TLB misses were over half of the extra time on both scenes.
-   The profile is retrained in this change. That alone brought plat-bag level.
-2. **`an_scan` grew by 360 bytes** inside the hand-ordered warm code, and moved `Gpu3D::writeGxFifoRun` 344 bytes: 16,000 to
-   26,000 cycles a frame more on NSMB and Mario Kart for the same instructions. The join check is now a function of
-   its own, outside that code. **`LAYOUT_SEED` cannot show this:** it does not shuffle the ordered code.
-3. **The send run on Mario Kart.** The game has the same loop, but its engine never records, so the word stage never opens and
-   the run declined every time. Its code also moved the blocks after it, and the misses of the JIT's call-site cache went
-   from 409 to 1,635. The run is now built only once the engine has recorded (`jit_gxq_seen`).
-
-Tried and ruled out: the program being larger. `main` with 4 to 16 KB of unused bytes linked in was 0.05 to 0.11 ms slower on
-Mario Kart, of 0.32.
+A call into the cold block for each translated block cost plat-bag 0.3%: one word is tested beside the hot code first.
+The send run is built only once the 3D engine has recorded (`jit_gxq_seen`): Mario Kart has the loop but never opens
+the word stage.
 
 ## Checks
 
@@ -87,7 +83,8 @@ Mario Kart, of 0.32.
   run is now switched on only while that store has it (`jit_send_gate`).
 - **Known limit:** if a store site attaches the word stage before the engine's next plan, code translated earlier is not
   made again, and a loop in it stays without the run. That costs speed only.
-- **Not covered:** no test promotes a block to on-chip memory with the run on; the review found it safe by reading.
+- **Not covered:** no test promotes a block to on-chip memory with the run on. By reading it is safe: the block is translated
+  again with the run off, and the old copy loses its thunks before its entries are closed.
   Nothing has run on the calculator yet.
 
 ## The first count

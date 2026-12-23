@@ -915,7 +915,7 @@ uint32_t headless_switches(uint8_t *store, int save)
     SW(r3df_scan_palette); SW(r3df_scan_stream); SW(r3df_scan_cuts); SW(r3df_cuts);
 #ifdef NDS_CPU_BLOCK
     SW(nds_cpu_block); SW(nds_lockstep); SW(nds_cpu_slices); SW(nds_cpu_quantum); SW(nds_cpu_cache_blocks);
-    SW(nds_cpu_litfold); SW(nds_cpu_join); SW(nds_mem_log); SW(nds_sram); SW(nds_sram_plan); SW(nds_sram_avoid); SW(nds_sram_data); SW(nds_core_pad);
+    SW(nds_cpu_litfold); SW(nds_mem_log); SW(nds_sram); SW(nds_sram_plan); SW(nds_sram_avoid); SW(nds_sram_data); SW(nds_core_pad);
     SW(nds_core_stack); SW(nds_r3d_rows); SW(nds_cpu_jit); SW(nds_jit_arena_kb); SW(nds_jit_lookaside); SW(nds_jit_la0);
     SW(nds_jit_la2); SW(nds_jit_link); SW(nds_jit_max_recs); SW(nds_jit_native); SW(nds_jit_lockstep); SW(nds_jit_drv);
     SW(nds_jit_x); SW(nds_jit_sdk); SW(nds_jit_swi7); SW(nds_jit_cut); SW(nds_jit_memreg); SW(nds_jit_fmt); SW(nds_jit_io7);
@@ -1024,7 +1024,6 @@ int main(int argc, char **argv)
         else if (!strncmp(a, "slices=", 7)) nds_cpu_slices = atoi(a + 7);
         else if (!strncmp(a, "quantum=", 8)) nds_cpu_quantum = (uint32_t) strtoul(a + 8, 0, 0);
         else if (!strncmp(a, "cacheblocks=", 12)) nds_cpu_cache_blocks = (uint32_t) strtoul(a + 12, 0, 0);
-        else if (!strncmp(a, "join=", 5)) nds_cpu_join = atoi(a + 5);   /* 0 = a block ends at every unconditional branch */
         else if (!strncmp(a, "litfold=", 8)) nds_cpu_litfold = atoi(a + 8);   /* cpu4: 0 = no literal folding in slice mode */
         else if (!strncmp(a, "cpustats=", 9)) nds_cpu_stats_path = a + 9;
         else if (!strncmp(a, "memlog=", 7) && &nds_mem_log) nds_mem_log = atoi(a + 7);   /* M7 sram1: "mem:" lines */

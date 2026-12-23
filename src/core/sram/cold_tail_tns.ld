@@ -44,6 +44,8 @@
     nds_small_begin = .;
     *(.r3dsmall) *(.r3dsmall.test) *(.r3dsmall.tro)
     nds_small_end = .;
+    /* EXP-0102: code added in the fixed block's spare room (scan_join.h NDS_COLD_FN), so that nothing else moves */
+    *(.jitcold)
     /* (perf/snd-hle2 4) a fixed 60 KB, as cold_tail_arm.ld: what follows does not move with the cold code's size */
     . = MAX(., nds_cold_begin + 0xF000);
     /* (integ/r2 review 12) the one size this block keeps: cold code past it moves everything after the block */

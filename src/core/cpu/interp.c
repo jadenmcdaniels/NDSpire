@@ -603,7 +603,6 @@ static void interp_link_page(interp_cpu_t *st, uint32_t bi, int slot, uint32_t p
  * literal's 16 KB page no longer fills the TLB entry there (and no longer ends the batch and writes the CPU's time);
  * DEVNOTES "cpu4: literal folding". Returns the second page to list the block in, or page0 when none. */
 int nds_cpu_litfold = 1;
-int nds_cpu_join = 1;
 static uint32_t interp_fold_literals(interp_cpu_t *st, interp_blk_t *b, interp_rec_t *x, int n, uint32_t page0, uint32_t pageE)
 {
     uint32_t lo = 0, hi = 0, page1 = pageE;
@@ -651,8 +650,7 @@ static interp_blk_t *interp_build_block(interp_cpu_t *st, uint32_t pc, uint32_t 
     if (st->nblocks + 1 > st->maxblocks || st->nrecs + AN_MAX_INSNS + 1 > st->maxrecs) interp_flush(st);
     static an_rec_t abuf[AN_MAX_INSNS];
     an_block_t ab;
-    int n = (nds_cpu_join && st->jit && st->ctx && st->ctx->slices ? an_scan_join : an_scan_block)
-        (&ab, abuf, pc, (int) thumb, !st->arm7, interp_an_fetch, st);
+    int n = interp_scan_block(&ab, abuf, pc, (int) thumb, !st->arm7, interp_an_fetch, st);
 #ifdef V35_POOL
     v35_decode(st, (unsigned) n + 1);
 #endif
