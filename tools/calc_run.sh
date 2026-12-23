@@ -188,6 +188,27 @@ up_by_file() {
 # That ping finds a server that was up all along (its first answer late), or whose pings after the start went unanswered.
 bus_place() { lsusb -d "${CALC_USB_ID:-0451:e022}" 2>/dev/null | sed -n '1s/: ID.*//p'; }
 
+# What commands and keys set in the server ("i300 l15 b-1 n0 d1": idle, lowbat, bright, names, drain), and the same set
+# again in one just started: only what differs. (bright -1: the OS's own, which every start has.)
+settings() { local s; s=$(nn cmd settings 2> /dev/null) || return 1; case $s in *_settings_i*) s=${s#*_settings_}; echo "${s//_/ }" ;; *) return 1 ;; esac; }
+set_again() {
+    local now w c
+    now=$(settings) || now=""
+    for w in $1; do
+        case " $now " in *" $w "*) continue ;; esac
+        case $w in
+            i*) c="idle ${w#i}" ;;
+            l*) c="lowbat ${w#l}" ;;
+            b-1|n0|d1) continue ;;
+            b*) c="bright ${w#b}" ;;
+            n1) c=names ;;
+            d0) c="drain 0" ;;
+            *) continue ;;
+        esac
+        nn cmd "$c" > /dev/null 2>&1 && echo "set again in the new server: $c" || echo "note: could not set again in the new server: $c" >&2
+    done
+}
+
 case "${1:-}" in
     --ping) server_up && { echo "server up"; exit 0; }; echo "no server"; exit 1 ;;
     --quit)
@@ -424,12 +445,15 @@ fi
 # started has it whole, so once more in one (not without _NDSpire_loop, which starts it: then the failure stands).
 if [ "${MEM_AGAIN:-1}" = 1 ] && [ "$by_nn" = 1 ] && grep -qE '^status (no_memory|core_open_failed|sram_level2)' "$RES"; then
     place=$(bus_place)
+    kept=$(settings) || { kept=""; echo "note: the server did not say its settings: after a restart idle, lowbat, bright, names and drain are as at any start" >&2; }
     case $(nn cmd restart 2> /dev/null) in *_restart_now)
         echo "$(grep '^status ' "$RES"): the server starts again for its memory, and the job once more"
         for _ in $(seq 30); do
             sleep 1
             now=$(bus_place); [ -n "$now" ] && [ "$now" != "$place" ] || continue
-            sleep 2; nn cmd build > /dev/null 2>&1 && MEM_AGAIN=0 exec bash "$0" "$@"
+            sleep 2; nn cmd build > /dev/null 2>&1 || continue
+            set_again "$kept"
+            MEM_AGAIN=0 exec bash "$0" "$@"
         done
         echo "the server did not come back: start _NDSpire_loop" >&2; exit 3 ;;
     esac

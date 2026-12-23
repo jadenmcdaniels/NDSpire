@@ -78,10 +78,13 @@ cable to be pulled and put back.
 
 Left alone, the server stays while the charger is on. Under 15% (also after `lowbat 0`, which is for jobs only), or with the
 charger off and 10 points below its highest since the PC's last word, it quits after the 5 minutes, and the calculator can sleep.
+Where it does not take the OS's events (`drain` answers `refused`, or after `drain 0`) it quits after 30 minutes even while
+it charges: the USB link may have jammed, and only the quit frees it.
 
 The screen takes much of what the port gives. While the server waits it dims a minute after the last key or job and goes
 dark after 5; any key lights it again (that press does nothing else). **+** and **-** set the brightness in 20 steps, and 0
 is off at once: any other key then shows the screen for 10 seconds. `--cmd bright N` does the same from the PC.
+While a `clock=` job waits for its clock the screen stays lit, at 0 too.
 
 ## Results and goldens
 
@@ -232,7 +235,7 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `no result after ..., but the server is up` | the job's result did not reach the PC. `--quit`, then fetch `ndspire_autotest_result.txt.tns` |
 | `no result after ...; the calculator does not answer` | hung without a restart. Press the reset button on the back, start the server again |
 | `no server` from `--ping` right after a run | it quit, left alone, with the battery low, or falling with the charger off (it leaves `ndspire_autotest_say_idle_quit.tns`) |
-| the USB link stops answering after about 60 runs of `nspire-link` (or `calc_nn`) | the server is not taking the OS's events: an old build, or an OS it does not know (the command `drain` answers `drain_refused_...`; [CALC-CHANNEL.md](CALC-CHANNEL.md#the-links-limit)). Esc on the calculator (`--quit` cannot arrive), or wait for its idle quit, then start the server again |
+| the USB link stops answering after about 60 runs of `nspire-link` (or `calc_nn`) | the server is not taking the OS's events: an old build, or an OS it does not know (the command `drain` answers `drain_refused_...`; [CALC-CHANNEL.md](CALC-CHANNEL.md#the-links-limit)). Esc on the calculator (`--quit` cannot arrive), or wait for its idle quit (5 minutes, 30 while it charges), then start the server again |
 | `FAIL: the result is too long to come whole` | the job's output is over 1536 bytes: build `calc_nn` (below), or shorten it |
 
 ## Rules for agents
@@ -265,7 +268,8 @@ tools/calc_run.sh --cmd 'idle 900'
 
 The answer is printed (`1_idle_900`). Commands: `idle N` (seconds without the PC before the server quits, 0 never),
 `lowbat N` (percent, 0 never; both change nothing without a number), `batt`, `diag`, `cal`, `detach`, `drain` (the OS's events taken: on from the start,
-`drain 0` off), `count` (how many), `names` (results as file names too), `spin`: see `cmd_run` in
+`drain 0` off), `settings` (what `idle`, `lowbat`, `bright`, `names` and `drain` are now; `calc_run.sh` sets them again when
+it restarts the server for its memory, `--update` does not), `count` (how many), `names` (results as file names too), `spin`: see `cmd_run` in
 `src/fe/tns_autotest.c`. `detach` over the channel answers `N_detach_starts` before it leaves the bus (the connection
 ends with it); how it went is on the calculator's screen.
 

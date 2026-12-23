@@ -17,7 +17,9 @@ run_case() {
 case $1 in
   ping) ;;
   cmd) [ "$2" = restart ] && [ -n "${LOOP:-}" ] && { echo 1 > starts; echo 2_restart_now; }
-       [ "$2" = build ] && echo "${SAID:-1_build_${SERVER:-abc}}" ;;
+       [ "$2" = settings ] && [ -n "${SETS:-}" ] && { [ -f starts ] && echo 1_settings_i300_l15_b-1_n0_d1 || echo "9_settings_$SETS"; }
+       [ "$2" = build ] && echo "${SAID:-1_build_${SERVER:-abc}}"
+       true ;;
   status) n=$(cat jobs 2>/dev/null || echo 0); echo "state waiting seq $((10 + n)) total 9 file 9 jobs $n" ;;
   job) cp "$2" job; n=$(cat jobs 2>/dev/null || echo 0); echo $((n + 1)) > jobs; [ "$n" -ge "${LOWS:-0}" ] || touch low ;;
   result) [ ! -f low ] || { rm low; STATUS=battery_low; }
@@ -59,5 +61,8 @@ bg "the battery low, no wait wanted" 1 "status battery_low" LOWS=1 BATT_WAIT=0
 bg "no memory, whole again in a new server" 0 "PASS" PIECES=1 NOMEM=no_memory_dlcache LOOP=1
 bg "no memory in the new server either" 1 "FAIL: status core_open_failed" PIECES=always NOMEM=core_open_failed LOOP=1
 bg "no memory, and no loop to start it" 1 "FAIL: status no_memory_dlcache" PIECES=1 NOMEM=no_memory_dlcache
+bg "a restart for memory sets lowbat again" 0 "set again in the new server: lowbat 0" PIECES=1 NOMEM=no_memory_dlcache LOOP=1 SETS=i300_l0_b-1_n0_d1
+bg "a restart for memory sets the brightness again" 0 "set again in the new server: bright 0" PIECES=1 NOMEM=no_memory_dlcache LOOP=1 SETS=i300_l15_b0_n0_d1
+bg "a restart for memory, the settings not known" 0 "did not say its settings" PIECES=1 NOMEM=no_memory_dlcache LOOP=1
 for p in "${pids[@]}"; do wait "$p" || fail=1; done
 exit $fail
