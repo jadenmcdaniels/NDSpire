@@ -173,8 +173,8 @@ static void scr_present(void)
 }
 /* ---- left alone: the server must not sit on the calculator for hours (2026-12-19: jammed and unseen overnight, the
  * screen lit, the battery flat by morning).
- * - No word from the PC (a job, a ping, a command) for idle_quit_s and the battery low (low_pct) or IDLE_FALL points
- *   under its highest since that word (the cable out, or not charging): it quits, and the OS has the calculator again
+ * - No word from the PC (a job, a ping, a command) for idle_quit_s and the battery low (low_pct), or not charging and
+ *   IDLE_FALL points under its highest since that word (the cable out): it quits, and the OS has the calculator again
  *   (its own dimming and standby). With the battery holding it stays, for the next job. With no reading of the battery
  *   the time alone counts. cmd "idle N" changes the seconds, 0: never.
  * - The backlight (a CX II's 0x90130014: 0 brightest, 225 darkest, nspire_os.c; BL_OFF: past the OS's darkest). While
@@ -246,8 +246,9 @@ static void bat_poll(void)   /* only reads, and only while the OS has the ADC on
     bat_sum = bat_n = 0;
 }
 static int bat_low(void) { return low_pct && bat_pct >= 0 && (uint32_t) bat_pct < low_pct; }
-/* left alone, may it stay? Only while the battery is known and holds */
-static int bat_holds(void) { return bat_pct >= 0 && !bat_low() && bat_pct + IDLE_FALL > bat_top; }
+/* left alone, may it stay? Only while the battery is known and not low, and it charges or holds. (With the charger on the
+ * level can still fall slowly: a night of that had it quit, and the PC could reach no server in the morning.) */
+static int bat_holds(void) { return bat_pct >= 0 && !bat_low() && (charging() || bat_pct + IDLE_FALL > bat_top); }
 
 /* Every OS tick of the wait: the OS has the ADC's clock on only while it measures, which a look a second misses. */
 static void bat_catch(void)

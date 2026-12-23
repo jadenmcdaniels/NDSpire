@@ -74,7 +74,7 @@ how full it is. When the server leaves the USB bus and comes back (at its start,
 off and leaves it off. So 5 seconds after it is back the server turns it on again, as the OS does for a cable put in by hand:
 only if it was charging before, and once. If that fails the screen asks for the cable to be pulled and put back.
 
-Left alone, the server stays as long as the battery holds. Under 15%, or 10 points below its highest since the PC's last
+Left alone, the server stays while the charger is on. Under 15%, or with the charger off and 10 points below its highest since the PC's last
 word, it quits after the 5 minutes, and the calculator can sleep.
 
 The screen takes much of what the port gives. While the server waits it dims a minute after the last key or job and goes
@@ -229,7 +229,7 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `the calculator answers but the server is gone` | the job hung and the watchdog restarted the calculator. Start the server again; its first result names the job |
 | `no result after ..., but the server is up` | the job's result did not reach the PC. `--quit`, then fetch `ndspire_autotest_result.txt.tns` |
 | `no result after ...; the calculator does not answer` | hung without a restart. Press the reset button on the back, start the server again |
-| `no server` from `--ping` right after a run | it quit, left alone, with the battery low or falling (it leaves `ndspire_autotest_say_idle_quit.tns`) |
+| `no server` from `--ping` right after a run | it quit, left alone, with the battery low, or falling with the charger off (it leaves `ndspire_autotest_say_idle_quit.tns`) |
 | the USB link stops answering after about 60 runs of `nspire-link` (or `calc_nn`) | the server is not taking the OS's events: an old build, or an OS it does not know (the command `drain` answers `drain_refused_...`; [CALC-CHANNEL.md](CALC-CHANNEL.md#the-links-limit)). Esc on the calculator (`--quit` cannot arrive), or wait for its idle quit, then start the server again |
 | `FAIL: the result is too long to come whole` | the job's output is over 1536 bytes: build `calc_nn` (below), or shorten it |
 
