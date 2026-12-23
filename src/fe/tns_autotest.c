@@ -173,21 +173,30 @@ static void scr_present(void)
 }
 /* ---- left alone: the server must not sit on the calculator for hours (2026-12-19: jammed and unseen overnight, the
  * screen lit, the battery flat by morning).
- * - No word from the PC (a job, a ping, a command) for idle_quit_s: it quits, and the OS has the calculator again
- *   (its own dimming and standby). cmd "idle N" changes the seconds, 0: never.
+ * - No word from the PC (a job, a ping, a command) for idle_quit_s and the battery low (low_pct) or IDLE_FALL points
+ *   under its highest since that word (the cable out, or not charging): it quits, and the OS has the calculator again
+ *   (its own dimming and standby). With the battery holding it stays, for the next job. With no reading of the battery
+ *   the time alone counts. cmd "idle N" changes the seconds, 0: never.
  * - While waiting and CARE_DIM_S without the PC or a key: the backlight at its darkest step that still reads (a
  *   CX II's 0x90130014: 0 brightest, 225 darkest, nspire_os.c); the OS's value back at a job, a key, and the exit.
- * - The battery: a CX II's ADC at 900B0000 (the music player's notes: 12-bit data at +4 n, clock gate bit 20 of
- *   90140060, reference 3225 or 2443 mV by +0x104 bit 0, the cell through a halving divider). That scaling is a
- *   guess nobody has checked against the OS's gauge: shown as "about", and cmd "batt" says every channel's raw
- *   value so it can be checked. A job is refused (status battery_low) under low_mv of it; cmd "lowbat N", 0: never. */
+ * - The battery: a CX II's ADC at 900B0000 (12-bit data at +4 n, clock gate bit 20 of 90140060), channel 1: it falls
+ *   with the battery, a little with the backlight on, and is some 10 higher while it charges. Its scale is two looks at the
+ *   OS's own percentage on one calculator (2026-12-22): 814 at 10%, 846 at 50%. So "about". A job is refused (status
+ *   battery_low) under low_pct; cmd "lowbat N", 0: never. */
 #define CARE_DIM_S   60u
 #define BL_REG       0x90130014u
 #define BL_DIM       215u
-static uint32_t idle_quit_s = 300, low_mv = 3500, contact_s, bl_os;
-static int bl_ok, bl_dimmed, bat_mv = -1;
+#define IDLE_FALL    10
+#define BAT_CH       1
+#define BAT_CHARGING 10   /* what the charging adds to the reading */
+static uint32_t idle_quit_s = 300, low_pct = 15, contact_s, bl_os;
+static int bl_ok, bl_dimmed, bat_pct = -1, bat_top = -1;   /* bat_top: the highest since the PC's last word */
+static uint32_t bat_sum, bat_n;   /* the readings of a mean */
 static uint16_t bat_raw[8];
-static uint32_t bat_looks, bat_open;   /* bat_catch: the ticks looked at, and those that found the ADC's clock on */
+#define BAT_LOG 256u
+static uint16_t bat_log[BAT_LOG];   /* channel 1 of the last readings, one a second; 0x1000: off the bus */
+static uint32_t bat_logged;
+static int usb_detached;
 
 static void care_begin(void)
 {
@@ -202,23 +211,30 @@ static void care_dim(void)
     REG(BL_REG) = BL_DIM;   /* (again each second: the OS writes it too) */
     bl_dimmed = 1;
 }
-static void bat_poll(void)   /* only reads: the OS measures, its last values are taken */
+static int charging(void);
+static void bat_poll(void)   /* only reads, and only while the OS has the ADC on: it measures, its last values are taken */
 {
-    int mv = -1;
     if (!(REG(0x90140060u) & (1u << 20))) return;
-    uint32_t ref = (REG(0x900B0104u) & 1) ? 2443 : 3225;
     for (int n = 0; n < 8; n++) bat_raw[n] = (uint16_t) (REG(0x900B0000u + 4u * n) & 0xFFF);
-    for (int n = 0; n < 8 && mv < 0; n++) {
-        int v = (int) ((uint32_t) bat_raw[n] * ref * 2u / 4096u);
-        if (v > 3200 && v < 4500) mv = v;
-    }
-    if (mv >= 0) bat_mv = bat_mv < 0 ? mv : (bat_mv * 3 + mv) / 4;
+    int v = bat_raw[BAT_CH] - (charging() ? BAT_CHARGING : 0);
+    if (v < 700 || v > 1000) return;   /* (not a battery's: another model's channel) */
+    bat_sum += (uint32_t) v;
+    if (++bat_n < 8) return;
+    int pct = 10 + ((int) (bat_sum / 8) - 814) * 40 / 32;
+    bat_pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    if (bat_pct > bat_top) bat_top = bat_pct;
+    bat_sum = bat_n = 0;
 }
+static int bat_low(void) { return low_pct && bat_pct >= 0 && (uint32_t) bat_pct < low_pct; }
+/* left alone, may it stay? Only while the battery is known and holds */
+static int bat_holds(void) { return bat_pct >= 0 && !bat_low() && bat_pct + IDLE_FALL > bat_top; }
+
 /* Every OS tick of the wait: the OS has the ADC's clock on only while it measures, which a look a second misses. */
 static void bat_catch(void)
 {
-    bat_looks++;
-    if (REG(0x90140060u) & (1u << 20)) { bat_open++; bat_poll(); }
+    if (!(REG(0x90140060u) & (1u << 20))) return;
+    bat_poll();
+    bat_log[bat_logged++ % BAT_LOG] = (uint16_t) (bat_raw[1] | (usb_detached ? 0x1000 : 0));
 }
 
 static char scr_state[40] = "STARTING", scr_job[80], scr_last[80], scr_say[80];
@@ -243,7 +259,9 @@ static void scr_draw(const char *progress)
     char t[96], *q;
     draw_fill(COLOR_BG);
     draw_string(FONT_MEDIUM, "NDSpire autotest", 8, 6, COLOR_DIM);
-    draw_string_right(FONT_SMALL, AUTOTEST_BUILD, 312, 9, COLOR_FAINT);
+    q = put_s(t, AUTOTEST_VERSION "  " __DATE__ " " __TIME__);   /* (this file is built again with every change) */
+    q[-3] = 0;   /* (without the seconds) */
+    draw_string_right(FONT_SMALL, t, 312, 9, COLOR_FAINT);
     draw_rect(8, 26, 304, 1, COLOR_CARD_EDGE);
     draw_string(FONT_LARGE, scr_state, 8, 34, scr_color);
     if (progress) draw_string_fit(FONT_MEDIUM, progress, 8, 64, 304, COLOR_TEXT);
@@ -269,11 +287,10 @@ static void scr_draw(const char *progress)
     q = put_s(t, "up "); q = put_u(q, *(volatile uint32_t *) 0x90090000 - scr_start_s);
     q = put_s(q, " s   jobs done "); q = put_u(q, jobs_done);
     draw_string(FONT_SMALL, t, 8, 221, COLOR_DIM);
-    if (bat_mv >= 0) {
-        q = put_s(t, "batt about "); q = put_u(q, (uint32_t) bat_mv / 1000); *q++ = '.';
-        *q++ = (char) ('0' + bat_mv / 100 % 10); *q++ = (char) ('0' + bat_mv / 10 % 10); put_s(q, " V");
-    } else put_s(t, "batt unknown");
-    draw_string_right(FONT_SMALL, t, 312, 40, bat_mv >= 0 && (uint32_t) bat_mv < low_mv ? COLOR_BAD : COLOR_DIM);
+    /* (a job gives the OS no time: whether the battery charges in one is not known, and not said) */
+    q = put_s(t, in_job ? "battery" : charging() ? "CHARGING" : "NOT CHARGING");
+    if (bat_pct >= 0) { q = put_s(q, "  about "); q = put_u(q, (uint32_t) bat_pct); put_s(q, "%"); }
+    draw_string_right(FONT_SMALL, t, 312, 40, in_job ? COLOR_DIM : bat_low() ? COLOR_BAD : charging() ? COLOR_GOOD : COLOR_VALUE);
     draw_string_right(FONT_SMALL, in_job ? "busy: no keys" : "Esc quits", 312, 221, COLOR_DIM);
     scr_present();
 }
@@ -511,14 +528,54 @@ static void switches_reset(void) { if (switches_kept) headless_switches(switches
 #define FOTG_CAP_AT    0xB0000000u
 #define FOTG_OTGCSR_AT 0xB0000080u
 #define FOTG_PHYTMSR   0xB0000114u
-static int usb_detached;
 static int usb_is_device(void)
 {
     return (REG(FOTG_CAP_AT) & 0xFFFF00FFu) == 0x01000010u && (REG(FOTG_OTGCSR_AT) & (1u << 20));
 }
+/* Charging. The OS has the charger on three outputs of GPIO port 0 (seen on a CX II, OS 6.4, 2026-12-22, beside the
+ * battery's ADC channel): bits 7-5 are 001 while it charges and 110 while it does not. A cable put in by hand: 110, 100,
+ * and 001 a second later. Our soft detach and attach: the OS goes to 110 and stays there, the cable in and the battery
+ * falling. So after our own attach the server does what the OS does for a cable: only when it charged before our
+ * detach (the OS may have a reason not to: a full battery), only from 110, once. */
+#define CHG_OUT    0x90000014u
+#define CHG_BITS   0xE0u
+#define CHG_ON     0x20u
+#define CHG_OFF    0xC0u
+#define CHG_BEGIN  0x80u
+static int chg_was, chg_due;       /* it charged before our detach; chg_due 1: to be looked at, 2: CHG_BEGIN is set */
+static uint32_t chg_s, chg_back;   /* since when; how often it was put back */
+static int charging(void) { return (REG(CHG_OUT) & CHG_BITS) == CHG_ON; }
+static int chg_step(uint32_t from, uint32_t to)   /* 1 when the bits were from and are now to; the other bits untouched */
+{
+    uint32_t cpsr, v;
+    __asm__ volatile ("mrs %0, cpsr" : "=r" (cpsr));
+    __asm__ volatile ("msr cpsr_c, %0" : : "r" (cpsr | 0xC0) : "memory");
+    v = REG(CHG_OUT);
+    if ((v & CHG_BITS) == from) REG(CHG_OUT) = (v & ~CHG_BITS) | to;
+    __asm__ volatile ("msr cpsr_c, %0" : : "r" (cpsr) : "memory");
+    return (v & CHG_BITS) == from;
+}
+static void chg_look(void)   /* each OS tick of the wait */
+{
+    if (!chg_due || usb_detached) return;
+    uint32_t s = RTC_S - chg_s, now = REG(CHG_OUT) & CHG_BITS;
+    if (chg_due == 2) {
+        if (s < 1) return;
+        if (chg_step(CHG_BEGIN, CHG_ON)) chg_back++;
+        chg_due = chg_was = 0;
+    } else if (s >= 30 || !usb_is_device()) {
+        chg_due = chg_was = 0;
+        if (now != CHG_ON) snprintf(scr_say, sizeof scr_say, "charging did not come back: pull the cable and put it back");
+    } else if (s >= 5) {   /* (the OS is done with the attach by then: it took 2 s) */
+        if (now == CHG_ON) chg_due = chg_was = 0;
+        else if (now == CHG_BEGIN) { chg_due = 2; chg_s = RTC_S; }   /* (left there by a detach in between) */
+        else if (now == CHG_OFF && chg_step(CHG_OFF, CHG_BEGIN)) { chg_due = 2; chg_s = RTC_S; }
+    }
+}
 static int usb_detach(void)
 {
     if (!usb_is_device()) return 0;
+    if (!usb_detached && (REG(CHG_OUT) & CHG_BITS) == CHG_ON) chg_was = 1;
     REG(FOTG_PHYTMSR) |= 1u;
     usb_detached = 1;
     return 1;
@@ -528,6 +585,7 @@ static void usb_attach(void)
     if (!usb_detached) return;
     REG(FOTG_PHYTMSR) &= ~1u;
     usb_detached = 0;
+    if (chg_was) { chg_due = 1; chg_s = RTC_S; }
 }
 
 /* ---- files ---- */
@@ -1333,8 +1391,8 @@ static void job_run(char *text, const char *copy)
     }
     care_bright();
     bat_poll();
-    if (low_mv && bat_mv >= 0 && (uint32_t) bat_mv < low_mv) {
-        snprintf(scr_last, sizeof scr_last, "refused: battery about %d mV, under %lu", bat_mv, (unsigned long) low_mv);
+    if (bat_low()) {
+        snprintf(scr_last, sizeof scr_last, "refused: battery about %d%%, under %lu%%", bat_pct, (unsigned long) low_pct);
         job_free();
         result_status("battery_low", copy);
         return;
@@ -1503,6 +1561,7 @@ static void detach_wait(uint32_t s)
     uint32_t s0 = RTC_S;
     for (uint32_t i = 0; i < s * 100 && RTC_S - s0 < s + 1; i++) {
         if (!nspire_os_sleep()) { for (uint32_t n = 0; RTC_S - s0 < s && n < 2000000000u; n++) { } break; }
+        bat_catch();
         scr_keep();
     }
 }
@@ -1621,17 +1680,20 @@ static void cmd_run(const char *text, int nn_cmd)
         if (cmd_number(text + 4, &idle_quit_s)) snprintf(out, sizeof out, "%lu_idle_%lu", (unsigned long) cmd_count, (unsigned long) idle_quit_s);
         else snprintf(out, sizeof out, "%lu_idle_needs_a_number", (unsigned long) cmd_count);
     } else if (!strncmp(text, "lowbat", 6)) {
-        if (cmd_number(text + 6, &low_mv)) snprintf(out, sizeof out, "%lu_lowbat_%lu", (unsigned long) cmd_count, (unsigned long) low_mv);
+        if (cmd_number(text + 6, &low_pct)) snprintf(out, sizeof out, "%lu_lowbat_%lu", (unsigned long) cmd_count, (unsigned long) low_pct);
         else snprintf(out, sizeof out, "%lu_lowbat_needs_a_number", (unsigned long) cmd_count);
-    } else if (!strncmp(text, "adcr", 4)) {   /* only reads: the ADC's words at +100..+10C */
-        snprintf(out, sizeof out, "%lu_adcr_%lx_%lx_%lx_%lx", (unsigned long) cmd_count, (unsigned long) REG(0x900B0100u),
-                 (unsigned long) REG(0x900B0104u), (unsigned long) REG(0x900B0108u), (unsigned long) REG(0x900B010Cu));
-    } else if (!strncmp(text, "adc", 3)) {   /* only reads: the clock gates' word, the ticks bit 20 was on / looked at */
-        snprintf(out, sizeof out, "%lu_adc_g%lx_o%lu_l%lu", (unsigned long) cmd_count, (unsigned long) REG(0x90140060u),
-                 (unsigned long) bat_open, (unsigned long) bat_looks);
-    } else if (!strncmp(text, "batt", 4)) {   /* every channel's raw value (hex), the reference, the guess in mV */
+    } else if (!strncmp(text, "charge", 6)) {   /* the charger's bits as the OS has them, and how often we put them back */
+        uint32_t v = REG(CHG_OUT) & CHG_BITS;
+        snprintf(out, sizeof out, "%lu_charge_%s_%lx_back%lu", (unsigned long) cmd_count, v == CHG_ON ? "on" : v == CHG_OFF ? "off" : "other",
+                 (unsigned long) v, (unsigned long) chg_back);
+    } else if (!strncmp(text, "batlog", 6)) {   /* batlog N: 8 readings of bat_log from the Nth on; the count first */
+        uint32_t at = (uint32_t) strtoul(text + 6, NULL, 10);
+        int n = snprintf(out, sizeof out, "%lu_batlog_%lu", (unsigned long) cmd_count, (unsigned long) bat_logged);
+        for (int i = 0; i < 8 && at < bat_logged && n < (int) sizeof out - 6; i++, at++)
+            n += snprintf(out + n, sizeof out - n, "_%x", bat_log[at % BAT_LOG]);
+    } else if (!strncmp(text, "batt", 4)) {   /* the level, the charger, every channel's raw value (hex) */
         bat_poll();
-        int n = snprintf(out, sizeof out, "%lu_batt_mv%d_ref%lu", (unsigned long) cmd_count, bat_mv, (unsigned long) (REG(0x900B0104u) & 1));
+        int n = snprintf(out, sizeof out, "%lu_batt_pct%d_%s", (unsigned long) cmd_count, bat_pct, charging() ? "charging" : "not");
         for (int i = 0; i < 8 && n < (int) sizeof out - 5; i++) n += snprintf(out + n, sizeof out - n, "_%x", bat_raw[i]);
     } else if (!strncmp(text, "nncount", 7)) {   /* (before "nn": the same first letters) */
         snprintf(out, sizeof out, "%lu_nn_on%d_c%lu_q%lu_b%lu_y%lu_x%lu_t%lu_rc%d_s%lu", (unsigned long) cmd_count, nn_on,
@@ -1698,7 +1760,7 @@ int main(int argc, char **argv)
      * cable, and need not ask the calculator again and again (each ping file was a message box on it). */
     if (usb_detach()) detach_wait(2);
     usb_attach();
-    uint32_t looks = 0;
+    uint32_t looks = 0, top_s = contact_s;
     uint32_t pings = 0, shown_s = 0, key_s = RTC_S, nn_reqs_seen = 0;
     for (;;) {
         /* With the data channel up the files are the way for a PC without it: looked at every eighth time (4 s), and
@@ -1716,12 +1778,14 @@ int main(int argc, char **argv)
         }
         if (quit_asked) break;
         if (replug_s && RTC_S - replug_s >= 1800) replug_s = 0;
-        if (idle_quit_s && !replug_s && RTC_S - contact_s >= idle_quit_s) { say("idle_quit"); break; }
+        if (contact_s != top_s) { top_s = contact_s; bat_top = bat_pct; }
+        if (idle_quit_s && !replug_s && RTC_S - contact_s >= idle_quit_s && !bat_holds()) { say("idle_quit"); break; }
         scr_set("WAITING", COLOR_GOOD);
         int quit = 0, refused = 0;
         for (int i = 0; i < SLEEPS_PER_CHECK && !quit; i++) {
             if (!nspire_os_sleep()) refused++;
             bat_catch();
+            chg_look();
             scr_keep();
             quit = esc_down();
             if (any_key_pressed()) { key_s = RTC_S; care_bright(); }
@@ -1734,7 +1798,7 @@ int main(int argc, char **argv)
                 q = put_s(t, "for a job over USB   asked ");
                 q = put_u(q, pings + nn.reqs);
                 if (drain_on) { q = put_s(q, "   events "); q = put_u(q, drained); }
-                if (idle_quit_s) { q = put_s(q, "   quits in "); q = put_u(q, idle_quit_s > quiet ? idle_quit_s - quiet : 0); put_s(q, " s"); }
+                if (idle_quit_s) { if (bat_holds()) q = put_s(q, "   stays"); else { q = put_s(q, "   quits in "); q = put_u(q, idle_quit_s > quiet ? idle_quit_s - quiet : 0); q = put_s(q, " s"); } }
                 shown_s = RTC_S;
                 scr_draw(t);
             }

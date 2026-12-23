@@ -10,4 +10,8 @@ if [ "${1:-}" = autotest ]; then
     a=${h%+}
     if ! git diff --quiet HEAD -- src mk Makefile pgo 2>/dev/null; then a=$a+$(git diff HEAD -- src mk Makefile pgo | sha256sum | cut -c1-8); fi
     printf '#define AUTOTEST_BUILD "%s"\n' "$a${2:-}"
+    # the version its screen shows: the last vN.N tag and the commits since it (no such tag here: v0.0 and all commits)
+    d=$(git describe --tags --long --match 'v[0-9]*' 2>/dev/null) || d=v0.0-$(git rev-list --count HEAD 2>/dev/null || echo 0)-g0
+    d=${d%-g*}
+    printf '#define AUTOTEST_VERSION "%s.%s"\n' "${d%-*}" "${d##*-}"
 fi

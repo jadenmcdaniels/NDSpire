@@ -21,7 +21,7 @@
 # start it once on the calculator; after that jobs need no one. While a job runs the calculator does not answer USB;
 # the script waits. A job that hangs restarts the calculator (the watchdog): the script then says to start the server
 # again, and the server's first result names the job that hung.
-# The server quits by itself after 5 minutes without a job, ping or command (so it cannot sit on the calculator
+# The server quits by itself after 5 minutes without a job, ping or command if the battery is low or falling (so it cannot sit on the calculator
 # unseen and drain it), and refuses a job (status battery_low) when its battery reading is low:
 # the script then waits with the cable in and sends the job again (BATT_WAIT).
 #
