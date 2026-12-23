@@ -4,7 +4,7 @@ Platinum's heaviest scene takes 25.3 ms of emulation a frame, and 60 frames a se
 alone cannot close that gap:** with drawing free, the scene would still take 17.3 ms.
 
 Code: `main` at `69e9b54`. Goal: Pokémon Platinum at 60 with every frame drawn, at 396 MHz with USB sound. This replaces the
-time table of the December 21 plan. It is a report only; the roadmap comes next.
+time table of the December 21 plan. What to do about it is in [ROADMAP.md](ROADMAP.md).
 
 ## Speed now
 
@@ -82,7 +82,8 @@ A heavy frame draws the whole 3D scene. A light one draws none, or takes the bac
    `r3df_scan_sides`, 1.7 ms.
 5. **Storing views costs more than expected.** The view cache takes 3.0 ms of a heavy `platinum` frame, 1.8 of it packing
    pictures (`encode_span`), in a scene that almost never reuses one.
-6. **Code is still being translated** well after the scene has started: 1.9 ms of a heavy `platinum` frame. Why is not known.
+6. **Translating code is a loading cost.** It takes about 300 ms in each outdoor run, whether that has 299 or 1,184 frames, so
+   it fades in long play. In `platinum` it is 1.9 ms of a heavy frame.
 7. **2D takes 2.9 ms of every heavy frame**, 2.1 of it putting the 3D picture on the screen (`g2d_f_emit_direct`).
 
 ## How far to trust it
@@ -90,8 +91,8 @@ A heavy frame draws the whole 3D scene. A light one draws none, or takes the bac
 - **The model:** 1.1% too fast on average over 13 scenes against the calculator (EXP-0101). A second memory layout moves the
   five Platinum scenes by at most 0.03 ms.
 - **ROM reads are not in it.** In EXP-0099 the calculator spent 1.93 ms a frame reading the ROM file in the `platinum` scene.
-  With that, the scene is nearer 28.9 ms and 35 frames a second. That run was 299 frames from a loaded state, so part of it may
-  be a cold cache. It has to be measured over a longer run.
+  With that, the scene is nearer 28.9 ms and 35 frames a second. Each scene touches only 0.5 to 1.5 MB of the
+  game file (EXP-0100), so most of it is probably first loading. A longer run has to confirm that.
 - **No new calculator run was made.** The last matched one (27.9 ms, no screen, reads included) is from before EXP-0102.
 - NSMB and Mario Kart count here with their totals. Their split needs a report of their own.
 
