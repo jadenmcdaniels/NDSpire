@@ -1,6 +1,9 @@
 # Guest memory through the calculator's MMU: preliminary plan
 
-Step 4 of the plan "Platinum at 60 with no frameskip". Nothing here is built or measured yet. It reopens
+**Stopped at stage 1 (2026-12-23).** The gain on `platinum` is 0.59 ms a frame in the model, and the bar was 1.5
+([EXP-0103](experiments/EXP-0103-guest-mmu-count.md)). Stages 2 to 5 were not started. The plan is kept as written.
+
+Step 4 of the plan "Platinum at 60 with no frameskip". It reopens
 [EXP-0063](experiments/EXP-0063-guest-ram-through-mmu.md), which was dropped because the project's rules forbade page-table
 edits and an abort handler. Those are now allowed for this step, with an independent review before anything runs on the
 calculator.

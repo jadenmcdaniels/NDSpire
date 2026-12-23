@@ -156,6 +156,17 @@
  *                (hex: an instruction in [LO, HI) ends the tag: the translated code), "x PC" (ends the tag). An entry
  *                inside an open tag is part of it. FILE.rtag at exit, the window's (as wcauses): "kind cpu key calls
  *                insns cycles imiss dmiss smiss tlbmiss tlbstall". Turns bulk off. Nothing else changes.
+ *   gmmusyms=FILE gmmu=BITS gmmutlb=N gmmudtcm=N gmmufault=N gmmupage=N gmmubig=1   (guest-mmu, step 4) what-if: guest
+ *                RAM mapped at its own addresses, so a fast ARM9 access is one permission-checked host access in the
+ *                block and not a call of a stub9_* memory stub. FILE: the symbols.txt of an earlier run of the same
+ *                binary and arguments. BITS: 1 word and byte accesses, 2 LDM / STM (the stub probes the first and last word:
+ *                three instructions), 4 halfword and signed-byte ones (a byte probe, then the access). The program runs
+ *                as it is: a stub call the design would not make is not charged, its data access is. An access to
+ *                anything but fast main RAM (0x02000000-0x023FFFFF) or DTCM costs gmmufault cycles once (default 1000)
+ *                and makes its site a stub call from then on, until its code is written again; one to a page the
+ *                software TLB has not filled costs that each time. Every data access to guest RAM looks up 4 KB pages
+ *                (gmmubig=1: 64 KB), a walk of gmmupage cycles (default tlbpage). gmmutlb / gmmudtcm: JO_TLB,
+ *                JO_DTCM_BASE. pertb=0 with it. The "gmmu" line counts. Driver: tools/cpu/gmmu_whatif.sh
  *   The output's "fast" line has the fills that came from fast lines.
  * The output lists the totals, the model's cycles and the instructions of
  * every frame (lines "frames", "frame_insns", "render_cycles",
@@ -873,8 +884,29 @@ static void tlb_flush_main(void)
     tlb_last_ivalid = tlb_last_dvalid = tlb_last_d2valid = 0;
 }
 
+/* gmmu= (guest-mmu): the what-if's state; the code is before insn_hook */
+enum { GM_LD32 = 1, GM_LD8, GM_ST32, GM_ST8, GM_LD16, GM_ST16, GM_BLKR, GM_BLKW };
+enum { GS_ALL, GS_OK, GS_OKBLK, GS_OFF, GS_PATCHED, GS_UNFILLED, GS_FAULT, GS_SLOW, GS_ALIGN, GS_MIRROR, GS_OTHER, GS_N };
+static int p_gmmu, p_gm_big, gm_skip, gm_step;
+static uint32_t gm_tlb = 108, gm_dtcm = 116, gm_lr, gm_host, gm_last, gm_ram, gm_dhost;
+static uint64_t p_gm_fault = 1000, p_gm_page, gm_stat[GS_N];
+static uint8_t gm_late = 0xff, gm_data;
+static struct insn *gm_in;
+static GHashTable *gm_ents, *gm_sites;	/* entry address -> kind | data << 8 | base << 16; the sites that are stub calls */
+static inline int gm_guest(uint32_t va)
+{
+    return (gm_ram && va - gm_ram < 0x400000u) || (gm_dhost && va - gm_dhost < 0x4000u);
+}
+
 static void tlb_geom(uint32_t va, uint32_t *mask_out, int *shift_out, uint64_t *cost_out)
 {
+    if (p_gmmu && gm_guest(va))
+    {
+	*mask_out = p_gm_big ? 0xFFFF0000u : 0xFFFFF000u;
+	*shift_out = p_gm_big ? 16 : 12;
+	*cost_out = p_gm_page ? p_gm_page : p_tlb_page;
+	return;
+    }
     uint32_t mb = va >> 20;
     if (!tlb_mb[mb].split)
     {
@@ -1210,10 +1242,30 @@ static void vcpu_mem_model(struct insn *in, qemu_plugin_meminfo_t info, uint64_t
     vcpu_mem_access(in, qemu_plugin_mem_is_store(info), vaddr);
 }
 
+/* gmmu=: a data access inside a stub the design has no call of (1), or one that takes the first word's place */
+static int gm_mem(struct insn *in, int store, uint32_t va)
+{
+    if (gm_skip == 1)
+    {
+	if (va == gm_host)
+	{
+	    vcpu_mem_access(gm_in, store, va);
+	    if (!store && counting)
+		pending_rd = gm_data;	/* (its result is ready a cycle after the next instruction's start) */
+	}
+	return 1;
+    }
+    if (gm_step == 1)
+	vcpu_mem_access(in, gm_skip == 3, gm_host);
+    return 1;
+}
+
 static void vcpu_mem(unsigned int vcpu, qemu_plugin_meminfo_t info, uint64_t vaddr, void *udata)
 {
     if (((struct insn *) udata)->wrange && wi_removed(((struct insn *) udata)->wcls))
 	return;   /* (wi=: a word left out; its vcpu_insn ran first and refreshed the class) */
+    if (gm_skip && gm_mem(udata, qemu_plugin_mem_is_store(info), (uint32_t) vaddr))
+	return;
     vcpu_mem_model(udata, info, vaddr);
     /* ctx: a store into a guest CPSR word (after the model: the store's own stalls belong to the old context) */
     if (p_ctx && qemu_plugin_mem_is_store(info))
@@ -1230,6 +1282,7 @@ static void vcpu_mem(unsigned int vcpu, qemu_plugin_meminfo_t info, uint64_t vad
 
 static void vcpu_insn(unsigned int vcpu, void *udata);
 
+static struct qemu_plugin_register *gm_regs[16];	/* (gmmu=) */
 static void read_r012(uint32_t *r)
 {
     struct qemu_plugin_register *h[3] = { reg_r0, reg_r1, reg_r2 };
@@ -1369,6 +1422,9 @@ static void vcpu_inval_insn(unsigned int vcpu, void *udata)
     }
     if (wi_n && r[1])
 	wi_scan(r[0], r[1]);
+    if (p_gmmu)	/* (code written: the sites in it are new ones) */
+	for (uint32_t a = (r[0] + 3) & ~3u; a < r[0] + r[1]; a += 4)
+	    g_hash_table_remove(gm_sites, GUINT_TO_POINTER(a + 4));
     vcpu_insn(vcpu, udata);
 }
 
@@ -1380,6 +1436,10 @@ static void vcpu_init(qemu_plugin_id_t id, unsigned int vcpu_index)
     for (guint i = 0; i < regs->len; i++)
     {
 	qemu_plugin_reg_descriptor *r = &g_array_index(regs, qemu_plugin_reg_descriptor, i);
+	if (r->name[0] == 'r' && r->name[1] >= '0' && r->name[1] <= '9' && atoi(r->name + 1) < 16)
+	    gm_regs[atoi(r->name + 1)] = r->handle;
+	else if (!strcmp(r->name, "lr"))
+	    gm_regs[14] = r->handle;
 	if (!strcmp(r->name, "r0"))
 	    reg_r0 = r->handle;
 	else if (!strcmp(r->name, "r1"))
@@ -2174,6 +2234,17 @@ static inline void fetch_model(struct insn *in, uint64_t pc, uint64_t ipc)
  * ran: from vcpu_insn (pertb=0: a callback per instruction) or from tb_flush (the per-TB path, fast-model) */
 static inline void insn_model(struct insn *in)
 {
+    if (gm_skip)
+    {
+	if ((uint32_t) in->pc == gm_lr)
+	    gm_skip = 0;
+	else if (gm_skip == 1)
+	    return;
+	else if (++gm_step > 2 && in->word != 0xE12FFF1Eu)	/* (a block's probe: two instructions and the bx lr) */
+	    return;
+    }
+    if (p_gmmu)
+	gm_late = prev_loaded && prev ? prev->load_rd : 0xff;
     if (in->wrange)
     {
 	if (in->wgen != wi_gen)
@@ -2311,6 +2382,8 @@ static inline void insn_model(struct insn *in)
 static void vcpu_insn(unsigned int vcpu, void *udata)
 {
     insn_model(udata);
+    if (gm_skip > 1 && gm_step == 2)
+	vcpu_mem_access(udata, gm_skip == 3, gm_last);
 }
 
 static int popcount16(uint32_t x)
@@ -2630,11 +2703,129 @@ static void vcpu_rtag_insn(unsigned int vcpu, void *udata)
     vcpu_insn(vcpu, udata);
 }
 
+static uint32_t gm_reg(int n)
+{
+    static GByteArray *buf;
+    uint32_t v = 0;
+    if (!buf)
+	buf = g_byte_array_new();
+    g_byte_array_set_size(buf, 0);
+    if (gm_regs[n] && qemu_plugin_read_register(gm_regs[n], buf) == 4)
+	memcpy(&v, buf->data, 4);
+    return v;
+}
+static void gm_count(int k)
+{
+    if (counting)
+	gm_stat[k]++;
+}
+/* gmmu=: the first instruction of a stub9_* memory stub (or the mov before it that ldr rN, [rN] enters by) */
+static void vcpu_gmmu_insn(unsigned int vcpu, void *udata)
+{
+    static uint32_t seen;	/* (the entry by the mov: the label after it is the same call) */
+    struct insn *in = udata;
+    uint32_t e = GPOINTER_TO_UINT(g_hash_table_lookup(gm_ents, GUINT_TO_POINTER((uint32_t) in->pc)));
+    int k = e & 255, base = e >> 16, why = 0;
+    if (gm_skip || seen == (uint32_t) in->pc)
+    {
+	seen = 0;
+	vcpu_insn(vcpu, udata);
+	return;
+    }
+    seen = base ? (uint32_t) in->pc + 4 : 0;
+    uint32_t a = gm_reg(base), st = gm_reg(11), lr = gm_reg(14), t = ctx_rd(ctx_rd(st + gm_tlb, 4) + (a >> 14 << 2), 4);
+    uint32_t last = k >= GM_BLKR ? gm_reg(1) : a, d = a - ctx_rd(st + gm_dtcm, 4);
+    int store = k == GM_ST32 || k == GM_ST8 || k == GM_ST16 || k == GM_BLKW;
+    int grp = k >= GM_BLKR ? 2 : k >= GM_LD16 ? 4 : 1;
+    gm_count(GS_ALL);
+    if (!(p_gmmu & grp))
+	why = GS_OFF;
+    else if (g_hash_table_contains(gm_sites, GUINT_TO_POINTER(lr)))
+	why = GS_PATCHED;
+    else if (t == 3)
+	why = GS_UNFILLED;
+    else if (t & (k == GM_ST8 ? 6 : store ? 2 : 1))
+	why = GS_SLOW;
+    else if ((a & (k == GM_LD32 || k == GM_ST32 || k >= GM_BLKR ? 3 : 0)) || (a ^ last) >> 14)
+	why = GS_ALIGN;
+    else if (d < ctx_rd(st + gm_dtcm + 4, 4) && d < 0x4000u)
+	gm_dhost = ctx_rd(st + gm_dtcm + 12, 4);
+    else if (a >> 22 == 0x02000000u >> 22)
+	gm_ram = (t & ~7u) + 0x02000000u;
+    else
+	why = a >> 24 == 2 ? GS_MIRROR : GS_OTHER;
+    if (!why)
+    {
+	gm_count(grp == 2 ? GS_OKBLK : GS_OK);
+	gm_lr = lr;
+	gm_host = (t & ~7u) + (k == GM_LD16 || k == GM_ST16 ? a & ~1u : a);
+	gm_last = (t & ~7u) + last;
+	gm_in = prev;
+	gm_data = (uint8_t) (e >> 8);
+	gm_step = 0;
+	gm_skip = grp == 2 ? store ? 3 : 2 : 1;
+	if (gm_skip == 1 && counting && prev)
+	{
+	    /* the address (or a store's value) loaded just before; a halfword's second access */
+	    uint32_t c = (gm_late == base || (store && gm_late == 1)) + (grp == 4 ? 2 : 0);
+	    now += c;
+	    prev->cycles += c;
+	}
+    }
+    else
+    {
+	gm_count(why);
+	if (why != GS_OFF && why != GS_PATCHED)
+	{
+	    gm_count(GS_FAULT);
+	    if (why != GS_UNFILLED)
+		g_hash_table_add(gm_sites, GUINT_TO_POINTER(lr));
+	    if (counting)
+	    {
+		now += p_gm_fault;
+		in->cycles += p_gm_fault;
+	    }
+	}
+    }
+    vcpu_insn(vcpu, udata);
+}
+static int gm_load(const char *path)
+{
+    static const struct { const char *n; int k; } nm[] = {
+	{ "ld32", GM_LD32 }, { "ld8", GM_LD8 }, { "st32", GM_ST32 }, { "st8", GM_ST8 }, { "ld16", GM_LD16 },
+	{ "lds16", GM_LD16 }, { "lds8", GM_LD16 }, { "st16", GM_ST16 }, { "blkr", GM_BLKR }, { "blkw", GM_BLKW } };
+    char line[512], name[256], kind[64];
+    FILE *f = fopen(path, "r");
+    if (!f)
+	return -1;
+    gm_ents = g_hash_table_new(g_direct_hash, g_direct_equal);
+    gm_sites = g_hash_table_new(g_direct_hash, g_direct_equal);
+    while (fgets(line, sizeof line, f))
+    {
+	unsigned a, reg = 0;
+	char c;
+	if (sscanf(line, "%x %c %255s", &a, &c, name) != 3 || strncmp(name, "stub9_", 6))
+	    continue;
+	int n = sscanf(name + 6, "%63[a-z0-9]_%u", kind, &reg);
+	for (size_t i = 0; n > 0 && i < sizeof nm / sizeof nm[0]; i++)
+	    if (!strcmp(kind, nm[i].n) && (n == 2 || !strchr(name + 6, '_')))
+	    {
+		g_hash_table_insert(gm_ents, GUINT_TO_POINTER(a), GUINT_TO_POINTER(nm[i].k | reg << 8));
+		if (n == 2 && nm[i].k == GM_LD32)
+		    g_hash_table_insert(gm_ents, GUINT_TO_POINTER(a - 4), GUINT_TO_POINTER(nm[i].k | reg << 8 | reg << 16));
+	    }
+    }
+    fclose(f);
+    return g_hash_table_size(gm_ents) ? 0 : -1;
+}
+
 /* The callback an instruction at pc needs at its start besides the model (the hooks that read registers or guest
  * memory, or write guest memory or the model's clock), or NULL: only the model (vcpu_insn) */
 static qemu_plugin_vcpu_udata_cb_t insn_hook(struct insn *in, uint64_t pc, enum qemu_plugin_cb_flags *flags)
 {
     *flags = QEMU_PLUGIN_CB_R_REGS;
+    if (p_gmmu && g_hash_table_contains(gm_ents, GUINT_TO_POINTER((uint32_t) pc)))
+	return vcpu_gmmu_insn;
 #if QEMU_PLUGIN_VERSION >= 5
     if (presentmark_addr && pc == presentmark_addr)
 	return vcpu_present_insn;
@@ -3112,6 +3303,12 @@ static void plugin_exit(qemu_plugin_id_t id, void *p)
     if (profclock_addr || p_lcd_period)
 	fprintf(f, "calib profclock %" PRIu64 " clockcost %" PRIu64 " lcdperiod %" PRIu64 " lcdbusy %" PRIu64
 		" lcdwait %" PRIu64 "\n", stat_profclock, p_clockcost, p_lcd_period, p_lcd_busy, stat_lcd_wait);
+    if (p_gmmu)
+	fprintf(f, "gmmu %d calls %" PRIu64 " inline %" PRIu64 " blocks %" PRIu64 " off %" PRIu64 " patched %" PRIu64
+		" unfilled %" PRIu64 " faults %" PRIu64 " slow %" PRIu64 " align %" PRIu64 " mirror %" PRIu64 " other %" PRIu64
+		" ram %x dtcm %x\n", p_gmmu, gm_stat[GS_ALL], gm_stat[GS_OK], gm_stat[GS_OKBLK], gm_stat[GS_OFF],
+		gm_stat[GS_PATCHED], gm_stat[GS_UNFILLED], gm_stat[GS_FAULT], gm_stat[GS_SLOW], gm_stat[GS_ALIGN],
+		gm_stat[GS_MIRROR], gm_stat[GS_OTHER], gm_ram, gm_dhost);
     if (p_utlb)
 	fprintf(f, "utlb %d imiss %" PRIu64 " dmiss %" PRIu64 "\n", p_utlb, stat_utlb[0], stat_utlb[1]);
     if (p_tlb)
@@ -3445,6 +3642,26 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
 	}
 	else if (!strcmp(argv[i], "fsplit"))
 	    p_fsplit = strtoull(v, NULL, 0);
+	else if (!strcmp(argv[i], "gmmusyms"))
+	{
+	    if (gm_load(v))
+	    {
+		fprintf(stderr, "arm926: gmmusyms=: no stub9_* memory stubs in %s\n", v);
+		return -1;
+	    }
+	}
+	else if (!strcmp(argv[i], "gmmu"))
+	    p_gmmu = atoi(v);
+	else if (!strcmp(argv[i], "gmmutlb"))
+	    gm_tlb = strtoul(v, NULL, 0);
+	else if (!strcmp(argv[i], "gmmudtcm"))
+	    gm_dtcm = strtoul(v, NULL, 0);
+	else if (!strcmp(argv[i], "gmmufault"))
+	    p_gm_fault = strtoull(v, NULL, 0);
+	else if (!strcmp(argv[i], "gmmupage"))
+	    p_gm_page = strtoull(v, NULL, 0);
+	else if (!strcmp(argv[i], "gmmubig"))
+	    p_gm_big = atoi(v);
 	else if (!strcmp(argv[i], "pertb"))
 	    p_pertb = atoi(v);
 	else if (!strcmp(argv[i], "bulk"))
@@ -3603,6 +3820,15 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
 	    return -1;
 	p_ctx = 1;
 	p_pertb = 0;	/* (its model reads guest memory at each instruction: fast-model's late run would see later stores) */
+    }
+    if (p_gmmu)
+    {
+	if (!gm_ents)
+	{
+	    fprintf(stderr, "arm926: gmmu= needs gmmusyms=\n");
+	    return -1;
+	}
+	p_pertb = 0;	/* (it reads registers and guest memory at the stubs' entries) */
     }
     if (p_fsplit || wi_n || p_wcauses || p_rtag)
 	p_bulk = 0;	/* (fsplit / wcauses read the records' counts at every mark; wi= changes ipc and drops words as it
