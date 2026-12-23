@@ -67,7 +67,7 @@ $(TNS_OUT): $(BUILD)/tns/nds4nspire.elf
 AUTOTEST_OUT  := $(BUILD)/tns/_NDSpire_autotest.tns
 AUTOTEST_OBJS := $(TNS_OBJ)/src/fe/tns_autotest.o $(TNS_OBJ)/src/fe/autotest_clock.o $(TNS_OBJ)/src/fe/clock_switch_timing.o $(TNS_OBJ)/src/fe/nn_proto.o $(TNS_OBJ)/autotest/headless_main.o $(patsubst %.c,$(TNS_OBJ)/%.o,$(AUTOTEST_ROM)) \
                  $(TNS_OBJ)/src/app/dev/nspire_os.o $(TNS_OBJ)/src/app/ptimer.o $(TNS_OBJ)/src/app/draw.o $(TNS_OBJ)/src/platform/arm_qemu/atomic_shim.o \
-                 $(TNS_OBJ)/src/core/sram/core_stack_wrap.o \
+                 $(TNS_OBJ)/autotest/core_stack_wrap.o $(TNS_OBJ)/src/fe/heap_track.o \
                  $(patsubst %.c,$(TNS_OBJ)/%.o,$(filter %.c,$(CORE_SRCS))) $(patsubst %.cpp,$(TNS_OBJ)/%.o,$(TNS_CORE)) \
                  $(patsubst %.S,$(TNS_OBJ)/%.o,$(filter %.S,$(CORE_SRCS))) $(TNS_OBJ)/src/noods/rtc_fixed.o
 .PHONY: tns-autotest
@@ -80,6 +80,10 @@ $(TNS_OBJ)/autotest/headless_main.o: src/fe/headless_main.c $(BUILD)/tns/.sound
 	@# (skipped_nobits = size, not +=), so a second NOBITS section after .bss leaves .bss's room out at load
 	@# (no section renamed: objcopy would do nothing and say nothing; the link then fails on __start_hl_data, tns_autotest.c)
 	arm-none-eabi-objcopy $$(arm-none-eabi-objdump -h $@ | awk '$$2 ~ /^\.data\./ {printf " --rename-section %s=hl_data", $$2} $$2 ~ /^\.bss\./ {printf " --rename-section %s=hl_bss,alloc,load,contents,data", $$2}') $@
+# (its memory is noted block by block, and what is left at its end given back: src/fe/heap_track.c)
+$(TNS_OBJ)/autotest/core_stack_wrap.o: src/core/sram/core_stack_wrap.c src/core/sram/core_stack.h
+	@mkdir -p $(dir $@)
+	$(TNS_CC) -std=gnu11 $(TNS_CFLAGS) -DCS_TRACK -c $< -o $@
 $(TNS_OBJ)/src/fe/tns_autotest.o: XFLAGS = -Isrc/app/dev -Isrc/app -I$(BUILD)/gen/autotest
 $(TNS_OBJ)/src/fe/autotest_rom.o: XFLAGS = $(APP_INCLUDES)
 # the build's name: in the program (the "note build" line, cmd "build") and beside it, for tools/calc_run.sh
@@ -91,7 +95,8 @@ $(AUTOTEST_ID_H): FORCE
 $(TNS_OBJ)/src/fe/tns_autotest.o: $(AUTOTEST_ID_H)
 $(TNS_OBJ)/src/fe/clock_switch_timing.o: src/app/dev/clock_switch_nspire.S
 $(BUILD)/tns/autotest.elf: $(AUTOTEST_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS)
-	$(TNS_LD) $(AUTOTEST_OBJS) -o $@ $(TNS_LDFLAGS) -Wl,--wrap=time,--wrap=localtime
+	$(TNS_LD) $(AUTOTEST_OBJS) -o $@ $(TNS_LDFLAGS) -Wl,--wrap=time,--wrap=localtime \
+	    -Wl,--wrap=_malloc_r,--wrap=_calloc_r,--wrap=_realloc_r,--wrap=_free_r,--wrap=_exit
 $(AUTOTEST_OUT): $(BUILD)/tns/autotest.elf
 	genzehn --input $< --output $(BUILD)/tns/autotest.zehn $(subst "ndspire","ndspire-autotest",$(TNS_ZEHN))
 	@$(call ZEHN_CX2,$(BUILD)/tns/autotest.zehn)

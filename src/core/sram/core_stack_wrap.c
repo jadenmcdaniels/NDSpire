@@ -24,15 +24,23 @@
 #error "core_stack_wrap.c is for the ARM links (the gate is ARM code)"
 #endif
 
-#define CS_WRAP(name) __asm__(                                                               \
+#define CS_WRAP(name) CS_WRAP_TO(name, __real_##name)
+#define CS_WRAP_TO(name, real) __asm__(                                                               \
     "\t.section .text.__wrap_" #name ",\"ax\",%progbits\n"                                  \
     "\t.global __wrap_" #name "\n\t.type __wrap_" #name ", %function\n\t.balign 4\n"        \
-    "__wrap_" #name ":\n\tldr r12, 1f\n\tb cs_gate\n1:\t.word __real_" #name "\n"          \
+    "__wrap_" #name ":\n\tldr r12, 1f\n\tb cs_gate\n1:\t.word " #real "\n"          \
     "\t.size __wrap_" #name ", . - __wrap_" #name "\n\t.previous\n");
+#ifdef CS_TRACK   /* the autotest's server: its blocks noted on the way (src/fe/heap_track.c) */
+CS_WRAP_TO(malloc, heap_track_malloc)
+CS_WRAP_TO(free, heap_track_free)
+CS_WRAP_TO(calloc, heap_track_calloc)
+CS_WRAP_TO(realloc, heap_track_realloc)
+#else
 CS_WRAP(malloc)
 CS_WRAP(free)
 CS_WRAP(calloc)
 CS_WRAP(realloc)
+#endif
 CS_WRAP(fopen)
 CS_WRAP(fclose)
 CS_WRAP(fseek)

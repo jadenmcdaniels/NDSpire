@@ -212,7 +212,7 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `clock_changed` | a timed job: the CPU's clock was not the same all the way. The times are no good |
 | `no_clock` | a timed job: the clock is neither 288 nor 396 MHz, or there is no timer to read |
 | `sram_off`, `sram_level2_refused`, `sram_level2_partial` | the job asked for on-chip memory (`sram=`) and did not get it, or not all of it (the `note sram` line says how much was left out: the heap put a page in a megabyte the OS keeps; its times are not those of the full mapping). After a job with it that did not end, the server refuses it until it is started again (`note sram refused`) |
-| `no_memory_dlcache`, `no_memory_geomskip` | timed jobs: the heap had no room for the 3D engine's display-list cache (443 KB) or the geometry skip's recordings (456 KB). The pictures are the same and the frames slower: give the ROM cache less (`cache=3M`; the default is 4 MB) |
+| `no_memory_dlcache`, `no_memory_geomskip` | timed jobs: the heap had no room for the 3D engine's display-list cache (443 KB) or the geometry skip's recordings (456 KB). The pictures are the same and the frames slower. The script starts the server again and sends the job once more (`MEM_AGAIN=0`: it does not); when that fails too, give the ROM cache less (`cache=3M`; the default is 4 MB) |
 | `link_busy` | data channel only: a connection to the server's service did not end in time, so the job was not run. Send it again (the same `job_id` is taken) |
 | `no_result_file` | the result file could not be written on the calculator |
 | `previous_run_did_not_end` | said at the server's start: the job before hung or crashed and the calculator restarted |
@@ -266,6 +266,10 @@ The answer is printed (`1_idle_900`). Commands: `idle N` (seconds without the PC
 `drain 0` off), `count` (how many), `names` (results as file names too), `spin`: see `cmd_run` in
 `src/fe/tns_autotest.c`. `detach` over the channel answers `N_detach_starts` before it leaves the bus (the connection
 ends with it); how it went is on the calculator's screen.
+
+Memory: `mem` answers the KB free on the calculator (the largest block, all) and what the server itself holds. The OS keeps
+what a program does not free until the calculator is restarted, so the server notes its blocks and frees what is left at its
+end (`src/fe/heap_track.c`).
 
 The battery and the charger (seen on one CX II, OS 6.4.0.74): `batt` answers the level, `charging` or `not`, and the eight
 channels of the calculator's ADC, raw, in hex. Channel 1 follows the battery. The level is "about": its scale is two looks

@@ -20,6 +20,9 @@ extern int headless_timing;
 
 /* The core's switches a job's arguments set, which nothing puts back: copied into store (save 1: at the server's
  * start) or from it (save 0: before every job). Returns the bytes used; store NULL: only counts them. */
+/* The memory a run took for its arguments, given back (after it; the arguments are gone then) */
+void headless_free(void);
+
 #define HEADLESS_SWITCHES_MOST 512u
 uint32_t headless_switches(uint8_t *store, int save);
 

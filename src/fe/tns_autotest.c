@@ -72,6 +72,7 @@
 #include "fe_api.h"
 #include "autotest.h"
 #include "autotest_clock.h"
+#include "heap_track.h"
 #include "autotest_loop.h"
 #include "build_id.h"
 #include "nn_proto.h"
@@ -1171,7 +1172,7 @@ static void at_exit(void)
     /* The service was not stopped, so the OS still has nn_serve's address: Ndless is told not to free the program,
      * and a connection finds the callback there (it leaves at once: nn_leave) and not freed memory. The next start's
      * "nn" then answers rc-6 (a service of that number is there) until the calculator is restarted. */
-    if (nn_on) nl_set_resident();
+    if (nn_on) { nl_set_resident(); heap_track_keep = 1; }
     care_bright();
     keys_back();
     timer_restore();
@@ -1376,6 +1377,7 @@ static int run_once(void)
     nds_cpu_stats_path = NULL;
     nds_jit_map_path = NULL;
     nds_cpu_evlog_path = NULL;
+    headless_free();
     return rc;
 }
 
@@ -1722,6 +1724,12 @@ static void cmd_run(const char *text, int nn_cmd)
         bat_poll();
         int n = snprintf(out, sizeof out, "%lu_batt_pct%d_%s", (unsigned long) cmd_count, bat_pct, charging() ? "charging" : "not");
         for (int i = 0; i < 8 && n < (int) sizeof out - 5; i++) n += snprintf(out + n, sizeof out - n, "_%x", bat_raw[i]);
+    } else if (!strncmp(text, "mem", 3)) {   /* KB free: the largest block, all; the server's own blocks */
+        uint32_t big, all, n, kb;
+        heap_track_free_kb(&big, &all);
+        heap_track_now(&n, &kb);
+        snprintf(out, sizeof out, "%lu_mem_largest%lu_free%lu_own%lu_in%lu", (unsigned long) cmd_count, (unsigned long) big,
+                 (unsigned long) all, (unsigned long) kb, (unsigned long) n);
     } else if (!strncmp(text, "nncount", 7)) {   /* (before "nn": the same first letters) */
         snprintf(out, sizeof out, "%lu_nn_on%d_c%lu_q%lu_b%lu_y%lu_x%lu_t%lu_rc%d_s%lu", (unsigned long) cmd_count, nn_on,
                  (unsigned long) nn_conns, (unsigned long) nn.reqs, (unsigned long) nn.bad, (unsigned long) nn.busy,
