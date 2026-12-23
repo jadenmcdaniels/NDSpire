@@ -650,7 +650,7 @@ static interp_blk_t *interp_build_block(interp_cpu_t *st, uint32_t pc, uint32_t 
     if (st->nblocks + 1 > st->maxblocks || st->nrecs + AN_MAX_INSNS + 1 > st->maxrecs) interp_flush(st);
     static an_rec_t abuf[AN_MAX_INSNS];
     an_block_t ab;
-    int n = an_scan_block(&ab, abuf, pc, (int) thumb, !st->arm7, interp_an_fetch, st);
+    int n = interp_scan_block(&ab, abuf, pc, (int) thumb, !st->arm7, interp_an_fetch, st);
 #ifdef V35_POOL
     v35_decode(st, (unsigned) n + 1);
 #endif
