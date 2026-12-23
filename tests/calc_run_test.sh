@@ -10,16 +10,21 @@ fail=0
 run_case() {
     local name=$1 want=$2 text=$3 w; shift 3
     w=$(mktemp -d "$D/XXXX"); mkdir -p "$w/bin" "$w/build/tns"
-    printf '#!/bin/sh\necho "Bus 001 Device 005: ID 0451:e022 fake"\n' > "$w/bin/lsusb"
+    printf '#!/bin/sh\necho "Bus 001 Device 00$((5 + $(cat starts 2>/dev/null || echo 0))): ID 0451:e022 fake"\n' > "$w/bin/lsusb"
     printf '#!/bin/sh\nexit 0\n' > "$w/bin/nspire-link"
     cat > "$w/bin/calc_nn" <<'N'
 #!/bin/bash
 case $1 in
   ping) ;;
-  cmd) [ "$2" = build ] && echo "${SAID:-1_build_${SERVER:-abc}}" ;;
-  status) if [ -f job ]; then echo "state waiting seq 12 total 9 file 9 jobs 1"; else echo "state waiting seq 10 total 9 file 9 jobs 0"; fi ;;
-  job) cp "$2" job ;;
-  result) { echo autotest_begin; sed -n 's/^job_id=/job_id /p' job; echo "mhz ${MHZ:-288}"; [ -n "${NOBUILD:-}" ] || echo "note build ${RESULT:-abc}"
+  cmd) [ "$2" = restart ] && [ -n "${LOOP:-}" ] && { echo 1 > starts; echo 2_restart_now; }
+       [ "$2" = settings ] && [ -n "${SETS:-}" ] && { [ -f starts ] && echo 1_settings_i300_l15_b-1_n0_d1 || echo "9_settings_$SETS"; }
+       [ "$2" = build ] && echo "${SAID:-1_build_${SERVER:-abc}}"
+       true ;;
+  status) n=$(cat jobs 2>/dev/null || echo 0); echo "state waiting seq $((10 + n)) total 9 file 9 jobs $n" ;;
+  job) cp "$2" job; n=$(cat jobs 2>/dev/null || echo 0); echo $((n + 1)) > jobs; [ "$n" -ge "${LOWS:-0}" ] || touch low ;;
+  result) [ ! -f low ] || { rm low; STATUS=battery_low; }
+          [ -z "${PIECES:-}" ] || [ -f starts ] && [ "${PIECES:-}" != always ] || STATUS=$NOMEM
+          { echo autotest_begin; sed -n 's/^job_id=/job_id /p' job; echo "mhz ${MHZ:-288}"; [ -n "${NOBUILD:-}" ] || echo "note build ${RESULT:-abc}"
             echo "done frames=300 all=1234"; [ -z "${CUT:-}" ] || echo "note truncated 50000 of 115000 bytes left out"
             [ -z "${STATUS:-}" ] || echo "status $STATUS"; echo "exit ${RC:-0}"; echo autotest_end; } > "$2" ;;
 esac
@@ -50,5 +55,14 @@ bg "the on-chip memory refused" 1 "status sram_level2_refused" STATUS=sram_level
 bg "the runner failed" 1 "did not exit 0" RC=3
 JOBW="clock=396 profruns=0,1,0" bg "a battery job" 0 "about the cable"
 JOBW="clock=set396" bg "a job that sets the clock: nothing asked of anyone" 0 "PASS"
+bg "the battery low twice, then charged" 0 "PASS" LOWS=2 BATT_EVERY=1
+bg "the battery low for good" 1 "status battery_low" LOWS=99 BATT_EVERY=1 BATT_WAIT=3
+bg "the battery low, no wait wanted" 1 "status battery_low" LOWS=1 BATT_WAIT=0
+bg "no memory, whole again in a new server" 0 "PASS" PIECES=1 NOMEM=no_memory_dlcache LOOP=1
+bg "no memory in the new server either" 1 "FAIL: status core_open_failed" PIECES=always NOMEM=core_open_failed LOOP=1
+bg "no memory, and no loop to start it" 1 "FAIL: status no_memory_dlcache" PIECES=1 NOMEM=no_memory_dlcache
+bg "a restart for memory sets lowbat again" 0 "set again in the new server: lowbat 0" PIECES=1 NOMEM=no_memory_dlcache LOOP=1 SETS=i300_l0_b-1_n0_d1
+bg "a restart for memory sets the brightness again" 0 "set again in the new server: bright 0" PIECES=1 NOMEM=no_memory_dlcache LOOP=1 SETS=i300_l15_b0_n0_d1
+bg "a restart for memory, the settings not known" 0 "did not say its settings" PIECES=1 NOMEM=no_memory_dlcache LOOP=1
 for p in "${pids[@]}"; do wait "$p" || fail=1; done
 exit $fail

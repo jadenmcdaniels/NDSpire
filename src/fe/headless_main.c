@@ -849,6 +849,7 @@ latch:
 /* args=FILE is replaced by the words of FILE, which may hold further args= (nested up to 8 deep). */
 static char **xv;
 static int xn, xcap;
+static char *xheld;   /* the args= files read, each with the one before it in front */
 static int expand_push(char *w, int depth)
 {
     if (strncmp(w, "args=", 5)) {
@@ -866,8 +867,12 @@ static int expand_push(char *w, int depth)
     fseek(f, 0, SEEK_END);
     long len = ftell(f);
     fseek(f, 0, SEEK_SET);
-    char *buf = malloc((size_t) len + 1);
-    if (!buf || fread(buf, 1, (size_t) len, f) != (size_t) len) { fclose(f); return -1; }
+    char **held = malloc(sizeof *held + (size_t) len + 1);   /* (the words stay in it: xheld, headless_free) */
+    if (!held) { fclose(f); return -1; }
+    *held = xheld;
+    xheld = (char *) held;
+    char *buf = (char *) (held + 1);
+    if (fread(buf, 1, (size_t) len, f) != (size_t) len) { fclose(f); return -1; }
     buf[len] = 0;
     fclose(f);
     /* split by hand: strtok keeps one position and the recursion below would lose it */
@@ -895,6 +900,17 @@ static char **expand_args(int argc, char **argv, int *out_argc)
 }
 
 #ifdef NDS_AUTOTEST
+/* What a run took and a program on a PC leaves to its end. On the calculator nothing else frees it. */
+void headless_free(void)
+{
+    while (xheld) { char *before = *(char **) (void *) xheld; free(xheld); xheld = before; }
+    free(xv); xv = NULL;
+    free(ranges); ranges = NULL;
+    free(dump_frames); dump_frames = NULL;
+    free(tf_each); tf_each = NULL;
+    nranges = capranges = 0;
+    ndump = capdump = 0;
+}
 uint32_t headless_switches(uint8_t *store, int save)
 {
     extern int nds_geomfold, nds_geomlogs, nds_dlreclaim, nds_dlquads, nds_dlretry, nds_dlcache, nds_dlcull, nds_gx32,
@@ -1272,6 +1288,7 @@ int main(int argc, char **argv)
         prof_start(NULL, 0, PB_CPU);
         headless_timing = 0;
         free(tf_each);
+        tf_each = NULL;
     }
     if (bad) printf("status %s\n", bad);
 #endif

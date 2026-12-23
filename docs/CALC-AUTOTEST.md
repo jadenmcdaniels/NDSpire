@@ -47,7 +47,7 @@ may do alone and where it must ask a person.
    shows WAITING, then RUNNING with the frame count.
 
 5. The script prints the result and `PASS` or `FAIL`. Send more jobs the same way; the server stays up. It quits by
-   itself after 5 minutes without a word from the PC, on Esc, or on `tools/calc_run.sh --quit`.
+   itself after 5 minutes without a word from the PC if the battery is low or falling ([below](#charging)), on Esc, or on `tools/calc_run.sh --quit`.
 
 While a job runs the calculator is off the USB bus. That is how it should be: nothing can be sent until the result is
 ready.
@@ -66,6 +66,25 @@ you like. A line that starts with `#` is a comment.
   calculator. It goes in the job file itself, not in an `args=` file.
 - The job may be 2046 bytes at most, with the two lines the script adds (`job_id=...` first, `job_end` last). Someone
   who puts a job file on the calculator by hand must end it with a `job_end` line.
+
+## Charging
+
+The calculator charges from the PC's port while the server waits, and its screen says `CHARGING` or `NOT CHARGING` and about
+how full it is. When the server leaves the USB bus and comes back (at its start, and round a job) the OS turns the charger
+off and leaves it off. So 5 seconds after it is back the server turns it on again, as the OS does for a cable put in by hand:
+only if it was charging before, and once (after a `clock=396` job, once the PC has asked something: the cable is in then).
+A server that quits before that does it first, so quitting can take some 7 seconds. If it fails the screen asks for the
+cable to be pulled and put back.
+
+Left alone, the server stays while the charger is on. Under 15% (also after `lowbat 0`, which is for jobs only), or with the
+charger off and 10 points below its highest since the PC's last word, it quits after the 5 minutes, and the calculator can sleep.
+Where it does not take the OS's events (`drain` answers `refused`, or after `drain 0`) it quits after 30 minutes even while
+it charges: the USB link may have jammed, and only the quit frees it.
+
+The screen takes much of what the port gives. While the server waits it dims a minute after the last key or job and goes
+dark after 5; any key lights it again (that press does nothing else). **+** and **-** set the brightness in 20 steps, and 0
+is off at once: any other key then shows the screen for 10 seconds. `--cmd bright N` does the same from the PC.
+While a `clock=` job waits for its clock the screen stays lit, at 0 too.
 
 ## Results and goldens
 
@@ -124,7 +143,9 @@ tools/calc_run.sh --cmd TEXT...    a command for the server, its answer printed
 Environment: `NSPIRE_LINK`, `CALC_DIR` (default `/nds`), `START_WAIT` (600 s), `SLACK` (120 s), `NO_SEND=1` (do not
 send the server program again), `CALC_USB_ID` (default `0451:e022`), `CALC_NN=0` (do not use the data channel, below),
 `PING_EVERY` (30 s: the pings over the data channel while waiting for the start; 0 none),
-`FILE_PING_EVERY` (120 s: the same by a file, when the data channel is not used; 0 none).
+`FILE_PING_EVERY` (120 s: the same by a file, when the data channel is not used; 0 none),
+`BATT_WAIT` (14400 s: how long a job refused with `battery_low` is sent again while the calculator charges; 0: it fails at
+once), `BATT_EVERY` (240 s between two sendings).
 
 ## A new build without a hand on the calculator
 
@@ -190,13 +211,13 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `job_incomplete` | the job file had no `job_end` line after 10 s |
 | `job_too_long` | the job file is over 2046 bytes |
 | `job_file_stuck` | the server could not delete the job file, so it did not run it |
-| `battery_low` | the battery reading is under the limit (3.5 V; command `lowbat N`, 0 turns the check off) |
+| `battery_low` | the battery is under the limit (about 15%; command `lowbat N`, 0 turns the check off). `calc_run.sh` waits and sends the job again (`BATT_WAIT`) |
 | `clock_set REASON` | `clock=set396`: the switch was refused or did not reach 396 MHz; the calculator is at its own speed again |
 | `clock_wait` | `clock=`: the calculator did not come to that clock in 5 minutes, or Esc was pressed |
 | `clock_changed` | a timed job: the CPU's clock was not the same all the way. The times are no good |
 | `no_clock` | a timed job: the clock is neither 288 nor 396 MHz, or there is no timer to read |
 | `sram_off`, `sram_level2_refused`, `sram_level2_partial` | the job asked for on-chip memory (`sram=`) and did not get it, or not all of it (the `note sram` line says how much was left out: the heap put a page in a megabyte the OS keeps; its times are not those of the full mapping). After a job with it that did not end, the server refuses it until it is started again (`note sram refused`) |
-| `no_memory_dlcache`, `no_memory_geomskip` | timed jobs: the heap had no room for the 3D engine's display-list cache (443 KB) or the geometry skip's recordings (456 KB). The pictures are the same and the frames slower: give the ROM cache less (`cache=3M`; the default is 4 MB) |
+| `no_memory_dlcache`, `no_memory_geomskip` | timed jobs: the heap had no room for the 3D engine's display-list cache (443 KB) or the geometry skip's recordings (456 KB). The pictures are the same and the frames slower. The script starts the server again and sends the job once more (`MEM_AGAIN=0`: it does not); when that fails too, give the ROM cache less (`cache=3M`; the default is 4 MB) |
 | `link_busy` | data channel only: a connection to the server's service did not end in time, so the job was not run. Send it again (the same `job_id` is taken) |
 | `no_result_file` | the result file could not be written on the calculator |
 | `previous_run_did_not_end` | said at the server's start: the job before hung or crashed and the calculator restarted |
@@ -213,8 +234,8 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `the calculator answers but the server is gone` | the job hung and the watchdog restarted the calculator. Start the server again; its first result names the job |
 | `no result after ..., but the server is up` | the job's result did not reach the PC. `--quit`, then fetch `ndspire_autotest_result.txt.tns` |
 | `no result after ...; the calculator does not answer` | hung without a restart. Press the reset button on the back, start the server again |
-| `no server` from `--ping` right after a run | it quit after 5 minutes without the PC (it leaves `ndspire_autotest_say_idle_quit.tns`) |
-| the USB link stops answering after about 60 runs of `nspire-link` (or `calc_nn`) | the server is not taking the OS's events: an old build, or an OS it does not know (the command `drain` answers `drain_refused_...`; [CALC-CHANNEL.md](CALC-CHANNEL.md#the-links-limit)). Esc on the calculator (`--quit` cannot arrive), or wait for its idle quit, then start the server again |
+| `no server` from `--ping` right after a run | it quit, left alone, with the battery low, or falling with the charger off (it leaves `ndspire_autotest_say_idle_quit.tns`) |
+| the USB link stops answering after about 60 runs of `nspire-link` (or `calc_nn`) | the server is not taking the OS's events: an old build, or an OS it does not know (the command `drain` answers `drain_refused_...`; [CALC-CHANNEL.md](CALC-CHANNEL.md#the-links-limit)). Esc on the calculator (`--quit` cannot arrive), or wait for its idle quit (5 minutes, 30 while it charges), then start the server again |
 | `FAIL: the result is too long to come whole` | the job's output is over 1536 bytes: build `calc_nn` (below), or shorten it |
 
 ## Rules for agents
@@ -246,10 +267,20 @@ tools/calc_run.sh --cmd 'idle 900'
 ```
 
 The answer is printed (`1_idle_900`). Commands: `idle N` (seconds without the PC before the server quits, 0 never),
-`lowbat N` (mV, 0 never; both change nothing without a number), `batt`, `diag`, `cal`, `detach`, `drain` (the OS's events taken: on from the start,
-`drain 0` off), `count` (how many), `names` (results as file names too), `spin`: see `cmd_run` in
+`lowbat N` (percent, 0 never; both change nothing without a number), `batt`, `diag`, `cal`, `detach`, `drain` (the OS's events taken: on from the start,
+`drain 0` off), `settings` (what `idle`, `lowbat`, `bright`, `names` and `drain` are now; `calc_run.sh` sets them again when
+it restarts the server for its memory, `--update` does not), `count` (how many), `names` (results as file names too), `spin`: see `cmd_run` in
 `src/fe/tns_autotest.c`. `detach` over the channel answers `N_detach_starts` before it leaves the bus (the connection
 ends with it); how it went is on the calculator's screen.
+
+Memory: `mem` answers the KB free on the calculator (the largest block, all) and what the server itself holds. The OS keeps
+what a program does not free until the calculator is restarted, so the server notes its blocks and frees what is left at its
+end (`src/fe/heap_track.c`).
+
+The battery and the charger (seen on one CX II, OS 6.4.0.74): `batt` answers the level, `charging` or `not`, and the eight
+channels of the calculator's ADC, raw, in hex. Channel 1 follows the battery. The level is "about": its scale is two looks
+at the OS's own percentage. `charge` answers the charger's bits as the OS has them (`on`, `off`) and how often the server
+put them back; `batlog N` eight of channel 1's last 256 readings, one a second, from the Nth on (`1` in front: off the bus).
 
 Without `calc_nn` a command is a file `ndspire_autotest_cmd.txt.tns` with one line ending in a newline, and its answer an
 empty file `ndspire_autotest_say_N_....tns`, seen in a listing.
