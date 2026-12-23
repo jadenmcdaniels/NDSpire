@@ -177,20 +177,30 @@ static void scr_present(void)
  *   under its highest since that word (the cable out, or not charging): it quits, and the OS has the calculator again
  *   (its own dimming and standby). With the battery holding it stays, for the next job. With no reading of the battery
  *   the time alone counts. cmd "idle N" changes the seconds, 0: never.
- * - While waiting and CARE_DIM_S without the PC or a key: the backlight at its darkest step that still reads (a
- *   CX II's 0x90130014: 0 brightest, 225 darkest, nspire_os.c); the OS's value back at a job, a key, and the exit.
+ * - The backlight (a CX II's 0x90130014: 0 brightest, 225 darkest, nspire_os.c; BL_OFF: past the OS's darkest). While
+ *   waiting: CARE_DIM_S after the last key or job at its darkest step that still reads, CARE_OFF_S after it off. The PC
+ *   asking something does not light it. A key lights it again, and does nothing else then (Esc would quit). + and -:
+ *   gpSP's 20 steps, and 0, off at once: then a key other than these shows the screen for BL_PEEK_S. The OS's own value
+ *   back at the exit.
  * - The battery: a CX II's ADC at 900B0000 (12-bit data at +4 n, clock gate bit 20 of 90140060), channel 1: it falls
  *   with the battery, a little with the backlight on, and is some 10 higher while it charges. Its scale is two looks at the
  *   OS's own percentage on one calculator (2026-12-22): 814 at 10%, 846 at 50%. So "about". A job is refused (status
  *   battery_low) under low_pct; cmd "lowbat N", 0: never. */
 #define CARE_DIM_S   60u
 #define BL_REG       0x90130014u
+#define CARE_OFF_S   300u
 #define BL_DIM       215u
+#define BL_DARKEST   225u
+#define BL_OFF       255u
+#define BL_STEPS     20
+#define BL_PEEK_S    10u
 #define IDLE_FALL    10
 #define BAT_CH       1
 #define BAT_CHARGING 10   /* what the charging adds to the reading */
 static uint32_t idle_quit_s = 300, low_pct = 15, contact_s, bl_os;
-static int bl_ok, bl_dimmed, bat_pct = -1, bat_top = -1;   /* bat_top: the highest since the PC's last word */
+static int bl_ok, bl_dimmed, bl_level = -1;   /* bl_level: + and -'s, 0 off to BL_STEPS; -1: the OS's own */
+static uint32_t lit_s, peek_s;                /* the last key or job; the last key that shows the screen at level 0 */
+static int bat_pct = -1, bat_top = -1;   /* bat_top: the highest since the PC's last word */
 static uint32_t bat_sum, bat_n;   /* the readings of a mean */
 static uint16_t bat_raw[8];
 #define BAT_LOG 256u
@@ -204,13 +214,23 @@ static void care_begin(void)
     bl_ok = bl_os <= 255;   /* (else not what it seems: left alone) */
 }
 static void care_bright(void) { if (bl_dimmed) { REG(BL_REG) = bl_os; bl_dimmed = 0; } }
-static void care_dim(void)
+static uint32_t bl_want(uint32_t now)
 {
-    if (!bl_ok || bl_os >= BL_DIM) return;
-    if (!bl_dimmed) bl_os = REG(BL_REG) <= 255 ? REG(BL_REG) : bl_os;   /* (the OS's own, as it is now) */
-    REG(BL_REG) = BL_DIM;   /* (again each second: the OS writes it too) */
+    uint32_t quiet = now - lit_s, at = bl_level < 0 ? bl_os : (uint32_t) (BL_STEPS - bl_level) * BL_DARKEST / (BL_STEPS - 1);
+    if (bl_level == 0) return now - peek_s < BL_PEEK_S ? BL_DARKEST / 2 : BL_OFF;
+    if (quiet >= CARE_OFF_S) return BL_OFF;
+    return quiet >= CARE_DIM_S && at < BL_DIM ? BL_DIM : at;
+}
+static void care_light(uint32_t now)   /* the backlight as it is to be now; again each second: the OS writes it too */
+{
+    if (!bl_ok) return;
+    if (!bl_dimmed && REG(BL_REG) <= BL_DARKEST) bl_os = REG(BL_REG);   /* (the OS's own, as it is now) */
+    uint32_t want = bl_want(now);
+    if (want == bl_os && bl_level < 0) { care_bright(); return; }
+    REG(BL_REG) = want;
     bl_dimmed = 1;
 }
+static int bl_dark(void) { return bl_ok && bl_dimmed && REG(BL_REG) == BL_OFF; }
 static int charging(void);
 static void bat_poll(void)   /* only reads, and only while the OS has the ADC on: it measures, its last values are taken */
 {
@@ -291,7 +311,7 @@ static void scr_draw(const char *progress)
     q = put_s(t, in_job ? "battery" : charging() ? "CHARGING" : "NOT CHARGING");
     if (bat_pct >= 0) { q = put_s(q, "  about "); q = put_u(q, (uint32_t) bat_pct); put_s(q, "%"); }
     draw_string_right(FONT_SMALL, t, 312, 40, in_job ? COLOR_DIM : bat_low() ? COLOR_BAD : charging() ? COLOR_GOOD : COLOR_VALUE);
-    draw_string_right(FONT_SMALL, in_job ? "busy: no keys" : "Esc quits", 312, 221, COLOR_DIM);
+    draw_string_right(FONT_SMALL, in_job ? "busy: no keys" : "+ - brightness   Esc quits", 312, 221, COLOR_DIM);
     scr_present();
 }
 
@@ -1389,7 +1409,8 @@ static void job_run(char *text, const char *copy)
         job_free();
         return;
     }
-    care_bright();
+    lit_s = RTC_S;
+    care_light(lit_s);
     bat_poll();
     if (bat_low()) {
         snprintf(scr_last, sizeof scr_last, "refused: battery about %d%%, under %lu%%", bat_pct, (unsigned long) low_pct);
@@ -1477,6 +1498,7 @@ static void job_run(char *text, const char *copy)
     nn_resume();
     snprintf(scr_last, sizeof scr_last, "exit %d, %lu frames, %lu s", rc, (unsigned long) frames_seen, (unsigned long) (RTC_S - job_s0));
     job_free();
+    lit_s = RTC_S;
 }
 
 /* Tests from the PC (ndspire_autotest_cmd.txt.tns, one word), answered with say(): what the wait is like after each
@@ -1682,6 +1704,10 @@ static void cmd_run(const char *text, int nn_cmd)
     } else if (!strncmp(text, "lowbat", 6)) {
         if (cmd_number(text + 6, &low_pct)) snprintf(out, sizeof out, "%lu_lowbat_%lu", (unsigned long) cmd_count, (unsigned long) low_pct);
         else snprintf(out, sizeof out, "%lu_lowbat_needs_a_number", (unsigned long) cmd_count);
+    } else if (!strncmp(text, "bright", 6)) {   /* bright N: as + and - (0 to 20); the level (-1: the OS's) and the register */
+        uint32_t v;
+        if (cmd_number(text + 6, &v) && v <= BL_STEPS) { bl_level = (int) v; care_light(RTC_S); }
+        snprintf(out, sizeof out, "%lu_bright_%d_reg%lu", (unsigned long) cmd_count, bl_level, (unsigned long) REG(BL_REG));
     } else if (!strncmp(text, "charge", 6)) {   /* the charger's bits as the OS has them, and how often we put them back */
         uint32_t v = REG(CHG_OUT) & CHG_BITS;
         snprintf(out, sizeof out, "%lu_charge_%s_%lx_back%lu", (unsigned long) cmd_count, v == CHG_ON ? "on" : v == CHG_OFF ? "off" : "other",
@@ -1712,7 +1738,35 @@ static void cmd_run(const char *text, int nn_cmd)
     scr_draw(NULL);
 }
 
-static int esc_down(void) { return isKeyPressed(KEY_NSPIRE_ESC); }
+/* The keys of the wait, each OS tick; 1: quit. */
+static int keys_look(void)
+{
+    static int woke, plus_minus;
+    static uint32_t held;
+    uint32_t now = RTC_S;
+    int plus = isKeyPressed(KEY_NSPIRE_PLUS), minus = isKeyPressed(KEY_NSPIRE_MINUS);
+    if (!any_key_pressed()) { woke = plus_minus = 0; held = 0; return 0; }
+    if (bl_dark() && !plus) woke = 1;   /* (this press lights the screen, until it is let go) */
+    lit_s = now;
+    if (plus != minus && !(woke && minus)) {
+        /* at the press, then after 0.4 s ten times a second */
+        if (!plus_minus || (held >= 40 && held % 10 == 0)) {
+            if (bl_level < 0) {
+                uint32_t v = bl_os > BL_DARKEST ? BL_DARKEST : bl_os;
+                bl_level = BL_STEPS - (int) ((v * (BL_STEPS - 1) + BL_DARKEST / 2) / BL_DARKEST);
+            }
+            bl_level += plus ? 1 : -1;
+            if (bl_level < 0) bl_level = 0;
+            if (bl_level > BL_STEPS) bl_level = BL_STEPS;
+            snprintf(scr_say, sizeof scr_say, "Brightness %d/%d", bl_level, BL_STEPS);
+            peek_s = now - BL_PEEK_S;
+        }
+        plus_minus = 1;
+        held++;
+    } else if (!plus_minus) peek_s = now;
+    care_light(now);
+    return !woke && isKeyPressed(KEY_NSPIRE_ESC);
+}
 
 int main(int argc, char **argv)
 {
@@ -1735,6 +1789,8 @@ int main(int argc, char **argv)
     keys_take();
     scr_start_s = contact_s = RTC_S;
     care_begin();
+    lit_s = RTC_S;
+    peek_s = lit_s - BL_PEEK_S;
     bat_poll();
     scr_begin();
     scr_draw("looking for the OS's sleep");
@@ -1761,7 +1817,7 @@ int main(int argc, char **argv)
     if (usb_detach()) detach_wait(2);
     usb_attach();
     uint32_t looks = 0, top_s = contact_s;
-    uint32_t pings = 0, shown_s = 0, key_s = RTC_S, nn_reqs_seen = 0;
+    uint32_t pings = 0, shown_s = 0, nn_reqs_seen = 0;
     for (;;) {
         /* With the data channel up the files are the way for a PC without it: looked at every eighth time (4 s), and
          * each time while one of them is half there. */
@@ -1787,13 +1843,12 @@ int main(int argc, char **argv)
             bat_catch();
             chg_look();
             scr_keep();
-            quit = esc_down();
-            if (any_key_pressed()) { key_s = RTC_S; care_bright(); }
+            quit = keys_look();
             if (RTC_S != shown_s) {   /* once a second */
                 char t[80], *q;
                 uint32_t quiet = RTC_S - contact_s;
                 bat_poll();
-                if (quiet >= CARE_DIM_S && RTC_S - key_s >= CARE_DIM_S) care_dim(); else care_bright();
+                care_light(RTC_S);
                 if (drain_on) drain();
                 q = put_s(t, "for a job over USB   asked ");
                 q = put_u(q, pings + nn.reqs);

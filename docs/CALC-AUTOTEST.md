@@ -77,6 +77,10 @@ only if it was charging before, and once. If that fails the screen asks for the 
 Left alone, the server stays as long as the battery holds. Under 15%, or 10 points below its highest since the PC's last
 word, it quits after the 5 minutes, and the calculator can sleep.
 
+The screen takes much of what the port gives. While the server waits it dims a minute after the last key or job and goes
+dark after 5; any key lights it again (that press does nothing else). **+** and **-** set the brightness in 20 steps, and 0
+is off at once: any other key then shows the screen for 10 seconds. `--cmd bright N` does the same from the PC.
+
 ## Results and goldens
 
 A result looks like this:
