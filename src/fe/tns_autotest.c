@@ -199,7 +199,8 @@ static void scr_present(void)
 #define BL_PEEK_S    10u
 #define IDLE_FALL    10
 #define IDLE_LOW     15u   /* left alone, never under this, whatever low_pct is */
-#define BAT_WAIT_S   3u    /* a job's wait for the first reading (the OS measures about once a second) */
+#define BAT_SETTLE_S 6u    /* no reading counts so long after the charger goes on or off: the voltage follows slowly */
+#define BAT_WAIT_S   8u    /* a job's wait for the first reading (the OS measures about once a second) */
 #define BAT_CH       1
 #define BAT_CHARGING 10   /* what the charging adds to the reading */
 static uint32_t idle_quit_s = 300, low_pct = 15, contact_s, bl_os;
@@ -242,7 +243,16 @@ static void bat_poll(void)   /* only reads, and only while the OS has the ADC on
 {
     if (!(REG(0x90140060u) & (1u << 20))) return;
     for (int n = 0; n < 8; n++) bat_raw[n] = (uint16_t) (REG(0x900B0000u + 4u * n) & 0xFFF);
-    int v = bat_raw[BAT_CH] - (charging() ? BAT_CHARGING : 0);
+    static int was = -1;
+    static uint32_t since;
+    int on = charging();
+    if (on != was) {
+        if (was >= 0) { since = REG(0x90090000u); bat_sum = bat_n = 0; }
+        was = on;
+    }
+    if (since && REG(0x90090000u) - since < BAT_SETTLE_S) return;
+    since = 0;
+    int v = bat_raw[BAT_CH] - (on ? BAT_CHARGING : 0);
     if (v < 700 || v > 1000) return;   /* (not a battery's: another model's channel) */
     bat_sum += (uint32_t) v;
     bat_n++;

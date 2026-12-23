@@ -100,8 +100,13 @@ const char *autotest_clock_396(uint32_t os_lcd, uint32_t (*measured)(void), char
     else {
         os_74 = t74;
         raised = 1;
-        why = go(33, 0x55, os_lcd, &r);
-        after = measured();
+        /* (a step is sometimes not done in its time, seen at 300 and 312 MHz: again from where the CPU is) */
+        for (int tries = 0; tries < 4; tries++) {
+            why = go(33, 0x55, os_lcd, &r);
+            after = measured();
+            if (!why || (r & 0xF00u) != 0x200u) break;
+            register_true(after);
+        }
         if (!why && !near(after, 396)) why = "396 MHz not reached";
         if (why) { register_true(after); autotest_clock_back(os_lcd, measured); }
     }
