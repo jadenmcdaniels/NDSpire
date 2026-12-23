@@ -78,7 +78,7 @@ static __attribute__((noinline)) int r3df_pal_frame(scan_mem *m, const r3d_ctx *
         int count = m->count[band];
 #ifdef __arm__
         if (r3df_use_asm) {
-            scan_band b = {{zr[0],zr[1],zr[2],zr[3]}, NULL, NULL, start, palWork->bias};
+            scan_band b = {{zr[0],zr[1],zr[2],zr[3]}, (uint32_t *)(void *)palWork, NULL, start, palWork->bias};
             r3df_palette_band_arm(m->jobs,m->rows[band],m->rows[band]+count,&b);
         } else
 #endif

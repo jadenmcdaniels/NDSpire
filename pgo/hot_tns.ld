@@ -157,6 +157,7 @@
     *(.text.r3df_k_white_8w)
     *(.text.r3df_k_trans_8p)
     *(.text.r3df_palette_slow)
+    . += 168;   /* EXP-0110: tail-call to .palext shrank it; keep r3df_frame at main's address */
     *(.text.r3df_frame)
     *(.text.r3df_w3_side_vals_w)
     . = MAX(., ALIGN(0x1000) - (0x1000 - 0x6c0));
@@ -621,6 +622,7 @@
     *(.text.r3df_pal_pack)
     *(.text.r3df_pal_intern)
     *(.text.r3df_pal_build.constprop.0)
+    . += 40;   /* EXP-0110: interleaved mix/solid shrank pal_frame/quad/general; keep main's addresses after */
     /* perf/snd-hle2: the cold tail of the calculator's link (Ndless's ldscript: .text is *(.text), the init and fini
        arrays, then *(.text.*); .data is *(.rodata*) then *(.data*)). As cold_tail_arm.ld: everything but the cold
        objects (Makefile SND_COLD_SRCS) by the script's own rules in its order, then the cold objects, padded to whole
@@ -669,8 +671,9 @@
     /* (integ/r2 review 12) the one size this block keeps: this code past it moves everything after the block */
     ASSERT(. <= nds_cold_begin + 0xF000, "cold code (snd_drv, snd_hle, snd_shadow) past its fixed 60 KB");
     nds_small_end = .;
-    /* EXP-0102: code added in the fixed block's spare room (scan_join.h NDS_COLD_FN), so that nothing else moves */
+    /* EXP-0102 / EXP-0110: code added in the fixed block's spare room, so that nothing else moves */
     *(.jitcold)
+    *(.palext)
     /* (perf/snd-hle2 4) a fixed 60 KB, as cold_tail_arm.ld: what follows does not move with the cold code's size */
     . = MAX(., nds_cold_begin + 0xF000);
     /* .jitcold did not fit in the room left (sound code compiled without its profile is larger): whole pages more */

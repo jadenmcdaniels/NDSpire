@@ -43,6 +43,8 @@
 #define BAND_TRANS 20
 #define BAND_START 24
 #define BAND_BIAS 28
+#define PAL_SOLID 4096
+#define PAL_MIX 4608
 #define FLAG_HOLE 2097152
 #define TOKEN_SHIFT 22
 #define FLAG_COLUMN 32768
@@ -154,6 +156,9 @@ _Static_assert(SCAN_TRANS == FLAG_TRANS && SCAN_TILE == FLAG_TILE && SCAN_FIXED_
     SCAN_FLIP == FLAG_FLIP && SCAN_GOUR == FLAG_GOUR && SCAN_MOD == FLAG_MOD,
     "packed band flags");
 extern void r3df_palette_band_arm(scan_job *, const uint16_t *, const uint16_t *, const scan_band *);
+extern void r3df_pal_tquad_arm(scan_job *, int, int, const scan_band *);
+extern void r3df_pal_tgen_arm(scan_job *, int, int, const scan_band *);
+extern void r3df_pal_flip_arm(scan_job *, int, int, const scan_band *);
 int r3df_palette_slow(scan_job *, int, int, const scan_band *);
 extern void r3df_scan_band_arm(scan_job *, const uint16_t *, const uint16_t *, const scan_band *);
 extern uint8_t r3df_scan_finish_arm(const uint32_t *z, const uint32_t *up, const uint32_t *down,

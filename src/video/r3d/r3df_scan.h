@@ -269,6 +269,25 @@ static void scan_general_print(void) {
 #endif
 
 #include "r3df_palette.h"
+/* Exact perspective quotient q = floor(256 * i * w0 / ((width - i) * w1 + i * w0)) < 256
+ * for w0, w1 in 1..32767 and width <= 256. The upper-endpoint reciprocal (r3d_tables.c)
+ * underestimates by at most 1/257 + 2^-31 relatively, so one correction suffices. */
+#if defined(__arm__)
+static __attribute__((noinline, section(".palext"))) int r3df_pal_persp_q(uint32_t n, uint32_t dv) {
+    unsigned s = (unsigned)__builtin_clz(dv);
+    unsigned m = r3d_recip_table[((dv << s) >> 23) & 255];
+    unsigned q = (unsigned)(((uint64_t)n * m) >> 32) >> (31 - s);
+    return (int)(q + (n - q * dv >= dv));
+}
+#else
+R3DF_INLINE int r3df_pal_persp_q(uint32_t n, uint32_t dv) {
+    unsigned s = (unsigned)__builtin_clz(dv);
+    unsigned m = r3d_recip_table[((dv << s) >> 23) & 255];
+    unsigned q = (unsigned)(((uint64_t)n * m) >> 32) >> (31 - s);
+    return (int)(q + (n - q * dv >= dv));
+}
+#endif
+
 R3DF_INLINE void scan_general_body(const scan_job *j, int row, uint32_t *z, uint32_t *co, uint8_t *tr, int pal) {
     const scan_span *a = j->sp + row;
     const int x = a->x, width = a->width;
@@ -308,7 +327,7 @@ R3DF_INLINE void scan_general_body(const scan_job *j, int row, uint32_t *z, uint
     for (unsigned i = 0; i < cap; i++) {
         uint32_t d = (a->z + i * a->dz + (pal ? palWork->bias : 0)) >> 8;
         if (z[x + i] >> (pal ? 11 : 8) <= d) continue;
-        int q = lin ? (int)i : !dx ? (int)((partial*i)>>16) : (int)r3df_udiv(((uint32_t)a->w0 * i) << 8, (uint32_t)(den + dx * (int)i));
+        int q = lin ? (int)i : !dx ? (int)((partial*i)>>16) : pal ? r3df_pal_persp_q(((uint32_t)a->w0 * i) << 8, (uint32_t)(den + dx * (int)i)) : (int)r3df_udiv(((uint32_t)a->w0 * i) << 8, (uint32_t)(den + dx * (int)i));
         int tx = (s + ds*q) >> 16, ty = (t + dt*q) >> 16;
         if (flags & SCAN_FLIP) {
             const r3d_poly *p = j->poly;
@@ -392,21 +411,41 @@ static __attribute__((noinline)) void r3df_scan_general(const scan_job *j, int r
 static __attribute__((noinline, optimize("Os"))) void r3df_scan_quad(scan_job *j, int y, uint32_t *z, uint32_t *co, uint8_t *tr) {
     scan_quad_body(j,y,z,co,tr,0);
 }
-static __attribute__((noinline)) void r3df_pal_general(const scan_job *j, int row, uint32_t *z) {
+__attribute__((noinline)) void r3df_pal_general(const scan_job *j, int row, uint32_t *z) {
     scan_general_body(j,row,z,NULL,NULL,1);
 }
-static __attribute__((noinline)) void r3df_pal_quad(scan_job *j, int y, uint32_t *z) {
+__attribute__((noinline)) void r3df_pal_quad(scan_job *j, int y, uint32_t *z) {
     scan_quad_body(j,y,z,NULL,NULL,1);
 }
 #if defined(__arm__)
-int r3df_palette_slow(scan_job *j, int y, int limit, const scan_band *b) {
-    if (j->flags & SCAN_TILE) {
-        if (!(j->flags & PAL_SPECIAL)) limit = y+1;
+static __attribute__((noinline, section(".palext"))) int r3df_pal_slow_ext(scan_job *j, int y, int limit, const scan_band *b) {
+    unsigned f = j->flags;
+    if (f & SCAN_TILE) {
+        if (!(f & PAL_SPECIAL)) limit = y+1;
+        else if ((f & (SCAN_TRANS | SCAN_GOUR | SCAN_MOD)) == SCAN_TRANS) {
+            r3df_pal_tquad_arm(j, y, limit, b);
+            return limit;
+        }
         for (; y<limit; y++) r3df_pal_quad(j, y, b->depth[y-b->start]);
+        return limit;
+    }
+    unsigned sp = f & (SCAN_TRANS | SCAN_FLIP | SCAN_GOUR | SCAN_MOD);
+    if (sp == SCAN_TRANS) {
+        r3df_pal_tgen_arm(j, y, limit, b);
+        return limit;
+    }
+    if (sp == SCAN_FLIP) {
+        const r3d_poly *p = j->poly;
+        unsigned mode = (p->repeatS ? (p->flipS ? 3u : 1u) : 0u) |
+                        ((p->repeatT ? (p->flipT ? 3u : 1u) : 0u) << 2);
+        r3df_pal_flip_arm(j, y, limit | (int)(mode << 16), b);
         return limit;
     }
     for (; y < limit; y++) r3df_pal_general(j,y-j->top,b->depth[y-b->start]);
     return limit;
+}
+int r3df_palette_slow(scan_job *j, int y, int limit, const scan_band *b) {
+    return r3df_pal_slow_ext(j, y, limit, b);
 }
 #endif
 

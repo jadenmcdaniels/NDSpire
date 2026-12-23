@@ -1507,6 +1507,155 @@ static void scan_palette_frames(void) {
     npoly = nvert = 0;
 }
 
+/* Exercise the ARM palette kernels added for translucent tiles (including
+ * column tiles, uniform/non-uniform rows, alpha 0/1..62/63 solid texels,
+ * sloped-S, wide-dS and linear-W fallbacks), translucent general spans
+ * (level, mild perspective, steep perspective reciprocal, linear-W), and
+ * opaque clamped/mirrored general spans (all 9 repeat/flip SxT modes).
+ * Compare palette C, palette ARM, and non-palette reference bit for bit. */
+static void scan_palette_fast_paths(void) {
+    extern int r3df_use_asm;
+    const int keep = r3df_scan_palette, cuts = r3df_cuts, direct = r3df_direct, asmKeep = r3df_use_asm;
+    const uint32_t seed = rng;
+    static uint32_t layer[256*192];
+    static uint8_t cov[192], savedTex[1024];
+    static r3df_out o;
+    /* Build a compact 32x32 A3I5 texture in tex[0] (offset 0x8000) with 4 distinct
+     * texel classes: alpha=0 (hole), alpha=18 & 45 (translucent), alpha=63 (solid),
+     * plus uniform rows (y=0..3) to hit uniform/non-uniform/solid/blend paths without
+     * overflowing the 1024-entry palette. */
+    const uint32_t a3Addr = 0x8000;
+    memcpy(savedTex, tex[0] + a3Addr, sizeof savedTex);
+    for (int y = 0; y < 32; y++) {
+        for (int x = 0; x < 32; x++) {
+            uint8_t v;
+            if (y < 2) v = (2u << 5) | 1u;             /* uniform translucent row */
+            else if (y == 2) v = 0u;                   /* uniform alpha-0 row */
+            else if (y == 3) v = (7u << 5) | 2u;       /* uniform solid (alpha=63) row */
+            else {
+                static const uint8_t vals[4] = { 0u, (2u << 5) | 1u, (5u << 5) | 2u, (7u << 5) | 3u };
+                v = vals[(x + y) & 3];
+            }
+            tex[0][a3Addr + y * 32 + x] = v;
+        }
+    }
+    r3df_invalidate();
+    r3d_ctx c = { .fb = {layer}, .out = &o, .polys = polys, .verts = verts,
+        .tex3D = tex, .pal3D = pal, .edgeColor = R.edge, .toonTable = R.toon,
+        .disp3DCnt = 0x29, .clearDepth = 0x7fff };
+    r3df_direct = 1;
+    rng = 0x51A9F00Du;
+    int palScenes = 0;
+    for (int scene = 0; scene < 24; scene++) {
+        npoly = nvert = 0;
+        c.clearColor = (scene & 1) ? 0x071f1234 : 0;
+        r3df_cuts = (cuts | R3DF_CUT_SCAN) & ~(scene & 2 ? R3DF_CUT_ORDER : 0);
+        for (int i = 0; i < 60; i++) {
+            int x = rr(0, 210), y = rr(0, 145), d = 0xd00100 - 20 * i;
+            if (i < 36) {
+                /* Opaque background tiles + opaque SCAN_FLIP general spans covering all 9 SxT modes */
+                int z[] = { d, d + (i & 1 ? 64 : 0), d + 120, d + 120 };
+                int w[] = { 7001, 7001, 8409, 8409 };
+                if (i >= 18) {
+                    int m = (i - 18) % 9;
+                    int ms = m % 3, mt = m / 3;
+                    int s[] = { -160, 720, 720, -160 }, t[] = { -120, -120, 680, 680 };
+                    if (i % 4 == 0) { w[0] = 32700; w[1] = 120; w[2] = 120; w[3] = 32700; }
+                    else if (i % 4 == 1) { w[0] = w[1] = w[2] = w[3] = 8192; }
+                    else if (i % 4 == 2) { w[0] = 9001; w[1] = 8900; w[2] = 8900; w[3] = 9001; }
+                    r3d_poly *p = quad(x, y, x + 36, y + 28, z, w, s, t, 0);
+                    verts[p->vertices + 1].y += 2;
+                    p->textureFmt = 2; p->sizeS = p->sizeT = 32;
+                    p->repeatS = ms > 0; p->flipS = ms == 2;
+                    p->repeatT = mt > 0; p->flipT = mt == 2;
+                    p->transparent0 = i & 1;
+                    p->id = (uint8_t)((i & 1) ? 17 : 0);
+                    p->wBuffer = 0;
+                    for (int k = 0; k < 4; k++) verts[p->vertices + k].color = 0x3ffff;
+                } else {
+                    int s[] = { 0, 512, 512, 0 }, t[] = { 0, 0, 512, 512 };
+                    r3d_poly *p = quad(x, y, x + 42, y + 36, z, w, s, t, 0);
+                    p->textureFmt = 2; p->sizeS = p->sizeT = 32;
+                    p->repeatS = p->repeatT = 1; p->transparent0 = i & 1;
+                    p->id = (uint8_t)((i & 1) ? 17 : 0); p->wBuffer = 0;
+                    for (int k = 0; k < 4; k++) verts[p->vertices + k].color = 0x3ffff;
+                }
+            } else if (i < 50) {
+                /* Translucent tiles: regular, column, sloped-S, wide-dS, linear-W */
+                int kind = (i - 36) % 5;
+                int z[] = { d, d, d + 80, d + 80 };
+                int w[] = { 7001, 7001, 8409, 8409 };
+                int s[] = { 0, 512, 512, 0 }, t[] = { 0, 0, 512, 512 };
+                if (kind == 1) { /* SCAN_COLUMN */
+                    s[0] = s[1] = 32; s[2] = s[3] = 480;
+                    t[0] = t[3] = 16; t[1] = t[2] = 496;
+                } else if (kind == 2) { /* sloped S */
+                    s[0] = -40; s[1] = 480; s[2] = 560; s[3] = 20;
+                } else if (kind == 3) { /* wide dS -> C fallback */
+                    s[0] = s[3] = -20000; s[1] = s[2] = 20000;
+                } else if (kind == 4) { /* linear-W -> C fallback */
+                    w[0] = w[1] = w[2] = w[3] = 8192;
+                }
+                int x2 = (i == 49) ? 256 : x + 28;
+                r3d_poly *p = quad(x, y, x2, y + 22, z, w, s, t, 0);
+                p->textureFmt = (i & 1) ? 1 : 2;
+                p->textureAddr = (p->textureFmt == 1) ? a3Addr : 0;
+                p->sizeS = p->sizeT = 32;
+                p->repeatS = p->repeatT = 1;
+                p->alpha = (p->textureFmt == 2) ? 21 : 63;
+                p->id = (uint8_t)((i & 2) ? 11 : 5);
+                p->wBuffer = 0;
+                for (int k = 0; k < 4; k++) verts[p->vertices + k].color = 0x3ffff;
+            } else {
+                /* Translucent general spans: level, mild persp, steep persp (divide), linear-W */
+                int kind = (i - 50) % 4;
+                int z[] = { d, d + (kind & 1 ? 200 : 0), d + 120, d + 40 };
+                int w[] = { 7001, 7001, 8409, 8409 };
+                if (kind == 1) { w[0] = 9001; w[1] = 8800; w[2] = 8800; w[3] = 9001; }
+                else if (kind == 2) { w[0] = 32700; w[1] = 95; w[2] = 120; w[3] = 32000; }
+                else if (kind == 3) { w[0] = w[1] = w[2] = w[3] = 8192; }
+                int s[] = { -80, 600, 520, 40 }, t[] = { -40, 80, 560, 440 };
+                r3d_poly *p = quad(x, y, x + 28, y + 22, z, w, s, t, 0);
+                verts[p->vertices + 1].y += 3;
+                p->textureFmt = (i & 1) ? 1 : 2;
+                p->textureAddr = (p->textureFmt == 1) ? a3Addr : 0;
+                p->sizeS = p->sizeT = 32;
+                p->repeatS = p->repeatT = 1;
+                p->alpha = (p->textureFmt == 2) ? 19 : 63;
+                p->id = (uint8_t)((i & 2) ? 11 : 5);
+                p->wBuffer = 0;
+                for (int k = 0; k < 4; k++) verts[p->vertices + k].color = 0x3ffff;
+            }
+        }
+        r3df_scan_palette = 0;
+        r3df_use_asm = 0;
+        r3df_frame(&c, npoly, 0);
+        r3df_out_materialise(&o, layer);
+        memcpy(first_fast, layer, sizeof layer);
+        memcpy(cov, o.cov, sizeof cov);
+        for (int useAsm = 0; useAsm < 2; useAsm++) {
+            memset(layer, 0x5a, sizeof layer);
+            r3df_scan_palette = 2;
+            r3df_use_asm = useAsm;
+            r3df_frame(&c, npoly, 0);
+            if (o.palette) palScenes += useAsm;
+            CHECK_MEM(cov, o.cov, sizeof cov);
+            r3df_out_materialise(&o, layer);
+            CHECK_MEM(first_fast, layer, sizeof layer);
+        }
+    }
+    printf("  r3df scan palette fast paths: %d of 24 scenes packed, ARM/C/non-palette identical\n", palScenes);
+    CHECK(palScenes == 24);
+    memcpy(tex[0] + a3Addr, savedTex, sizeof savedTex);
+    r3df_invalidate();
+    r3df_scan_palette = keep;
+    r3df_use_asm = asmKeep;
+    r3df_direct = direct;
+    r3df_cuts = cuts;
+    rng = seed;
+    npoly = nvert = 0;
+}
+
 /* Untouched pixels keep a stale colour word while a band is drawn. The
  * packed batch must still produce the walker's picture over a garbage
  * layer, both after a batch that covered every row (fill afterwards) and
@@ -2487,6 +2636,7 @@ void suite_run(void) {
     scan_frames();
     scan_lazy_clear();
     scan_palette_frames();
+    scan_palette_fast_paths();
     scan_convex_frames();
     scan_rows_block();
     scan_edge_values();
