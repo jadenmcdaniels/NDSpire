@@ -185,8 +185,10 @@ static void scr_present(void)
  *   back at the exit.
  * - The battery: a CX II's ADC at 900B0000 (12-bit data at +4 n, clock gate bit 20 of 90140060), channel 1: it falls
  *   with the battery, a little with the backlight on, and is some 10 higher while it charges. Its scale is two looks at the
- *   OS's own percentage on one calculator (2026-12-22): 814 at 10%, 846 at 50%. So "about". A job is refused (status
- *   battery_low) under low_pct; cmd "lowbat N", 0: never. */
+ *   OS's own percentage on one calculator (2026-12-22): 814 at 10%, 846 at 50%. So "about". The OS itself shows
+ *   only 100, 75, 50, 25, 10 and 2, by the voltage (falling: under 3.9, 3.8, 3.74, 3.65 and 3.5 V; some 4.43 mV a count).
+ *   Its charger setting is the same for a PC and a wall charger: the one CHG_ON is. A job is refused (status battery_low)
+ *   under low_pct; cmd "lowbat N", 0: never. */
 #define CARE_DIM_S   60u
 #define BL_REG       0x90130014u
 #define CARE_OFF_S   300u
