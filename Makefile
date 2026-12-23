@@ -158,7 +158,7 @@ $(shell mkdir -p $(BUILD)/gen; for t in arm tns; do o=$(BUILD)/gen/hot_sections_
 # directory (build/pc/obj, build/pc/obj-block) and the program is relinked when CPU changes (build/<target>/cpu.txt).
 CPU ?= block
 ifeq ($(CPU),block)
-CPU_SRCS   := src/core/cpu/interp.c src/core/cpu/analyze.c src/core/cpu/thumb2arm.c src/core/cpu/interp_glue.cpp
+CPU_SRCS   := src/core/cpu/interp.c src/core/cpu/analyze.c src/core/cpu/scan_join.c src/core/cpu/thumb2arm.c src/core/cpu/interp_glue.cpp
 # M4: the JIT (src/core/jit): C on every build (the PC build emits and links but never runs the code), the stubs and
 # the arenas only on the ARM builds; LOCKSTEP=1 (arm-qemu) adds the store log for jitlock=1 (own objects)
 CPU_SRCS   += src/core/jit/jit.c src/core/jit/jit_emit.c

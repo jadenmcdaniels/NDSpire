@@ -9,6 +9,7 @@
 #include <cstddef>
 #include "core/core.h"
 #include "interp.h"
+#include "scan_join.h"
 #include "interp_ops.h"
 #include "cpu_select.h"
 #include "noods_tables.h"
@@ -2277,6 +2278,10 @@ static void gxq_jit_flush(uint32_t **p)
     interp_cpu_t *st = (interp_cpu_t *) (void *) ((char *) p - offsetof(interp_cpu_t, jit_gxq));
     if (st->jit) jit_on_flush(st);
 }
+/* EXP-0102 (jit_emit.c jit_send_match): the engine has recorded, so GXFIFO sites get the stage's thunk. Before that, and
+ * for a whole game whose engine never records (MKDS), the stage never opens. The next geomPlan then has everything
+ * translated again (gxq_jit_flush), unless a site attached the stage first: older loops then stay plain, only slower */
+extern "C" NDS_COLD_FN int jit_gxq_seen(interp_cpu_t *st) { return BlkGlue::C(st).gpu3D.gxqSeen != 0; }
 extern "C" int jit_io_inline(interp_cpu_t *st, uint32_t a, int size, int store)
 {
     uint32_t r = a & 0xFFFFFFu;
@@ -2437,6 +2442,19 @@ extern "C" uint32_t blk_test_jit_io_thunk(void *p, int cpu, uint32_t a, int size
     Core *c = (Core *) p;
     int cls = 0;
     return jit_io_thunk(&BlkGlue::ctx(c)->cpu[cpu], a, size, store, &cls);
+}
+/* jit_send: the ARM9's GXFIFO word stage of a test core, taken as if the engine had recorded: `words` held (63: closed), the
+ * engine not told (gxqOpen 0: nothing delivers them), returns its first word; words < 0: returns the next free word */
+extern "C" uint32_t *blk_test_gxq(void *p, int words)
+{
+    Core *c = (Core *) p;
+    interp_cpu_t *st = &BlkGlue::ctx(c)->cpu[0];
+    if (words < 0) return st->jit_gxq;
+    c->gpu3D.gxqSeen = 2;
+    if (!c->gpu3D.gxqBuf && !c->gpu3D.gxqAttach(&st->jit_gxq, gxq_jit_flush)) return nullptr;
+    c->gpu3D.gxqOpen = 0;
+    st->jit_gxq = c->gpu3D.gxqBuf + words;
+    return c->gpu3D.gxqBuf;
 }
 /* dec05 io7t (review2-dec05-E2 N1): a test core's CPU's live LDM / STM run thunks (jit.c jit_test_ioblk) */
 extern "C" uint32_t blk_test_jit_ioblk(void *p, int cpu)
