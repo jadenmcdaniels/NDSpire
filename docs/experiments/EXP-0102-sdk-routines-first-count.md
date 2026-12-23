@@ -85,7 +85,20 @@ the word stage.
   made again, and a loop in it stays without the run. That costs speed only.
 - **Not covered:** no test promotes a block to on-chip memory with the run on. By reading it is safe: the block is translated
   again with the run off, and the old copy loses its thunks before its entries are closed.
-  Nothing has run on the calculator yet.
+
+## On the calculator
+
+One CX II, build 7b87c8d, the `platinum` scene (299 frames from 19061) at 396 MHz (`clock=set396`), `cache=1M`. Three jobs each way,
+two runs a job, the server started again before each job. Off is the same build with `sdkleaf=1`, not `main`.
+
+| | Job 1 | Job 2 | Job 3 | Mean |
+|---|---:|---:|---:|---:|
+| On (`sdkleaf=7`) | 27.36 ms | 27.36 ms | 27.40 ms | **27.37 ms** |
+| Off (`sdkleaf=1`) | 27.91 ms | 27.77 ms | 27.94 ms | **27.88 ms** |
+
+**0.50 ms a frame faster (1.8%)**; the slowest run with it on is faster than the fastest with it off. The final picture and
+sound hashes are equal on and off. Jobs that did not get all of their memory (`sram_level2_partial`, `no_memory_dlcache` with
+`cache=3M`) are not counted. No other scene or game was run there.
 
 ## The first count
 
