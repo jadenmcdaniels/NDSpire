@@ -190,7 +190,7 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `job_incomplete` | the job file had no `job_end` line after 10 s |
 | `job_too_long` | the job file is over 2046 bytes |
 | `job_file_stuck` | the server could not delete the job file, so it did not run it |
-| `battery_low` | the battery reading is under the limit (3.5 V; command `lowbat N`, 0 turns the check off) |
+| `battery_low` | the battery reading is under the limit (3.5 V; command `lowbat N`, 0 turns the check off). Not working yet on the CX II it was tried on: no voltage is read ([commands](#commands-for-testing-the-server-itself)) |
 | `clock_set REASON` | `clock=set396`: the switch was refused or did not reach 396 MHz; the calculator is at its own speed again |
 | `clock_wait` | `clock=`: the calculator did not come to that clock in 5 minutes, or Esc was pressed |
 | `clock_changed` | a timed job: the CPU's clock was not the same all the way. The times are no good |
@@ -250,6 +250,11 @@ The answer is printed (`1_idle_900`). Commands: `idle N` (seconds without the PC
 `drain 0` off), `count` (how many), `names` (results as file names too), `spin`: see `cmd_run` in
 `src/fe/tns_autotest.c`. `detach` over the channel answers `N_detach_starts` before it leaves the bus (the connection
 ends with it); how it went is on the calculator's screen.
+
+The battery: `batt` answers the eight channels of the calculator's ADC, raw, in hex. The OS turns the ADC on for a moment
+about once a second, and the server reads it then. Which channel is the battery is not known yet, so `batt` says `mv-1`
+and the `battery_low` check refuses nothing. `adc` answers the clock gates' word, the ticks that found the ADC on (`o`) and
+the ticks looked at (`l`); `adcr` its words at +100 to +10C. All three only read.
 
 Without `calc_nn` a command is a file `ndspire_autotest_cmd.txt.tns` with one line ending in a newline, and its answer an
 empty file `ndspire_autotest_say_N_....tns`, seen in a listing.

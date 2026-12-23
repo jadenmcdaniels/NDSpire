@@ -187,6 +187,7 @@ static void scr_present(void)
 static uint32_t idle_quit_s = 300, low_mv = 3500, contact_s, bl_os;
 static int bl_ok, bl_dimmed, bat_mv = -1;
 static uint16_t bat_raw[8];
+static uint32_t bat_looks, bat_open;   /* bat_catch: the ticks looked at, and those that found the ADC's clock on */
 
 static void care_begin(void)
 {
@@ -212,6 +213,12 @@ static void bat_poll(void)   /* only reads: the OS measures, its last values are
         if (v > 3200 && v < 4500) mv = v;
     }
     if (mv >= 0) bat_mv = bat_mv < 0 ? mv : (bat_mv * 3 + mv) / 4;
+}
+/* Every OS tick of the wait: the OS has the ADC's clock on only while it measures, which a look a second misses. */
+static void bat_catch(void)
+{
+    bat_looks++;
+    if (REG(0x90140060u) & (1u << 20)) { bat_open++; bat_poll(); }
 }
 
 static char scr_state[40] = "STARTING", scr_job[80], scr_last[80], scr_say[80];
@@ -1616,6 +1623,12 @@ static void cmd_run(const char *text, int nn_cmd)
     } else if (!strncmp(text, "lowbat", 6)) {
         if (cmd_number(text + 6, &low_mv)) snprintf(out, sizeof out, "%lu_lowbat_%lu", (unsigned long) cmd_count, (unsigned long) low_mv);
         else snprintf(out, sizeof out, "%lu_lowbat_needs_a_number", (unsigned long) cmd_count);
+    } else if (!strncmp(text, "adcr", 4)) {   /* only reads: the ADC's words at +100..+10C */
+        snprintf(out, sizeof out, "%lu_adcr_%lx_%lx_%lx_%lx", (unsigned long) cmd_count, (unsigned long) REG(0x900B0100u),
+                 (unsigned long) REG(0x900B0104u), (unsigned long) REG(0x900B0108u), (unsigned long) REG(0x900B010Cu));
+    } else if (!strncmp(text, "adc", 3)) {   /* only reads: the clock gates' word, the ticks bit 20 was on / looked at */
+        snprintf(out, sizeof out, "%lu_adc_g%lx_o%lu_l%lu", (unsigned long) cmd_count, (unsigned long) REG(0x90140060u),
+                 (unsigned long) bat_open, (unsigned long) bat_looks);
     } else if (!strncmp(text, "batt", 4)) {   /* every channel's raw value (hex), the reference, the guess in mV */
         bat_poll();
         int n = snprintf(out, sizeof out, "%lu_batt_mv%d_ref%lu", (unsigned long) cmd_count, bat_mv, (unsigned long) (REG(0x900B0104u) & 1));
@@ -1708,6 +1721,7 @@ int main(int argc, char **argv)
         int quit = 0, refused = 0;
         for (int i = 0; i < SLEEPS_PER_CHECK && !quit; i++) {
             if (!nspire_os_sleep()) refused++;
+            bat_catch();
             scr_keep();
             quit = esc_down();
             if (any_key_pressed()) { key_s = RTC_S; care_bright(); }
