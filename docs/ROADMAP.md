@@ -54,7 +54,7 @@ Budget for 60 fps = **`15.1 ms` emulation** (`16.67 ms` total minus `1.63 ms` OS
 ```mermaid
 flowchart TD
     W0["Wave 0 (CX II, parallel): Steady-state ROM read + PR #41 hardware run"]
-    W1A["W1.1: JIT dead-flag stubs, fused loop checks & software base guards (0.6-1.3 ms all games)"]
+    W1A["W1.1: JIT dead-flag stubs, fused loop checks & software base guards (counted in EXP-0111: ~0.1-0.3 ms Platinum)"]
     W1B["W1.2: 3D geometry DMA run cache + light-frame audit (0.5-1.5+ ms; MKDS +3 ms)"]
     W1C["W1.3: Direct SRAM-to-screen 3D emit (0.4-0.7 ms)"]
     W1D["W1.4: View-cache fast polygon digest & cheaper store (1.0-2.0 ms walks)"]
@@ -103,7 +103,9 @@ flowchart TD
      `tst r0, #3` in `WORD9`.
 - **First step:** Dynamic counter pass on `platinum` and `plat-walk-long` measuring dead-flag share on `WORD9`/`READ9`/
   `WRITE9`/`stub_hit` and consecutive same-base accesses.
-- **Estimated upside:** **`0.6–1.3 ms/frame`** across every game.
+- **Counted ([EXP-0111](experiments/EXP-0111-dead-flag-stubs-count.md)):** cuts 1 and 2 are worth about `0.06 ms` on `platinum`
+  and `0.08 ms` on NSMB and MKDS, and are not built. Cut 3 is estimated at `0.09–0.20 ms` on `platinum`, `0.3–0.7 ms` on NSMB
+  and `0.6–1.2 ms` on MKDS, at old unit costs. Cut 4 is open. (The estimate here was `0.6–1.3 ms` in every game.)
 
 #### W1.2 — 3D Geometry: Cached DMA Display-List Runs, ARM Replay & Light-Frame Audit
 - **Revives:** [EXP-0067](experiments/EXP-0067-cached-display-list-runs.md) (**`~1.9 ms`** estimated, band `1.6–2.2 ms`,
@@ -113,6 +115,8 @@ flowchart TD
   Platinum / **`0.96 ms` MKDS**, dropped for `1.5 ms` bar).
 - **Target subsystem:** `3D Geometry` (`3.48 ms` avg, **`4.34 ms` on light frames**—44% of every light frame on `platinum`!).
 - **Files:** `src/noods/core/gpu/gpu_3d.cpp`, `src/video/geom/`.
+- **Correction (2026-12-23):** the run cache and its boxes are already in `gpu_3d.cpp` (`nds_dlcache`, `nds_dlcull`), on by
+  default since v1.0. The `3.48 ms` is measured with them, so the estimate below has to be made again.
 - **Why this is huge:** `EXP-0067` proved **99.1–99.7% of DMA display-list words repeat verbatim** between swaps, and on
   Platinum their 4 KB pages are not written between swaps. Caching parsed DMA runs (keyed by `(source, length, page_gen)`)
   and caching each run's object-space bounding box skips both repeated command decoding and off-screen run transforms.

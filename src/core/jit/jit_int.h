@@ -492,6 +492,7 @@ extern void stub_hleret(void);
 #ifdef JIT_MEMSIM   /* MEMSIM=1 (PC): jit_emit.c, the sizing of guard groups */
 void jit_memsim_enter(interp_cpu_t *st, const interp_blk_t *b, uint32_t count);
 void jit_memsim_rec(interp_cpu_t *st, const interp_blk_t *b, const interp_rec_t *x);
+void jit_memsim_after(const interp_cpu_t *st);
 void jit_memsim_frame(uint32_t n);
 #endif
 #endif

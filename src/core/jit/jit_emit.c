@@ -1982,6 +1982,85 @@ static uint32_t ms_frames[2];
 static uint64_t ms_hist[2][2][9], ms_histfr[2][9];
 static struct { const interp_blk_t *b; uint32_t key; mg_t mg; uint8_t live[MG_MAXG]; uint8_t nx[MG_MAXG]; ms_gs_t *gs[MG_MAXG]; int any; } ms_cur[2];
 
+/* jit-dead-flags (EXP-0111, ROADMAP W1.1): how often the host flags need not survive a stub. A record's flags are dead
+ * when every later path of its block writes N, Z, C and V before something reads them or can leave the block. Three
+ * rules: 0 only branches, system records and fallbacks see the flags (ROADMAP's wording); 1 also a store, whose slow
+ * path can end the slice (the CPSR an interrupt then saves is the guest's); 2 also a load. Q is never clobbered. */
+enum { FD_LD32, FD_LDS, FD_ST32, FD_STS, FD_LDM, FD_STM, FD_LIT, FD_ENTER, FD_HIT, FD_LOOP, FD_K };
+enum { FL_LD, FL_ST, FL_LDHIT, FL_STHIT, FL_SHORT_LD, FL_REFETCH_LD, FL_SNAP_LD, FL_SHORT_ST, FL_REFETCH_ST, FL_SNAP_ST, FL_N };
+static uint64_t fd_fr[2][FD_K][4], fd_tot[2][2][FD_K][4], fl_fr[2][FL_N], fl_tot[2][2][FL_N];
+static struct { uint8_t after[3][AN_MAX_INSNS + 2], in[3]; uint8_t direct[AN_MAX_INSNS + 2]; } fd_cur[2];
+static uint8_t fd_last[2], fd_slow[2];      /* the last record: a taken direct check point; a slow access (1 load, 2 store) */
+static uint32_t fd_lastkey[2];
+static void fd_build(const interp_cpu_t *st, const interp_blk_t *b, uint32_t count)
+{
+    int c = st->arm7;
+    uint8_t live[3] = { 15, 15, 15 };
+    for (uint32_t i = count; i-- > 0; ) {
+        const interp_rec_t *x = &b->rec[i];
+        an_rec_t r;
+        memset(&r, 0, sizeof r);
+        if (i > AN_MAX_INSNS) continue;
+        if (x->thumb) an_decode_thumb(&r, x->hw, x->pc, !c); else an_decode_arm(&r, x->word, x->pc, !c);
+        int cls = classify(st, b, i), sys = (r.flags & (AF_BRANCH | AF_SYSTEM)) || cls == JC_FALL || cls == JC_ERET ||
+                  cls == JC_HLERET || cls == JC_HALT || cls == JC_SWI7 || cls == JC_MSRC;
+        fd_cur[c].direct[i] = (r.flags & AF_DIRECT) != 0 || cls == JC_BLSFX || cls == JC_BLXSFX;
+        for (int k = 0; k < 3; k++) {
+            int see = sys || i == count - 1 || (k >= 1 && (r.flags & AF_MEM_W)) || (k >= 2 && (r.flags & AF_MEM_R));
+            /* (what follows a memory record is counted without its own slow path: that is the variant's own problem) */
+            fd_cur[c].after[k][i] = sys || i == count - 1 ? 15 : live[k];
+            uint8_t l = see ? 15 : live[k];
+            if (!(r.flags & AF_COND) && !see) l &= (uint8_t) ~r.nzcv_write;
+            live[k] = (l | r.nzcv_read) & 15;
+        }
+    }
+    for (int k = 0; k < 3; k++) fd_cur[c].in[k] = live[k];
+}
+static void fd_add(int c, int k, const uint8_t live[3])
+{
+    fd_fr[c][k][0]++;
+    for (int v = 0; v < 3; v++) fd_fr[c][k][1 + v] += !live[v];
+}
+static void fd_enter(const interp_cpu_t *st, const interp_blk_t *b, uint32_t count)
+{
+    int c = st->arm7;
+    fd_build(st, b, count);
+    fd_add(c, FD_ENTER, fd_cur[c].in);
+    if (fd_last[c]) { fd_add(c, FD_HIT, fd_cur[c].in); if (fd_lastkey[c] == b->key) fd_add(c, FD_LOOP, fd_cur[c].in); }
+    fd_last[c] = 0; fd_lastkey[c] = b->key;
+}
+static void fd_mem(int c, uint32_t i, int k)
+{
+    uint8_t l[3] = { fd_cur[c].after[0][i], fd_cur[c].after[1][i], fd_cur[c].after[2][i] };
+    fd_add(c, k, l);
+}
+/* after the record ran: did a slow access leave the block as jit_leave_slow would? */
+void jit_memsim_after(const interp_cpu_t *st)
+{
+    int c = st->arm7, s = fd_slow[c];
+    if (!s) return;
+    fd_slow[c] = 0;
+    fl_fr[c][s == 1 ? FL_LD : FL_ST]++;
+    if (st->hit) fl_fr[c][s == 1 ? FL_LDHIT : FL_STHIT]++;
+    int o = s == 1 ? FL_SHORT_LD : FL_SHORT_ST;
+    if (st->shorten) fl_fr[c][o]++;
+    if (st->refetch) fl_fr[c][o + 1]++;
+    if (st->snap_n) fl_fr[c][o + 2]++;
+}
+static void fd_report(int f, double n)
+{
+    static const char *nk[FD_K] = { "ld32", "ld16/8", "st32", "st16/8", "ldm", "stm", "literal", "block-enters", "direct-checks", "self-loop-checks" };
+    static const char *nl[FL_N] = { "slow-loads", "slow-stores", "slow-load+hit", "slow-store+hit", "load-shorten", "load-refetch", "load-snap",
+                                    "store-shorten", "store-refetch", "store-snap" };
+    for (int c = 0; c < 2; c++) {
+        printf("deadflags: %s arm%d %-17s %10s %10s %10s %10s\n", f ? "drawing" : "idle", c ? 7 : 9, "a frame", "all", "naive", "store-safe", "strict");
+        for (int k = 0; k < FD_K; k++)
+            printf("deadflags:   %-24s %10.1f %10.1f %10.1f %10.1f\n", nk[k], (double) fd_tot[c][f][k][0] / n, (double) fd_tot[c][f][k][1] / n,
+                   (double) fd_tot[c][f][k][2] / n, (double) fd_tot[c][f][k][3] / n);
+        for (int k = 0; k < FL_N; k++) printf("deadflags:   %-24s %10.2f\n", nl[k], (double) fl_tot[c][f][k] / n);
+    }
+}
+
 /* the estimate's unit costs in tenths of a cycle, from the measured map (notes/dec05-cpuprof.md 2.1-2.3, Twinleaf fast
  * mode, drawing frame): an executed block word 6.2 cycles (11.916 ms of 760,189 words); a scalar stub call 18.7 cycles
  * beyond the guest's own data (1.79 ms of about 37,800 calls); an LDM/STM stub call 23.7 (0.94 ms of about 15,700).
@@ -2004,6 +2083,7 @@ static void ms_report(void)
     for (int f = 0; f < 2; f++) {
         if (!ms_frames[f]) continue;
         printf("memsim: %s frames %u (bases %x flags %x span %u min %u)\n", f ? "drawing" : "idle", ms_frames[f], ms_bases, ms_flags, ms_span, ms_min);
+        fd_report(f, (double) ms_frames[f]);
         for (int k = 0; k < MS_N; k++)
             printf("memsim:   %-20s arm9 %9.1f  arm7 %9.1f\n", nm[k], (double) ms_tot[0][f][k] / ms_frames[f] / (k == MS_TCYC ? 10 : 1),
                    (double) ms_tot[1][f][k] / ms_frames[f] / (k == MS_TCYC ? 10 : 1));
@@ -2057,6 +2137,11 @@ void jit_memsim_frame(uint32_t n)
     ms_frames[f]++;
     for (int c = 0; c < 2; c++) for (int k = 0; k < MS_N; k++) { ms_tot[c][f][k] += ms_fr[c][k]; ms_fr[c][k] = 0; }
     for (int c = 0; c < 2; c++) for (int k = 0; k < 9; k++) { ms_hist[c][f][k] += ms_histfr[c][k]; ms_histfr[c][k] = 0; }
+    for (int c = 0; c < 2; c++) {
+        for (int k = 0; k < FD_K; k++) for (int v = 0; v < 4; v++) fd_tot[c][f][k][v] += fd_fr[c][k][v];
+        for (int k = 0; k < FL_N; k++) fl_tot[c][f][k] += fl_fr[c][k];
+    }
+    memset(fd_fr, 0, sizeof fd_fr); memset(fl_fr, 0, sizeof fl_fr);
     memset(ms_pg, 0, sizeof ms_pg);
     for (uint32_t i = 0; i < MS_TAB; i++) {
         ms_gs_t *s = &ms_tab[i];
@@ -2067,6 +2152,7 @@ void jit_memsim_frame(uint32_t n)
 void jit_memsim_reset(void)
 {
     memset(ms_fr, 0, sizeof ms_fr); memset(ms_histfr, 0, sizeof ms_histfr);
+    memset(fd_fr, 0, sizeof fd_fr); memset(fl_fr, 0, sizeof fl_fr);
     for (uint32_t i = 0; i < MS_TAB; i++) memset(ms_tab[i].fr, 0, sizeof ms_tab[i].fr);
 }
 static int ms_cond(uint32_t cond, uint32_t cpsr)
@@ -2160,6 +2246,7 @@ void jit_memsim_enter(interp_cpu_t *st, const interp_blk_t *b, uint32_t count)
         ms_cur[c].gs[g] = s;
     }
     ms_fr[c][MS_ENTER]++;
+    fd_enter(st, b, count);
 }
 void jit_memsim_rec(interp_cpu_t *st, const interp_blk_t *b, const interp_rec_t *x)
 {
@@ -2169,6 +2256,7 @@ void jit_memsim_rec(interp_cpu_t *st, const interp_blk_t *b, const interp_rec_t 
     const mg_rec_t *r = &ms_cur[c].mg.r[i];
     int exec = x->cond == AL || ms_cond(x->cond, st->cpsr);
     ms_fr[c][MS_RECS]++;
+    fd_last[c] = (uint8_t) (exec && rec_op(x) > OP_S_FIRST && fd_cur[c].direct[i]);
     if (r->g >= 0 && !ms_cur[c].live[r->g]) {                   /* the guard, where its first member is reached */
         const mg_grp_t *q = &ms_cur[c].mg.g[r->g];
         uint32_t b0 = st->r[q->base], lo = b0 + (uint32_t) q->lo, hi = b0 + (uint32_t) q->hi - 1;
@@ -2192,6 +2280,7 @@ void jit_memsim_rec(interp_cpu_t *st, const interp_blk_t *b, const interp_rec_t 
     ms_fr[c][MS_SP + r->bcls]++;
     if (r->isconst) {
         ms_fr[c][MS_CONST]++;
+        if (x->rn == 15 && ms_fast(st, r->caddr, 1, 0)) fd_mem(c, i, FD_LIT);
         if (ms_fast(st, r->caddr, !r->store, r->store)) { ms_fr[c][MS_CONSTFAST]++; if (!(r->g >= 0 && ms_cur[c].live[r->g] == 1)) ms_fr[c][MS_CONSTNOGRP]++; }
     }
     if ((r->mem == 1 && x->rn < 15) || (r->mem == 2 && r->size && x->rn < 15 && x->rm < 15)) {
@@ -2207,6 +2296,8 @@ void jit_memsim_rec(interp_cpu_t *st, const interp_blk_t *b, const interp_rec_t 
         rg = a >> 24;
         int fast = ms_fast(st, a, !r->store, r->store);
         ms_fr[c][fast ? MS_IMMFAST : MS_IMMSLOW]++;
+        if (fast) fd_mem(c, i, r->blk ? (r->store ? FD_STM : FD_LDM) : r->size == 4 ? (r->store ? FD_ST32 : FD_LD32) : r->store ? FD_STS : FD_LDS);
+        else fd_slow[c] = r->store ? 2 : 1;
         ms_fr[c][MS_RG + (rg < 2 ? 0 : rg < 8 ? rg - 1 : rg == 0xFF ? 7 : 8)]++;
         if (fast) ms_fr[c][r->blk ? MS_FBLK : r->store ? MS_FST : MS_FLD]++;
         if (fast && rg == 2) ms_fr[c][MS_F02]++;
