@@ -63,6 +63,7 @@
     /* EXP-0102: scan_join.h NDS_COLD_FN. The calculator's link and arm-pgo's (mk/arm-pgo.mk) have it in the block's
      * spare room, so that nothing else moves; without the profile the block is too full for it */
     *(.jitcold)
+    *(.palext)
     . = nds_cold_end + ((. - nds_cold_end + 0xFFF) & ~0xFFF);
 }
 .rodata : {

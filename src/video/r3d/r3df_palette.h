@@ -6,8 +6,8 @@ enum { PAL_MASK = 1023, PAL_EDGE = 1024, PAL_SPECIAL = SCAN_TRANS | SCAN_MOD | S
 typedef struct __attribute__((may_alias)) {
     uint8_t id[1024], trans[1024];
     union { uint16_t first[128], hash[1024]; };
-    uint32_t source[1024], solid[64], result[64];
-    uint16_t dest[1024];
+    uint32_t solid[128];
+    uint32_t mix[2048];
     uint32_t used[2], bias, clear;
     int overflow;
 } pal_scratch;
@@ -15,6 +15,8 @@ typedef struct __attribute__((may_alias)) {
  * completed layer to 2D. It is also overwritten on any late fallback. */
 static pal_scratch *palWork;
 _Static_assert(sizeof(pal_scratch) <= (R3DF_PALETTE_OFFSET-1024) * 4, "packed layer scratch");
+_Static_assert(offsetof(pal_scratch, solid) == PAL_SOLID &&
+    offsetof(pal_scratch, mix) == PAL_MIX, "pal_scratch ARM offsets");
 
 /* Match texture identity and modulation, even for regenerated LUTs.
  * Reserve one contiguous range per ordinary job material. No changes
@@ -57,8 +59,8 @@ static __attribute__((noinline)) int r3df_pal_build(scan_job *jobs, pal_material
     }
     memcpy(scanPalette, edge6, sizeof edge6);
     memset(palWork->hash, 0, sizeof palWork->hash);
-    memset(palWork->source, 0, sizeof palWork->source);
     memset(palWork->solid, 0, sizeof palWork->solid);
+    memset(palWork->mix, 0, sizeof palWork->mix);
     palWork->overflow = 0;
     return 1;
 }
@@ -94,30 +96,41 @@ __attribute__((noinline)) uint32_t r3df_pal_blend(unsigned old, unsigned key) {
 #else
         result = r3df_pal_intern(scan_blend(scanPalette[old], key >> 6), palWork->id[old], id);
 #endif
-    palWork->source[old] = key;
-    palWork->dest[old] = (uint16_t)result;
+    palWork->mix[old * 2] = key;
+    palWork->mix[old * 2 + 1] = result;
     return result;
 }
+
+#if defined(__arm__)
+__attribute__((noinline, section(".palext"))) uint32_t r3df_pal_solid_miss(uint32_t c, unsigned id) {
+    uint32_t key = (c << 6) | id;
+    unsigned slot = (c * 2654435761u) >> 26;
+    uint32_t r = r3df_pal_intern(c, id, 255);
+    palWork->solid[slot * 2] = key;
+    palWork->solid[slot * 2 + 1] = r;
+    return r;
+}
+#endif
 
 R3DF_INLINE unsigned r3df_pal_solid(uint32_t c, unsigned id) {
     uint32_t key = (c << 6) | id;
     unsigned slot = (c * 2654435761u) >> 26;
-    if (palWork->solid[slot] != key) {
-        palWork->solid[slot] = key;
-        palWork->result[slot] = r3df_pal_intern(c, id, 255);
+    if (palWork->solid[slot * 2] != key) {
+        palWork->solid[slot * 2] = key;
+        palWork->solid[slot * 2 + 1] = r3df_pal_intern(c, id, 255);
     }
-    return palWork->result[slot];
+    return palWork->solid[slot * 2 + 1];
 }
 
 R3DF_INLINE uint32_t r3df_pal_mix(uint32_t z, unsigned key) {
     unsigned t = z & PAL_MASK;
-    unsigned q = palWork->source[t] == key ? palWork->dest[t] : r3df_pal_blend(t, key);
+    unsigned q = palWork->mix[t * 2] == key ? palWork->mix[t * 2 + 1] : r3df_pal_blend(t, key);
     return (z & ~PAL_MASK) | q;
 }
 
 #if defined(__arm__)
 extern void r3df_pal_uniform_arm(uint32_t *z, unsigned n, unsigned threshold, unsigned key,
-    uint32_t *source, uint16_t *dest);
+    uint32_t *mix);
 #endif
 
 R3DF_INLINE void r3df_pal_uniform(uint32_t *z, int n, uint32_t d, uint32_t c, uint32_t id) {
@@ -125,7 +138,7 @@ R3DF_INLINE void r3df_pal_uniform(uint32_t *z, int n, uint32_t d, uint32_t c, ui
     if (!(c >> 18)) return;
 #if defined(__arm__)
     if (r3df_use_asm) {
-        r3df_pal_uniform_arm(z, n, threshold, key, palWork->source, palWork->dest);
+        r3df_pal_uniform_arm(z, n, threshold, key, palWork->mix);
         return;
     }
 #endif

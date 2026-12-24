@@ -72,7 +72,7 @@ static uint32_t frameU;     /* the word of the frame's uniform lines */
  * nothing is copied. The ring's colour words are then out of step with rgLo / rgHi: the next frame through the ring
  * clears every slot it uses */
 int r3df_direct = 1;
-int r3df_cuts = ~0; /* (r3df.h R3DF_CUT_*) */
+int r3df_cuts = ~R3DF_CUT_ORDER; /* (r3df.h R3DF_CUT_*) */
 static int direct;              /* the frame's mode */
 static intptr_t coLine[192];    /* per line: the colour word's distance in bytes from the depth word */
 static int coMode;              /* what coLine holds: 1 the ring's, 2 direct into coFb's rows, 0 nothing yet */
