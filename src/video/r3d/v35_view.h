@@ -10,6 +10,12 @@ extern "C" {
 
 /* The geometry witness assigns IDs 1..256 within one pool generation. */
 unsigned v35_key(const void *polys, unsigned background);
+/* The stored view whose finished background equals that of the new view id, 0 if none. */
+unsigned v35_same(unsigned id, const void *polys, unsigned background);
+/* Let id stand for the picture of the stored view `of` (v35_cached and v35_fetch follow). */
+void v35_alias(unsigned id, unsigned of);
+/* The view that has id's picture: id itself without an alias. */
+unsigned v35_owner_of(unsigned id);
 /* Lazy prefix decoding hooks: materialize deferred prefix polygons/vertices
  * only when the rasterizer misses, verifies, or inspects prefix indices. */
 void v35_ensure_decoded(const void *polys);

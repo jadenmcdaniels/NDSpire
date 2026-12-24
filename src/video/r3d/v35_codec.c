@@ -12,6 +12,7 @@ typedef struct {
     H parent, depth, origin;
 } Node;
 static Node nodes[LIM + 1];
+static H aliases[LIM + 1];
 typedef struct {
     U pal[1024];
     H tab[2048];
@@ -33,6 +34,7 @@ static int current(void) {
     U e = v35_epoch();
     if (e != epoch) {
         memset(nodes, 0, sizeof nodes);
+        memset(aliases, 0, sizeof aliases);
         epoch = e;
         np = exhausted = last = lastmove = 0;
         pixels = NULL;
@@ -375,7 +377,18 @@ __attribute__((weak)) unsigned v35_deferred_pre(const void *polys) {
     return 0;
 }
 
-int v35_cached(unsigned id) { return current() && id && id <= LIM && nodes[id].depth; }
+unsigned v35_owner_of(unsigned id) { return current() && id <= LIM && aliases[id] ? aliases[id] : id; }
+void v35_alias(unsigned id, unsigned of) {
+    if (current() && id && id <= LIM && of && of <= LIM && nodes[of].depth && !nodes[id].depth) aliases[id] = (H)of;
+}
+__attribute__((weak)) unsigned v35_same(unsigned id, const void *polys, unsigned bg) {
+    (void)id, (void)polys, (void)bg;
+    return 0;
+}
+int v35_cached(unsigned id) {
+    id = v35_owner_of(id);
+    return current() && id && id <= LIM && nodes[id].depth;
+}
 
 /* Reserve the edge and raster record together so an out-of-space miss
  * consumes nothing. Publish only after the entire edge has been stored.
@@ -452,6 +465,7 @@ void *v35_store_record(unsigned id, const uint16_t *p, const uint32_t *saved, un
 }
 
 int v35_fetch(unsigned id, uint16_t *dst, uint32_t *colors, unsigned *ncolors) {
+    id = v35_owner_of(id);
     if (!v35_cached(id) || !dst || !colors || !ncolors) return 0;
     Stage *s = v35_stage(sizeof *s);
     if (!s) return 0;

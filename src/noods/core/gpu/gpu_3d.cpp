@@ -7106,3 +7106,7 @@ void Gpu3D::replayDlRef(uint32_t dlId, int how, const uint8_t *nextCp, const uin
     }
     replayDlRange(dc0, 0, e->nCmds, dw0, e->nCmds);
 }
+
+#ifdef V35_LIVE
+#include "v35_same.inc"
+#endif

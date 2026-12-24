@@ -147,6 +147,9 @@ flowchart TD
   1. Comparing 16 packed tokens at once without color-number translation (`EXP-0105`: `~0.7 ms/view`), and
   2. Adaptive admission / faster bailout on routes with zero revisits so `platinum` stops burning `1.44 ms/frame` encoding
      views that almost never hit (only 3 hits in 299 frames).
+- **First part kept ([EXP-0112](experiments/EXP-0112-view-match-shipped.md)):** matching by finished polygons with `main`'s storing rule,
+  `-0.31 / -0.35 ms` on `plat-walk-long`, `platinum` within noise. The rebuild stays: a view's polygons are 41 KB, too much to
+  store, and a digest alone is not exact. A better storing rule and the cheaper encoder are open.
 - **Estimated upside:** **`1.0–2.0 ms/frame`** on `plat-walk` / `plat-walk-long`, and **`0.3–1.0 ms/frame`** reduced miss
   overhead on `platinum`.
 

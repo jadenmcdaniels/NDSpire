@@ -685,6 +685,14 @@ static int v35_try_inner(const r3d_ctx *c, unsigned cc, unsigned cd, unsigned ca
     if (bg < 48) return 0;
     unsigned id = v35_key(pp, bg);
     if (!id || id > 256 || epoch != v35_epoch()) return 0;
+    id = v35_owner_of(id);
+    if (!v35_cached(id)) {
+        unsigned of = v35_same(id, pp, bg);
+        if (of && of <= 256 && v35_cached(of) && views[of - 1]) {
+            v35_alias(id, of);
+            id = of;
+        }
+    }
     V35_COUNT(v35_id = id; v35_selected++; v35_reason = "guard");
     V35State *s = &scratchView;
     V35Regs g = {c->disp3DCnt,     c->clearColor,  c->clearDepth, r3df_cuts,

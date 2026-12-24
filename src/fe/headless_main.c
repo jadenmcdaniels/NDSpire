@@ -78,6 +78,8 @@
  *     jitcut=MASK       with jit=1: the dec06 cpucuts items (cpu_select.h JCUT_*; default all on): 1 the ARM9's wait for
  *                       interrupt and the ARM7's HLE halt SWI in translated code; a clear bit: the C case as before
  *     jitmemreg=MASK    scalar memory and ALU optimizations (src/core/jit/jit.h JMR_*, default 63)
+ *     viewmatch=0       the 3D view cache finds a view by its commands only, not by its finished polygons (EXP-0112;
+ *                       default 1, the same pictures)
  *     jitfmt=MASK       with jit=1: the block format's cuts (dec06 jitfmt; src/core/jit/jit.h JF_*, default 15): 1 an
  *                       indirect branch's lookaside probe tests the target's budget itself and enters its body, 2 a
  *                       conditional forward B exits in line (sub<c> r12; b<c>) as a backward one does; jit-dense
@@ -915,6 +917,7 @@ uint32_t headless_switches(uint8_t *store, int save)
 {
     extern int nds_geomfold, nds_geomlogs, nds_dlreclaim, nds_dlquads, nds_dlretry, nds_dlcache, nds_dlcull, nds_gx32,
                nds_dlcoal, nds_dlwatch;
+    extern int nds_viewmatch __attribute__((weak));
     extern int nds_snd_hle __attribute__((weak)), nds_snd_hle_forget __attribute__((weak));
     extern uint32_t nds_snd_hle_failat __attribute__((weak));
     uint32_t at = 0;
@@ -927,7 +930,7 @@ uint32_t headless_switches(uint8_t *store, int save)
     SW(nds_spu_batch_hle); SW(nds_ev_probe); SW(nds_spu_events); SW(nds_spu_defer); SW(nds_spu_silent); SW(nds_arm7_fast);
     SW(nds_snd_hle); SW(nds_snd_hle_forget); SW(nds_snd_hle_failat); SW(nds_dma_now); SW(nds_geomfold); SW(nds_geomlogs);
     SW(nds_dlreclaim); SW(nds_dlquads); SW(nds_dlretry); SW(nds_dlcache); SW(nds_dlcull); SW(nds_gx32); SW(nds_dlcoal);
-    SW(nds_dlwatch); SW(nds_loose); SW(nds_r3d_mode); SW(nds_r3d_watch); SW(r3df_walk2); SW(r3df_direct);
+    SW(nds_dlwatch); SW(nds_viewmatch); SW(nds_loose); SW(nds_r3d_mode); SW(nds_r3d_watch); SW(r3df_walk2); SW(r3df_direct);
     SW(r3df_scan_palette); SW(r3df_scan_stream); SW(r3df_scan_cuts); SW(r3df_cuts);
 #ifdef NDS_CPU_BLOCK
     SW(nds_cpu_block); SW(nds_lockstep); SW(nds_cpu_slices); SW(nds_cpu_quantum); SW(nds_cpu_cache_blocks);
@@ -1145,6 +1148,7 @@ int main(int argc, char **argv)
         else if (!strncmp(a, "gx32=", 5)) { extern int nds_gx32; nds_gx32 = atoi(a + 5); }
         else if (!strncmp(a, "dlcoal=", 7)) { extern int nds_dlcoal; nds_dlcoal = atoi(a + 7); }
         else if (!strncmp(a, "dlwatch=", 8)) { extern int nds_dlwatch; nds_dlwatch = atoi(a + 8); }
+        else if (!strncmp(a, "viewmatch=", 10)) { extern int nds_viewmatch __attribute__((weak)); if (&nds_viewmatch) nds_viewmatch = atoi(a + 10); }   /* EXP-0112: a view found by its finished polygons */
         else if (!strncmp(a, "loose=", 6) && &nds_loose) nds_loose = atoi(a + 6);
         else if (!strncmp(a, "r3d=", 4) && &nds_r3d_mode) {
             if (!strcmp(a + 4, "exact")) nds_r3d_mode = 0;
@@ -1343,6 +1347,9 @@ int main(int argc, char **argv)
     if (geom_skip && noods_geom_stats) {
         geom_stats_t g;
         noods_geom_stats(&g);
+        { extern uint32_t nds_vm_tries __attribute__((weak)), nds_vm_rebuilds __attribute__((weak)), nds_vm_matches __attribute__((weak));
+          if (&nds_vm_tries && nds_vm_tries)
+              fprintf(stderr, "viewmatch: tries %u rebuilds %u matches %u\n", nds_vm_tries, nds_vm_rebuilds, nds_vm_matches); }
         { extern uint32_t nds_dl_opens, nds_dl_extends, nds_dl_culled, nds_dl_cchunks; printf("dl opens=%u extends=%u culled=%u chunks=%u\n", nds_dl_opens, nds_dl_extends, nds_dl_culled, nds_dl_cchunks); }
         printf("geom swaps=%u skipped=%u replays=%u/%u replay_cmds=%u ramcount=%u/%u record_full=%u snapshots=%u record_fail=%u record_max=%u replayed=%u\n",
                (unsigned) g.swaps, (unsigned) g.skipped_swaps, (unsigned) g.replays_in, (unsigned) g.replays_out,
