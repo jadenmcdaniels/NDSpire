@@ -386,7 +386,7 @@ V35_EXT unsigned v35_owner_of(unsigned id) {
     return current() && id <= LIM && !nodes[id].depth && nodes[id].parent ? nodes[id].parent : id;
 }
 V35_EXT void v35_alias(unsigned id, unsigned of) {
-    if (current() && id && id <= LIM && of && of <= LIM && nodes[of].depth && !nodes[id].depth)
+    if (current() && id && id <= LIM && of <= LIM && (!of || nodes[of].depth) && !nodes[id].depth)
         nodes[id].parent = (H)of;
 }
 V35_EXT unsigned v35_stored_count(void) {

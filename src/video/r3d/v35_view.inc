@@ -656,12 +656,17 @@ static int v35_can_draw(const V35State *s, int bg, unsigned cd) {
 #define V35_VIEW_EXT __attribute__((noinline))
 #endif
 
+/* The view whose picture to try for rawId. A twin found just now is not an alias yet: the caller makes it one
+ * once the picture passes the checks, or else the view could never store its own. */
 static V35_VIEW_EXT unsigned v35_resolve_id(unsigned rawId, const r3d_poly *pp, unsigned bg) {
     unsigned id = v35_owner_of(rawId);
+    if (id != rawId && !views[id - 1]) {
+        v35_alias(rawId, 0); /* the owner's record is gone (strip_tex_dirty) */
+        id = rawId;
+    }
     if (!v35_cached(id)) {
         unsigned of = v35_same(id, pp, bg);
         if (of && of <= 256 && v35_cached(of) && views[of - 1]) {
-            v35_alias(id, of);
             id = of;
             v35_cold_warm();
         }
@@ -708,7 +713,9 @@ static int v35_try_inner(const r3d_ctx *c, unsigned cc, unsigned cd, unsigned ca
     if (bg < 48) return 0;
     unsigned id = v35_key(pp, bg);
     if (!id || id > 256 || epoch != v35_epoch()) return 0;
-    id = v35_resolve_id(id, pp, bg);
+    unsigned rawId = id;
+    id = v35_resolve_id(rawId, pp, bg);
+    int twin = id != rawId && v35_owner_of(rawId) == rawId;
     V35_COUNT(v35_id = id; v35_selected++; v35_reason = "guard");
     V35State *s = &scratchView;
     V35Regs g = {c->disp3DCnt,     c->clearColor,  c->clearDepth, r3df_cuts,
@@ -722,16 +729,25 @@ static int v35_try_inner(const r3d_ctx *c, unsigned cc, unsigned cd, unsigned ca
     optAt = (void *)payload[1];
     ops = (void *)payload[2];
     int admitted = 0;
-    if (v35_cached(id)) {
+    int stored = v35_cached(id);
+    if (stored) {
         V35_COUNT(v35_path = 2; v35_tried++);
         if (!views[id - 1]) return V35_FAIL("revoked");
         v35_transfer(s, views[id - 1], 1);
         if (s->count != (unsigned)bg) return V35_FAIL("revoked");
-        if (memcmp(&s->regs, &g, sizeof g)) return V35_FAIL("regs");
-        if (!v35_can_draw(s, bg, cd) || !v35_track_textures(s, c)) return 0;
+        if (memcmp(&s->regs, &g, sizeof g))
+            stored = V35_FAIL("regs");
+        else
+            stored = v35_can_draw(s, bg, cd) && v35_track_textures(s, c);
+        if (!stored && (!twin || strip_tex_dirty)) return 0;
+    }
+    if (stored) {
+        if (twin) v35_alias(rawId, id);
         memset(c->out->keyOk, 0, sizeof c->out->keyOk);
         if (!v35_fetch(id, dst, colors, &ncolors) || !ncolors || ncolors > 1024) return V35_FAIL("fetch");
     } else {
+        id = rawId;
+        V35_COUNT(v35_id = id);
         if (defPre) {
             v35_ensure_decoded(pp);
             defPre = 0;

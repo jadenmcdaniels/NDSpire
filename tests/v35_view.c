@@ -212,6 +212,47 @@ static void check_twin(void) {
     r3df_frame(&c, 51, 0);
     assert(v35_hits == hits + 2 && v35_admits == admits + 55 && v35_owner_of(2) == 2);
 }
+/* A twin whose picture does not suit this frame is no twin: the view stores its own at once and hits from then on. */
+static void check_twin_mismatch(void) {
+    limit = sizeof lease;
+    for (unsigned k = 0; k < 2; k++) {
+        revoke(10 + k);
+        key = 1;
+        twin = 0;
+        r3df_frame(&c, 51, 0);
+        assert(v35_cached(1));
+        unsigned hits = v35_hits, admits = v35_admits;
+        /* the registers differ, then a background texture */
+        if (k) source[0] ^= 3;
+        else edges[1] ^= 5;
+        key = 2;
+        twin = 1;
+        r3df_frame(&c, 51, 0);
+        assert(v35_owner_of(2) == 2 && v35_cached(2) && v35_admits == admits + 1 && v35_hits == hits);
+        r3df_frame(&c, 51, 0);
+        assert(v35_hits == hits + 1);
+        if (k) source[0] ^= 3;
+        else edges[1] ^= 5;
+        key = 1;
+        r3df_frame(&c, 51, 0);
+        assert(v35_hits == hits + 2);
+    }
+    /* an alias goes when its owner's record does (r3df_invalidate drops the records, the pool stays) */
+    revoke(12);
+    key = 1;
+    twin = 0;
+    r3df_frame(&c, 51, 0);
+    key = 2;
+    twin = 1;
+    r3df_frame(&c, 51, 0);
+    assert(v35_owner_of(2) == 1);
+    r3df_invalidate();
+    r3df_frame(&c, 51, 0);
+    unsigned hits = v35_hits;
+    r3df_frame(&c, 51, 0);
+    assert(v35_owner_of(2) == 2 && v35_cached(2) && v35_hits == hits + 1);
+    twin = 0;
+}
 int main(void) {
     assert(!r3df_open(1 << 20));
     for (int i = 0; i < 16; i++) palbuf[i] = i * 0x103;
@@ -262,6 +303,7 @@ int main(void) {
     assert(v35_hits == 21 && v35_admits == 2 && !filled && requests == 3);
     check_backoff();
     check_twin();
+    check_twin_mismatch();
     r3df_close();
     check_cursor();
     puts("v35_view ok");
