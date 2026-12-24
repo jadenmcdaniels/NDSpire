@@ -16,6 +16,14 @@ unsigned v35_same(unsigned id, const void *polys, unsigned background);
 void v35_alias(unsigned id, unsigned of);
 /* The view that has id's picture: id itself without an alias. */
 unsigned v35_owner_of(unsigned id);
+/* Number of distinct views stored in the current pool epoch. */
+unsigned v35_stored_count(void);
+/* Cold picture-store throttling state (kept in unused nodes[0], zero extra .bss). */
+void v35_cold_reset(void);
+void v35_cold_warm(void);
+void v35_cold_note(unsigned rawId, int seen);
+int v35_cold_allow(void);
+void v35_cold_stored(void);
 /* Lazy prefix decoding hooks: materialize deferred prefix polygons/vertices
  * only when the rasterizer misses, verifies, or inspects prefix indices. */
 void v35_ensure_decoded(const void *polys);

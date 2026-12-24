@@ -48,7 +48,7 @@ static U skipWsPre;
 // earlier view after another one has already shown that views recur. A walk
 // that never returns then pays fewer cold admissions; a returning one stays
 // warm. (b0d1851 paused the lookups too, which lost a revisit's hits.)
-static constexpr U firstBudget = sizeof(Pool::views) / sizeof(View) / 8;
+static constexpr U firstBudget = sizeof(Pool::views) / sizeof(View);
 static U pause35, nextBudget = firstBudget, previousView;
 static bool warm;
 static void observe35(const View &v) {

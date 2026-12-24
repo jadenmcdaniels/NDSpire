@@ -1347,9 +1347,6 @@ int main(int argc, char **argv)
     if (geom_skip && noods_geom_stats) {
         geom_stats_t g;
         noods_geom_stats(&g);
-        { extern uint32_t nds_vm_tries __attribute__((weak)), nds_vm_rebuilds __attribute__((weak)), nds_vm_matches __attribute__((weak));
-          if (&nds_vm_tries && nds_vm_tries)
-              fprintf(stderr, "viewmatch: tries %u rebuilds %u matches %u\n", nds_vm_tries, nds_vm_rebuilds, nds_vm_matches); }
         { extern uint32_t nds_dl_opens, nds_dl_extends, nds_dl_culled, nds_dl_cchunks; printf("dl opens=%u extends=%u culled=%u chunks=%u\n", nds_dl_opens, nds_dl_extends, nds_dl_culled, nds_dl_cchunks); }
         printf("geom swaps=%u skipped=%u replays=%u/%u replay_cmds=%u ramcount=%u/%u record_full=%u snapshots=%u record_fail=%u record_max=%u replayed=%u\n",
                (unsigned) g.swaps, (unsigned) g.skipped_swaps, (unsigned) g.replays_in, (unsigned) g.replays_out,

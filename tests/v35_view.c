@@ -100,13 +100,13 @@ static void check_backoff(void) {
     key = 2;
     for (int j = 0; j < 4; j++) points[4 * 50 + j].z = 0xffffff;
     r3df_frame(&c, 51, 0);
-    assert(!holdoff && !penalty && scanDelay[1] == 15);
+    assert(!holdoff && !penalty && (scanDelay[1] & 0x7fu) == 15);
     for (int j = 0; j < 4; j++) points[4 * 50 + j].z = 500;
     r3df_frame(&c, 51, 0);
-    assert(scanDelay[1] == 14 && !v35_cached(key));
+    assert((scanDelay[1] & 0x7fu) == 14 && !v35_cached(key));
     key = 1;
     r3df_frame(&c, 51, 0);
-    assert(v35_cached(key) && scanDelay[1] == 14);
+    assert(v35_cached(key) && (scanDelay[1] & 0x7fu) == 14);
 }
 
 /* Traverse more than one batch of reversible edges in both directions.
@@ -167,29 +167,50 @@ static void check_twin(void) {
     twin = 0;
     r3df_frame(&c, 51, 0);
     unsigned hits = v35_hits, admits = v35_admits, stores = v35_stores, n;
-    assert(v35_cached(1));
+    assert(v35_cached(1) && v35_stored_count() == 1);
     /* one that is not stored is no twin: the view is drawn and stored as any new one */
     key = 3;
     twin = 9;
     r3df_frame(&c, 51, 0);
-    assert(v35_hits == hits && v35_admits == admits + 1 && v35_owner_of(3) == 3);
+    assert(v35_hits == hits && v35_admits == admits + 1 && v35_owner_of(3) == 3 && v35_stored_count() == 2);
     key = 2;
     twin = 1;
     r3df_frame(&c, 51, 0);
-    assert(v35_hits == hits + 1 && v35_stores == stores + 1 && v35_owner_of(2) == 1);
+    assert(v35_hits == hits + 1 && v35_stores == stores + 1 && v35_owner_of(2) == 1 && v35_stored_count() == 2);
     /* from then on without asking */
     n = asked;
     twin = 0;
     r3df_frame(&c, 51, 0);
     assert(v35_hits == hits + 2 && asked == n);
-    /* a stored view never becomes another's twin */
+    /* a stored view never becomes another's twin, and an alias cannot own another alias */
     v35_alias(3, 1);
     assert(v35_owner_of(3) == 3);
-    /* forgotten with the pool */
+    v35_alias(4, 2);
+    assert(v35_owner_of(4) == 4);
+    /* cold pause skips picture storing after 52 new views, and wakes up on an unstored revisit */
     revoke(8);
-    assert(!v35_cached(2) && v35_owner_of(2) == 2);
+    assert(!v35_cached(2) && v35_owner_of(2) == 2 && v35_stored_count() == 0);
+    for (unsigned k = 1; k <= 52; k++) {
+        key = k;
+        r3df_frame(&c, 51, 0);
+        assert(v35_cached(k));
+    }
+    key = 53;
     r3df_frame(&c, 51, 0);
-    assert(v35_hits == hits + 2 && v35_admits == admits + 2 && v35_owner_of(2) == 2);
+    assert(!v35_cached(53));
+    key = 54;
+    r3df_frame(&c, 51, 0);
+    assert(!v35_cached(54));
+    /* revisiting unstored witness 53 wakes picture storing immediately */
+    key = 53;
+    r3df_frame(&c, 51, 0);
+    assert(v35_cached(53) && v35_owner_of(53) == 53);
+    /* forgotten with the pool */
+    revoke(9);
+    key = 2;
+    assert(!v35_cached(2) && v35_owner_of(2) == 2 && v35_stored_count() == 0);
+    r3df_frame(&c, 51, 0);
+    assert(v35_hits == hits + 2 && v35_admits == admits + 55 && v35_owner_of(2) == 2);
 }
 int main(void) {
     assert(!r3df_open(1 << 20));

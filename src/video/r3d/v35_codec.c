@@ -2,6 +2,7 @@
 /* Packed view cursor. Palette indices are stable across all
  * nodes. Each edge holds a reversible XOR in physical cursor coordinates. */
 #include "v35_view.h"
+#include <stddef.h>
 #include <string.h>
 typedef unsigned U;
 typedef uint16_t H;
@@ -12,13 +13,13 @@ typedef struct {
     H parent, depth, origin;
 } Node;
 static Node nodes[LIM + 1];
-static H aliases[LIM + 1];
 typedef struct {
     U pal[1024];
     H tab[2048];
 } Palette;
 typedef struct {
     Palette lut;
+    U stored;
     H image[N];
 } Cursor;
 static H *pixels;
@@ -34,7 +35,6 @@ static int current(void) {
     U e = v35_epoch();
     if (e != epoch) {
         memset(nodes, 0, sizeof nodes);
-        memset(aliases, 0, sizeof aliases);
         epoch = e;
         np = exhausted = last = lastmove = 0;
         pixels = NULL;
@@ -377,9 +377,58 @@ __attribute__((weak)) unsigned v35_deferred_pre(const void *polys) {
     return 0;
 }
 
-unsigned v35_owner_of(unsigned id) { return current() && id <= LIM && aliases[id] ? aliases[id] : id; }
-void v35_alias(unsigned id, unsigned of) {
-    if (current() && id && id <= LIM && of && of <= LIM && nodes[of].depth && !nodes[id].depth) aliases[id] = (H)of;
+#ifdef __arm__
+#define V35_EXT __attribute__((noinline, section(".palext")))
+#else
+#define V35_EXT __attribute__((noinline))
+#endif
+V35_EXT unsigned v35_owner_of(unsigned id) {
+    return current() && id <= LIM && !nodes[id].depth && nodes[id].parent ? nodes[id].parent : id;
+}
+V35_EXT void v35_alias(unsigned id, unsigned of) {
+    if (current() && id && id <= LIM && of && of <= LIM && nodes[of].depth && !nodes[id].depth)
+        nodes[id].parent = (H)of;
+}
+V35_EXT unsigned v35_stored_count(void) {
+    if (!current() || !pixels) return 0;
+    return ((const Cursor *)(const void *)((const B *)pixels - offsetof(Cursor, image)))->stored;
+}
+/* Unused nodes[0] holds cold picture-store throttling state (zero extra .bss):
+ * parent = lastViewId, depth = coldStores | (viewWarm << 8),
+ * origin = coldPause | (coldBudget << 8); budget 0 means initial 52. */
+V35_EXT void v35_cold_reset(void) {
+    if (current()) nodes[0] = (Node){0};
+}
+V35_EXT void v35_cold_warm(void) {
+    if (current()) nodes[0].depth |= 256u;
+}
+V35_EXT void v35_cold_note(unsigned rawId, int seen) {
+    if (!current() || (nodes[0].depth & 256u)) return;
+    if (seen && nodes[0].parent && nodes[0].parent != rawId) nodes[0].depth |= 256u;
+    nodes[0].parent = (H)rawId;
+}
+V35_EXT int v35_cold_allow(void) {
+    if (!current() || (nodes[0].depth & 256u)) return 1;
+    unsigned stores = nodes[0].depth & 255u;
+    unsigned pause = nodes[0].origin & 255u;
+    unsigned budget = nodes[0].origin >> 8;
+    if (!budget) budget = 52u;
+    if (stores >= budget) {
+        pause = 40u;
+        budget = budget + 128u > 255u ? 255u : budget + 128u;
+    }
+    if (pause) {
+        --pause;
+        nodes[0].origin = (H)(pause | (budget << 8));
+        return 0;
+    }
+    nodes[0].origin = (H)(budget << 8);
+    return 1;
+}
+V35_EXT void v35_cold_stored(void) {
+    if (!current() || (nodes[0].depth & 256u)) return;
+    unsigned stores = nodes[0].depth & 255u;
+    if (stores < 255u) nodes[0].depth = (H)((nodes[0].depth & ~255u) | (stores + 1u));
 }
 __attribute__((weak)) unsigned v35_same(unsigned id, const void *polys, unsigned bg) {
     (void)id, (void)polys, (void)bg;
@@ -425,6 +474,7 @@ void *v35_store_packed(unsigned id, const uint16_t *p, const uint32_t *saved, un
             return NULL;
         }
         c->lut = s->init;
+        c->stored = 0;
         pal = c->lut.pal;
         tab = c->lut.tab;
         pixels = c->image;
@@ -455,6 +505,7 @@ void *v35_store_packed(unsigned id, const uint16_t *p, const uint32_t *saved, un
     v->parent = last;
     v->depth = nodes[last].depth + 1;
     last = id;
+    ((Cursor *)(void *)((B *)pixels - offsetof(Cursor, image)))->stored++;
     return record;
 }
 
