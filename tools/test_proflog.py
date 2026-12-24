@@ -35,7 +35,9 @@ DIAG = [
 
 
 def write(lines):
-    d = tempfile.mkdtemp(dir=str(Path(__file__).resolve().parents[1] / "build" / "tmp"))
+    tmp_root = Path(__file__).resolve().parents[1] / "build" / "tmp"
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    d = tempfile.mkdtemp(dir=str(tmp_root))
     p = Path(d) / "log.txt"
     p.write_text("\n".join(lines) + "\n")
     return p

@@ -61,5 +61,8 @@ Model ms a frame saved:
 
 ## Where to go
 
-Stop step 4. Freezing the calculator is a real risk, and 0.6 ms does not pay for it. It is worth another look only if NSMB or
-Mario Kart becomes the goal: they would gain about twice and three times as much. Next in the plan: step 5, draw less 3D.
+Deferred behind lower-risk exact wins—not dismissed as useless. On `platinum` alone, `0.59–0.74 ms` carries real calculator
+freeze/abort-handler complexity compared to safer exact cuts (JIT dead-flag stubs, direct SRAM→screen emit, Level-3 SRAM,
+DMA display-list caching). However, it remains a strong multi-game option (**`1.30 ms` on NSMB, `1.87 ms` on MKDS**, plus
+`0.59–0.74 ms` stacked on Platinum) once safer wins are harvested or when NSMB/MKDS speed is prioritized. See
+[ROADMAP.md](../ROADMAP.md).

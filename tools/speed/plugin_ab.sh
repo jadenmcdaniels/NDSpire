@@ -10,8 +10,8 @@ if [ -z "$CAPMEM_IN" ]; then d=$(cd "$(dirname "$0")" && pwd); while [ ! -x "$d/
 #     scene  rockwrestler (homebrew), 160 frames timed from 100, this repo's core (build/arm-qemu) under
 #            tools/speed/calc_speed.sh with FUNCS=25 and ANNOTATE: model.out, .misses, run.txt, report.txt and the
 #            printed report (with the annotation) compared; about 2 minutes, 2 qemu-arm
-# The reference is build/speed/arm926-ref.so (make plugin-ref: tools/calc_speed/arm926.c at PLUGIN_REF, default 874b152,
-# the last per-instruction plugin). Both plugins are copied to paths of the same length so the guest's environment
+# The reference is build/speed/arm926-ref.so (make plugin-ref: tools/calc_speed/arm926.c at PLUGIN_REF, default fb6963b,
+# the v1.0 plugin before EXP-0100/0101). Both plugins are copied to paths of the same length so the guest's environment
 # (calc_speed.sh exports CORE_PLUGIN) has the same size: qemu-arm puts it on the guest's stack (DEVNOTES fast-gates).
 # Exit status 0 when everything is identical.
 set -uo pipefail

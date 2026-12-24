@@ -104,23 +104,27 @@ on the drive are read from it while they play; their battery saves and states ar
 ## Speed and known limitations
 
 The calculator's ARM926 at 396 MHz is far slower than what DS emulators usually run on. Measured with the project's
-speed model (qemu-arm with an ARM926 cache and memory model calibrated against the calculator, 396 MHz, the
-default settings with the sound-driver fast path on, sound mixed to a USB audio adapter), for the source in this
-repository as `make tns` builds it (December 2026). Each scene runs from a point inside the game; every frame is
-drawn, and 1.6 ms a frame is added for the OS and the screen:
+speed model (qemu-arm with an ARM926 cache, memory and 8-entry micro-TLB model calibrated against a real CX II across
+13 scenes of 8 games to 1.1% mean error, 396 MHz, default settings with the sound-driver fast path on, sound mixed to a
+USB audio adapter), for `main` (`68eead6`, December 2026). Each scene runs from a point inside the game; every frame is
+drawn (`render=1`), and 1.63 ms a frame is added for the OS and the screen (single-screen `turn=1` play on the
+calculator saves an additional ~0.4 ms/frame on heavy 3D Platinum scenes):
 
-| Scene | ms per DS frame | DS frames per second (a DS runs 59.8) |
+| Scene | ms per DS frame (model) | DS frames per second (a DS runs 59.8) |
 |---|---:|---:|
-| Pokemon Platinum, a long walk in town (1,056 frames) | 23.9 (+1.6) | 39.2 |
-| Pokemon Platinum, standing in town | 30.0 (+1.6) | 31.6 |
-| New Super Mario Bros., World 1-1 | 31.5 (+1.6) | 30.2 |
-| Mario Kart DS, a race | 129.4 (+1.6) | 7.6 |
+| Pokemon Platinum, house entry/exit (`plat-door`) | 15.3 (+1.6) | 59.1 |
+| Pokemon Platinum, a long walk in town (1,184 frames) | 19.2 (+1.6) | 48.0 |
+| Pokemon Platinum, standing / panning in town (heaviest) | 24.9 (+1.6) | 37.7 |
+| New Super Mario Bros., World 1-1 | 25.6 (+1.6) | 36.7 |
+| Mario Kart DS, a race | 100.5 (+1.6) | 9.8 |
 
-These are model numbers; a calculator's own numbers depend on the OS, the storage and the game's scene. The code
-added since the v1.0 release has been measured only in the model and has not yet been run on a calculator. Other
+These are model numbers without storage/ROM-read stalls (real calculator times depend on OS version, ROM cache hits, and
+scene; `EXP-0099`–`EXP-0102` verified the calibrated model and the `MIi_CpuSend32` speedup on a real CX II, while the
+latest 3D palette kernels from `EXP-0110` have been measured in the model and await their next calculator run). Other
 known limitations:
 
-- Mario Kart DS and other games with heavy 3D run at a fraction of full speed (7.6 DS frames per second in the table).
+- Mario Kart DS and other games with heavy 3D run at a fraction of full speed (9.8 DS frames per second in the table
+  with every frame drawn).
 - A game below full speed runs slower than on a DS: every DS frame is emulated; Frame skip only leaves pictures
   undrawn.
 - No wireless, no microphone, no GBA slot, no DSi mode, no cheats menu.
@@ -197,9 +201,10 @@ bench ROMs: `tools/speed/bench.sh` on the base and on the head, the change poste
 `ci/bench_compare.py`. A fork's pull request is benched only when a maintainer starts `bench.yml` by hand with its number
 and the head commit they read.
 
-The design and its measurements are in `docs/` (`DESIGN.md` the plan, `BASELINE.md` the NooDS starting point,
-`BENCH.md` the speed tables, `GOLDEN.md` the frame hashes). The development notes they cite (DEVNOTES, FINDINGS,
-TESTING and the review notes) are not part of the public tree.
+The design, measurements and roadmap are in `docs/` (`DESIGN.md` the architecture, `BASELINE.md` the NooDS starting
+point, `BENCH.md` the historical speed log, `PERF-REPORT.md` the current breakdown, `ROADMAP.md` the optimization plan,
+`GOLDEN.md` the frame hashes, and `experiments/INDEX.md` the full experiment log migrating earlier DEVNOTES/FINDINGS
+records).
 
 ## License
 

@@ -263,9 +263,9 @@ plugin: $(BUILD)/speed/arm926.so
 $(BUILD)/speed/arm926.so: $(PLUGIN_SRC) tools/calc_speed/present_observer.h
 	@mkdir -p $(dir $@)
 	gcc -O2 -shared -fPIC -I$(QEMU_INC) $$(pkg-config --cflags glib-2.0) $< -o $@ $$(pkg-config --libs glib-2.0)
-# fast-model (2026-12-12): the per-instruction plugin it replaced, for A/B (tools/speed/plugin_ab.sh): the source at
-# PLUGIN_REF; make plugin-check compares the two (known programs and a short scene; byte-identical outputs)
-PLUGIN_REF ?= 874b152
+# Reference plugin commit for A/B checks (tools/speed/plugin_ab.sh): defaults to v1.0 (fb6963b, the earliest
+# public commit in this repo, before the EXP-0100/0101 measured-timing options); make plugin-check compares the two.
+PLUGIN_REF ?= fb6963b
 .PHONY: plugin-ref plugin-check
 plugin-ref:
 	@mkdir -p $(BUILD)/speed/ref

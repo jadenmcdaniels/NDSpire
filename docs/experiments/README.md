@@ -18,7 +18,7 @@ status: kept        # kept | dropped | partial | measured (a measurement, nothin
 area: cpu           # cpu | jit | g2d | r3d | geom | spu | sched | sram | fe | host | prior
 date: 2026-11-28
 branch: m3/cpu2     # optional
-bar: ...            # optional: the gain it had to show to be kept
+bar: ...            # optional: acceptance criteria (beats noise band, no regressions, risk/complexity budget)
 predicted: ...      # speed work: the expected gain per scene, and what it rests on (DESIGN 2.1 rows, counters)
 result: ...         # one line: the measured outcome; with `predicted`, the ratio measured / predicted
 ---
@@ -29,6 +29,10 @@ then, in prose: what was asked, how it was measured (command, scenes, model sett
 
 ## Rules
 
+- **No single-shot silver-bullet bars.** Once an emulator has been heavily optimized, wins stack in `0.3–1.5 ms` pieces.
+  Use Stage 0 to size upside and locate bottlenecks—not to reject a real, exact, regression-free win solely because one
+  change does not close the entire frame gap on its own. Judge keeping vs. dropping on **net gain beyond noise bands**,
+  **zero regressions**, and **implementation complexity / hardware risk**.
 - **Text only, small.** Each file under `docs/experiments/` is at most 256 KB (`make docs-check`). Bench tables
   and CSVs go here as text. Screenshots, captures, `.tns` logs and dumps go on a GitHub release (a `data-YYYY-MM`
   release) and are linked by URL with their sha256.
