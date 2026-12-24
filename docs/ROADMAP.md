@@ -54,8 +54,8 @@ Budget for 60 fps = **`15.1 ms` emulation** (`16.67 ms` total minus `1.63 ms` OS
 ```mermaid
 flowchart TD
     W0["Wave 0 (CX II, parallel): Steady-state ROM read + PR #41 hardware run"]
-    W1A["W1.1: JIT dead-flag stubs, fused loop checks & software base guards (0.6-1.3 ms all games)"]
-    W1B["W1.2: 3D geometry DMA run cache + light-frame audit (0.5-1.5+ ms; MKDS +3 ms)"]
+    W1A["W1.1: JIT dead-flag stubs (dropped) & software base guards (MKDS/NSMB only; EXP-0111)"]
+    W1B["W1.2: 3D geometry ARM replay, lazy lighting & light-frame audit (re-size; dlcache already on)"]
     W1C["W1.3: Direct SRAM-to-screen 3D emit (0.4-0.7 ms)"]
     W1D["W1.4: View-cache fast polygon digest & cheaper store (1.0-2.0 ms walks)"]
     W2A["W2.1: Level-3 SRAM 13 unused pages for hot data + core stack (0.8-1.2 ms; MKDS +2.5 ms)"]
@@ -92,9 +92,9 @@ flowchart TD
 - **Files:** `src/core/jit/jit_stubs.S`, `src/core/jit/jit_emit.c`, `src/core/cpu/analyze.c`.
 - **Concrete cuts:**
   1. **Intra-block flag-dead memory & check stubs:** When a later instruction in the same basic block unconditionally
-     overwrites `NZCV` before any conditional op or exit that can expose flags to an IRQ, call flag-clobbering variants of
-     `WORD9`, `READ9`, `WRITE9`, and `stub_hit`—eliminating `mrs`/`msr` (5 cycles on every 32-bit load) and `add pc, pc, ...`
-     (2-cycle pipeline flush on every 8/16-bit access and block check).
+     overwrites `NZ` (or `NZCV`) before any conditional op or exit that can expose flags to an IRQ, call flag-clobbering
+     variants of `WORD9`, `READ9`, `WRITE9`, and `stub_hit`—eliminating `mrs`/`msr` (3 cycles on every 32-bit load) and
+     `add pc, pc, ...` (2 cycles saved on every 8/16-bit access and block check).
   2. **Fused loop back-edge checks (`EXP-0073`):** On flag-dead back-edges, emit `subs r12, r12, #n; bpl body` inline (2
      words) instead of calling `stub_hit`.
   3. **Intra-block software base-register TLB reuse (`EXP-0062`):** Reuse the validated `JO_TLB` entry across consecutive
@@ -103,23 +103,28 @@ flowchart TD
      `tst r0, #3` in `WORD9`.
 - **First step:** Dynamic counter pass on `platinum` and `plat-walk-long` measuring dead-flag share on `WORD9`/`READ9`/
   `WRITE9`/`stub_hit` and consecutive same-base accesses.
-- **Estimated upside:** **`0.6–1.3 ms/frame`** across every game.
+- **Counted ([EXP-0111](experiments/EXP-0111-dead-flag-stubs-count.md)):** cuts 1 and 2 are worth about `0.06 ms` on `platinum`
+  and `0.08 ms` on NSMB and MKDS (even at 100%-dead load ceilings or with multi-block fused exit checks, still well below the
+  bar), and are not built. Cut 3 is estimated at `0.09–0.20 ms` mean on `platinum`, `0.31–0.68 ms` on NSMB and `0.61–1.16 ms`
+  on MKDS at old unit costs—too small for Platinum, but still open for MKDS/NSMB under Rules 1 & 3 once unit costs are
+  re-measured. Cut 4 (CP15 A-bit) caps at `~0.02–0.04 ms` mean on `platinum` (`0.06–0.12 ms` MKDS). (The original estimate
+  here was `0.6–1.3 ms` in every game.)
 
-#### W1.2 — 3D Geometry: Cached DMA Display-List Runs, ARM Replay & Light-Frame Audit
-- **Revives:** [EXP-0067](experiments/EXP-0067-cached-display-list-runs.md) (**`~1.9 ms`** estimated, band `1.6–2.2 ms`,
-  **never built solely because of a `2.5 ms` bar**; `EXP-0071` only tested *uncached* delivery-time boxes) +
-  [EXP-0070](experiments/EXP-0070-geom-replay-in-assembler.md) (built and measured `-0.18 ms` Twinleaf / **`-2.75 ms` MKDS**,
-  reverted by stop rule) + [EXP-0074](experiments/EXP-0074-geom-lazy-lighting-early-culling.md) (lazy lighting `~0.23 ms`
-  Platinum / **`0.96 ms` MKDS**, dropped for `1.5 ms` bar).
+#### W1.2 — 3D Geometry: ARM Replay, Lazy Lighting & Light-Frame Audit
+- **Correction (2026-12-23):** [EXP-0067](experiments/EXP-0067-cached-display-list-runs.md)'s DMA display-list run cache and
+  run bounding boxes are **already built and on by default since v1.0** in `gpu_3d.cpp` (`nds_dlcache`, `nds_dlcull`). The
+  `3.48 ms` avg / `4.34 ms` light-frame geometry time already includes them, so `EXP-0067`'s `~1.9 ms` is not available.
+- **Still unshipped / revivable:** [EXP-0070](experiments/EXP-0070-geom-replay-in-assembler.md) (ARM geometry replay: built and
+  measured `-0.18 ms` Twinleaf / **`-2.75 ms` MKDS**, reverted by stop rule) +
+  [EXP-0074](experiments/EXP-0074-geom-lazy-lighting-early-culling.md) (lazy lighting `~0.23 ms` Platinum / **`0.96 ms` MKDS**,
+  dropped for `1.5 ms` bar).
 - **Target subsystem:** `3D Geometry` (`3.48 ms` avg, **`4.34 ms` on light frames**—44% of every light frame on `platinum`!).
 - **Files:** `src/noods/core/gpu/gpu_3d.cpp`, `src/video/geom/`.
-- **Why this is huge:** `EXP-0067` proved **99.1–99.7% of DMA display-list words repeat verbatim** between swaps, and on
-  Platinum their 4 KB pages are not written between swaps. Caching parsed DMA runs (keyed by `(source, length, page_gen)`)
-  and caching each run's object-space bounding box skips both repeated command decoding and off-screen run transforms.
-- **First step:** Re-run `EXP-0067`'s probe on current calibrated PGO `main` to break down today's `3.48 ms` avg / `4.34 ms`
-  light-frame geometry cost by DMA delivery vs. replay vs. transform/cull, and check whether `EXP-0070` ARM replay still
-  wins on MKDS + Platinum.
-- **Estimated upside:** **`0.5–1.5+ ms/frame`** on Platinum (and **`2–3+ ms`** on MKDS).
+- **First step:** Profile today's `3.48 ms` avg / `4.34 ms` light-frame geometry cost on calibrated PGO `main` (with
+  `nds_dlcache` / `nds_dlcull` active) to see what remains across DMA delivery, replay, and transform/cull, and re-check
+  `EXP-0070` / `EXP-0074` on MKDS + Platinum.
+- **Estimated upside:** **Needs re-sizing on Platinum** (previously `0.5–1.5+ ms` assuming `EXP-0067` was unbuilt; remaining
+  `EXP-0070` + `EXP-0074` are `~0.4 ms` on Platinum and **`~2–3+ ms` on MKDS**).
 
 #### W1.3 — Direct SRAM-to-Screen 3D Emit (Eliminate the 192 KB SDRAM Token Round-Trip)
 - **Reframes:** [EXP-0086](experiments/EXP-0086-band-pipe.md) + PR #40 Step 3.
@@ -243,10 +248,10 @@ flowchart TD
 |---|---|---|---|---|
 | [EXP-0013](experiments/EXP-0013-io-row-divsqrt.md) | jit/io | OAM family thunk `~1 ms` (older timings; re-size) | Skipped as Platinum-only | W2.2 |
 | [EXP-0055](experiments/EXP-0055-sram-not-built-stack-zone-level3.md) | sram | 13 unused Level-3 SRAM pages (`~0.8–1.2 ms` data) | Masked hardware probe deferred | W2.1 |
-| [EXP-0062](experiments/EXP-0062-direct-memory-block-guards.md) | jit | Software per-block base guards `0.3–0.75 ms` (zero MMU risk) | `1.5 ms` bar | W1.1 |
-| [EXP-0067](experiments/EXP-0067-cached-display-list-runs.md) | geom | Cached DMA display-list runs + boxes `~1.9 ms` (`1.6–2.2`) | `2.5 ms` bar (never built) | W1.2 |
+| [EXP-0062](experiments/EXP-0062-direct-memory-block-guards.md) | jit | Software per-block base guards: re-sized in `EXP-0111` to `0.09–0.20 ms` Plat mean, `0.31–0.68` NSMB, `0.61–1.16` MKDS (old unit costs) | `1.5 ms` bar | W1.1 (MKDS/NSMB) |
+| [EXP-0067](experiments/EXP-0067-cached-display-list-runs.md) | geom | Cached DMA display-list runs + boxes — **already shipped** (`nds_dlcache`/`nds_dlcull` in `gpu_3d.cpp`, on since v1.0) | Listed in error; already in `main` | Done |
 | [EXP-0070](experiments/EXP-0070-geom-replay-in-assembler.md) | geom | ARM geometry replay `-0.18 ms` Platinum / **`-2.75 ms` MKDS** | `0.8 ms` Platinum stop rule | W1.2 |
-| [EXP-0073](experiments/EXP-0073-denser-block-format.md) | jit | Fused dead-flag checks & denser blocks `-0.62..-1.16 ms` | `2.5 ms` bar | W1.1 |
+| [EXP-0073](experiments/EXP-0073-denser-block-format.md) | jit | Dead-flag checks & denser blocks (`EXP-0111`: `~0.06–0.08 ms`; block head already 4→2 words) | `2.5 ms` bar; closed by `EXP-0111` | Closed |
 | [EXP-0074](experiments/EXP-0074-geom-lazy-lighting-early-culling.md) | geom | Lazy lighting `~0.23 ms` Platinum / **`0.96 ms` MKDS** | `1.5 ms` bar | W1.2 |
 | [EXP-0086](experiments/EXP-0086-band-pipe.md) | r3d/g2d | Direct SRAM→screen emit `~0.4–0.7 ms` (skip 192 KB round-trip) | Old full-band pipe failed; reframed | W1.3 |
 | [EXP-0088](experiments/EXP-0088-core-stack-in-sram.md) | sram | Core stack in SRAM `-0.35 ms` walk, `-0.97` NSMB, **`-2.46` MKDS** | `0.5 ms` walk bar (reverted) | W2.1 |

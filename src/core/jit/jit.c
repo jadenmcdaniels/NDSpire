@@ -2039,6 +2039,9 @@ static uint32_t jit_pc_exec(struct jit_cpu *j, interp_cpu_t *st, interp_blk_t *b
             }
             if (sys == 2) return JX_RESUME;
         } else if (st->arm7) interp_run7(st, st->c, 0); else interp_run9(st, st->c, 0);
+#ifdef JIT_MEMSIM
+        jit_memsim_after(st);
+#endif
         if (j->gen != gen || st->hit || st->shorten || st->refetch || st->snap_n) return JX_RESUME;
         const interp_rec_t *r = st->resume;
         if (!r || r < b->rec || r >= b->rec + count) break;
