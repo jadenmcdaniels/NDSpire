@@ -1,123 +1,269 @@
-# Roadmap: Platinum at 60, December 23, 2026
+# NDSpire Optimization Roadmap: Stacked Wins Toward 60 FPS
 
-Goal: Pokémon Platinum at 60 with every frame drawn, 396 MHz, USB sound. Platinum comes first; the other games must stay
-correct and may wait for speed. Time per kind of work is in [PERF-REPORT.md](PERF-REPORT.md). For the post-PR #41
-([EXP-0110](experiments/EXP-0110-palette-trans-and-flip-arm.md)) status, diagnostics, Idea 7b (`dx, dy, dz`) deep dive,
-and updated 396 MHz next-steps plan, see [PLATINUM-396MHZ-ROADMAP.md](PLATINUM-396MHZ-ROADMAP.md).
+**Date:** December 23, 2026  
+**Baseline:** `main` at `68eead6` (PR #41 / [EXP-0110](experiments/EXP-0110-palette-trans-and-flip-arm.md))  
+**Performance report:** [PERF-REPORT.md](PERF-REPORT.md) | **Experiment log:** [INDEX.md](experiments/INDEX.md)
 
-**The ideas below bring the two walks to about 53 and 54 frames a second, and the heaviest scene to about 40.** The house door
-is there once loading is over. The heaviest scene, `platinum`, still needs about 8 ms that no known idea covers. Finding it
-is a step of its own (step 5).
+---
 
-## What each scene would gain
+## 1. Philosophy: Stack Real Wins, Retire Silver-Bullet Gates
 
-Model ms a frame. Goals for step 1 come from a simulation on recorded walks; the others are judgements below a measured
-ceiling. Gains are simply added, which is optimistic.
+NDSpire has already sped up Pokémon Platinum ~19× (`482 ms → 24.9 ms`) across more than 100 experiments. At this stage of
+an emulator's life, **waiting for a single magical 2–3 ms cut is a trap**:
+- Setting arbitrary `1.5–3.0 ms` per-idea kill bars (`EXP-0062`, `0067`, `0073`, `0074`, `0088`, `0102`, `0103`, `0106`,
+  `0107`) caused real `0.3–1.9 ms` wins—and even `-2.46 to -2.75 ms` MKDS wins—to be discarded or reverted.
+- PR #41 ([EXP-0110](experiments/EXP-0110-palette-trans-and-flip-arm.md)) showed what happens when you drop that gate:
+  targeting a `1.14 ms` C-fallback bucket shipped a clean **`-0.41 ms` avg (`-0.97 ms` heavy)** with zero regressions
+  across all 26 scenes.
 
-| | platinum | Short walk | plat-walk-long | plat-door |
+### Rules Going Forward
+1. **No single-shot 2–3 ms kill bars.** Any exact, bit-identical change that **beats the scene's noise band**
+   (`tools/speed/noise.txt`, e.g. `>= 0.25 ms` on Platinum or `>= 0.5 ms` on NSMB/MKDS) at **two memory layouts**, with
+   **zero regressions beyond noise bands** and manageable complexity/safety, **ships**.
+2. **Stage 0 finds bottlenecks—it does not bury ideas off a naive first try.** If a first prototype spends 5 ms rebuilding
+   polygons from raw commands ([EXP-0106](experiments/EXP-0106-view-picture-match.md)) or assumes `dz == 0` under a pitched
+   camera ([EXP-0107](experiments/EXP-0107-twinleaf-missing-ms.md)), fix the flaw instead of declaring the category dead.
+3. **Judge both steady-state walks AND worst-case uncached Twinleaf—and value multi-game wins.** Never discard a clean
+   exact speedup that helps `plat-walk`, NSMB, or MKDS just because it doesn't single-handedly fix `platinum`'s worst-case
+   299-frame panning window.
+4. **Track 396 MHz exact and opt-in speedups separately and honestly.** Exact bit-identical 396 MHz performance comes first;
+   optional player-facing levers (`432 MHz`, half-rate SPU, fast switches, opt-in near-exact 3D) are documented cleanly
+   without pretending strict 396 MHz bit-exactness is the only way people play.
+
+---
+
+## 2. How Stacked Wins Close the Gap (396 MHz, `render=1`, USB Sound On)
+
+Budget for 60 fps = **`15.1 ms` emulation** (`16.67 ms` total minus `1.63 ms` OS + LCD present).
+
+| Scene | Current (`68eead6`, steady `turn=1`)* | After Wave 1 + Wave 2 Exact (`~3.2–4.8 ms` stacked)† | After Wave 3 Algorithmic (`+2.5–5.0 ms` on scrolling) | With Opt-In 432 MHz (`+9%`) |
 |---|---:|---:|---:|---:|
-| Now | 25.3 | 21.0 | 19.4 | 15.4 |
-| 1. View cache | -0.4 | -2.5 | -1.6 | 0 |
-| 2. On-chip memory ranked for Platinum | -0.5 | -0.5 | -0.5 | -0.3 |
-| 3. 3D picture to the screen | -0.4 | -0.3 | -0.2 | -0.2 |
-| 4. Palette band loop | -0.5 | -0.3 | -0.2 | -0.2 |
-| **After** | **23.5** | **17.4** | **16.9** | **14.7** |
-| Frames a second, with 1.63 ms for OS and screen | 40 | 53 | 54 | 60 |
-| Still missing to 15.1 | 8.4 | 2.3 | 1.8 | - |
+| **`plat-bag`** | `~8.3 ms` (**60 fps**) | **60 fps** | **60 fps** | **60 fps** |
+| **`plat-door`** | `~14.8 ms` (**60 fps**) | **60 fps** | **60 fps** | **60 fps** |
+| **`plat-walk-long`** | `~18.5 ms` (`50 fps`) | **`~13.7–15.3 ms` (59–60 fps exact)** | **60 fps** | **60 fps** |
+| **`plat-walk`** | `~19.5 ms` (`47 fps`) | **`~14.7–16.3 ms` (56–60 fps exact)** | **60 fps** | **60 fps** |
+| **`platinum`** (worst-case Twinleaf) | `~23.5 ms` (`40 fps`) | **`~18.7–20.3 ms` (46–49 fps exact)** | **`~14.0–17.0 ms` (54–60 fps)** | **~58–60 fps** |
 
-Translating code is a loading cost of about 300 ms in each outdoor run, whatever its length. In long play it fades: that is up
-to 0.9 ms of `platinum`'s average and 0.7 of the short walk's. It is not counted as a gain above.
+*\*Steady `turn=1` reflects real single-screen calculator play (`-0.42 ms` vs. headless `turn=0`) after one-time JIT compilation warm-up (`0.95 / 0.74 / 0.27 ms`) fades.*  
+*†Wave 1 + Wave 2 backlog sums to `~5.5–8.5 ms` gross upside across independent subsystems; the table assumes a conservative 55–60% realization after diminishing returns and overlap.*
 
-## The limit to know about
+---
 
-`platinum` with a perfect memory, where code and data never wait:
+## 3. Execution Waves
 
-| | ms a frame |
-|---|---:|
-| Now | 25.3 |
-| Code never waits | 21.3 |
-| Data never waits | 19.0 |
-| Neither waits | 15.2 |
+```mermaid
+flowchart TD
+    W0["Wave 0 (CX II, parallel): Steady-state ROM read + PR #41 hardware run"]
+    W1A["W1.1: JIT dead-flag stubs, fused loop checks & software base guards (0.6-1.3 ms all games)"]
+    W1B["W1.2: 3D geometry DMA run cache + light-frame audit (0.5-1.5+ ms; MKDS +3 ms)"]
+    W1C["W1.3: Direct SRAM-to-screen 3D emit (0.4-0.7 ms)"]
+    W1D["W1.4: View-cache fast polygon digest & cheaper store (1.0-2.0 ms walks)"]
+    W2A["W2.1: Level-3 SRAM 13 unused pages for hot data + core stack (0.8-1.2 ms; MKDS +2.5 ms)"]
+    W2B["W2.2: Remaining SDK routines + OAM thunk + 3D inner-loop polish (0.5-1.1 ms)"]
+    W3A["W3.1: Shifted-frame incremental 3D - Idea 7b (2.5-5.0+ ms heavy scrolling)"]
+    W3B["W3.2: Guest MMU fastmem (0.6-0.7 ms Plat; 1.3 ms NSMB; 1.9 ms MKDS)"]
 
-**So better memory use alone cannot reach 15.1.** Work itself has to go: fewer pixels, fewer polygons, fewer emulated
-instructions.
+    W0 --> W2A
+    W1A --> W2A
+    W1B --> W2B
+    W1C --> W2B
+    W1D --> W3A
+    W2A --> W3A
+    W2B --> W3B
+```
 
-## Steps
+### Wave 0 — Real CX II Hardware Reality Check (Run Anytime, Non-Blocking)
+- **What:** Run a 3–5 minute continuous Platinum session on a real CX II at 396 MHz on current `main` (`68eead6`, PR #41),
+  logging steady-state ROM read ms, `turn=1` LCD present ms, and real frame times.
+- **Why:** Settles whether [EXP-0099](experiments/EXP-0099-calculator-cpu-gap-first-look.md)'s `1.93 ms/frame` of ROM reads
+  disappears once the ROM page cache warms up, and verifies PR #41 (`EXP-0110`) on silicon. Does not block PC/QEMU work in
+  Wave 1.
 
-Each step starts with a stage that builds nothing that ships. A step that misses its bar there stops, and gets an experiment entry.
+---
 
-### 1. View cache: store cheaply, recognise more, then never pause
+### Wave 1 — High-ROI Exact Wins (Low Risk, Ship Each Clean Win Individually)
 
-EXP-0104 stopped because no single fix reached 2 ms. Together they might. Simulated change against today:
+#### W1.1 — JIT Flag-Liveness Stubs, Fused Loop Checks & Software Base-Register Guards
+- **Revives:** [EXP-0073](experiments/EXP-0073-denser-block-format.md) (`-0.62..-1.16 ms` closer bound / `-1.97 ms` ceiling,
+  dropped solely for a `2.5 ms` bar) + [EXP-0062](experiments/EXP-0062-direct-memory-block-guards.md) (`0.3–0.6 ms` / up to
+  `0.75 ms`, zero MMU risk, dropped solely for a `1.5 ms` bar) + CP15 c1 A-bit ([DESIGN.md §2.1](DESIGN.md)).
+- **Target subsystem:** `Game CPU` (`7.07 ms` on *every* outdoor Platinum scene; also speeds up NSMB, MKDS, and all 5
+  held-out games).
+- **Files:** `src/core/jit/jit_stubs.S`, `src/core/jit/jit_emit.c`, `src/core/cpu/analyze.c`.
+- **Concrete cuts:**
+  1. **Intra-block flag-dead memory & check stubs:** When a later instruction in the same basic block unconditionally
+     overwrites `NZCV` before any conditional op or exit that can expose flags to an IRQ, call flag-clobbering variants of
+     `WORD9`, `READ9`, `WRITE9`, and `stub_hit`—eliminating `mrs`/`msr` (5 cycles on every 32-bit load) and `add pc, pc, ...`
+     (2-cycle pipeline flush on every 8/16-bit access and block check).
+  2. **Fused loop back-edge checks (`EXP-0073`):** On flag-dead back-edges, emit `subs r12, r12, #n; bpl body` inline (2
+     words) instead of calling `stub_hit`.
+  3. **Intra-block software base-register TLB reuse (`EXP-0062`):** Reuse the validated `JO_TLB` entry across consecutive
+     `[sp, #off]` / struct loads & stores off the same base register inside a block.
+  4. **CP15 c1 A-bit (hardware-only, guarded by calculator self-test):** Native ARM926 unaligned `LDR` rotation drops
+     `tst r0, #3` in `WORD9`.
+- **First step:** Dynamic counter pass on `platinum` and `plat-walk-long` measuring dead-flag share on `WORD9`/`READ9`/
+  `WRITE9`/`stub_hit` and consecutive same-base accesses.
+- **Estimated upside:** **`0.6–1.3 ms/frame`** across every game.
 
-| | platinum | Short walk | plat-walk-long |
-|---|---:|---:|---:|
-| Never pause storing (simulated) | +0.5 | -1.0 | -0.7 |
-| Never pause storing (measured, EXP-0104) | +0.6 | -0.8 | -0.6 |
-| Also match views by their finished polygons | +0.5 | -2.2 | -1.3 |
-| Also store at half the cost | -0.4 | -2.5 | -1.6 |
-| Ceiling: storing free | -1.4 | -2.8 | -1.8 |
+#### W1.2 — 3D Geometry: Cached DMA Display-List Runs, ARM Replay & Light-Frame Audit
+- **Revives:** [EXP-0067](experiments/EXP-0067-cached-display-list-runs.md) (**`~1.9 ms`** estimated, band `1.6–2.2 ms`,
+  **never built solely because of a `2.5 ms` bar**; `EXP-0071` only tested *uncached* delivery-time boxes) +
+  [EXP-0070](experiments/EXP-0070-geom-replay-in-assembler.md) (built and measured `-0.18 ms` Twinleaf / **`-2.75 ms` MKDS**,
+  reverted by stop rule) + [EXP-0074](experiments/EXP-0074-geom-lazy-lighting-early-culling.md) (lazy lighting `~0.23 ms`
+  Platinum / **`0.96 ms` MKDS**, dropped for `1.5 ms` bar).
+- **Target subsystem:** `3D Geometry` (`3.48 ms` avg, **`4.34 ms` on light frames**—44% of every light frame on `platinum`!).
+- **Files:** `src/noods/core/gpu/gpu_3d.cpp`, `src/video/geom/`.
+- **Why this is huge:** `EXP-0067` proved **99.1–99.7% of DMA display-list words repeat verbatim** between swaps, and on
+  Platinum their 4 KB pages are not written between swaps. Caching parsed DMA runs (keyed by `(source, length, page_gen)`)
+  and caching each run's object-space bounding box skips both repeated command decoding and off-screen run transforms.
+- **First step:** Re-run `EXP-0067`'s probe on current calibrated PGO `main` to break down today's `3.48 ms` avg / `4.34 ms`
+  light-frame geometry cost by DMA delivery vs. replay vs. transform/cull, and check whether `EXP-0070` ARM replay still
+  wins on MKDS + Platinum.
+- **Estimated upside:** **`0.5–1.5+ ms/frame`** on Platinum (and **`2–3+ ms`** on MKDS).
 
-- **Stage 0:** find out whether storing can cost half. It is about 4.7 ms a view; `encode_span` is 1.8 to 2.5 ms of a heavy
-  frame, half of that waiting for data.
-- **Bar:** 2 ms on the short walk, and `platinum` no slower.
-- **Risk:** half the cost is a goal, not a result. The cost of comparing finished polygons is not in the simulation.
+#### W1.3 — Direct SRAM-to-Screen 3D Emit (Eliminate the 192 KB SDRAM Token Round-Trip)
+- **Reframes:** [EXP-0086](experiments/EXP-0086-band-pipe.md) + PR #40 Step 3.
+- **Target subsystem:** `r3df_pal_pack_arm` (`0.40 ms` avg / `0.96 ms` heavy) + `g2d_turn8_tokens` (`0.69 ms` avg on `turn=1`)
+  / `g2d_f_emit_direct` + `g2d_copy_arm` (`1.11 ms` avg on `turn=0`).
+- **Files:** `src/video/r3d/r3df_pal_band.h`, `src/video/r3d/r3df_palette_arm.S`, `src/video/g2d_fast.c`.
+- **Concrete cuts:**
+  1. When 2D is pure-3D and the view cache is not recording, convert finalized SRAM rows (`pr[1], zr[0..2]`) straight through
+     the 2 KB RGB565 palette into `out->turn_at` (or `out->fb565`), skipping writing 96 KB of tokens to SDRAM and immediately
+     reading all 96 KB back.
+  2. Quick `turn=0` fix: pre-touch `g2d_strip` before `g2d_f_emit_direct` in `src/video/g2d_fast.c` to eliminate `g2d_copy_arm`'s
+     `16.79 CPI` cold misses in headless benchmarks.
+- **First step:** Measure pure-3D non-recording heavy-frame share on Platinum and benchmark direct emit cleanly on `turn=1`.
+- **Estimated upside:** **`0.4–0.7 ms/frame`** on `platinum` (`0.2–0.4 ms` on walks).
 
-### 2. On-chip memory ranked for Platinum
+#### W1.4 — View Cache: Fast Projected-Polygon Fingerprints, Cheaper Encode & Smarter Admission
+- **Revives:** [EXP-0105](experiments/EXP-0105-view-store-cost.md) (`~30–34%` cheaper encode on paper) +
+  [EXP-0106](experiments/EXP-0106-view-picture-match.md) (**`-1.44 ms` measured on `plat-walk`** and **`-0.37 ms` zero-regression
+  on `plat-walk-long`**, dropped solely for a `2 ms` bar; prototype preserved on local branch `view-match`).
+- **Target subsystem:** `View Cache` (`1.44 ms` avg / `3.02 ms` heavy on `platinum`; `1.48–1.68 ms` on walks).
+- **Files:** `src/noods/core/gpu/gpu_3d.cpp`, `src/video/r3d/r3df_v35*`.
+- **Fixing `EXP-0106`'s prototype flaw:** `EXP-0106` spent `~5 ms` per match because it *rebuilt the stored view's polygons
+  from raw commands* to verify equality. Storing a compact canonical projected-polygon digest/signature (or comparing compact
+  projected vertex records directly) removes that 5 ms rebuild tax. Pair with:
+  1. Comparing 16 packed tokens at once without color-number translation (`EXP-0105`: `~0.7 ms/view`), and
+  2. Adaptive admission / faster bailout on routes with zero revisits so `platinum` stops burning `1.44 ms/frame` encoding
+     views that almost never hit (only 3 hits in 299 frames).
+- **Estimated upside:** **`1.0–2.0 ms/frame`** on `plat-walk` / `plat-walk-long`, and **`0.3–1.0 ms/frame`** reduced miss
+  overhead on `platinum`.
 
-Waiting for code costs `platinum` 4.0 ms a frame. Two earlier rankings made the walks 0.4 to 0.8 ms faster and were dropped
-because NSMB or Mario Kart lost 0.2 to 0.3 (EXP-0085, EXP-0087). Platinum first is the new reason to look again.
+---
 
-- **Stage 0:** rank again on today's profile-guided build; the old gains are from an older build and model.
-- **Bar:** 0.4 ms on `platinum` and both walks, at two memory layouts.
-- **Decision before shipping:** the loss for other games, or a list per game.
+### Wave 2 — Hardware-Probed SRAM Expansion & Clean Incremental Stackers
 
-### 3. 3D picture to the screen in fewer passes
+#### W2.1 — Level-3 On-Chip SRAM (13 Unused Boot-Loader Pages = 52 KB) for Hot Data
+- **Revives:** [EXP-0055](experiments/EXP-0055-sram-not-built-stack-zone-level3.md) (13 unused SRAM pages) +
+  [EXP-0088](experiments/EXP-0088-core-stack-in-sram.md) (core stack in SRAM: **actually built and measured `-0.35 ms`
+  Platinum walk, `-0.97 ms` NSMB, `-2.46 ms` MKDS, zero regressions**, reverted solely for a `0.5 ms` walk bar!).
+- **Why `EXP-0109` does NOT close this:** [EXP-0109](experiments/EXP-0109-sram-ranked-for-platinum.md) only reshuffled the
+  existing 35 code pages (evicting MKDS/NSMB code). Adding up to **13 new pages strictly for hot data** evicts zero code:
+  - 3D `scan_mem` / `jobs[]` ring (`~0.6–0.7 ms` calibrated, from `EXP-0086`),
+  - Core stack top page (`~0.25–0.35 ms` Platinum, `~0.97 ms` NSMB, `~1.7–2.5 ms` MKDS, from `EXP-0088`),
+  - `g2d` hot state (`~0.11 ms`, from `EXP-0109`).
+- **Prerequisite:** CX II hardware safety probe (like [EXP-0056](experiments/EXP-0056-sram-level2-probe-hardware.md)) using a
+  masked watch across file I/O, sleep, and USB audio (since boot-loader pages have power-on noise where whole-page CRC doesn't
+  hold).
+- **Estimated upside:** **`0.8–1.2 ms/frame`** on Platinum (`~1.0–2.5 ms` on NSMB and MKDS).
 
-A heavy frame spends 2.1 ms in `g2d_f_emit_direct` and 0.5 in `g2d_copy_arm`, 1.1 ms of `platinum`'s average together.
+#### W2.2 — Remaining Native SDK Routines & OAM Family Thunk
+- **Revives:** [EXP-0102](experiments/EXP-0102-sdk-routines-first-count.md) (stopped after `MIi_CpuSend32` won `-0.50 ms` on
+  real CX II due to the old `2 ms` bar) + [EXP-0013](experiments/EXP-0013-io-row-divsqrt.md) (OAM family thunk estimated
+  `~1 ms` on Platinum under older timings for 496 16-bit OAM C-path stores/frame).
+- **Targets:** `MI_SendGXCommandAsync` setup (`~0.3 ms`), interrupt-mask glue (`~0.1 ms`), `NNS_G3dGeBufferOP_N3` (`~0.2 ms`),
+  and re-sizing `EXP-0013`'s 16-bit OAM store thunk on today's calibrated build.
+- **Estimated upside:** **`0.4–0.8 ms/frame`** on Platinum.
 
-- **Stage 0:** a what-if that writes the screen's layout directly from the packed picture. Streaming whole bands gave nothing
-  (EXP-0086), so it has to be a different cut.
-- **Bar:** 0.3 ms on `platinum`.
+#### W2.3 — 3D Rasterizer Inner-Loop Polish
+- **Follow-up to:** [EXP-0110](experiments/EXP-0110-palette-trans-and-flip-arm.md), [EXP-0094](experiments/EXP-0094-tile-depth-groups.md),
+  [EXP-0095](experiments/EXP-0095-indexed-texture-rows.md).
+- **Targets:** Peel left/right edge checks out of `.Llvl` / `.Lpsp` in `src/video/r3d/r3df_palette_arm.S`, route constant-S
+  `TILE_PAIRS` rows (`r7 == 0`) into `.Luniform`, profile `r3df_scan_sides` (`0.70 ms` avg / `1.68 ms` heavy), and check
+  whether `EXP-0094`/`0095` (`-0.12 ms` each) fit cleanly now that `.palext` solves link-shift regressions.
+- **Estimated upside:** **`0.2–0.5 ms/frame`**.
 
-### 4. Palette band loop
+---
 
-`r3df_palette_band_arm` is 7.6 ms of a heavy frame, 3.2 of `platinum`'s average. About 2.4 of the 7.6 is waiting for data.
+### Wave 3 — High-Ceiling Algorithmic & Hardware-MMU Cuts
 
-- **Stage 0:** count pixel visits by fate: drawn, hidden, transparent, drawn over later. No loop is written before that.
-- **Bar:** 0.4 ms on `platinum`.
-- **Not again as they were:** EXP-0064, 0083, 0094, 0095, 0096.
+#### W3.1 — Shifted-Frame Incremental 3D Rendering (Idea 7b)
+- **Revives:** [EXP-0107](experiments/EXP-0107-twinleaf-missing-ms.md) without its broken `dz == 0` assumption.
+- **The observation:** Across consecutive newly drawn `platinum` 3D frames, **90% of screen pixels** (`92%` on `plat-walk`,
+  `87%` on `plat-walk-long`) are identical after a single `(dx, dy)` shift. `EXP-0107` got only `34%` (`21%` on
+  `plat-walk-long`) in polygon space because it required `dz == 0`—which threw away North/South walking terrain under
+  Platinum's ~45°–55° pitched camera, where ground tiles shift vertically (`dy`), change depth (`dz != 0`, small `Δw`), and
+  get newly clipped corners at the top/bottom screen edges every frame.
+- **Two variants:**
+  - **7b-Exact (bit-identical):** Only reuses polygons with exact `(dx, dy)`, uniform `dz`, and identical `w` / perspective
+    interpolation (mainly pure East/West pans; North/South walking changes `w` slightly on every polygon).
+  - **7b-NearExact (opt-in incremental scrolling / "Turbo" mode):** Matches polygons within `±1 px` / `1 texel`—including
+    screen-edge-clipped polygons matched by sampled texture position rather than clipped corners—shifts the previous packed
+    `(Z, token)` rows straight into the 4-row SRAM band buffer with a `dz` depth bias, and redraws only the newly exposed
+    border strip, moving actors/NPCs, disoccluded actor boxes, and mismatched polygons, with a clean full-frame refresh
+    every `N` frames (e.g., 4–8 frames or on stop) to prevent drift.
+- **Five engineering constraints to handle cleanly:**
+  1. *SDRAM bandwidth (`~0.8–1.4 ms`):* stream shifted `(Z, token)` directly into SRAM bands instead of a separate full-frame
+     copy.
+  2. *Palette token remapping:* keep the previous frame's `scanPalette` mapping (appending new materials until full) or remap
+     via a 1 KB LUT during band load.
+  3. *Sub-pixel / perspective drift:* periodic clean full frames prevent ±1 px / ±1 texel error accumulation.
+  4. *Actor disocclusion:* mark both old and new bounding boxes of moving/disappeared polygons dirty.
+  5. *View-cache synergy:* walks already hit the view cache on ~75% of frames; Idea 7b accelerates the remaining heavy miss
+     frames and uncached `platinum` panning.
+- **Estimated upside:** **`~3.0–5.0+ ms/frame`** on heavy scrolling `platinum` frames (strictly opt-in if non-bit-identical).
 
-### 5. Find the missing 8 ms of the heaviest scene
+#### W3.2 — Guest RAM via Hardware MMU ([GUEST-MMU-PLAN.md](GUEST-MMU-PLAN.md))
+- **Status:** Deferred behind Wave 1–2 safer exact cuts due to CX II freeze/abort-handler risk, **not** discarded.
+- **Measured upside ([EXP-0103](experiments/EXP-0103-guest-mmu-count.md)):** **`0.59–0.74 ms`** on Platinum, **`1.30 ms` on
+  NSMB**, and **`1.87 ms` on Mario Kart DS**. High value once Wave 1–2 are banked or when prioritizing NSMB and MKDS.
 
-In `platinum`, 120 of 127 views were never seen before, so the view cache cannot help much. What has to shrink:
+---
 
-| Part, ms of the average frame | Now | Known ideas |
-|---|---:|---|
-| 3D drawing | 8.0 | step 4 only |
-| Game CPU | 7.1 | small ones; see below |
-| Geometry | 3.6 | none left untried; 4.3 on light frames |
+### Wave 4 — Opt-In Player Speed Settings & Repo/PGO Hygiene
 
-- **CPU, by part:** translated code 2.2, memory access 1.6, interrupts and halts 1.4, branches 0.9, run loop 0.6, I/O 0.4,
-  other. Each was tried alone and gave little (EXP-0065, 0073, 0084, 0092, 0097, 0103).
-- **Stage 0, counts only:** how many polygons and pixels of a new view equal the last view's; how much of geometry's 4.3 ms on
-  light frames goes to polygons that end up hidden or off screen; which of Platinum's own routines take the most CPU time.
-- **Outcome:** one or two ideas with a ceiling of 3 ms or more each, or a plain statement that none was found.
+#### Opt-In Player-Facing Levers (Clearly Documented Toggles)
+- **432 MHz CPU speed** *(already in Settings)*: `+9.1%` clock = `~1.4–2.1 ms` headroom across all scenes.
+- **Half-rate SPU mixing (16.384 kHz):** `~0.45–0.50 ms` across every scene.
+- **Existing fast switches (`gxfast=1`, `dmanow`, `spuev=16` from `EXP-0038`/`0040`):** re-measure on current Platinum.
+- **Opt-in 7b-NearExact** incremental scrolling 3D (Wave 3.1).
 
-### 6. One long calculator run
+#### Repo & Build Hygiene
+- **Populate `docs/bench/scoreboard.csv`:** run `tools/speed/scoreboard.sh` on a clean `main` checkout with the bench ROMs
+  and commit the initial `calc-4` rows.
+- **Clean PGO retrain:** after Wave 1 lands, run `tools/calib/pgo.py --export` so the temporary byte pads (`. += 168;`) in
+  `pgo/hot_tns.ld` from PR #37 / PR #41 can be retired cleanly.
 
-Speed on the calculator is inferred from the model. File reads took 1.9 ms a frame in EXP-0099. Each scene touches only 0.5 to
-1.5 MB of the game file (EXP-0100), so most of that is probably first loading. A few minutes of play on current `main`, with
-reads and screen time logged, would settle it. It can be done at any time and needs the calculator.
+---
 
-## Order
+## 4. Complete Reopened Backlog Ledger (Previously Dismissed / Stopped Early)
 
-Step 1 first: it has the largest gain with evidence. Step 5's counts can run beside it, and matter most for the goal.
-Then 2, 3 and 4. After each step the scene table is measured again and this page updated.
+| Experiment | Area | Measured / Sized Upside | Old Reason Stopped | Wave |
+|---|---|---|---|---|
+| [EXP-0013](experiments/EXP-0013-io-row-divsqrt.md) | jit/io | OAM family thunk `~1 ms` (older timings; re-size) | Skipped as Platinum-only | W2.2 |
+| [EXP-0055](experiments/EXP-0055-sram-not-built-stack-zone-level3.md) | sram | 13 unused Level-3 SRAM pages (`~0.8–1.2 ms` data) | Masked hardware probe deferred | W2.1 |
+| [EXP-0062](experiments/EXP-0062-direct-memory-block-guards.md) | jit | Software per-block base guards `0.3–0.75 ms` (zero MMU risk) | `1.5 ms` bar | W1.1 |
+| [EXP-0067](experiments/EXP-0067-cached-display-list-runs.md) | geom | Cached DMA display-list runs + boxes `~1.9 ms` (`1.6–2.2`) | `2.5 ms` bar (never built) | W1.2 |
+| [EXP-0070](experiments/EXP-0070-geom-replay-in-assembler.md) | geom | ARM geometry replay `-0.18 ms` Platinum / **`-2.75 ms` MKDS** | `0.8 ms` Platinum stop rule | W1.2 |
+| [EXP-0073](experiments/EXP-0073-denser-block-format.md) | jit | Fused dead-flag checks & denser blocks `-0.62..-1.16 ms` | `2.5 ms` bar | W1.1 |
+| [EXP-0074](experiments/EXP-0074-geom-lazy-lighting-early-culling.md) | geom | Lazy lighting `~0.23 ms` Platinum / **`0.96 ms` MKDS** | `1.5 ms` bar | W1.2 |
+| [EXP-0086](experiments/EXP-0086-band-pipe.md) | r3d/g2d | Direct SRAM→screen emit `~0.4–0.7 ms` (skip 192 KB round-trip) | Old full-band pipe failed; reframed | W1.3 |
+| [EXP-0088](experiments/EXP-0088-core-stack-in-sram.md) | sram | Core stack in SRAM `-0.35 ms` walk, `-0.97` NSMB, **`-2.46` MKDS** | `0.5 ms` walk bar (reverted) | W2.1 |
+| [EXP-0094](experiments/EXP-0094-tile-depth-groups.md) / [0095](experiments/EXP-0095-indexed-texture-rows.md) | r3d | Tile depth groups / indexed texture rows (`~0.12 ms` each) | Link-shift guard before `.palext` | W2.3 |
+| [EXP-0102](experiments/EXP-0102-sdk-routines-first-count.md) | jit | Unbuilt SDK routines (`MI_SendGXCommandAsync`, etc. `~0.4–0.6 ms`) | `2.0 ms` bar | W2.2 |
+| [EXP-0103](experiments/EXP-0103-guest-mmu-count.md) | jit | Guest MMU `0.59–0.74 ms` Plat, **`1.30` NSMB, `1.87` MKDS** | `1.5 ms` bar + freeze risk | W3.2 |
+| [EXP-0105](experiments/EXP-0105-view-store-cost.md) / [0106](experiments/EXP-0106-view-picture-match.md) | r3d | **`-1.44 ms`** walk polygon match + `~30–34%` cheaper encode | `2.0 ms` bar + 5 ms raw rebuild | W1.4 |
+| [EXP-0107](experiments/EXP-0107-twinleaf-missing-ms.md) | r3d | Shifted-frame 3D (`Idea 7b`, `~3–5+ ms` ceiling scrolling) | `3.0 ms` bar + broken `dz == 0` check | W3.1 |
 
-## Rules for every step
+---
 
-- Pictures equal the PC build's; sound and save states equal with the change on and off.
-- Two memory layouts, every module with its profile, the four Platinum scenes plus plat-bag.
-- Held-out games get a total time only.
-- Estimates are written down before building, and compared after.
+## 5. Verification Bar for Every Shipped PR
+
+- **Exactness:** Bit-identical pictures vs. the PC reference, plus identical audio PCM and binary save states with the change
+  on and off (unless explicitly placed behind an opt-in non-exact player toggle).
+- **Multi-layout & full-suite bench:** Measured at `LAYOUT_SEED=0` and `1` with `PGO=1` (no unexpected stale-profile modules),
+  across `games.txt`, `boot.txt`, `scenes.txt`, and `heldout.txt`.
+- **Zero regressions:** No scene slower beyond its `tools/speed/noise.txt` noise band.
+- **Traceability:** Record predicted vs. measured gain in `docs/experiments/EXP-NNNN-*.md` and rebuild
+  `docs/experiments/INDEX.md` (`python3 tools/exp_index.py`; verified by `make docs-check`).

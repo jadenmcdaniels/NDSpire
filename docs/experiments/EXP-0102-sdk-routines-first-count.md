@@ -148,8 +148,11 @@ The other groups were not sized again, and plat-door, plat-bag, NSMB and Mario K
 
 ## Where to go
 
-1. **Stop step 3 here.** The two parts not built had goals of 0.3 and 0.1 ms. With them the total would be about 0.8 ms.
-2. **Guest memory through the memory unit (plan step 4)** is next: estimated at 2.9 ms on a drawing frame and 1.8 on a
-   light one (EXP-0063), for every game.
+1. **Remaining SDK routines remain open (2026-12-23 update):** The original 2 ms single-shot bar has been retired
+   ([ROADMAP.md](../ROADMAP.md)). The unbuilt pieces (`MI_SendGXCommandAsync` setup ~0.3 ms, interrupt-mask glue ~0.1 ms,
+   and `NNS_G3dGeBufferOP_N3` ~0.2 ms) are small exact wins worth revisiting as cumulative gains, alongside
+   [EXP-0013](EXP-0013-io-row-divsqrt.md)'s OAM family thunk.
+2. **Guest memory through the memory unit** was sized in [EXP-0103](EXP-0103-guest-mmu-count.md) (`0.59–0.74 ms` on
+   Platinum, `1.30 ms` on NSMB, `1.87 ms` on MKDS) and deferred behind lower-risk exact cuts.
 
 Not worth another try as they were: interrupt entry and return (EXP-0065, EXP-0084, EXP-0097).

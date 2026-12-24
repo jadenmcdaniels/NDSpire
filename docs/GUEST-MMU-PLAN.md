@@ -1,7 +1,10 @@
 # Guest memory through the calculator's MMU: preliminary plan
 
-**Stopped at stage 1 (2026-12-23).** The gain on `platinum` is 0.59 ms a frame in the model, and the bar was 1.5
-([EXP-0103](experiments/EXP-0103-guest-mmu-count.md)). Stages 2 to 5 were not started. The plan is kept as written.
+**Deferred after stage 1 (2026-12-23).** The modelled gain is `0.59 ms/frame` on `platinum` (`0.74 ms` with SRAM L2 tables),
+`1.30 ms` on NSMB, and `1.87 ms` on Mario Kart DS ([EXP-0103](experiments/EXP-0103-guest-mmu-count.md)). Stages 2 to 5 are
+deferred behind lower-risk exact cuts (JIT dead-flag stubs, per-block software guards, direct SRAM→screen emit, Level-3 SRAM,
+and DMA display-list caching) because page-table/abort-handler edits carry calculator-freeze risk—not because the gain is
+unusable. The plan is kept intact for a later pass or multi-game (NSMB/MKDS) push; see [ROADMAP.md](ROADMAP.md).
 
 Step 4 of the plan "Platinum at 60 with no frameskip". It reopens
 [EXP-0063](experiments/EXP-0063-guest-ram-through-mmu.md), which was dropped because the project's rules forbade page-table

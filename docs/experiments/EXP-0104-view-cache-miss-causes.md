@@ -67,5 +67,7 @@ Most a fix could give on the short walk, before its own costs: not stored 1.2 ms
 
 ## Where to go
 
-Stopped as single fixes. "Never pause" alone is not worth shipping: it slows the slowest Platinum scene. Step 1 of
-[the roadmap](../ROADMAP.md) looks at the fixes together, with cheaper storing.
+"Never pause" alone slows `platinum` (`+0.64 ms`), so it is not shipped by itself. However, the retired `2 ms` single-shot
+bar no longer closes view-cache work: see [EXP-0105](EXP-0105-view-store-cost.md), [EXP-0106](EXP-0106-view-picture-match.md)
+(which already measured `-1.44 ms` on `plat-walk`), and [ROADMAP.md](../ROADMAP.md) for the reopened fast-fingerprint and
+cheaper-store plan.
