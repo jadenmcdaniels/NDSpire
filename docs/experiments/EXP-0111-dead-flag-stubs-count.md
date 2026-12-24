@@ -46,9 +46,24 @@ most 3 (1 when the flags are kept in a register for the exit).
 | Checks, at most | 0.06 | 0.03 | 0.02 | 0.01 |
 | Base guards (EXP-0062's estimate, its unit costs of early December) | 0.17 to 0.40 | 0.09 to 0.20 | 0.31 to 0.68 | 0.61 to 1.16 |
 
-- Fused loop checks have almost nothing to act on.
+- Fused self-loop checks have almost nothing to act on (only single-block self-loops are counted in that row; see caveats below).
 - The stubs' copy has under 300 bytes left of 8 KB, too few for a variant of every load stub.
 - EXP-0073's -0.62 ms bound included two words out of each block head. The head has since gone from four words to two.
+
+### Caveats and ceilings
+
+- **NZ-only liveness:** `fd_add` required all four of `NZCV` dead, whereas `tst`/`orrs` in `WORD9`, `READ9`, and `BLK9` only
+  clobber `N` and `Z` (so instructions that write `NZ` or `NZC` without `V`, such as `MOVS`/`LSLS`/`ANDS`/`TST`, were not
+  credited). Even at the 100%-dead ceiling (`all` rows above), scalar loads cap at `0.13 ms` drawing / `0.065 ms` mean on
+  Platinum, `0.13 ms` on NSMB, and `0.23 ms` on MKDS—still below the bar.
+- **Multi-block fused exit checks:** fusing an exact check at any direct exit whose target has dead flags (`mrs r3, cpsr; subs
+  r12, r12, #n; bpl body`, with cold `msr cpsr_f, r3; b checked`) saves 8 cycles on the hot path by skipping `bl stub_hit` and
+  `bx lr` rather than 1–3 cycles inside `stub_hit`. On the `store-safe` direct-check counts above that still caps at `0.16 ms`
+  drawing / `0.08 ms` mean gross on Platinum (`0.05 ms` NSMB, `0.03 ms` MKDS) before the +3-word-per-exit I-cache cost.
+- **`LDM` (`BLK9`):** `fd_report` counts `ldm` (where `orrs + bne` saves 4 cycles over `orr + clz + lsr + add pc`), omitted
+  from the table above.
+- **CP15 c1 A-bit ceiling:** dropping `tst r0, #3` in `WORD9` saves ~1–2 cycles per word load, or `0.02–0.04 ms` mean on
+  Platinum (`0.02–0.05 ms` NSMB, `0.06–0.12 ms` MKDS) even if hardware supports it.
 
 ## The baseline for later cuts
 
@@ -64,5 +79,7 @@ ROM reads included. Picture and sound hashes equal the arm build's under qemu wi
 
 ## Where to go
 
-The flag cuts are not worth building. Base guards are left as an idea for MKDS and NSMB; their unit costs must be measured
-again first. The CP15 A-bit was not looked at: qemu cannot test it.
+The flag cuts are not worth building, even under looser NZ-only or multi-block fused-check ceilings. Base guards fall under
+this experiment's Platinum-only `0.25 ms` bar, but under `ROADMAP.md` Rules 1 & 3 (`>= 0.5 ms` on NSMB/MKDS) they remain
+open for MKDS (`0.61–1.16 ms`) and NSMB (`0.31–0.68 ms`) once their December unit costs are re-measured. The CP15 A-bit was
+not tested on hardware (QEMU cannot test it), and its ceiling is too small to chase on its own.
