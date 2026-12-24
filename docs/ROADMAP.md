@@ -1,7 +1,9 @@
 # Roadmap: Platinum at 60, December 23, 2026
 
 Goal: Pokémon Platinum at 60 with every frame drawn, 396 MHz, USB sound. Platinum comes first; the other games must stay
-correct and may wait for speed. Time per kind of work is in [PERF-REPORT.md](PERF-REPORT.md).
+correct and may wait for speed. Time per kind of work is in [PERF-REPORT.md](PERF-REPORT.md). For the post-PR #41
+([EXP-0110](experiments/EXP-0110-palette-trans-and-flip-arm.md)) status, diagnostics, Idea 7b (`dx, dy, dz`) deep dive,
+and updated 396 MHz next-steps plan, see [PLATINUM-396MHZ-ROADMAP.md](PLATINUM-396MHZ-ROADMAP.md).
 
 **The ideas below bring the two walks to about 53 and 54 frames a second, and the heaviest scene to about 40.** The house door
 is there once loading is over. The heaviest scene, `platinum`, still needs about 8 ms that no known idea covers. Finding it

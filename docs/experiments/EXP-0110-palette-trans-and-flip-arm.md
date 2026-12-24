@@ -13,7 +13,9 @@ On `main` (`79ac5e1`), `r3df_palette_band_arm` only ran opaque non-flipped jobs 
 translucent general spans, and clamped/mirrored (`SCAN_FLIP`) general spans into scalar C (`r3df_pal_quad`,
 `r3df_pal_general`, and `r3df_udiv`). Together those C fallbacks burned 1.14 ms/frame average (~2.73 ms per heavy
 drawing frame) on `platinum`, and the bounded insertion sort in `r3df_scan_insert` (`R3DF_CUT_ORDER`) cost a net
-~0.08–0.12 ms/frame because Platinum's overworld scenes are already nearly sorted.
+~0.08–0.12 ms/frame because Platinum's overworld scenes are already nearly sorted. See
+[PLATINUM-396MHZ-ROADMAP.md](../PLATINUM-396MHZ-ROADMAP.md) for the consolidated post-PR #41 performance report and
+next-steps roadmap.
 
 ## What was built
 
