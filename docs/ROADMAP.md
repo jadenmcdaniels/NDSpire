@@ -110,21 +110,66 @@ flowchart TD
   re-measured. Cut 4 (CP15 A-bit) caps at `~0.02–0.04 ms` mean on `platinum` (`0.06–0.12 ms` MKDS). (The original estimate
   here was `0.6–1.3 ms` in every game.)
 
-#### W1.2 — 3D Geometry: ARM Replay, Lazy Lighting & Light-Frame Audit
+#### W1.2 — 3D Geometry: Shared ARM Vertex/Polygon/DirectFast Kernels, Light-Frame Delivery Audit & Lazy Lighting *(Next Up)*
 - **Correction (2026-12-23):** [EXP-0067](experiments/EXP-0067-cached-display-list-runs.md)'s DMA display-list run cache and
   run bounding boxes are **already built and on by default since v1.0** in `gpu_3d.cpp` (`nds_dlcache`, `nds_dlcull`). The
   `3.48 ms` avg / `4.34 ms` light-frame geometry time already includes them, so `EXP-0067`'s `~1.9 ms` is not available.
-- **Still unshipped / revivable:** [EXP-0070](experiments/EXP-0070-geom-replay-in-assembler.md) (ARM geometry replay: built and
-  measured `-0.18 ms` Twinleaf / **`-2.75 ms` MKDS**, reverted by stop rule) +
-  [EXP-0074](experiments/EXP-0074-geom-lazy-lighting-early-culling.md) (lazy lighting `~0.23 ms` Platinum / **`0.96 ms` MKDS**,
-  dropped for `1.5 ms` bar).
-- **Target subsystem:** `3D Geometry` (`3.48 ms` avg, **`4.34 ms` on light frames**—44% of every light frame on `platinum`!).
-- **Files:** `src/noods/core/gpu/gpu_3d.cpp`, `src/video/geom/`.
-- **First step:** Profile today's `3.48 ms` avg / `4.34 ms` light-frame geometry cost on calibrated PGO `main` (with
-  `nds_dlcache` / `nds_dlcull` active) to see what remains across DMA delivery, replay, and transform/cull, and re-check
-  `EXP-0070` / `EXP-0074` on MKDS + Platinum.
-- **Estimated upside:** **Needs re-sizing on Platinum** (previously `0.5–1.5+ ms` assuming `EXP-0067` was unbuilt; remaining
-  `EXP-0070` + `EXP-0074` are `~0.4 ms` on Platinum and **`~2–3+ ms` on MKDS**).
+- **Live calibrated breakdown (`PGO=1`, `LAYOUT_SEED=0`, `Gpu3D::*` model ms/frame):**
+  - **`platinum` (`3.57 ms` total; `plat-walk-long` `2.71 ms`):**
+    - *Transform / polygon / clip (`1.18 ms`):* `processVertices` (`0.315`), `addPolygon` (`0.300`), `addVertex` (`0.277`),
+      `clipPolygon` + `intersectionPlane` + `clipPolygonSlow` (`0.307`), `wsAdd` (`0.049`).
+    - *Replay & DL-cache (`0.78 ms`):* `replay` (`0.239`), `replayDlRef` (`0.139`), `replayQuads` (`0.128`), `replayDlRange`
+      (`0.116`), replay flush lambda (`0.081`), `execCommandSlow` (`0.073`).
+    - *Delivery & DL-cache bookkeeping (`0.72 ms`):* `lazyRun` (`0.308`, CPI `3.49`), `tryDlRef` (`0.121`, CPI `3.92`),
+      `dlCloseOpen` (`0.081`, **CPI `17.81`** for only `1,804` insns!), `gxqClose` + `gxqMaybeOpen` (`0.114`),
+      `writeGxFifo32Word` (`0.052`), `gxIrqLevel` (`0.041`).
+    - *Lighting (`0.15 ms`):* `lightOfSpec` (`0.085`), `normalCmd` (`0.061`).
+  - **`mkds` (`18.36 ms` total):** **MKDS no longer runs `Gpu3D::replay()`** — it runs **`Gpu3D::directFast` (`5.416 ms`,
+    1.14M insns)** + `addVertex` (`3.204 ms`) + `addPolygon` (`2.793 ms`) + `processVertices` (`1.769 ms`) + `clipPolygon`/
+    `intersectionPlane`/`clipPolygonSlow` (`1.568 ms`) + `writeGxFifo` (`1.040 ms`). Reviving `EXP-0070`'s old `replay()`-only
+    assembler design would miss MKDS completely; ARM kernels must target the shared `addVertex`/`addPolygon`/`processVertices`
+    and `directFast` hot path. *(Note: `EXP-0070`'s old commit `cb2be59` is not in current git history, so ARM kernels are
+    written fresh against today's `Gpu3D` struct layout.)*
+- **Target subsystem:** `3D Geometry` (`3.57 ms` avg / `4.34 ms` light-frame on `platinum`; `2.71 ms` on `plat-walk-long`;
+  `18.36 ms` on `mkds`).
+- **Files:** `src/noods/core/gpu/gpu_3d.cpp`, `src/noods/core/gpu/gpu_3d.h`, `src/video/geom/geom_core_arm.S`,
+  `src/video/geom/geom_kernels.h`, `src/video/geom/geom_s0probe.cpp` + `tools/geom/s0cat.py` (Step 1), and new out-of-line
+  `.palext` helper TU(s) for added code (rewritten functions in `gpu_3d.cpp` need a retrain: Step 5).
+- **Concrete execution order:**
+  1. **Stage 0 light-frame & MKDS audit:** Split `platinum` geometry by heavy vs. light frames (confirm why light frames hit
+     `4.34 ms`), inspect why `dlCloseOpen` (`CPI 17.8`), `tryDlRef` (`CPI 3.9`), and `lazyRun` (`CPI 3.5`) stall so hard on
+     data/instruction misses, and size lazy lighting (`EXP-0074`) on today's code. The `GEOMS0=1` probe needs fixing first:
+     it closes a build and divides its tables only at `Gpu3D::replay()`, so with no replays (`mkds`) it prints whole-run
+     totals as one build. Close eager builds at each swap (event `0x202`) and fall back to dividing by swaps only when
+     `T.replays == 0` (keeping `T.replays` on lazy/skipped scenes so skipped swaps do not dilute per-build counts); add
+     `directFast` (plus the other eager/DL-cache helpers like `directRun`/`directPass`/`tryDlRef`/`dlCloseOpen`/`gxqClose`/
+     `gxqMaybeOpen`) to kinds in `tools/geom/s0cat.py` (today they fall into "other"). The probe counts events, not time:
+     estimate the ms as the unused share of lit normals (`(lit - used) / lit`) times the model ms of `normalCmd` +
+     `lightOfSpec` in the same scene.
+  2. **Shared ARM geometry kernels (reframed `EXP-0070`):** Move the hottest shared integer transform/cull/viewport routines
+     (`addVertex`, `addPolygon` fast-inside/cull path, `processVertices`, and/or `directFast` inner command dispatch for MKDS)
+     into ARMv5 assembly. Kernels that touch `Gpu3D` members must derive offsets from `offsetof` (with `static_assert`s),
+     because `GEOM=check` inserts `#ifdef GEOM_CHECK` fields into `Gpu3D` and shifts offsets: standalone `geom_core_arm.S`
+     cannot evaluate `offsetof` directly unless fed a generated header (as `src/core/jit/jit_offsets.c` ->
+     `build/gen/jit_offsets.h`, keyed on `GEOM_DEFS`); otherwise keep them in a C++ TU ensuring `.equ` definitions precede
+     any pass-1 assembler expressions (GCC emits bare top-level `asm` before function bodies under `-O2`), and keep
+     `geom_core_arm.S` for pointer-only kernels. Give each kernel its own `.text.<name>` section, or `.palext` until the
+     retrain below (watching `pgo.py`'s 60 KB cold-tail cap).
+  3. **Platinum delivery & DL-cache hot-path cuts:** Fix the cold-miss / high-CPI hotspots found in Step 1 (`dlCloseOpen`,
+     `tryDlRef`, `lazyRun`, `replayDlRef`/`replayQuads`) without bloating `gpu_3d.o`. Changing their branches invalidates
+     `pgo/gpu_3d.gcda`: see Step 5.
+  4. **Lazy lighting (`EXP-0074`):** Ship if Step 1 confirms real wins on `mkds` (target `~0.6–1.0 ms`) and zero regressions
+     on Platinum/NSMB/held-out.
+  5. **Guardrails:** Keep `.bss` delta ~0 and check `build/arm-pgo/nopgo.txt` after every step. New C++ helpers follow PR
+     #44's `.palext` TU pattern, which leaves the profile valid. If a rewrite in Steps 2–4 puts `gpu_3d` in `nopgo.txt`, the
+     whole module is built without its profile and the bench is not valid: retrain in the same PR (`tools/calib/pgo.py
+     --export`, then restore the committed `pgo/hot_tns.ld`, which the export overwrites, and run `tns_link`—adjusting if
+     retrained `gpu_3d` sizes trip its warm-group/stretch checks, and keeping `.palext` within the 60 KB cold-tail cap
+     `pgo.py` enforces), and compare with a base retrained the same way. `nopgo.txt` must be empty before shipping. Verify
+     bit-exactness with `GEOM=check` + `make test SUITE=geom,gx_direct,gx_dma,dl_cache,dl_watch`, and bench as section 5
+     requires (`games.txt`, `boot.txt`, `scenes.txt`, and `heldout.txt` at `LAYOUT_SEED=0` & `1`).
+- **Estimated upside:** **`~0.4–0.8 ms/frame`** on Platinum (`platinum` & `plat-walk-long`) and **`~2.5–4.5+ ms/frame`** on
+  MKDS.
 
 #### W1.3 — Direct SRAM-to-Screen 3D Emit (Eliminate the 192 KB SDRAM Token Round-Trip)
 - **Reframes:** [EXP-0086](experiments/EXP-0086-band-pipe.md) + PR #40 Step 3.
@@ -247,10 +292,48 @@ flowchart TD
 - **Opt-in 7b-NearExact** incremental scrolling 3D (Wave 3.1).
 
 #### Repo & Build Hygiene
+- **Clean PGO retrain and SRAM re-rank (immediately after W1.2 lands, before Wave 2):** `tools/calib/pgo.py --export` alone
+  only refreshes the counters. It does not rank anything: it writes `pgo/hot_tns.ld` from `src/core/sram/hot_sections.ld`
+  (filtered through `src/video/r3d/v35_order.sed` when `VIEWCACHE=1`) plus the fixed edits in `pgo.py`'s `ordering()`, and
+  `.palext` code stays in the cold tail, in SDRAM. In order:
+  1. **Port the hand-made placement** that exists only in `pgo/hot_tns.ld` to `hot_sections.ld` (or `ordering()`), or the export
+     drops it: only `*(.text.interp_scan_block .text.jit_head .text.jit_head.*)` (PR #37). Do **not** port
+     `r3df_palette_slow`, `r3df_p1_z_eqw_arm`, `r3df_pal_blend`/`r3df_p1_z_arm` before `r3df_pal_uniform_arm`, or the `0x6c0`
+     page offset before `r3df_w3_lines_arm` into `hot_sections.ld`: `Makefile` already applies those via `VIEW_ORDER`
+     (`src/video/r3d/v35_order.sed`), and adding them to `hot_sections.ld` without retiring `v35_order.sed` corrupts the
+     generated script with duplicate entries. The byte pads (`. += 168;`, `. += 40;`, `. += 12;`, `. += 208;`, `. += 20;`)
+     are not ported: this is where they retire.
+  2. **Give the candidates their own sections:** move `r3df_pal_lcd_band`, `r3df_pal_edge_lcd_arm`, and each kernel in
+     `src/video/r3d/r3df_lcd_arm.S` (`r3df_lcd_rows_arm`, `r3df_lcd_tokens_arm`, `r3df_lcd_rows_flat_arm`,
+     `r3df_lcd_tokens_flat_arm` currently share one `.section .palext` directive) plus the hot W1.2 kernels from `.palext` to
+     individual `.text.<name>` sections, so `sram_hot.py` (which excludes symbols at/after `nds_cold_begin`) and the linker
+     can place each one.
+  3. **Re-rank** with `tools/speed/sram_rank.sh` using `RUNS=...` over multi-game `tools/calib/run.sh` runs with `AUDIO=1`
+     (`PROFCLOCK=0 AUDIO=1 XT=,pages=1,dlines=1` across Platinum, NSMB, and MKDS—not Platinum alone, which cost MKDS
+     `+3.49 ms` in [EXP-0109](experiments/EXP-0109-sram-ranked-for-platinum.md), and **not** `sram_scenes.txt`'s defaults,
+     which run `spusilent=1` / `turn=0` and would evict SPU code and never execute `r3df_lcd_rows_arm`; include `turn=1` /
+     walk runs if ranking W1.3 LCD kernels). `sram_rank.sh` rewrites `hot_sections.ld` without the warm groups and the
+     idle-line helpers before the stretch: put them back (with Step 1's `interp_scan_block`/`jit_head` placement and keeping
+     the anchor lines `v35_order.sed` matches), and update `ordering()` where its expected lines changed.
+  4. **Budget:** the hot stretch is full at 64 KB (`0x10000`, checked by `pgo.py`), so each function promoted evicts another.
+     `r3df_pal_edge_arm` frees nothing: it is in a warm group after `nds_hot_end`, in normal memory. List the functions
+     evicted (old stretch against the new one) and their cost per game in the PR before keeping the new order.
+  5. **Export, check and bench:** `tools/calib/pgo.py --export`, then `tns_link` and the full bench of section 5.
 - **Populate `docs/bench/scoreboard.csv`:** run `tools/speed/scoreboard.sh` on a clean `main` checkout with the bench ROMs
   and commit the initial `calc-4` rows.
-- **Clean PGO retrain:** after Wave 1 lands, run `tools/calib/pgo.py --export` so the temporary byte pads (`. += 168;`) in
-  `pgo/hot_tns.ld` from PR #37 / PR #41 can be retired cleanly.
+
+#### Execution Order From Here
+1. **W1.2** — 3D geometry ARM shared kernels (`addVertex`/`addPolygon`/`processVertices`/`directFast`) + Platinum light-frame
+   delivery/DL-cache cuts + MKDS lazy lighting (`~0.4–0.8 ms` Plat, `~2.5–4.5+ ms` MKDS).
+2. **Clean PGO retrain and SRAM re-rank** — port the hand-made placement, give hot `.palext` kernels their own sections,
+   re-rank `hot_sections.ld` within the full 64 KB stretch, then export (steps under "Repo & Build Hygiene"; retires the byte
+   pads).
+3. **W2.1** — Level-3 SRAM masked hardware safety probe on CX II (`EXP-0055`/`0056`), then place `scan_mem`/`jobs[]`, core
+   stack top page (`EXP-0088`), and `g2d` hot state in the 13 free pages (`0.8–1.2 ms` Plat, `1.0–2.5 ms` NSMB/MKDS).
+4. **W2.2 & W2.3** — Remaining native SDK routines + OAM store thunk (`0.4–0.8 ms`), then 3D rasterizer inner-loop polish
+   (`0.2–0.5 ms`).
+5. **Wave 0** *(parallel, anytime on CX II)* — 3–5 min continuous Platinum hardware run to check steady-state ROM read ms and
+   real 396 MHz frame times.
 
 ---
 
