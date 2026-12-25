@@ -1,6 +1,8 @@
 #ifdef __arm__
 extern void r3df_pal_edge_arm(const uint32_t *, const uint32_t *, const uint32_t *,
     uint32_t *, uint32_t, uint32_t, const uint8_t *);
+extern void r3df_pal_edge_lcd_arm(const uint32_t *, const uint32_t *, const uint32_t *,
+    uint32_t *, uint32_t, uint32_t, const uint8_t *, uint16_t *, int, const uint16_t *);
 extern unsigned r3df_pal_pack_arm(const uint32_t *, uint32_t *, uint32_t *, uint32_t *);
 #endif
 
@@ -28,8 +30,8 @@ static __attribute__((noinline)) uint8_t r3df_pal_pack(const uint32_t *z, uint32
     return 2;
 }
 
-static __attribute__((noinline)) void r3df_pal_edges(const uint32_t *z, const uint32_t *up, const uint32_t *down,
-    uint32_t *out, uint32_t candidates) {
+R3DF_INLINE void pal_edges(const uint32_t *z, const uint32_t *up, const uint32_t *down,
+    uint32_t *out, uint32_t candidates, uint16_t *px) {
     while (candidates) {
         int j = 31 - __builtin_clz(candidates);
         candidates ^= 1u << j;
@@ -42,9 +44,64 @@ static __attribute__((noinline)) void r3df_pal_edges(const uint32_t *z, const ui
             if (PAL_OUT(left) || PAL_OUT(right) || PAL_OUT(up[x]) || PAL_OUT(down[x])) {
                 unsigned shift = (x & 1) << 4;
                 out[x/2] = (out[x/2] & ~(65535u << shift)) | ((id >> 3) << shift);
+                if (px) px[x * r3df_lcd.dx] = r3df_lcd.lut[id >> 3];
             }
 #undef PAL_OUT
         }
+    }
+}
+static __attribute__((noinline)) void r3df_pal_edges(const uint32_t *z, const uint32_t *up, const uint32_t *down,
+    uint32_t *out, uint32_t candidates) {
+    pal_edges(z, up, down, out, candidates, NULL);
+}
+static R3DF_LCD_FN void r3df_pal_edges_lcd(const uint32_t *z, const uint32_t *up, const uint32_t *down,
+    uint32_t *out, uint32_t candidates, uint16_t *px) {
+    pal_edges(z, up, down, out, candidates, px);
+}
+
+/* W1.3 (r3df_lcd.h): a band's four rows into the output, then the edge marking of the rows that now have both
+ * neighbours (r3df_pal_frame's loop) into the tokens and the output. */
+static R3DF_LCD_FN void r3df_pal_lcd_band(scan_mem *m, uint32_t (*zr)[256], uint32_t (*pr)[256], uint32_t *out, int start) {
+    uint16_t *const lut = r3df_lcd.lut;
+    for (unsigned b = 0; b < 2; b++) {   /* the colours interned since the last band */
+        unsigned i = r3df_lcd.n[b], end = palWork->used[b];
+        if (i < end) {
+            for (; i < end; i++) {
+                uint32_t col = scanPalette[i];
+#ifdef V35_LIVE
+                if (col >> 31) col = ovl_real(col);   /* a recorded view's symbol: what it stands for */
+#endif
+                lut[i] = r3df_lcd_565(col);
+            }
+            r3df_lcd.n[b] = end;
+        }
+    }
+    uint16_t *const at = r3df_lcd.at;
+    const int dy = r3df_lcd.dy;
+#ifdef __arm__
+    const int dx = r3df_lcd.dx;
+    if (r3df_use_asm) {
+        if (dy > 0) r3df_lcd_rows_flat_arm(zr[0], (uint32_t *)(void *)(at + start * dy), lut);
+        else r3df_lcd_rows_arm(zr[0], (uint32_t *)(void *)(at - (start + 3)), dx * 2, lut);
+    } else
+#endif
+    r3df_lcd_rows(zr[0], start);
+    const int stop = start + 4;
+    for (int y = start ? start-1 : start; y < (stop == 192 ? stop : stop-1); y++) {
+        uint32_t mask = scan_candidates(m,y);
+        if (!mask) continue;
+        int r = y-start;
+        const uint32_t *z = r < 0 ? pr[1] : zr[r];
+        const uint32_t *up = !y ? m->empty : r <= 0 ? pr[1+r] : zr[r-1];
+        const uint32_t *down = y == 191 ? m->empty : zr[r+1];
+        uint16_t *px = at + y * dy;
+#ifdef __arm__
+        if (r3df_use_asm) {
+            r3df_pal_edge_lcd_arm(z,up,down,out+y*128,mask,palWork->clear,palWork->id,px,dx,lut);
+            continue;
+        }
+#endif
+        r3df_pal_edges_lcd(z,up,down,out+y*128,mask,px);
     }
 }
 
@@ -64,6 +121,7 @@ static __attribute__((noinline)) int r3df_pal_frame(scan_mem *m, const r3d_ctx *
     if (!r3df_pal_build(m->jobs, &m->material, n, cc, ca)) goto fail;
     fill_words(m->empty, palWork->clear, 256);
     m->nz[0] = m->nz[193] = ~0u;
+    const int lcd = r3df_lcd_begin();
     scan_rows *rows = scanRows ? scanRows : &m->local;
     uint32_t (*zr)[256] = rows->z, (*pr)[256] = rows->prev;
     uint32_t *out = c->fb[0];
@@ -109,7 +167,8 @@ static __attribute__((noinline)) int r3df_pal_frame(scan_mem *m, const r3d_ctx *
             }
 #endif
         }
-        for (int y = start ? start-1 : start; y < (stop == 192 ? stop : stop-1); y++) {
+        if (lcd) r3df_pal_lcd_band(m, zr, pr, out, start);
+        else for (int y = start ? start-1 : start; y < (stop == 192 ? stop : stop-1); y++) {
             uint32_t mask = scan_candidates(m,y);
             if (!mask) continue;
             int r = y-start;
@@ -145,6 +204,7 @@ static __attribute__((noinline)) int r3df_pal_frame(scan_mem *m, const r3d_ctx *
     if (r3df_scan_palette == 1) r3df_out_unpack(c->out,out);
     return 1;
 fail:
+    r3df_lcd.on = 0;
     palWork = NULL;
 #ifdef V35_LIVE
     if (record) return 0; /* The caller rebuilds the complete list. */

@@ -984,7 +984,11 @@ extern "C" void v2d_batch565_check(long *diff, long *batches, long *lines)
 /* Synthetic r3df output, with no dependency on a game's choice of textures or the
  * producer's eligibility checks. Feed identical pixels to both paths. */
 struct V2DPaletteTest {
+    // Modes 5, 6 and 7 are 0, 1 and 2 with the picture in the target already, as the raster leaves it (EXP-0113,
+    // r3df_lcd.h); in mode 8 it went to another target, so that nothing may be left out.
     static int run(int mode) {
+        const int sent = mode < 5 ? 0 : mode == 8 ? 2 : 1;
+        if (sent) mode = sent == 2 ? 1 : mode - 5;
         setup(1, 12345);
         Regs r = base_regs(0x10908);
         r.bgcnt[0] = 0;
@@ -1056,11 +1060,24 @@ struct V2DPaletteTest {
         else out.fb565 = got;
         memset(got, 0xA5, sizeof got);
         memset(ref, 0xA5, sizeof ref);
+        static uint16_t other[256 * 240];
+        const uint32_t strips = r3df_lcd.strips;
+        if (sent) {
+            r3df_lcd.sent = sent == 2 ? other : mode ? out.turn_at : out.fb565;
+            r3df_lcd.dx = mode ? 240 : 1;
+            r3df_lcd.dy = mode ? -1 : 256;
+            r3df_lcd.lutless = 1024;
+            for (int i = 0; sent == 1 && i < 256 * 192; i++)
+                r3df_lcd.sent[(i & 255) * r3df_lcd.dx + (i >> 8) * r3df_lcd.dy] = r3df_lcd_565(rgba[i]);
+        }
         uint32_t before = g2d_turn8_calls;
         int split = mode == 1 ? 192 : 65;
         int ok = g2d_batch_565_layer(&e, 0, split, &out, gpu.packedLayer());
         if (split < 192) ok &= g2d_batch_565_layer(&e, split, 192 - split, &out, gpu.packedLayer());
-        if (mode == 1 && g2d_turn8_calls == before) ok = 0;
+        if (mode == 1 && sent != 1 && g2d_turn8_calls == before) ok = 0;
+        if ((sent == 1) != (r3df_lcd.strips != strips)) ok = 0;
+        r3df_lcd.sent = nullptr;
+        r3df_lcd.lutless = 0;
 
         // Capture via getLine must still see the full RGBA layer after a mixed batch.
         if (!gpu.packedLayer() || memcmp(gpu.getLine(99), rgba + 99*256, 1024) ||

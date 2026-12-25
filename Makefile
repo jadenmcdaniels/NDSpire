@@ -175,7 +175,7 @@ ARM_OBJ := $(BUILD)/arm-qemu/obj$(OBJ_SUFFIX)
 # the 2D renderer (src/video, M5): C kernels for every build, ARM asm kernels only in the ARM builds
 G2D_SRCS     := $(sort $(wildcard src/video/*.c))
 G2D_ARM_ASM  := $(sort $(wildcard src/video/*.S)) src/noods/core/io/spu_arm.S src/video/r3d/r3df_arm.S src/video/r3d/r3df_w3_arm.S \
-                src/video/r3d/r3df_spw_arm.S src/video/r3d/r3df_scan_arm.S src/video/r3d/r3df_palette_arm.S src/video/r3d/r3df_pal_finish_arm.S src/video/geom/geom_core_arm.S src/core/sram/core_stack_arm.S
+                src/video/r3d/r3df_spw_arm.S src/video/r3d/r3df_scan_arm.S src/video/r3d/r3df_palette_arm.S src/video/r3d/r3df_pal_finish_arm.S src/video/r3d/r3df_lcd_arm.S src/video/geom/geom_core_arm.S src/core/sram/core_stack_arm.S
 NOODS_SRCS += $(CPU_SRCS) $(G2D_SRCS)
 # the 3D span rasteriser (src/video/r3d, M5)
 R3D_SRCS   := $(sort $(wildcard src/video/r3d/r3d_*.c src/video/r3d/r3df_*.c))

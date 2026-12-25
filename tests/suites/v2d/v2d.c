@@ -301,7 +301,7 @@ void suite_run(void)
         fprintf(stderr, "v2d: batch565: %ld batches (%ld lines): %ld differing pixels; %u 8-line turns\n", bbatches,
                 blines, bdiff, (unsigned) (g2d_turn8_calls - t8));
     }
-    for (int mode = 0; mode < 5; mode++) CHECK(v2d_palette(mode));
+    for (int mode = 0; mode < 9; mode++) CHECK(v2d_palette(mode));   /* 5..8: EXP-0113 */
     long tot = 0, fb = 0;
     int n = v2d_ncases();
     CHECK(n >= 40);

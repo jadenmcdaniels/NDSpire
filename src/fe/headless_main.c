@@ -78,6 +78,8 @@
  *     jitcut=MASK       with jit=1: the dec06 cpucuts items (cpu_select.h JCUT_*; default all on): 1 the ARM9's wait for
  *                       interrupt and the ARM7's HLE halt SWI in translated code; a clear bit: the C case as before
  *     jitmemreg=MASK    scalar memory and ALU optimizations (src/core/jit/jit.h JMR_*, default 63)
+ *     r3demit=0|1|2     the 3D raster writes a pure 3D picture into the target itself (1, default; 2 any picture; EXP-0113,
+ *                       src/video/r3d/r3df_lcd.h); the pictures are the same either way
  *     viewmatch=0       the 3D view cache finds a view by its commands only, not by its finished polygons (EXP-0112;
  *                       default 1, the same pictures)
  *     jitfmt=MASK       with jit=1: the block format's cuts (dec06 jitfmt; src/core/jit/jit.h JF_*, default 15): 1 an
@@ -316,6 +318,8 @@ extern int nds_mem_log __attribute__((weak));
 extern int r3df_walk2 __attribute__((weak));    /* the fast rasteriser's stepping walker (r3df.h): r3dwalk2=0 turns it off */
 extern int r3df_direct __attribute__((weak));   /* the fast rasteriser's direct colour (r3df.h): r3ddirect=0 turns it off */
 extern int r3df_scan_palette __attribute__((weak));
+#include "../video/r3d/r3df_lcd.h"
+extern int nds_r3d_emit __attribute__((weak));   /* r3demit=0|1 (src/video/r3d/r3df_lcd.h) */
 extern int r3df_scan_stream __attribute__((weak));
 extern int r3df_scan_cuts __attribute__((weak));
 extern int r3df_cuts __attribute__((weak));     /* the fast rasteriser's exact cuts (r3df.h R3DF_CUT_*): r3dcuts=MASK */
@@ -930,7 +934,7 @@ uint32_t headless_switches(uint8_t *store, int save)
     SW(nds_spu_batch_hle); SW(nds_ev_probe); SW(nds_spu_events); SW(nds_spu_defer); SW(nds_spu_silent); SW(nds_arm7_fast);
     SW(nds_snd_hle); SW(nds_snd_hle_forget); SW(nds_snd_hle_failat); SW(nds_dma_now); SW(nds_geomfold); SW(nds_geomlogs);
     SW(nds_dlreclaim); SW(nds_dlquads); SW(nds_dlretry); SW(nds_dlcache); SW(nds_dlcull); SW(nds_gx32); SW(nds_dlcoal);
-    SW(nds_dlwatch); SW(nds_viewmatch); SW(nds_loose); SW(nds_r3d_mode); SW(nds_r3d_watch); SW(r3df_walk2); SW(r3df_direct);
+    SW(nds_dlwatch); SW(nds_viewmatch); SW(nds_r3d_emit); SW(nds_loose); SW(nds_r3d_mode); SW(nds_r3d_watch); SW(r3df_walk2); SW(r3df_direct);
     SW(r3df_scan_palette); SW(r3df_scan_stream); SW(r3df_scan_cuts); SW(r3df_cuts);
 #ifdef NDS_CPU_BLOCK
     SW(nds_cpu_block); SW(nds_lockstep); SW(nds_cpu_slices); SW(nds_cpu_quantum); SW(nds_cpu_cache_blocks);
@@ -1148,6 +1152,7 @@ int main(int argc, char **argv)
         else if (!strncmp(a, "gx32=", 5)) { extern int nds_gx32; nds_gx32 = atoi(a + 5); }
         else if (!strncmp(a, "dlcoal=", 7)) { extern int nds_dlcoal; nds_dlcoal = atoi(a + 7); }
         else if (!strncmp(a, "dlwatch=", 8)) { extern int nds_dlwatch; nds_dlwatch = atoi(a + 8); }
+        else if (!strncmp(a, "r3demit=", 8)) { if (&nds_r3d_emit) nds_r3d_emit = atoi(a + 8); }   /* EXP-0113 (W1.3): the raster writes the 3D picture into the turn target */
         else if (!strncmp(a, "viewmatch=", 10)) { extern int nds_viewmatch __attribute__((weak)); if (&nds_viewmatch) nds_viewmatch = atoi(a + 10); }   /* EXP-0112: a view found by its finished polygons */
         else if (!strncmp(a, "loose=", 6) && &nds_loose) nds_loose = atoi(a + 6);
         else if (!strncmp(a, "r3d=", 4) && &nds_r3d_mode) {
@@ -1343,6 +1348,7 @@ int main(int argc, char **argv)
         if (turn_on) printf("turn turned=%u same=%u rgb565=%u\n", (unsigned) turn_count[2], (unsigned) turn_count[1],
                             (unsigned) turn_count[0]);
         if (nds_core_d3_again) printf("d3again lines=%u\n", (unsigned) nds_core_d3_again());
+        if (&nds_r3d_emit && nds_r3d_emit) printf("r3demit pictures=%u strips=%u\n", (unsigned) r3df_lcd.frames, (unsigned) r3df_lcd.strips);
     }
     if (geom_skip && noods_geom_stats) {
         geom_stats_t g;

@@ -2859,6 +2859,7 @@ static void scan_census_print(void) {
 int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
     r3df_init_tables();
     r3df_st.frames++;
+    r3df_lcd_end(0);
     uint32_t d3 = c->disp3DCnt;
     /* the clear values */
     uint32_t cc = c->clearColor;
@@ -2898,6 +2899,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
 #endif
         if (!result) {
             c->out->palette = 0;
+            r3df_lcd.on = 0;
             result = r3df_scan_frame(c, ccol, cdep, cat, count);
         }
 #else
@@ -2906,6 +2908,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
         if (result > 0) {
             framePolys = 0; /* no watch list */
             r3df_st.polys += (uint32_t)count;
+            r3df_lcd_end(c->out->palette);
             return 0; /* every polygon is textured, cached and mode 0 */
         }
         if (result < 0) resetAt = -1 - result;
@@ -2916,7 +2919,10 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
     scan_census(c, nSorted, firstLine, d3);
 #endif
     if (direct && firstLine == 0 && (r3df_cuts & R3DF_CUT_SCAN) && nSorted >= 48 && nSorted <= 512 &&
-        !pf[byBand[0]].p->wBuffer && r3df_scan_frame(c, ccol, cdep, cat, 0)) return uses;
+        !pf[byBand[0]].p->wBuffer && r3df_scan_frame(c, ccol, cdep, cat, 0)) {
+        r3df_lcd_end(c->out->palette);
+        return uses;
+    }
     /* (r3dwalk2's bits 0-1 switch r3d6; bits 4 and up the general walker, R3DF_W3_ONLY: r3d6 off for its tests) */
     const int w2on = (r3df_walk2 & 3) && !(r3df_walk2 & R3DF_W3_ONLY) ? r3df_w2_mask(nSorted) : 0;
     /* the general walker (r3df_walk3.h): W-buffered frames (NooDS sets wBuffer for a whole list at SWAP_BUFFERS) in

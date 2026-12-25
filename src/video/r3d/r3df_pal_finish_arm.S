@@ -140,3 +140,94 @@ r3df_pal_edge_arm:
     bne     .Lgroup
     pop     {r4-r11,pc}
     .size r3df_pal_edge_arm, . - r3df_pal_edge_arm
+
+    @ W1.3 (EXP-0113, r3df_lcd.h): the same, each edge pixel also into the output. Three more arguments.
+    .macro LCD_MARK
+    @ The edge colour of the pixel into the output too: ip twice its column, r9 its token.
+    ldr     lr, [sp, #52]             @ halfwords from a pixel to the next
+    mul     lr, ip, lr
+    ldr     ip, [sp, #48]             @ this row's first pixel
+    add     lr, lr, ip
+    ldr     ip, [sp, #56]             @ token to RGB565
+    add     ip, ip, r9, lsl #1
+    ldrh    r9, [ip]
+    strh    r9, [lr]
+    .endm
+    .section .palext,"ax",%progbits
+    .global r3df_pal_edge_lcd_arm
+    .type r3df_pal_edge_lcd_arm, %function
+    .balign 32
+r3df_pal_edge_lcd_arm:
+    push    {r4-r11,lr}
+    ldr     r4, [sp, #36]             @ candidate groups, nonzero
+    ldr     r11, [sp, #44]            @ token to opaque ID
+    mov     r10, #1024
+    sub     r10, r10, #1
+    sub     r1, r1, r0
+    sub     r2, r2, r0
+.Lxgroup:
+    clz     r5, r4
+    rsb     r5, r5, #31
+    mov     ip, #1
+    bic     r4, r4, ip, lsl r5
+    add     r5, r0, r5, lsl #5
+    add     r6, r5, #32
+.Lxpair:
+    ldmia   r5, {r7,r8}
+    orr     ip, r7, r8
+    tst     ip, #1024
+    beq     .Lxnext
+    tst     r7, #1024
+    beq     .Lxsecond
+    and     r9, r7, r10
+    mov     lr, r7, lsr #11
+    ldrb    r9, [r11, r9]
+    TEST_NEIGHBOUR r8,.Lxmark0
+    cmp     r5, r0
+    ldreq   ip, [sp, #40]             @ clear word
+    ldrne   ip, [r5, #-4]
+    TEST_NEIGHBOUR ip,.Lxmark0
+    ldr     ip, [r5, r1]
+    TEST_NEIGHBOUR ip,.Lxmark0
+    ldr     ip, [r5, r2]
+    TEST_NEIGHBOUR ip,.Lxmark0
+    b       .Lxsecond
+.Lxmark0:
+    sub     ip, r5, r0
+    mov     r9, r9, lsr #3
+    mov     ip, ip, lsr #1
+    strh    r9, [r3, ip]
+    LCD_MARK
+.Lxsecond:
+    tst     r8, #1024
+    beq     .Lxnext
+    and     r9, r8, r10
+    mov     lr, r8, lsr #11
+    ldrb    r9, [r11, r9]
+    TEST_NEIGHBOUR r7,.Lxmark1
+    sub     ip, r5, r0
+    cmp     ip, #1016
+    ldreq   ip, [sp, #40]
+    ldrne   ip, [r5, #8]
+    TEST_NEIGHBOUR ip,.Lxmark1
+    add     r7, r5, #4
+    ldr     ip, [r7, r1]
+    TEST_NEIGHBOUR ip,.Lxmark1
+    ldr     ip, [r7, r2]
+    TEST_NEIGHBOUR ip,.Lxmark1
+    b       .Lxnext
+.Lxmark1:
+    sub     ip, r5, r0
+    mov     r9, r9, lsr #3
+    mov     ip, ip, lsr #1
+    add     ip, ip, #2
+    strh    r9, [r3, ip]
+    LCD_MARK
+.Lxnext:
+    add     r5, r5, #8
+    cmp     r5, r6
+    bne     .Lxpair
+    cmp     r4, #0
+    bne     .Lxgroup
+    pop     {r4-r11,pc}
+    .size r3df_pal_edge_lcd_arm, . - r3df_pal_edge_lcd_arm

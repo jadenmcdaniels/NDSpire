@@ -217,4 +217,11 @@ void g2d_touch_lines_arm(const void *p, int nlines);
 #define g2d_touch_lines g2d_touch_lines_c
 #endif
 
+/* W1.3 (g2d_lcd.c) */
+typedef void (*g2d_emit_fn)(const g2d_batch_out *out, g2d_engine *e, int y, int h, const uint32_t *const *rows,
+                            const uint32_t *lut);
+void g2d_turn8_tokens(const uint32_t *row, uint32_t *dst, int pitch, const uint32_t *lut);
+void g2d_lcd_turn8(const g2d_batch_out *out, const uint32_t *row, uint32_t *dst, const uint32_t *lut);
+void g2d_lcd_emit(const g2d_batch_out *out, g2d_engine *e, int y, int h, const uint32_t *const *rows,
+                  const uint32_t *lut, void *strip, uint32_t strip_bytes, g2d_emit_fn direct);
 #endif

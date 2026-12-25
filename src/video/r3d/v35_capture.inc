@@ -326,6 +326,7 @@ static unsigned actorColor(unsigned color) {
     }
     ++nactor;
     colors[ncolors] = color;
+    if (r3df_lcd.on) r3df_lcd.lut[ncolors] = r3df_lcd_565(color);
     return actorTable[pos] = ncolors++;
 }
 #define V35_OVL 65534u
