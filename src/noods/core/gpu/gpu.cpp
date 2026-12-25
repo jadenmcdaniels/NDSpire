@@ -88,7 +88,7 @@ void Gpu::loadState(FILE *file) {
     GpuTurn &t = core->gpuTurn;           // dec05 twod (nor turned: no target of the frame is in force)
     t.owner[0] = t.owner[1] = -1;
     t.at[0] = t.at[1] = nullptr;
-    t.held[0] = t.held[1] = nullptr;
+    t.held[0] = t.held[1] = nullptr; r3df_lcd.at = r3df_lcd.sent = nullptr; r3df_lcd.lutless = 0; r3df_lcd.flat[0] = r3df_lcd.flat[1] = 0; // W1.3
     frame565Gen[0] = nextFrame565Gen();
     frame565Gen[1] = nextFrame565Gen();
 }

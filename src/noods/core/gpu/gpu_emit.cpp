@@ -10,6 +10,7 @@ R3DF_LCD_FN void Gpu::emit3D() {
     // that no 3D drawn late or again writes over lines the 2D has drawn
     r3df_lcd.at = r3df_lcd.sent = nullptr;
     r3df_lcd.lutless = 0;
+    if (vCount > 0 && vCount < 192) return; // mid-frame state load: line 0 will not run to disarm the offer
     int s = (powCnt1 & BIT(15)) ? 0 : 1;
     if (!nds_r3d_emit || !wantRender || !out565 || stripFn || !(wantShown & BIT(s))) return;
     const GpuTurn &t = core->gpuTurn;

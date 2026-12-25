@@ -8,7 +8,7 @@
 static R3DF_LCD_FN int sent(const g2d_batch_out *out)
 {
     if (!r3df_lcd.sent) return 0;
-    if (!out->turn_at) return r3df_lcd.sent == out->fb565;
+    if (!out->turn_at) return r3df_lcd.sent == out->fb565 && r3df_lcd.dy > 0;
     return r3df_lcd.sent == out->turn_at && r3df_lcd.dy < 0 && r3df_lcd.dx * 2 == out->turn_pitch_bytes;
 }
 
@@ -44,8 +44,8 @@ R3DF_LCD_FN void g2d_lcd_emit(const g2d_batch_out *out, g2d_engine *e, int y, in
                     uint32_t a = rows[r][i], b = rows[r][i + 1];
                     uint32_t *p = (uint32_t *) (void *) (d + 2 * i);
                     uint32_t v = lut[a & 1023] | lut[a >> 16] << 16;
-                    p[1] = lut[b & 1023] | lut[b >> 16] << 16;
                     p[0] = v;
+                    p[1] = lut[b & 1023] | lut[b >> 16] << 16;
                 }
             return;
         }

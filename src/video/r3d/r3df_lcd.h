@@ -20,7 +20,7 @@ typedef struct {
     uint8_t flat[2];  /* per screen: a batch wrote over its RGB565 picture (Gpu::turnLatch) */
     unsigned n[2];    /* table entries made, lower and upper half */
     uint32_t frames, strips;   /* pictures sent, 4-line strips the 2D batch did not have to turn (not state) */
-    uint16_t lut[1024] __attribute__((aligned(32)));   /* token to RGB565 */
+    uint16_t *lut;    /* 1024-entry token->RGB565 table (2 KB in scanRows SRAM + 6144, or heap fallback) */
 } r3df_lcd_t;
 extern r3df_lcd_t r3df_lcd;
 extern int nds_r3d_emit;   /* headless r3demit=0: off, 1: when the guess is good (default), 2: always (tests) */
@@ -32,6 +32,10 @@ static inline uint16_t r3df_lcd_565(uint32_t c)
  * scenes that never send a picture move as little as they can (EXP-0113) */
 #ifdef __arm__
 #define R3DF_LCD_FN __attribute__((noinline, section(".palext")))
+void r3df_lcd_rows_arm(const uint32_t *z, uint32_t *d, int pitch, const uint16_t *lut);
+void r3df_lcd_rows_flat_arm(const uint32_t *z, uint32_t *d, const uint16_t *lut);
+void r3df_lcd_tokens_arm(const uint16_t *t, uint32_t *d, int pitch, const uint16_t *lut);
+void r3df_lcd_tokens_flat_arm(const uint16_t *t, uint32_t *d, const uint16_t *lut);
 #else
 #define R3DF_LCD_FN __attribute__((noinline))
 #endif

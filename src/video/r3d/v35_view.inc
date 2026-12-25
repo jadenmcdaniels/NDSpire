@@ -21,18 +21,18 @@ static __attribute__((noinline)) unsigned ovl_add(OverlayPatch *p, unsigned key,
     unsigned out = p->used++;
     p->count++;
     p->colors[out] = scan_blend(c, p->lut[key & 255]) | (1u << 26);
-    r3df_lcd_color(out, p->colors[out]);
+    if (r3df_lcd.on) r3df_lcd.lut[out] = r3df_lcd_565(p->colors[out]);
     p->cache[slot] = (key << 10) | out;
     return out;
 }
 
-static inline void ovl_patch_id(OverlayPatch *p, uint16_t *dst, unsigned id, unsigned ix) {
+static inline unsigned ovl_patch_tok(OverlayPatch *p, uint16_t *dst, unsigned id, unsigned ix) {
     unsigned key = (1u << 18) | (id << 8) | ix;
     unsigned slot = (key * 2654435761u) >> 24;
     unsigned hit = p->cache[slot];
     unsigned token = (hit >> 10) == key ? (hit & 1023) : ovl_add(p, key, slot);
     *dst = (uint16_t)token;
-    r3df_lcd_put((unsigned)(dst - (uint16_t *)(void *)activeCtx->fb[0]), token);
+    return token;
 }
 
 static void ovl_quad(OverlayPatch *p, const OverlayTile *b, const r3df_tex *t, unsigned sy, uint16_t *dst,
@@ -67,20 +67,25 @@ static void ovl_quad(OverlayPatch *p, const OverlayTile *b, const r3df_tex *t, u
             step = 65536;
         }
         uint16_t *row = dst + y * 256;
+        uint16_t *const lrow = r3df_lcd.on ? r3df_lcd.at + y * r3df_lcd.dy : NULL;
+        const int ldx = r3df_lcd.dx;
+        const uint16_t *const llut = r3df_lcd.lut;
         unsigned q = (unsigned)(x0 - xl) * step;
         if (!colmode) {
             for (int x = x0; x <= x1; x++, q += step) {
                 unsigned id = row[x];
                 if ((col[id] >> 27) != job) continue;
                 int tx = (s + ds * (int)(q >> 16)) >> 16;
-                ovl_patch_id(p, row + x, id, tex[tx & ms]);
+                unsigned tok = ovl_patch_tok(p, row + x, id, tex[tx & ms]);
+                if (lrow) lrow[x * ldx] = llut[tok];
             }
         } else {
             for (int x = x0; x <= x1; x++, q += step) {
                 unsigned id = row[x];
                 if ((col[id] >> 27) != job) continue;
                 int tx = (s + ds * (int)(q >> 16)) >> 16;
-                ovl_patch_id(p, row + x, id, tex[(tx & mt) << sh]);
+                unsigned tok = ovl_patch_tok(p, row + x, id, tex[(tx & mt) << sh]);
+                if (lrow) lrow[x * ldx] = llut[tok];
             }
         }
     }
@@ -111,6 +116,9 @@ static void ovl_general(OverlayPatch *p, scan_job *j, uint16_t *dst, unsigned jo
         int ms = j->mask & 1023, mt = (j->mask >> 10) & 1023, sh = j->mask >> 20;
         unsigned partial = (rcp32[width] >> 8) + 1;
         uint16_t *row = dst + y * 256 + x;
+        uint16_t *const lrow = r3df_lcd.on ? r3df_lcd.at + y * r3df_lcd.dy + x * r3df_lcd.dx : NULL;
+        const int ldx = r3df_lcd.dx;
+        const uint16_t *const llut = r3df_lcd.lut;
         for (int i = i0; i <= i1; i++) {
             unsigned id = row[i];
             if ((col[id] >> 27) != job) continue;
@@ -123,7 +131,8 @@ static void ovl_general(OverlayPatch *p, scan_job *j, uint16_t *dst, unsigned jo
                 tx = scan_coord(tx, a0->sizeS, a0->repeatS, a0->flipS);
                 ty = scan_coord(ty, a0->sizeT, a0->repeatT, a0->flipT);
             }
-            ovl_patch_id(p, row + i, id, j->tex[((ty & mt) << sh) + (tx & ms)]);
+            unsigned tok = ovl_patch_tok(p, row + i, id, j->tex[((ty & mt) << sh) + (tx & ms)]);
+            if (lrow) lrow[i * ldx] = llut[tok];
         }
     }
 }
@@ -298,10 +307,6 @@ static void predict() {
     else
         forecast = (Box){0};
 }
-static inline void v35_put(uint16_t *dst, unsigned off, unsigned token) {
-    dst[off] = (uint16_t)token;
-    r3df_lcd_put(off, token);   /* W1.3: r3df_lcd.h */
-}
 static int prepOptional(int t, uint16_t *dst) {
     if (!have) return 0;
     Box a = me.box[me.n];
@@ -340,6 +345,9 @@ static int prepOptional(int t, uint16_t *dst) {
             step = 65536;
         }
         unsigned q = 0;
+        uint16_t *const lrow = r3df_lcd.on ? r3df_lcd.at + y * r3df_lcd.dy : NULL;
+        const int ldx = r3df_lcd.dx;
+        const uint16_t *const llut = r3df_lcd.lut;
         for (int x = xl; x <= xr; x++, q += step) {
             int tx = (s + ds * (int)(q >> 16)) >> 16;
             unsigned color = j.lut[src[tx & ms]];
@@ -350,7 +358,9 @@ static int prepOptional(int t, uint16_t *dst) {
                 unsigned op = optAt[index] & 31;
                 if (op == 1) continue;
                 color |= 1u << 26;
-                v35_put(dst, y * 256 + x, actorColor(op ? applyOp(color, op) : color));
+                unsigned tok = actorColor(op ? applyOp(color, op) : color);
+                dst[y * 256 + x] = (uint16_t)tok;
+                if (lrow) lrow[x * ldx] = llut[tok];
             } else
                 color = scan_mod(color, (p->alpha << 18) | 262143);
             optColor[index] = color;
@@ -362,14 +372,20 @@ static int prepOptional(int t, uint16_t *dst) {
 static void finishOptional(uint16_t *dst) {
     if (optMode && optMode < 63) {
         Box a = me.box[me.n];
-        for (int y = 0; y < a.h; y++)
+        const int lcd = r3df_lcd.on, ldx = r3df_lcd.dx, ldy = r3df_lcd.dy;
+        const uint16_t *const llut = r3df_lcd.lut;
+        for (int y = 0; y < a.h; y++) {
+            uint16_t *const lrow = lcd ? r3df_lcd.at + (a.y + y) * ldy + a.x * ldx : NULL;
             for (int x = 0; x < a.w; x++) {
                 int ix = y * a.w + x;
                 if (optColor[ix] && !(optAt[ix] & 32) && optAt[ix] != 1) {
                     uint16_t *d = dst + (a.y + y) * 256 + a.x + x;
-                    v35_put(dst, (unsigned)(d - dst), actorColor(scan_blend(colors[*d], optColor[ix]) | (1u << 26)));
+                    unsigned tok = actorColor(scan_blend(colors[*d], optColor[ix]) | (1u << 26));
+                    *d = (uint16_t)tok;
+                    if (lrow) lrow[x * ldx] = llut[tok];
                 }
             }
+        }
     }
 }
 
@@ -540,6 +556,9 @@ static int paint(int t, uint16_t *dst) {
             }
             unsigned q = 0;
             unsigned char *o = ops + (y - b.y) * b.w;
+            uint16_t *const lrow = r3df_lcd.on ? r3df_lcd.at + y * r3df_lcd.dy : NULL;
+            const int ldx = r3df_lcd.dx;
+            const uint16_t *const llut = r3df_lcd.lut;
             for (int x = xl; x <= xr && x < 256; x++, q += step) {
                 int tx = (s + ds * (int)(q >> 16)) >> 16;
                 unsigned color = j.lut[src[col ? ((tx & mt) << sh) : (tx & ms)]];
@@ -569,7 +588,9 @@ static int paint(int t, uint16_t *dst) {
                     (x == xl || x == xr || y == top || y == bot - 1)) {
                     color = edge6[0];
                 }
-                v35_put(dst, y * 256 + x, actorColor(color));
+                unsigned tok = actorColor(color);
+                dst[y * 256 + x] = (uint16_t)tok;
+                if (lrow) lrow[x * ldx] = llut[tok];
             }
         }
     }

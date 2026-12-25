@@ -523,9 +523,17 @@ int v35_fetch(unsigned id, uint16_t *dst, uint32_t *colors, unsigned *ncolors) {
     if (!s) return 0;
     Edge *work = s->work;
     int a = last, b = id;
-    /* W1.3 (r3df_lcd.h): four rows are one block. Each goes out from the cursor as soon as it is whole, while the
-     * cursor's lines are in the data cache. Only the last one may wrap in it (then from the copy). */
-    if (r3df_lcd_begin()) r3df_lcd_palette(pal, np);
+    /* W1.3 (r3df_lcd.h): four rows (BL = 1024 halfwords = 2 KB = 1 D-cache way) go out as soon as the block is
+     * whole, using the 2 KB halfword LUT in scanRows SRAM while the block is hot in the data cache. Only the last
+     * one may wrap in the cursor (then emitted from dst after the loop). */
+    const int lcd = r3df_lcd_begin();
+    if (lcd) r3df_lcd_palette(pal, np);
+#ifdef __arm__
+    extern int r3df_use_asm;
+    uint16_t *const lat = r3df_lcd.at;
+    const int ldx = r3df_lcd.dx, ldy = r3df_lcd.dy;
+    const uint16_t *const llut = r3df_lcd.lut;
+#endif
     /* Every parent predates the child, and all nodes share the root.
   * At most LIM-1 edges. Apply longer paths in bounded batches, with
   * just the final batch copying the cursor into the visible output. */
@@ -550,14 +558,28 @@ int v35_fetch(unsigned id, uint16_t *dst, uint32_t *colors, unsigned *ncolors) {
                     copy16(dst + j, pixels + i, N - j);
                     copy16(dst, pixels + i + N - j, BL + j - N);
                 }
-                if (r3df_lcd.on) {
+                if (lcd) {
                     int back = j & (BL - 1), g = j - back;   /* the block that ends in this one */
-                    if (!back || i >= BL) r3df_lcd_tokens(pixels + i - back, g / 256);
+                    if (!back || i >= BL) {
+                        const uint16_t *src = pixels + i - back;
+                        int y = g >> 8;
+#ifdef __arm__
+                        if (r3df_use_asm) {
+                            if (ldy > 0 && !((uintptr_t)src & 3)) r3df_lcd_tokens_flat_arm(src, (uint32_t *)(void *)(lat + y * ldy), llut);
+                            else if (ldy <= 0) r3df_lcd_tokens_arm(src, (uint32_t *)(void *)(lat - (y + 3)), ldx * 2, llut);
+                            else r3df_lcd_tokens(src, y);
+                        } else
+#endif
+                        r3df_lcd_tokens(src, y);
+                    }
                 }
                 j = adj(j + BL);
             }
         }
-        if (a == b && r3df_lcd.on && (j & (BL - 1))) r3df_lcd_tokens(dst + (j & ~(BL - 1)), (j & ~(BL - 1)) / 256);
+        if (a == b && lcd && (j & (BL - 1))) {
+            int g = j & ~(BL - 1);
+            r3df_lcd_tokens(dst + g, g >> 8);
+        }
     } while (a != b);
     last = id;
     memcpy(colors, pal, 4 * np);

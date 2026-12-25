@@ -281,12 +281,14 @@ static void check_twin_mismatch(void) {
  * bits above the token in the depth rows, tokens at any halfword, and nothing written outside the picture. */
 static void check_lcd_kernels(void) {
     static uint32_t z[1024] __attribute__((aligned(32)));
-    static uint16_t t[1028] __attribute__((aligned(32)));
+    static uint16_t t[2052] __attribute__((aligned(32)));
     static uint16_t want[2][256 * 260] __attribute__((aligned(32))), got[2][256 * 260] __attribute__((aligned(32)));
+    static uint16_t lut16[1024] __attribute__((aligned(32)));
     unsigned rnd = 77;
     int was = r3df_use_asm;
     r3df_lcd_t old = r3df_lcd;
-    for (int i = 0; i < 1024; i++) r3df_lcd.lut[i] = (uint16_t)((rnd = rnd * 1103515245u + 12345) >> 16);
+    r3df_lcd.lut = lut16;
+    for (int i = 0; i < 1024; i++) lut16[i] = (uint16_t)((rnd = rnd * 1103515245u + 12345) >> 16);
     for (int turn = 0; turn < 2; turn++) {
         r3df_lcd.dx = turn ? 240 : 1;
         r3df_lcd.dy = turn ? -1 : 256;
@@ -306,7 +308,7 @@ static void check_lcd_kernels(void) {
                 }
                 for (int i = 0; i < 1024; i++) {
                     int at = (turn ? 215 : 512) + (i & 255) * r3df_lcd.dx + (y + (i >> 8)) * r3df_lcd.dy;
-                    assert(want[0][at] == r3df_lcd.lut[z[i] & 1023] && want[1][at] == r3df_lcd.lut[t[shift + i]]);
+                    assert(want[0][at] == lut16[z[i] & 1023] && want[1][at] == lut16[t[shift + i]]);
                 }
             }
             assert(!memcmp(want, got, sizeof want));
