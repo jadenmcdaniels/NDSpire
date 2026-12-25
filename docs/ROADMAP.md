@@ -56,7 +56,7 @@ flowchart TD
     W0["Wave 0 (CX II, parallel): Steady-state ROM read + PR #41 hardware run"]
     W1A["W1.1: JIT dead-flag stubs (dropped) & software base guards (MKDS/NSMB only; EXP-0111)"]
     W1B["W1.2: 3D geometry ARM replay, lazy lighting & light-frame audit (re-size; dlcache already on)"]
-    W1C["W1.3: Direct SRAM-to-screen 3D emit (0.4-0.7 ms)"]
+    W1C["W1.3: Direct SRAM-to-screen 3D emit (done, EXP-0113)"]
     W1D["W1.4: View-cache fast polygon digest & cheaper store (1.0-2.0 ms walks)"]
     W2A["W2.1: Level-3 SRAM 13 unused pages for hot data + core stack (0.8-1.2 ms; MKDS +2.5 ms)"]
     W2B["W2.2: Remaining SDK routines + OAM thunk + 3D inner-loop polish (0.5-1.1 ms)"]
@@ -139,6 +139,10 @@ flowchart TD
      `16.79 CPI` cold misses in headless benchmarks.
 - **First step:** Measure pure-3D non-recording heavy-frame share on Platinum and benchmark direct emit cleanly on `turn=1`.
 - **Estimated upside:** **`0.4–0.7 ms/frame`** on `platinum` (`0.2–0.4 ms` on walks).
+- **Done ([EXP-0113](experiments/EXP-0113-raster-to-screen.md)):** headless `turn=0` gains `0.57–0.61 ms` on `platinum`,
+  `0.58–0.77 ms` on the walks and `0.21–0.26 ms` on `plat-door`. Single-screen calculator play (`turn=1`) gains less:
+  `0.12–0.15 ms` on `platinum`, `0.16–0.29 ms` on the walks. It covers recorded pictures and view-cache hits too. The tokens are
+  still written, because the raster runs before the 2D is known; only the read-back is gone.
 
 #### W1.4 — View Cache: Fast Projected-Polygon Fingerprints, Cheaper Encode & Smarter Admission
 - **Revives:** [EXP-0105](experiments/EXP-0105-view-store-cost.md) (`~30–34%` cheaper encode on paper) +
@@ -260,7 +264,7 @@ flowchart TD
 | [EXP-0070](experiments/EXP-0070-geom-replay-in-assembler.md) | geom | ARM geometry replay `-0.18 ms` Platinum / **`-2.75 ms` MKDS** | `0.8 ms` Platinum stop rule | W1.2 |
 | [EXP-0073](experiments/EXP-0073-denser-block-format.md) | jit | Dead-flag checks & denser blocks (`EXP-0111`: `~0.06–0.08 ms`; block head already 4→2 words) | `2.5 ms` bar; closed by `EXP-0111` | Closed |
 | [EXP-0074](experiments/EXP-0074-geom-lazy-lighting-early-culling.md) | geom | Lazy lighting `~0.23 ms` Platinum / **`0.96 ms` MKDS** | `1.5 ms` bar | W1.2 |
-| [EXP-0086](experiments/EXP-0086-band-pipe.md) | r3d/g2d | Direct SRAM→screen emit `~0.4–0.7 ms` (skip 192 KB round-trip) | Old full-band pipe failed; reframed | W1.3 |
+| [EXP-0086](experiments/EXP-0086-band-pipe.md) | r3d/g2d | Direct SRAM→screen emit: **shipped** in `EXP-0113` (`-0.57..-0.61 ms` Platinum at `turn=0`, `-0.12..-0.15` at `turn=1`) | Old full-band pipe failed; reframed | Done |
 | [EXP-0088](experiments/EXP-0088-core-stack-in-sram.md) | sram | Core stack in SRAM `-0.35 ms` walk, `-0.97` NSMB, **`-2.46` MKDS** | `0.5 ms` walk bar (reverted) | W2.1 |
 | [EXP-0094](experiments/EXP-0094-tile-depth-groups.md) / [0095](experiments/EXP-0095-indexed-texture-rows.md) | r3d | Tile depth groups / indexed texture rows (`~0.12 ms` each) | Link-shift guard before `.palext` | W2.3 |
 | [EXP-0102](experiments/EXP-0102-sdk-routines-first-count.md) | jit | Unbuilt SDK routines (`MI_SendGXCommandAsync`, etc. `~0.4–0.6 ms`) | `2.0 ms` bar | W2.2 |

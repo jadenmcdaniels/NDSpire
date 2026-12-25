@@ -10,7 +10,7 @@ void r3df_lcd_tokens_arm(const uint16_t *t, uint32_t *d, int pitch, const uint16
 void r3df_lcd_rows_flat_arm(const uint32_t *z, uint32_t *d, const uint16_t *lut);
 void r3df_lcd_tokens_flat_arm(const uint16_t *t, uint32_t *d, const uint16_t *lut);
 #endif
-void r3df_lcd_rows(const uint32_t *z, int y)
+R3DF_LCD_FN void r3df_lcd_rows(const uint32_t *z, int y)
 {
     if (r3df_lcd.dy > 0) {
         uint16_t *o = r3df_lcd.at + y * r3df_lcd.dy;
@@ -31,7 +31,7 @@ void r3df_lcd_rows(const uint32_t *z, int y)
         p[1] = lut[z[256] & 1023] | (uint32_t)lut[z[0] & 1023] << 16;
     }
 }
-void r3df_lcd_tokens(const uint16_t *t, int y)
+R3DF_LCD_FN void r3df_lcd_tokens(const uint16_t *t, int y)
 {
     if (r3df_lcd.dy > 0) {
         uint16_t *o = r3df_lcd.at + y * r3df_lcd.dy;
@@ -52,4 +52,35 @@ void r3df_lcd_tokens(const uint16_t *t, int y)
         p[0] = lut[t[768]] | (uint32_t)lut[t[512]] << 16;
         p[1] = lut[t[256]] | (uint32_t)lut[t[0]] << 16;
     }
+}
+R3DF_LCD_FN void r3df_lcd_put(unsigned off, unsigned token)
+{
+    if (r3df_lcd.on) r3df_lcd.at[(int)(off & 255) * r3df_lcd.dx + (int)(off >> 8) * r3df_lcd.dy] = r3df_lcd.lut[token];
+}
+R3DF_LCD_FN void r3df_lcd_color(unsigned ix, uint32_t c)
+{
+    if (r3df_lcd.on) r3df_lcd.lut[ix] = r3df_lcd_565(c);
+}
+R3DF_LCD_FN int r3df_lcd_begin(void)
+{
+    r3df_lcd.on = r3df_lcd.at != 0;
+    r3df_lcd.n[0] = 0;
+    r3df_lcd.n[1] = 512;
+    if (r3df_lcd.on && r3df_lcd.dy > 0) r3df_lcd.flat[r3df_lcd.screen] = 1;
+    return r3df_lcd.on;
+}
+R3DF_LCD_FN void r3df_lcd_end(int packed)
+{
+    r3df_lcd.sent = 0;
+    r3df_lcd.lutless = 0;
+    if (packed && r3df_lcd.on) {
+        r3df_lcd.sent = r3df_lcd.at;
+        r3df_lcd.lutless = 1024;
+        r3df_lcd.frames++;
+    }
+    r3df_lcd.on = 0;
+}
+R3DF_LCD_FN void r3df_lcd_palette(const uint32_t *pal, unsigned n)
+{
+    for (unsigned k = 0; k < n; k++) r3df_lcd.lut[k] = r3df_lcd_565(pal[k]);
 }

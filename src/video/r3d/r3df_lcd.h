@@ -28,22 +28,22 @@ static inline uint16_t r3df_lcd_565(uint32_t c)
 {
     return (uint16_t)(((c << 10) & 0xF800) | ((c & 0xFC0) >> 1) | ((c >> 13) & 31));
 }
-/* a token stored over the picture later on (off: its index in the layer) */
-static inline void r3df_lcd_put(unsigned off, unsigned token)
-{
-    if (r3df_lcd.on) r3df_lcd.at[(int)(off & 255) * r3df_lcd.dx + (int)(off >> 8) * r3df_lcd.dy] = r3df_lcd.lut[token];
-}
-static inline void r3df_lcd_color(unsigned ix, uint32_t c)
-{
-    if (r3df_lcd.on) r3df_lcd.lut[ix] = r3df_lcd_565(c);
-}
+/* Everything below is out of line in .palext, last in the code, so that the raster's hot functions and the code of
+ * scenes that never send a picture move as little as they can (EXP-0113) */
+#ifdef __arm__
+#define R3DF_LCD_FN __attribute__((noinline, section(".palext")))
+#else
+#define R3DF_LCD_FN __attribute__((noinline))
+#endif
+/* a token stored over the picture later on (off: its index in the layer), a colour added to the table */
+void r3df_lcd_put(unsigned off, unsigned token);
+void r3df_lcd_color(unsigned ix, uint32_t c);
 /* at the start of a batch: does it write its picture? */
-static inline int r3df_lcd_begin(void)
-{
-    r3df_lcd.on = r3df_lcd.at != 0;
-    if (r3df_lcd.on && r3df_lcd.dy > 0) r3df_lcd.flat[r3df_lcd.screen] = 1;
-    return r3df_lcd.on;
-}
+int r3df_lcd_begin(void);
+/* the batch's picture is whole (packed: as tokens), or nothing of it counts */
+void r3df_lcd_end(int packed);
+/* the table from a whole palette */
+void r3df_lcd_palette(const uint32_t *pal, unsigned n);
 /* rows y..y+3 (y a multiple of 4) from the depth rows, or from tokens 256 apart */
 void r3df_lcd_rows(const uint32_t *z, int y);
 void r3df_lcd_tokens(const uint16_t *t, int y);

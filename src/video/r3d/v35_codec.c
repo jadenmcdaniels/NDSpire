@@ -525,8 +525,7 @@ int v35_fetch(unsigned id, uint16_t *dst, uint32_t *colors, unsigned *ncolors) {
     int a = last, b = id;
     /* W1.3 (r3df_lcd.h): four rows are one block. Each goes out from the cursor as soon as it is whole, while the
      * cursor's lines are in the data cache. Only the last one may wrap in it (then from the copy). */
-    if (r3df_lcd_begin())
-        for (U k = 0; k < np; k++) r3df_lcd.lut[k] = r3df_lcd_565(pal[k]);
+    if (r3df_lcd_begin()) r3df_lcd_palette(pal, np);
     /* Every parent predates the child, and all nodes share the root.
   * At most LIM-1 edges. Apply longer paths in bounded batches, with
   * just the final batch copying the cursor into the visible output. */

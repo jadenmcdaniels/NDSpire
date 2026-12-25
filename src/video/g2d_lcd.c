@@ -5,7 +5,7 @@
 
 #define LUT565 (R3DF_PALETTE_OFFSET + 1024)   /* (g2d_fast.c) */
 
-static int sent(const g2d_batch_out *out)
+static R3DF_LCD_FN int sent(const g2d_batch_out *out)
 {
     if (!r3df_lcd.sent) return 0;
     if (!out->turn_at) return r3df_lcd.sent == out->fb565;
@@ -13,7 +13,7 @@ static int sent(const g2d_batch_out *out)
 }
 
 /* g2d_batch_565_layer leaves the table out when the raster sent the picture: made here when a strip needs it after all */
-static void table(const uint32_t *lut)
+static R3DF_LCD_FN void table(const uint32_t *lut)
 {
     if (!r3df_lcd.lutless) return;
     uint32_t *t = (uint32_t *) lut;
@@ -23,7 +23,7 @@ static void table(const uint32_t *lut)
     for (int i = 0; i < 1024; i++) t[i] = r3df_lcd_565(pal[i]);
 }
 
-void g2d_lcd_turn8(const g2d_batch_out *out, const uint32_t *row, uint32_t *dst, const uint32_t *lut)
+R3DF_LCD_FN void g2d_lcd_turn8(const g2d_batch_out *out, const uint32_t *row, uint32_t *dst, const uint32_t *lut)
 {
     if (sent(out)) { r3df_lcd.strips += 2; return; }
     table(lut);
@@ -31,7 +31,7 @@ void g2d_lcd_turn8(const g2d_batch_out *out, const uint32_t *row, uint32_t *dst,
 }
 
 /* strip: the caller's strip buffer, `direct` its way out through it */
-void g2d_lcd_emit(const g2d_batch_out *out, g2d_engine *e, int y, int h, const uint32_t *const *rows,
+R3DF_LCD_FN void g2d_lcd_emit(const g2d_batch_out *out, g2d_engine *e, int y, int h, const uint32_t *const *rows,
                   const uint32_t *lut, void *strip, uint32_t strip_bytes, g2d_emit_fn direct)
 {
     if (lut) {

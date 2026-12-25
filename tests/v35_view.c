@@ -277,6 +277,44 @@ static void check_twin_mismatch(void) {
     assert(v35_owner_of(2) == 2 && v35_cached(2) && v35_hits == hits + 1);
     twin = 0;
 }
+/* EXP-0113: the assembler kernels of r3df_lcd_arm.S against the C ones (on a PC: C against itself), at every row, with
+ * bits above the token in the depth rows, tokens at any halfword, and nothing written outside the picture. */
+static void check_lcd_kernels(void) {
+    static uint32_t z[1024] __attribute__((aligned(32)));
+    static uint16_t t[1028] __attribute__((aligned(32)));
+    static uint16_t want[2][256 * 260] __attribute__((aligned(32))), got[2][256 * 260] __attribute__((aligned(32)));
+    unsigned rnd = 77;
+    int was = r3df_use_asm;
+    r3df_lcd_t old = r3df_lcd;
+    for (int i = 0; i < 1024; i++) r3df_lcd.lut[i] = (uint16_t)((rnd = rnd * 1103515245u + 12345) >> 16);
+    for (int turn = 0; turn < 2; turn++) {
+        r3df_lcd.dx = turn ? 240 : 1;
+        r3df_lcd.dy = turn ? -1 : 256;
+        for (int shift = 0; shift < 4; shift++) {
+            memset(want, 0x5a, sizeof want);
+            memset(got, 0x5a, sizeof got);
+            for (int y = 0; y < 192; y += 4) {
+                for (int i = 0; i < 1024; i++) z[i] = (rnd = rnd * 1103515245u + 12345) ^ rnd >> 15;
+                for (int i = 0; i < 1024; i++) t[shift + i] = (rnd = rnd * 1103515245u + 12345) >> 20 & 1023;
+                for (int fast = 0; fast < 2; fast++) {
+                    r3df_use_asm = fast;
+                    uint16_t (*o)[256 * 260] = fast ? got : want;
+                    r3df_lcd.at = o[0] + (turn ? 215 : 512);
+                    r3df_lcd_rows(z, y);
+                    r3df_lcd.at = o[1] + (turn ? 215 : 512);
+                    r3df_lcd_tokens(t + shift, y);
+                }
+                for (int i = 0; i < 1024; i++) {
+                    int at = (turn ? 215 : 512) + (i & 255) * r3df_lcd.dx + (y + (i >> 8)) * r3df_lcd.dy;
+                    assert(want[0][at] == r3df_lcd.lut[z[i] & 1023] && want[1][at] == r3df_lcd.lut[t[shift + i]]);
+                }
+            }
+            assert(!memcmp(want, got, sizeof want));
+        }
+    }
+    r3df_use_asm = was;
+    r3df_lcd = old;
+}
 int main(void) {
     assert(!r3df_open(1 << 20));
     for (int i = 0; i < 16; i++) palbuf[i] = i * 0x103;
@@ -330,6 +368,7 @@ int main(void) {
     check_twin_mismatch();
     r3df_close();
     check_cursor();
+    check_lcd_kernels();
     assert(sentPlain > 4 && sentCached > 20);
     puts("v35_view ok");
 }

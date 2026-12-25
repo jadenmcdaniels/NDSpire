@@ -2,7 +2,7 @@
 // gpu.cpp is compiled with a trained profile that an added line or branch would void.
 #include "../core.h"
 
-void Gpu::emit3D() {
+R3DF_LCD_FN void Gpu::emit3D() {
     // Before each frame is run (noods_core.cpp push_video, line 192). The raster draws its 3D at line 215, long before
     // the 2D batch knows what covers it, so this is a guess: engine A's screen will be shown, and at least half the
     // lines of its last drawn picture were the 3D lines themselves. A wrong one costs the writes only: the 2D batch
