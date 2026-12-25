@@ -350,6 +350,7 @@ extern int nds_geom_direct __attribute__((weak)); /* geom-eager (gpu_3d.cpp dire
 extern int nds_gxq __attribute__((weak)); /* geom-lazy (gpu_3d.cpp gxqClose): gxq=0|1 */
 extern int nds_geom_skim __attribute__((weak));
 extern int nds_geom_ws __attribute__((weak)); /* dec05-gasm (gpu_3d.cpp wsSide): geomws=0|1 */
+extern int nds_geomarm __attribute__((weak)); /* W1.2 (geom_arm.cpp): geomarm=0|1 */
 extern int nds_geom_skim_pays __attribute__((weak)); /* dec06-geomcuts (gpu_3d.cpp skimStream): geomskimpays=N */
 extern int nds_geom_skim_diff __attribute__((weak)); /* dec06-geomcuts (gpu_3d.cpp skimStream): geomskimdiff=0|1 */
 extern void nds_geom_skim_stats(uint32_t *out) __attribute__((weak));
@@ -932,7 +933,7 @@ uint32_t headless_switches(uint8_t *store, int save)
     SW(nds_geom_direct); SW(nds_gxq); SW(nds_geom_skim); SW(nds_geom_ws); SW(nds_geom_skim_pays); SW(nds_geom_skim_diff);
     SW(nds_memo); SW(nds_memo_x); SW(nds_memo_full); SW(nds_memo_cut); SW(nds_vram_fast); SW(nds_spu_batch);
     SW(nds_spu_batch_hle); SW(nds_ev_probe); SW(nds_spu_events); SW(nds_spu_defer); SW(nds_spu_silent); SW(nds_arm7_fast);
-    SW(nds_snd_hle); SW(nds_snd_hle_forget); SW(nds_snd_hle_failat); SW(nds_dma_now); SW(nds_geomfold); SW(nds_geomlogs);
+    SW(nds_snd_hle); SW(nds_snd_hle_forget); SW(nds_snd_hle_failat); SW(nds_dma_now); SW(nds_geomfold); SW(nds_geomlogs); SW(nds_geomarm);
     SW(nds_dlreclaim); SW(nds_dlquads); SW(nds_dlretry); SW(nds_dlcache); SW(nds_dlcull); SW(nds_gx32); SW(nds_dlcoal);
     SW(nds_dlwatch); SW(nds_viewmatch); SW(nds_r3d_emit); SW(nds_loose); SW(nds_r3d_mode); SW(nds_r3d_watch); SW(r3df_walk2); SW(r3df_direct);
     SW(r3df_scan_palette); SW(r3df_scan_stream); SW(r3df_scan_cuts); SW(r3df_cuts);
@@ -1120,6 +1121,7 @@ int main(int argc, char **argv)
         else if (!strncmp(a, "gxq=", 4) && &nds_gxq) nds_gxq = atoi(a + 4);
         else if (!strncmp(a, "geomskim=", 9) && &nds_geom_skim) { nds_geom_skim = atoi(a + 9); geom_skim_report = 1; }
         else if (!strncmp(a, "geomws=", 7) && &nds_geom_ws) nds_geom_ws = atoi(a + 7);
+        else if (!strncmp(a, "geomarm=", 8) && &nds_geomarm) nds_geomarm = atoi(a + 8);
         else if (!strncmp(a, "geomskimpays=", 13) && &nds_geom_skim_pays) nds_geom_skim_pays = atoi(a + 13);
         else if (!strncmp(a, "geomskimdiff=", 13) && &nds_geom_skim_diff) nds_geom_skim_diff = atoi(a + 13);
         else if (!strncmp(a, "memo=", 5) && &nds_memo) nds_memo = atoi(a + 5);

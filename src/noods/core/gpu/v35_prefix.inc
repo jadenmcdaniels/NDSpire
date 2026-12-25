@@ -30,7 +30,7 @@ struct Prefix35 {
 };
 static Prefix35 *pref;
 static U prefixBytes;
-static U high = ~0u;
+static U &high = GEOM_V35_HIGH; // (W1.2: beside the vertex kernel's data; ~0u until a prefix is recorded)
 static bool full35;
 struct Deferred35 {
     Gpu3D *gpu;

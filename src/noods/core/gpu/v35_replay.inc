@@ -69,7 +69,7 @@
             memcpy(&scratch35.gxStat, state + 145, 476);
 #define RESTORE35(f)                                                                                               \
     if (offsetof(Snap, f) < 452 || offsetof(Snap, f) >= 4548) memcpy(&f, &scratch35.f, sizeof(f));
-            GEOM_SNAP_FIELDS(RESTORE35)
+            GEOM_SNAP_FIELDS(RESTORE35) GEOM_LIGHT_STALE(); GEOM_DIR_STALE(); GEOM_CLIP_STALE();
 #undef RESTORE35
             coordinateStack[0] = scratch35.coordinateStack[0];
             directionStack[0] = scratch35.directionStack[0];

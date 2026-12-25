@@ -17,8 +17,9 @@ if [ -n "${ARM:-}" ]; then   # (geom-eager: ARM=1, the ARM build under qemu-arm 
     . "${NSPIRE_TOOLS:-$HOME/nspire/build/env.sh}"
     F="-marm -march=armv5te -mtune=arm926ej-s -O3 -fomit-frame-pointer -fno-strict-aliasing -ffunction-sections -fdata-sections"
     arm-none-eabi-gcc $F -c -DCS_NO_SWITCH -Isrc/noods src/prof/prof.c -o build/geomprobe/prof-arm.o
-    arm-none-eabi-g++ $F -std=gnu++17 -w -DGEOM_STANDALONE=1 -DGEOM_FXLOG=1 -DLOG_LEVEL=0 -Isrc/noods tools/geom/skimcmp.cpp \
-        src/noods/core/gpu/gpu_3d.cpp src/noods/core/gpu/exact_div.cpp src/video/geom/geom_core_arm.S build/geomprobe/prof-arm.o build/arm-qemu/shim/newlib_shim.o \
+    # (int32_t as int, as mk/arm-qemu.mk: the kernels name the C++ functions by their mangled names)
+    arm-none-eabi-g++ $F -U__INT32_TYPE__ -D__INT32_TYPE__=int -U__UINT32_TYPE__ '-D__UINT32_TYPE__=unsigned int' -std=gnu++17 -w -DGEOM_STANDALONE=1 -DGEOM_FXLOG=1 -DLOG_LEVEL=0 -Isrc/noods tools/geom/skimcmp.cpp \
+        src/noods/core/gpu/gpu_3d.cpp src/noods/core/gpu/exact_div.cpp src/video/geom/geom_core_arm.S src/video/geom/geom_arm.cpp build/geomprobe/prof-arm.o build/arm-qemu/shim/newlib_shim.o \
         build/arm-qemu/shim/atomic_shim.o build/arm-qemu/shim/arena_shim.o -specs=rdimon.specs -Wl,--gc-sections \
         -Wl,--wrap=time,--wrap=localtime,--wrap=_sbrk -o build/geomprobe/skimcmp-arm.elf
     run=("${QEMU:-$HOME/nspire/build/tools/qemu/root/usr/bin/qemu-arm}" -cpu arm926 build/geomprobe/skimcmp-arm.elf)
