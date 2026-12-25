@@ -2,6 +2,7 @@
 /* Packed view cursor. Palette indices are stable across all
  * nodes. Each edge holds a reversible XOR in physical cursor coordinates. */
 #include "v35_view.h"
+#include <stddef.h>
 #include <string.h>
 typedef unsigned U;
 typedef uint16_t H;
@@ -18,6 +19,7 @@ typedef struct {
 } Palette;
 typedef struct {
     Palette lut;
+    U stored;
     H image[N];
 } Cursor;
 static H *pixels;
@@ -375,7 +377,67 @@ __attribute__((weak)) unsigned v35_deferred_pre(const void *polys) {
     return 0;
 }
 
-int v35_cached(unsigned id) { return current() && id && id <= LIM && nodes[id].depth; }
+#ifdef __arm__
+#define V35_EXT __attribute__((noinline, section(".palext")))
+#else
+#define V35_EXT __attribute__((noinline))
+#endif
+V35_EXT unsigned v35_owner_of(unsigned id) {
+    return current() && id <= LIM && !nodes[id].depth && nodes[id].parent ? nodes[id].parent : id;
+}
+V35_EXT void v35_alias(unsigned id, unsigned of) {
+    if (current() && id && id <= LIM && of <= LIM && (!of || nodes[of].depth) && !nodes[id].depth)
+        nodes[id].parent = (H)of;
+}
+V35_EXT unsigned v35_stored_count(void) {
+    if (!current() || !pixels) return 0;
+    return ((const Cursor *)(const void *)((const B *)pixels - offsetof(Cursor, image)))->stored;
+}
+/* Unused nodes[0] holds cold picture-store throttling state (zero extra .bss):
+ * parent = lastViewId, depth = coldStores | (viewWarm << 8),
+ * origin = coldPause | (coldBudget << 8); budget 0 means initial 52. */
+V35_EXT void v35_cold_reset(void) {
+    if (current()) nodes[0] = (Node){0};
+}
+V35_EXT void v35_cold_warm(void) {
+    if (current()) nodes[0].depth |= 256u;
+}
+V35_EXT void v35_cold_note(unsigned rawId, int seen) {
+    if (!current() || (nodes[0].depth & 256u)) return;
+    if (seen && nodes[0].parent && nodes[0].parent != rawId) nodes[0].depth |= 256u;
+    nodes[0].parent = (H)rawId;
+}
+V35_EXT int v35_cold_allow(void) {
+    if (!current() || (nodes[0].depth & 256u)) return 1;
+    unsigned stores = nodes[0].depth & 255u;
+    unsigned pause = nodes[0].origin & 255u;
+    unsigned budget = nodes[0].origin >> 8;
+    if (!budget) budget = 52u;
+    if (stores >= budget) {
+        pause = 40u;
+        budget = budget + 128u > 255u ? 255u : budget + 128u;
+    }
+    if (pause) {
+        --pause;
+        nodes[0].origin = (H)(pause | (budget << 8));
+        return 0;
+    }
+    nodes[0].origin = (H)(budget << 8);
+    return 1;
+}
+V35_EXT void v35_cold_stored(void) {
+    if (!current() || (nodes[0].depth & 256u)) return;
+    unsigned stores = nodes[0].depth & 255u;
+    if (stores < 255u) nodes[0].depth = (H)((nodes[0].depth & ~255u) | (stores + 1u));
+}
+__attribute__((weak)) unsigned v35_same(unsigned id, const void *polys, unsigned bg) {
+    (void)id, (void)polys, (void)bg;
+    return 0;
+}
+int v35_cached(unsigned id) {
+    id = v35_owner_of(id);
+    return current() && id && id <= LIM && nodes[id].depth;
+}
 
 /* Reserve the edge and raster record together so an out-of-space miss
  * consumes nothing. Publish only after the entire edge has been stored.
@@ -412,6 +474,7 @@ void *v35_store_packed(unsigned id, const uint16_t *p, const uint32_t *saved, un
             return NULL;
         }
         c->lut = s->init;
+        c->stored = 0;
         pal = c->lut.pal;
         tab = c->lut.tab;
         pixels = c->image;
@@ -442,6 +505,7 @@ void *v35_store_packed(unsigned id, const uint16_t *p, const uint32_t *saved, un
     v->parent = last;
     v->depth = nodes[last].depth + 1;
     last = id;
+    ((Cursor *)(void *)((B *)pixels - offsetof(Cursor, image)))->stored++;
     return record;
 }
 
@@ -452,6 +516,7 @@ void *v35_store_record(unsigned id, const uint16_t *p, const uint32_t *saved, un
 }
 
 int v35_fetch(unsigned id, uint16_t *dst, uint32_t *colors, unsigned *ncolors) {
+    id = v35_owner_of(id);
     if (!v35_cached(id) || !dst || !colors || !ncolors) return 0;
     Stage *s = v35_stage(sizeof *s);
     if (!s) return 0;

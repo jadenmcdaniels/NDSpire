@@ -650,6 +650,33 @@ static int v35_can_draw(const V35State *s, int bg, unsigned cd) {
     }
     return 1;
 }
+#ifdef __arm__
+#define V35_VIEW_EXT __attribute__((noinline, section(".palext")))
+#else
+#define V35_VIEW_EXT __attribute__((noinline))
+#endif
+
+/* The view whose picture to try for rawId. A twin found just now is not an alias yet: the caller makes it one
+ * once the picture passes the checks, or else the view could never store its own. */
+static V35_VIEW_EXT unsigned v35_resolve_id(unsigned rawId, const r3d_poly *pp, unsigned bg) {
+    unsigned id = v35_owner_of(rawId);
+    if (id != rawId && !views[id - 1]) {
+        v35_alias(rawId, 0); /* the owner's record is gone (strip_tex_dirty) */
+        id = rawId;
+    }
+    if (!v35_cached(id)) {
+        unsigned of = v35_same(id, pp, bg);
+        if (of && of <= 256 && v35_cached(of) && views[of - 1]) {
+            id = of;
+            v35_cold_warm();
+        }
+    }
+    unsigned seen = scanDelay[rawId - 1] >> 7;
+    scanDelay[rawId - 1] |= 0x80u;
+    v35_cold_note(rawId, (int)seen);
+    return id;
+}
+
 static int v35_try_inner(const r3d_ctx *c, unsigned cc, unsigned cd, unsigned ca, int count) {
     if (r3df_scan_palette < 3 || r3df_scan_palette > 4) return 0;
     V35_COUNT(v35_calls++; v35_bg = v35_id = v35_path = 0; v35_reason = "suffix");
@@ -672,6 +699,7 @@ static int v35_try_inner(const r3d_ctx *c, unsigned cc, unsigned cd, unsigned ca
         viewEpoch = epoch;
         holdoff = penalty = 0;
         memset(scanDelay, 0, sizeof scanDelay);
+        v35_cold_reset();
         strip_tex_dirty = 0;
     }
     ringKeyOk = 0;
@@ -685,6 +713,9 @@ static int v35_try_inner(const r3d_ctx *c, unsigned cc, unsigned cd, unsigned ca
     if (bg < 48) return 0;
     unsigned id = v35_key(pp, bg);
     if (!id || id > 256 || epoch != v35_epoch()) return 0;
+    unsigned rawId = id;
+    id = v35_resolve_id(rawId, pp, bg);
+    int twin = id != rawId && v35_owner_of(rawId) == rawId;
     V35_COUNT(v35_id = id; v35_selected++; v35_reason = "guard");
     V35State *s = &scratchView;
     V35Regs g = {c->disp3DCnt,     c->clearColor,  c->clearDepth, r3df_cuts,
@@ -698,16 +729,25 @@ static int v35_try_inner(const r3d_ctx *c, unsigned cc, unsigned cd, unsigned ca
     optAt = (void *)payload[1];
     ops = (void *)payload[2];
     int admitted = 0;
-    if (v35_cached(id)) {
+    int stored = v35_cached(id);
+    if (stored) {
         V35_COUNT(v35_path = 2; v35_tried++);
         if (!views[id - 1]) return V35_FAIL("revoked");
         v35_transfer(s, views[id - 1], 1);
         if (s->count != (unsigned)bg) return V35_FAIL("revoked");
-        if (memcmp(&s->regs, &g, sizeof g)) return V35_FAIL("regs");
-        if (!v35_can_draw(s, bg, cd) || !v35_track_textures(s, c)) return 0;
+        if (memcmp(&s->regs, &g, sizeof g))
+            stored = V35_FAIL("regs");
+        else
+            stored = v35_can_draw(s, bg, cd) && v35_track_textures(s, c);
+        if (!stored && (!twin || strip_tex_dirty)) return 0;
+    }
+    if (stored) {
+        if (twin) v35_alias(rawId, id);
         memset(c->out->keyOk, 0, sizeof c->out->keyOk);
         if (!v35_fetch(id, dst, colors, &ncolors) || !ncolors || ncolors > 1024) return V35_FAIL("fetch");
     } else {
+        id = rawId;
+        V35_COUNT(v35_id = id);
         if (defPre) {
             v35_ensure_decoded(pp);
             defPre = 0;
@@ -717,10 +757,11 @@ static int v35_try_inner(const r3d_ctx *c, unsigned cc, unsigned cd, unsigned ca
             --holdoff;
             return V35_FAIL("cooldown");
         }
-        if (scanDelay[id - 1]) {
-            --scanDelay[id - 1];
+        if (scanDelay[id - 1] & 0x7fu) {
+            scanDelay[id - 1]--;
             return V35_FAIL("retry");
         }
+        if (!v35_cold_allow()) return V35_FAIL("cold");
         V35_COUNT(v35_path = 1; v35_reason = "setup");
         forecast = (Box){0};
         if (opt) {
@@ -741,7 +782,7 @@ static int v35_try_inner(const r3d_ctx *c, unsigned cc, unsigned cd, unsigned ca
         record = NULL;
         if (strip_tex_dirty) return V35_FAIL("scan");
         if (ok <= 0 && !rejectCode && !ovlRejected && !disable) {
-            scanDelay[id - 1] = 15;
+            scanDelay[id - 1] = (uint8_t)((scanDelay[id - 1] & 0x80u) | 15u);
             return V35_FAIL("scan");
         }
         if (ok <= 0 || !finishme() || (opt && !have)) {
@@ -759,6 +800,7 @@ static int v35_try_inner(const r3d_ctx *c, unsigned cc, unsigned cd, unsigned ca
         if (!packed) return V35_FAIL("store");
         v35_transfer(s, packed, 0);
         views[id - 1] = packed;
+        v35_cold_stored();
         V35_COUNT(v35_stores++);
         ncolors = used1;
         admitted = 1;

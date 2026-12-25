@@ -152,8 +152,15 @@ flowchart TD
   1. Comparing 16 packed tokens at once without color-number translation (`EXP-0105`: `~0.7 ms/view`), and
   2. Adaptive admission / faster bailout on routes with zero revisits so `platinum` stops burning `1.44 ms/frame` encoding
      views that almost never hit (only 3 hits in 299 frames).
+- **Completed ([EXP-0112](experiments/EXP-0112-view-match-shipped.md)):** exact polygon matching (`v35_same`), fast DL-cached
+  prefix verification (`Gpu3D::replayPrefixFast35` in its own `.palext` TU), and decoupled witness registration + 52/40 adaptive
+  cold picture-store admission with zero extra `.bss`. Measured vs `main` (`fdccb78`) at two layouts (`0 / 1`): **`-1.59 ms`**
+  on `plat-walk`, **`-0.43 / -0.45 ms`** on `plat-walk-long`, and **`-0.01 / -0.04 ms`** on `platinum`; `heldout_check.sh`
+  passes. Compressed prefix snapshots and sticky-palette `encode_span` (`EXP-0105`) were also prototyped and closed as
+  non-winning on ARMv5.
 - **Estimated upside:** **`1.0–2.0 ms/frame`** on `plat-walk` / `plat-walk-long`, and **`0.3–1.0 ms/frame`** reduced miss
-  overhead on `platinum`.
+  overhead on `platinum` *(achieved `-1.59 ms` on `plat-walk`, `-0.43..-0.45 ms` on `plat-walk-long`, and eliminated the
+  `+0.23 ms` cold-admission overhead on `platinum`)*.
 
 ---
 

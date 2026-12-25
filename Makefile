@@ -230,6 +230,9 @@ $(addprefix $(ARM_OBJ)/,$(SND_COLD_SRCS:.cpp=.o)) $(if $(ARMP_OBJ),$(addprefix $
 # the linker then keeps an earlier object's copy of it inside the hot stretch (+128 bytes there with the key off).
 SND_OS_SRCS := src/noods/core/hle/snd_drv.cpp src/noods/core/hle/snd_shadow.cpp
 $(addprefix $(ARM_OBJ)/,$(SND_OS_SRCS:.cpp=.o)) $(if $(ARMP_OBJ),$(addprefix $(ARMP_OBJ)/,$(SND_OS_SRCS:.cpp=.o))) $(addprefix $(TNS_OBJ)/,$(SND_OS_SRCS:.cpp=.o)): ARM_CXXFLAGS += -Os
+# W1.4 view-match fast prefix replay: cold .palext code compiled at -Os without unwind tables so nothing else moves.
+V35_FAST_SRC := src/video/geom/geom_v35_fast.cpp
+$(addprefix $(ARM_OBJ)/,$(V35_FAST_SRC:.cpp=.o)) $(if $(ARMP_OBJ),$(addprefix $(ARMP_OBJ)/,$(V35_FAST_SRC:.cpp=.o))) $(addprefix $(TNS_OBJ)/,$(V35_FAST_SRC:.cpp=.o)): ARM_CXXFLAGS += $(SND_COLD_FLAGS) -Os -fno-jump-tables
 # (sound/r4) the same flags for the lockstep objects jit_fuzz and jit_mem link (tests/suites/jit_fuzz/jit_fuzz.mk has
 # its own rules for them): at -O3 with unwind tables their cold code took 60,888 of the cold tail's fixed 61,440 bytes
 # at master cf022e0, and the snd-games merge passed it (cold_tail_arm.ld's ASSERT stopped both links)

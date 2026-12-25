@@ -24,6 +24,12 @@ static void revoke(unsigned generation) {
 #include "r3df_raster.c"
 static unsigned key = 1;
 unsigned v35_key(const void *p, unsigned k) { return k == 49 ? key : 0; }
+static unsigned twin, asked;   /* what v35_same answers, and how often it was asked */
+unsigned v35_same(unsigned id, const void *p, unsigned k) {
+    (void)id, (void)p, (void)k;
+    ++asked;
+    return twin;
+}
 static r3d_poly faces[64];
 static r3d_vertex points[256];
 static unsigned fb[49152];
@@ -94,13 +100,13 @@ static void check_backoff(void) {
     key = 2;
     for (int j = 0; j < 4; j++) points[4 * 50 + j].z = 0xffffff;
     r3df_frame(&c, 51, 0);
-    assert(!holdoff && !penalty && scanDelay[1] == 15);
+    assert(!holdoff && !penalty && (scanDelay[1] & 0x7fu) == 15);
     for (int j = 0; j < 4; j++) points[4 * 50 + j].z = 500;
     r3df_frame(&c, 51, 0);
-    assert(scanDelay[1] == 14 && !v35_cached(key));
+    assert((scanDelay[1] & 0x7fu) == 14 && !v35_cached(key));
     key = 1;
     r3df_frame(&c, 51, 0);
-    assert(v35_cached(key) && scanDelay[1] == 14);
+    assert(v35_cached(key) && (scanDelay[1] & 0x7fu) == 14);
 }
 
 /* Traverse more than one batch of reversible edges in both directions.
@@ -153,6 +159,100 @@ static void check_cursor(void) {
     }
 }
 
+/* A new view with a stored view's polygons takes its picture (every hit is compared with the raw scan: V35_VERIFY). */
+static void check_twin(void) {
+    limit = sizeof lease;
+    revoke(7);
+    key = 1;
+    twin = 0;
+    r3df_frame(&c, 51, 0);
+    unsigned hits = v35_hits, admits = v35_admits, stores = v35_stores, n;
+    assert(v35_cached(1) && v35_stored_count() == 1);
+    /* one that is not stored is no twin: the view is drawn and stored as any new one */
+    key = 3;
+    twin = 9;
+    r3df_frame(&c, 51, 0);
+    assert(v35_hits == hits && v35_admits == admits + 1 && v35_owner_of(3) == 3 && v35_stored_count() == 2);
+    key = 2;
+    twin = 1;
+    r3df_frame(&c, 51, 0);
+    assert(v35_hits == hits + 1 && v35_stores == stores + 1 && v35_owner_of(2) == 1 && v35_stored_count() == 2);
+    /* from then on without asking */
+    n = asked;
+    twin = 0;
+    r3df_frame(&c, 51, 0);
+    assert(v35_hits == hits + 2 && asked == n);
+    /* a stored view never becomes another's twin, and an alias cannot own another alias */
+    v35_alias(3, 1);
+    assert(v35_owner_of(3) == 3);
+    v35_alias(4, 2);
+    assert(v35_owner_of(4) == 4);
+    /* cold pause skips picture storing after 52 new views, and wakes up on an unstored revisit */
+    revoke(8);
+    assert(!v35_cached(2) && v35_owner_of(2) == 2 && v35_stored_count() == 0);
+    for (unsigned k = 1; k <= 52; k++) {
+        key = k;
+        r3df_frame(&c, 51, 0);
+        assert(v35_cached(k));
+    }
+    key = 53;
+    r3df_frame(&c, 51, 0);
+    assert(!v35_cached(53));
+    key = 54;
+    r3df_frame(&c, 51, 0);
+    assert(!v35_cached(54));
+    /* revisiting unstored witness 53 wakes picture storing immediately */
+    key = 53;
+    r3df_frame(&c, 51, 0);
+    assert(v35_cached(53) && v35_owner_of(53) == 53);
+    /* forgotten with the pool */
+    revoke(9);
+    key = 2;
+    assert(!v35_cached(2) && v35_owner_of(2) == 2 && v35_stored_count() == 0);
+    r3df_frame(&c, 51, 0);
+    assert(v35_hits == hits + 2 && v35_admits == admits + 55 && v35_owner_of(2) == 2);
+}
+/* A twin whose picture does not suit this frame is no twin: the view stores its own at once and hits from then on. */
+static void check_twin_mismatch(void) {
+    limit = sizeof lease;
+    for (unsigned k = 0; k < 2; k++) {
+        revoke(10 + k);
+        key = 1;
+        twin = 0;
+        r3df_frame(&c, 51, 0);
+        assert(v35_cached(1));
+        unsigned hits = v35_hits, admits = v35_admits;
+        /* the registers differ, then a background texture */
+        if (k) source[0] ^= 3;
+        else edges[1] ^= 5;
+        key = 2;
+        twin = 1;
+        r3df_frame(&c, 51, 0);
+        assert(v35_owner_of(2) == 2 && v35_cached(2) && v35_admits == admits + 1 && v35_hits == hits);
+        r3df_frame(&c, 51, 0);
+        assert(v35_hits == hits + 1);
+        if (k) source[0] ^= 3;
+        else edges[1] ^= 5;
+        key = 1;
+        r3df_frame(&c, 51, 0);
+        assert(v35_hits == hits + 2);
+    }
+    /* an alias goes when its owner's record does (r3df_invalidate drops the records, the pool stays) */
+    revoke(12);
+    key = 1;
+    twin = 0;
+    r3df_frame(&c, 51, 0);
+    key = 2;
+    twin = 1;
+    r3df_frame(&c, 51, 0);
+    assert(v35_owner_of(2) == 1);
+    r3df_invalidate();
+    r3df_frame(&c, 51, 0);
+    unsigned hits = v35_hits;
+    r3df_frame(&c, 51, 0);
+    assert(v35_owner_of(2) == 2 && v35_cached(2) && v35_hits == hits + 1);
+    twin = 0;
+}
 int main(void) {
     assert(!r3df_open(1 << 20));
     for (int i = 0; i < 16; i++) palbuf[i] = i * 0x103;
@@ -202,6 +302,8 @@ int main(void) {
     r3df_frame(&c, 51, 0);
     assert(v35_hits == 21 && v35_admits == 2 && !filled && requests == 3);
     check_backoff();
+    check_twin();
+    check_twin_mismatch();
     r3df_close();
     check_cursor();
     puts("v35_view ok");

@@ -743,6 +743,7 @@ private:
 #ifdef V35_LIVE
 public:
     void replayPrefix35(const void *vp, uint8_t ws, Vertex *vertDst, _Polygon *polyDst, bool preserveTail);
+    void replayPrefixFast35(const void *vp, uint8_t ws, Vertex *vertDst, _Polygon *polyDst);
     void *saveScratch35() const { return recWord[0]; }
 private:
 #endif
