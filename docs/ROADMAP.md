@@ -140,15 +140,21 @@ flowchart TD
      `4.34 ms`), inspect why `dlCloseOpen` (`CPI 17.8`), `tryDlRef` (`CPI 3.9`), and `lazyRun` (`CPI 3.5`) stall so hard on
      data/instruction misses, and size lazy lighting (`EXP-0074`) on today's code. The `GEOMS0=1` probe needs fixing first:
      it closes a build and divides its tables only at `Gpu3D::replay()`, so with no replays (`mkds`) it prints whole-run
-     totals as one build. Close eager builds at each swap (event `0x202`) and divide by swaps; add `directFast` to a kind
-     in `tools/geom/s0cat.py` (today it falls into "other"). The probe counts events, not time: estimate the ms as the
-     unused share of lit normals (`(lit - used) / lit`) times the model ms of `normalCmd` + `lightOfSpec` in the same scene.
+     totals as one build. Close eager builds at each swap (event `0x202`) and fall back to dividing by swaps only when
+     `T.replays == 0` (keeping `T.replays` on lazy/skipped scenes so skipped swaps do not dilute per-build counts); add
+     `directFast` (plus the other eager/DL-cache helpers like `directRun`/`directPass`/`tryDlRef`/`dlCloseOpen`/`gxqClose`/
+     `gxqMaybeOpen`) to kinds in `tools/geom/s0cat.py` (today they fall into "other"). The probe counts events, not time:
+     estimate the ms as the unused share of lit normals (`(lit - used) / lit`) times the model ms of `normalCmd` +
+     `lightOfSpec` in the same scene.
   2. **Shared ARM geometry kernels (reframed `EXP-0070`):** Move the hottest shared integer transform/cull/viewport routines
      (`addVertex`, `addPolygon` fast-inside/cull path, `processVertices`, and/or `directFast` inner command dispatch for MKDS)
-     into ARMv5 assembly. Kernels that touch `Gpu3D` members go in top-level `asm` in a C++ TU, with `.equ` constants taken
-     from `offsetof` in that same TU plus `static_assert`s, as `EXP-0070` did: `GEOM=check` reorders the members, and the
-     standalone `geom_core_arm.S` cannot evaluate `offsetof` (keep it for kernels that only take pointers). Give each
-     kernel its own `.text.<name>` section, or `.palext` until the retrain below.
+     into ARMv5 assembly. Kernels that touch `Gpu3D` members must derive offsets from `offsetof` (with `static_assert`s),
+     because `GEOM=check` inserts `#ifdef GEOM_CHECK` fields into `Gpu3D` and shifts offsets: standalone `geom_core_arm.S`
+     cannot evaluate `offsetof` directly unless fed a generated header (as `src/core/jit/jit_offsets.c` ->
+     `build/gen/jit_offsets.h`, keyed on `GEOM_DEFS`); otherwise keep them in a C++ TU ensuring `.equ` definitions precede
+     any pass-1 assembler expressions (GCC emits bare top-level `asm` before function bodies under `-O2`), and keep
+     `geom_core_arm.S` for pointer-only kernels. Give each kernel its own `.text.<name>` section, or `.palext` until the
+     retrain below (watching `pgo.py`'s 60 KB cold-tail cap).
   3. **Platinum delivery & DL-cache hot-path cuts:** Fix the cold-miss / high-CPI hotspots found in Step 1 (`dlCloseOpen`,
      `tryDlRef`, `lazyRun`, `replayDlRef`/`replayQuads`) without bloating `gpu_3d.o`. Changing their branches invalidates
      `pgo/gpu_3d.gcda`: see Step 5.
@@ -157,10 +163,11 @@ flowchart TD
   5. **Guardrails:** Keep `.bss` delta ~0 and check `build/arm-pgo/nopgo.txt` after every step. New C++ helpers follow PR
      #44's `.palext` TU pattern, which leaves the profile valid. If a rewrite in Steps 2–4 puts `gpu_3d` in `nopgo.txt`, the
      whole module is built without its profile and the bench is not valid: retrain in the same PR (`tools/calib/pgo.py
-     --export`, then restore the committed `pgo/hot_tns.ld`, which the export overwrites, and run `tns_link`), and compare
-     with a base retrained the same way. `nopgo.txt` must be empty before shipping. Verify bit-exactness with `GEOM=check`
-     + `make test SUITE=geom,gx_direct,gx_dma,dl_cache,dl_watch`, and bench as section 5 requires (`games.txt`, `boot.txt`,
-     `scenes.txt`, and `heldout.txt` at `LAYOUT_SEED=0` & `1`).
+     --export`, then restore the committed `pgo/hot_tns.ld`, which the export overwrites, and run `tns_link`—adjusting if
+     retrained `gpu_3d` sizes trip its warm-group/stretch checks, and keeping `.palext` within the 60 KB cold-tail cap
+     `pgo.py` enforces), and compare with a base retrained the same way. `nopgo.txt` must be empty before shipping. Verify
+     bit-exactness with `GEOM=check` + `make test SUITE=geom,gx_direct,gx_dma,dl_cache,dl_watch`, and bench as section 5
+     requires (`games.txt`, `boot.txt`, `scenes.txt`, and `heldout.txt` at `LAYOUT_SEED=0` & `1`).
 - **Estimated upside:** **`~0.4–0.8 ms/frame`** on Platinum (`platinum` & `plat-walk-long`) and **`~2.5–4.5+ ms/frame`** on
   MKDS.
 
@@ -281,18 +288,28 @@ flowchart TD
 
 #### Repo & Build Hygiene
 - **Clean PGO retrain and SRAM re-rank (immediately after W1.2 lands, before Wave 2):** `tools/calib/pgo.py --export` alone
-  only refreshes the counters. It does not rank anything: it writes `pgo/hot_tns.ld` from `src/core/sram/hot_sections.ld` plus
-  the fixed edits in `pgo.py`'s `ordering()`, and `.palext` code stays in the cold tail, in SDRAM. In order:
+  only refreshes the counters. It does not rank anything: it writes `pgo/hot_tns.ld` from `src/core/sram/hot_sections.ld`
+  (filtered through `src/video/r3d/v35_order.sed` when `VIEWCACHE=1`) plus the fixed edits in `pgo.py`'s `ordering()`, and
+  `.palext` code stays in the cold tail, in SDRAM. In order:
   1. **Port the hand-made placement** that exists only in `pgo/hot_tns.ld` to `hot_sections.ld` (or `ordering()`), or the export
-     drops it: `interp_scan_block`/`jit_head` (PR #37), `r3df_palette_slow`, `r3df_p1_z_eqw_arm`, `r3df_pal_blend` and
-     `r3df_p1_z_arm` grouped before `r3df_pal_uniform_arm`, and the `0x6c0` page offset before `r3df_w3_lines_arm`. The byte
-     pads (`. += 168;`, `. += 40;`, `. += 12;`, `. += 208;`, `. += 20;`) are not ported: this is where they retire.
-  2. **Give the candidates their own sections:** move `r3df_pal_lcd_band`, `r3df_pal_edge_lcd_arm` and `r3df_lcd_rows_arm`
-     (W1.3) and the hot W1.2 kernels from the shared `.palext` to `.text.<name>`, so that the linker can place each one.
-  3. **Re-rank** with `tools/speed/sram_rank.sh` (all its scenes, not Platinum alone:
-     [EXP-0109](experiments/EXP-0109-sram-ranked-for-platinum.md) cost MKDS `+3.49 ms`). It rewrites `hot_sections.ld`
-     without the warm groups and the idle-line helpers before the stretch: put them back, with step 1's placement, and
-     update `ordering()` where its expected lines changed.
+     drops it: only `*(.text.interp_scan_block .text.jit_head .text.jit_head.*)` (PR #37). Do **not** port
+     `r3df_palette_slow`, `r3df_p1_z_eqw_arm`, `r3df_pal_blend`/`r3df_p1_z_arm` before `r3df_pal_uniform_arm`, or the `0x6c0`
+     page offset before `r3df_w3_lines_arm` into `hot_sections.ld`: `Makefile` already applies those via `VIEW_ORDER`
+     (`src/video/r3d/v35_order.sed`), and adding them to `hot_sections.ld` without retiring `v35_order.sed` corrupts the
+     generated script with duplicate entries. The byte pads (`. += 168;`, `. += 40;`, `. += 12;`, `. += 208;`, `. += 20;`)
+     are not ported: this is where they retire.
+  2. **Give the candidates their own sections:** move `r3df_pal_lcd_band`, `r3df_pal_edge_lcd_arm`, and each kernel in
+     `src/video/r3d/r3df_lcd_arm.S` (`r3df_lcd_rows_arm`, `r3df_lcd_tokens_arm`, `r3df_lcd_rows_flat_arm`,
+     `r3df_lcd_tokens_flat_arm` currently share one `.section .palext` directive) plus the hot W1.2 kernels from `.palext` to
+     individual `.text.<name>` sections, so `sram_hot.py` (which excludes symbols at/after `nds_cold_begin`) and the linker
+     can place each one.
+  3. **Re-rank** with `tools/speed/sram_rank.sh` using `RUNS=...` over multi-game `tools/calib/run.sh` runs with `AUDIO=1`
+     (`PROFCLOCK=0 AUDIO=1 XT=,pages=1,dlines=1` across Platinum, NSMB, and MKDS—not Platinum alone, which cost MKDS
+     `+3.49 ms` in [EXP-0109](experiments/EXP-0109-sram-ranked-for-platinum.md), and **not** `sram_scenes.txt`'s defaults,
+     which run `spusilent=1` / `turn=0` and would evict SPU code and never execute `r3df_lcd_rows_arm`; include `turn=1` /
+     walk runs if ranking W1.3 LCD kernels). `sram_rank.sh` rewrites `hot_sections.ld` without the warm groups and the
+     idle-line helpers before the stretch: put them back (with Step 1's `interp_scan_block`/`jit_head` placement and keeping
+     the anchor lines `v35_order.sed` matches), and update `ordering()` where its expected lines changed.
   4. **Budget:** the hot stretch is full at 64 KB (`0x10000`, checked by `pgo.py`), so each function promoted evicts another.
      `r3df_pal_edge_arm` frees nothing: it is in a warm group after `nds_hot_end`, in normal memory. List the functions
      evicted (old stretch against the new one) and their cost per game in the PR before keeping the new order.
