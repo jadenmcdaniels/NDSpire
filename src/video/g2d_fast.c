@@ -1407,10 +1407,10 @@ static void g2d_f_emit_direct(const g2d_batch_out *out, g2d_engine *e, int y, in
     g2d_f_emit_strip(out, e, y, h, rows);
 }
 
-#if defined(__arm__) && !defined(G2D_NO_ASM)
-void g2d_turn8_tokens(const uint32_t *row, uint32_t *dst, int pitch, const uint32_t *lut);
-#else
-static void g2d_turn8_tokens(const uint32_t *row, uint32_t *dst, int pitch, const uint32_t *lut)
+#define G2D_EMIT(...) g2d_lcd_emit(__VA_ARGS__, g2d_strip, sizeof g2d_strip[0], g2d_f_emit_direct)
+#if !defined(__arm__) || defined(G2D_NO_ASM)
+
+void g2d_turn8_tokens(const uint32_t *row, uint32_t *dst, int pitch, const uint32_t *lut)
 {
     for (int x = 0; x < 256; x++) {
         int shift = (x & 1) * 16;
@@ -1588,11 +1588,11 @@ G2D_PERLINE int g2d_batch_565_layer(g2d_engine *e, int y_from, int n, const g2d_
 
     /* raster-census: a pure 3D 4-line strip of fb[0] rows waits here for the next one, so that the two go out with
      * g2d_turn8 (one 4-word write-buffer entry per LCD line); an unpaired one goes out as before */
-    uint32_t *lut = NULL;
+    uint32_t *lut = NULL; const int lutn = 1024 - r3df_lcd.lutless;   /* W1.3 (g2d_lcd.c) */
     if (packed && has_3d) {
         lut = packed + LUT565;
-        g2d_touch_lines(lut, 1024 * 4 / 32);
-        for (int i = 0; i < 1024; i++) lut[i] = g2d_rgb6_to_565(packed[R3DF_PALETTE_OFFSET + i]);
+        g2d_touch_lines(lut, lutn * 4 / 32);
+        for (int i = 0; i < lutn; i++) lut[i] = g2d_rgb6_to_565(packed[R3DF_PALETTE_OFFSET + i]);
     }
     int pend_y0 = -1;
     const uint32_t *pend_rows[4] = { 0, 0, 0, 0 };
@@ -1671,17 +1671,17 @@ G2D_PERLINE int g2d_batch_565_layer(g2d_engine *e, int y_from, int n, const g2d_
                                 d3_rows[3] == d3_rows[0] + 768))) {
                     if (pend_y0 >= 0 && pend_y0 + 4 == y0 && (packed || d3_rows[0] == pend_rows[0] + 1024)) {
                         uint32_t *dst = (uint32_t *) (void *) (out->turn_at - (pend_y0 + 7));
-                        if (packed) g2d_turn8_tokens(pend_rows[0], dst, out->turn_pitch_bytes, lut);
+                        if (packed) g2d_lcd_turn8(out, pend_rows[0], dst, lut);
                         else g2d_turn8(pend_rows[0], dst, out->turn_pitch_bytes);
                         g2d_turn8_calls++;
                         pend_y0 = -1;
                     } else {
-                        if (pend_y0 >= 0) g2d_f_emit_direct(out, e, pend_y0, 4, pend_rows, lut);
+                        if (pend_y0 >= 0) G2D_EMIT(out, e, pend_y0, 4, pend_rows, lut);
                         pend_y0 = y0;
                         for (int r = 0; r < 4; r++) pend_rows[r] = d3_rows[r];
                     }
                 } else
-                    g2d_f_emit_direct(out, e, y0, h, d3_rows, lut);
+                    G2D_EMIT(out, e, y0, h, d3_rows, lut);
                 y0 += h;
                 continue;
             }
@@ -1879,7 +1879,7 @@ G2D_PERLINE int g2d_batch_565_layer(g2d_engine *e, int y_from, int n, const g2d_
             g2d_f_emit_single(out, e, y0, pair_d3[0], &g2d_strip[0][G2D_STRIP_PAD]);
         y0 += ph;
     }
-    if (pend_y0 >= 0) g2d_f_emit_direct(out, e, pend_y0, 4, pend_rows, lut);
+    if (pend_y0 >= 0) G2D_EMIT(out, e, pend_y0, 4, pend_rows, lut);
 
     for (int k = 0; k < nb; k++) {
         if (bgs[k].kind == FK_EXT_ID) {

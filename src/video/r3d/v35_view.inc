@@ -21,6 +21,7 @@ static __attribute__((noinline)) unsigned ovl_add(OverlayPatch *p, unsigned key,
     unsigned out = p->used++;
     p->count++;
     p->colors[out] = scan_blend(c, p->lut[key & 255]) | (1u << 26);
+    r3df_lcd_color(out, p->colors[out]);
     p->cache[slot] = (key << 10) | out;
     return out;
 }
@@ -29,7 +30,9 @@ static inline void ovl_patch_id(OverlayPatch *p, uint16_t *dst, unsigned id, uns
     unsigned key = (1u << 18) | (id << 8) | ix;
     unsigned slot = (key * 2654435761u) >> 24;
     unsigned hit = p->cache[slot];
-    *dst = (hit >> 10) == key ? (hit & 1023) : ovl_add(p, key, slot);
+    unsigned token = (hit >> 10) == key ? (hit & 1023) : ovl_add(p, key, slot);
+    *dst = (uint16_t)token;
+    r3df_lcd_put((unsigned)(dst - (uint16_t *)(void *)activeCtx->fb[0]), token);
 }
 
 static void ovl_quad(OverlayPatch *p, const OverlayTile *b, const r3df_tex *t, unsigned sy, uint16_t *dst,
@@ -295,6 +298,10 @@ static void predict() {
     else
         forecast = (Box){0};
 }
+static inline void v35_put(uint16_t *dst, unsigned off, unsigned token) {
+    dst[off] = (uint16_t)token;
+    r3df_lcd_put(off, token);   /* W1.3: r3df_lcd.h */
+}
 static int prepOptional(int t, uint16_t *dst) {
     if (!have) return 0;
     Box a = me.box[me.n];
@@ -343,7 +350,7 @@ static int prepOptional(int t, uint16_t *dst) {
                 unsigned op = optAt[index] & 31;
                 if (op == 1) continue;
                 color |= 1u << 26;
-                dst[y * 256 + x] = actorColor(op ? applyOp(color, op) : color);
+                v35_put(dst, y * 256 + x, actorColor(op ? applyOp(color, op) : color));
             } else
                 color = scan_mod(color, (p->alpha << 18) | 262143);
             optColor[index] = color;
@@ -360,7 +367,7 @@ static void finishOptional(uint16_t *dst) {
                 int ix = y * a.w + x;
                 if (optColor[ix] && !(optAt[ix] & 32) && optAt[ix] != 1) {
                     uint16_t *d = dst + (a.y + y) * 256 + a.x + x;
-                    *d = actorColor(scan_blend(colors[*d], optColor[ix]) | (1u << 26));
+                    v35_put(dst, (unsigned)(d - dst), actorColor(scan_blend(colors[*d], optColor[ix]) | (1u << 26)));
                 }
             }
     }
@@ -562,7 +569,7 @@ static int paint(int t, uint16_t *dst) {
                     (x == xl || x == xr || y == top || y == bot - 1)) {
                     color = edge6[0];
                 }
-                dst[y * 256 + x] = actorColor(color);
+                v35_put(dst, y * 256 + x, actorColor(color));
             }
         }
     }
@@ -859,6 +866,8 @@ static __attribute__((noinline)) int v35_try(const r3d_ctx *c, unsigned cc, unsi
  * scan, while preserving the candidate for normal downstream checks. */
 static void v35_oracle(const r3d_ctx *c, unsigned cc, int cd, unsigned ca, int count) {
     v35_ensure_decoded(c->polys);
+    r3df_lcd_t lcd = r3df_lcd;   /* (the raw scan must not write the picture under test) */
+    r3df_lcd.at = NULL;
     static uint32_t check[256 * 192];
     static r3df_out ref;
     r3d_ctx b = *c;
@@ -881,5 +890,6 @@ static void v35_oracle(const r3d_ctx *c, unsigned cc, int cd, unsigned ca, int c
             abort();
         }
     }
+    r3df_lcd = lcd;
 }
 #endif

@@ -123,7 +123,7 @@ public:
     // geom2 (devices.h nds_core_set_render_ahead): bit k = frame N+2+k will be drawn (0xFFFFFFFF: off); then
     // planGeometry tells the geometry engine, once per frame before it runs, which frames will show its picture
     void setRenderAhead(uint32_t mask) { wantAhead = mask; }
-    void planGeometry();
+    void planGeometry(); void emit3D(); /* W1.3, gpu_emit.cpp */
     struct VideoStats {
         uint32_t frames;        // frames completed
         uint32_t captureFrames; // frames with at least one effective display capture line (DISPCAPCNT on and

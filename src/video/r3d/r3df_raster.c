@@ -2859,6 +2859,9 @@ static void scan_census_print(void) {
 int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
     r3df_init_tables();
     r3df_st.frames++;
+    r3df_lcd.sent = NULL;
+    r3df_lcd.lutless = 0;
+    r3df_lcd.on = 0;
     uint32_t d3 = c->disp3DCnt;
     /* the clear values */
     uint32_t cc = c->clearColor;
@@ -2898,6 +2901,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
 #endif
         if (!result) {
             c->out->palette = 0;
+            r3df_lcd.on = 0;
             result = r3df_scan_frame(c, ccol, cdep, cat, count);
         }
 #else
@@ -2906,6 +2910,8 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
         if (result > 0) {
             framePolys = 0; /* no watch list */
             r3df_st.polys += (uint32_t)count;
+            if (r3df_lcd.on && c->out->palette) { r3df_lcd.sent = r3df_lcd.at; r3df_lcd.lutless = 1024; r3df_lcd.frames++; }
+            r3df_lcd.on = 0;
             return 0; /* every polygon is textured, cached and mode 0 */
         }
         if (result < 0) resetAt = -1 - result;

@@ -253,4 +253,5 @@ const r3df_out *r3df_test_last_out(int *direct);
 #ifdef __cplusplus
 }
 #endif
+#include "r3df_lcd.h"
 #endif

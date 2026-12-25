@@ -795,6 +795,7 @@ static void push_video(void)
     }
     g_core->gpu.setRenderAhead(g_ahead);   /* geom2 */
     g_core->gpu.planGeometry();
+    g_core->gpu.emit3D();                  /* W1.3 */
 }
 extern "C" void nds_core_set_render_ahead(uint32_t mask) { g_ahead = mask; }
 /* draw5: strips sent to the sink, frames whose screens went out as latched after a swap in mid-frame */

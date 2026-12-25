@@ -84,6 +84,23 @@ r3df_pal_edge_arm:
     bne     \mark
 .Lskip\@:
     .endm
+    .macro LCD_MARK add
+    @ W1.3: the edge colour of pixel ip/2 (+ add) into the portrait buffer too. r9 its token.
+    ldr     lr, [sp, #52]             @ pitch in halfwords
+    .if \add
+    add     ip, ip, #2
+    .endif
+    mul     lr, ip, lr
+    ldr     ip, [sp, #48]             @ this row's first pixel, or 0
+    cmp     ip, #0
+    beq     .Lnolcd\@
+    add     lr, lr, ip
+    ldr     ip, [sp, #56]             @ token to RGB565
+    add     ip, ip, r9, lsl #1
+    ldrh    r9, [ip]
+    strh    r9, [lr]
+.Lnolcd\@:
+    .endm
 .Lpair:
     ldmia   r5, {r7,r8}
     orr     ip, r7, r8
@@ -109,6 +126,7 @@ r3df_pal_edge_arm:
     mov     r9, r9, lsr #3
     mov     ip, ip, lsr #1
     strh    r9, [r3, ip]
+    LCD_MARK 0
 .Lsecond:
     tst     r8, #1024
     beq     .Lnext
@@ -130,8 +148,10 @@ r3df_pal_edge_arm:
 .Lmark1:
     sub     ip, r5, r0
     mov     r9, r9, lsr #3
-    add     ip, r3, ip, lsr #1
-    strh    r9, [ip, #2]
+    mov     ip, ip, lsr #1
+    add     lr, r3, ip
+    strh    r9, [lr, #2]
+    LCD_MARK 1
 .Lnext:
     add     r5, r5, #8
     cmp     r5, r6

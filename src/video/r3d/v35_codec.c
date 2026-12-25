@@ -2,6 +2,7 @@
 /* Packed view cursor. Palette indices are stable across all
  * nodes. Each edge holds a reversible XOR in physical cursor coordinates. */
 #include "v35_view.h"
+#include "r3df_lcd.h"
 #include <stddef.h>
 #include <string.h>
 typedef unsigned U;
@@ -522,6 +523,10 @@ int v35_fetch(unsigned id, uint16_t *dst, uint32_t *colors, unsigned *ncolors) {
     if (!s) return 0;
     Edge *work = s->work;
     int a = last, b = id;
+    /* W1.3 (r3df_lcd.h): four rows are one block. Each goes out from the cursor as soon as it is whole, while the
+     * cursor's lines are in the data cache. Only the last one may wrap in it (then from the copy). */
+    if (r3df_lcd_begin())
+        for (U k = 0; k < np; k++) r3df_lcd.lut[k] = r3df_lcd_565(pal[k]);
     /* Every parent predates the child, and all nodes share the root.
   * At most LIM-1 edges. Apply longer paths in bounded batches, with
   * just the final batch copying the cursor into the visible output. */
@@ -546,9 +551,14 @@ int v35_fetch(unsigned id, uint16_t *dst, uint32_t *colors, unsigned *ncolors) {
                     copy16(dst + j, pixels + i, N - j);
                     copy16(dst, pixels + i + N - j, BL + j - N);
                 }
+                if (r3df_lcd.on) {
+                    int back = j & (BL - 1), g = j - back;   /* the block that ends in this one */
+                    if (!back || i >= BL) r3df_lcd_tokens(pixels + i - back, g / 256);
+                }
                 j = adj(j + BL);
             }
         }
+        if (a == b && r3df_lcd.on && (j & (BL - 1))) r3df_lcd_tokens(dst + (j & ~(BL - 1)), (j & ~(BL - 1)) / 256);
     } while (a != b);
     last = id;
     memcpy(colors, pal, 4 * np);

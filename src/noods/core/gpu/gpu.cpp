@@ -259,9 +259,9 @@ __attribute__((noinline)) void Gpu::turnLatch() {
     GpuTurn &t = core->gpuTurn;
     for (int s = 0; s < 2; s++) {
         t.at[s] = (out565 && !stripFn && frameShown == BIT(s)) ? t.want[s] : nullptr;
-        t.atPitch[s] = t.pitch[s];
+        t.atPitch[s] = t.pitch[s]; frameBufOwner[s] |= -(int)r3df_lcd.flat[s]; frame565Gen[s] &= r3df_lcd.flat[s] - 1u; r3df_lcd.flat[s] = 0; // W1.3: the raster wrote over it
     }
-    t.held[0] = t.held[1] = nullptr;
+    t.held[0] = t.held[1] = nullptr; r3df_lcd.at = nullptr; // (W1.3, gpu_emit.cpp)
     g2d_fast_clear_held(core->gpu2D[0].g2dState());
     g2d_fast_clear_held(core->gpu2D[1].g2dState());
     t.skipped[0] = t.skipped[1] = 0;
