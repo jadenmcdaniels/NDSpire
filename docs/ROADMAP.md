@@ -297,48 +297,26 @@ flowchart TD
 - **Opt-in 7b-NearExact** incremental scrolling 3D (Wave 3.1).
 
 #### Repo & Build Hygiene
-- **Clean PGO retrain and SRAM re-rank (immediately after W1.2 lands, before Wave 2):** `tools/calib/pgo.py --export` alone
-  only refreshes the counters. It does not rank anything: it writes `pgo/hot_tns.ld` from `src/core/sram/hot_sections.ld`
-  (filtered through `src/video/r3d/v35_order.sed` when `VIEWCACHE=1`) plus the fixed edits in `pgo.py`'s `ordering()`, and
-  `.palext` code stays in the cold tail, in SDRAM. In order:
-  1. **Port the hand-made placement** that exists only in `pgo/hot_tns.ld` to `hot_sections.ld` (or `ordering()`), or the export
-     drops it: only `*(.text.interp_scan_block .text.jit_head .text.jit_head.*)` (PR #37). Do **not** port
-     `r3df_palette_slow`, `r3df_p1_z_eqw_arm`, `r3df_pal_blend`/`r3df_p1_z_arm` before `r3df_pal_uniform_arm`, or the `0x6c0`
-     page offset before `r3df_w3_lines_arm` into `hot_sections.ld`: `Makefile` already applies those via `VIEW_ORDER`
-     (`src/video/r3d/v35_order.sed`), and adding them to `hot_sections.ld` without retiring `v35_order.sed` corrupts the
-     generated script with duplicate entries. The byte pads (`. += 168;`, `. += 40;`, `. += 12;`, `. += 208;`, `. += 20;`)
-     are not ported: this is where they retire.
-  2. **Give the candidates their own sections:** move `r3df_pal_lcd_band`, `r3df_pal_edge_lcd_arm`, and each kernel in
-     `src/video/r3d/r3df_lcd_arm.S` (`r3df_lcd_rows_arm`, `r3df_lcd_tokens_arm`, `r3df_lcd_rows_flat_arm`,
-     `r3df_lcd_tokens_flat_arm` currently share one `.section .palext` directive) plus the hot W1.2 kernels from `.palext` to
-     individual `.text.<name>` sections, so `sram_hot.py` (which excludes symbols at/after `nds_cold_begin`) and the linker
-     can place each one.
-  3. **Re-rank** with `tools/speed/sram_rank.sh` using `RUNS=...` over multi-game `tools/calib/run.sh` runs with `AUDIO=1`
-     (`PROFCLOCK=0 AUDIO=1 XT=,pages=1,dlines=1` across Platinum, NSMB, and MKDS—not Platinum alone, which cost MKDS
-     `+3.49 ms` in [EXP-0109](experiments/EXP-0109-sram-ranked-for-platinum.md), and **not** `sram_scenes.txt`'s defaults,
-     which run `spusilent=1` / `turn=0` and would evict SPU code and never execute `r3df_lcd_rows_arm`; include `turn=1` /
-     walk runs if ranking W1.3 LCD kernels). `sram_rank.sh` rewrites `hot_sections.ld` without the warm groups and the
-     idle-line helpers before the stretch: put them back (with Step 1's `interp_scan_block`/`jit_head` placement and keeping
-     the anchor lines `v35_order.sed` matches), and update `ordering()` where its expected lines changed.
-  4. **Budget:** the hot stretch is full at 64 KB (`0x10000`, checked by `pgo.py`), so each function promoted evicts another.
-     `r3df_pal_edge_arm` frees nothing: it is in a warm group after `nds_hot_end`, in normal memory. List the functions
-     evicted (old stretch against the new one) and their cost per game in the PR before keeping the new order.
-  5. **Export, check and bench:** `tools/calib/pgo.py --export`, then `tns_link` and the full bench of section 5.
+- **Clean PGO retrain and SRAM re-rank: done ([EXP-0115](experiments/EXP-0115-pgo-retrain-sram-rerank.md)).** At layouts 0 / 1:
+  `platinum` `-0.15 / -0.07 ms`, `plat-walk-long` `-0.15 / -0.11`, `mkds` `-0.32 / -0.32` (inside its band), `nsmb-map`
+  `-0.38 / -0.41`, `nsmb-intro` `-1.10 / -1.51`, `nsmb` unchanged; none of the 26 scenes is slower beyond its band.
+  - The byte pads are gone. Fixed page offsets in `src/core/sram/hot_sections.ld` replace them, so `tools/calib/pgo.py --export`
+    now reproduces `pgo/hot_tns.ld` whole: edit `hot_sections.ld`, never the exported file.
+  - `.palext` (24 KB) did not fit in the calculator's 60 KB cold block and now follows it; the block's size check holds again.
+  - The stretch holds `0xfe1c` of `0x10000` bytes. A function promoted still evicts another.
 - **Populate `docs/bench/scoreboard.csv`:** run `tools/speed/scoreboard.sh` on a clean `main` checkout with the bench ROMs
   and commit the initial `calc-4` rows.
 
 #### Execution Order From Here
-1. **W1.2** — 3D geometry ARM shared kernels (`addVertex`/`addPolygon`/`processVertices`/`directFast`) + Platinum light-frame
-   delivery/DL-cache cuts + MKDS lazy lighting (`~0.4–0.8 ms` Plat, `~2.5–4.5+ ms` MKDS).
-2. **Clean PGO retrain and SRAM re-rank** — port the hand-made placement, give hot `.palext` kernels their own sections,
-   re-rank `hot_sections.ld` within the full 64 KB stretch, then export (steps under "Repo & Build Hygiene"; retires the byte
-   pads).
-3. **W2.1** — Level-3 SRAM masked hardware safety probe on CX II (`EXP-0055`/`0056`), then place `scan_mem`/`jobs[]`, core
+1. **W2.1** — Level-3 SRAM masked hardware safety probe on CX II (`EXP-0055`/`0056`), then place `scan_mem`/`jobs[]`, core
    stack top page (`EXP-0088`), and `g2d` hot state in the 13 free pages (`0.8–1.2 ms` Plat, `1.0–2.5 ms` NSMB/MKDS).
-4. **W2.2 & W2.3** — Remaining native SDK routines + OAM store thunk (`0.4–0.8 ms`), then 3D rasterizer inner-loop polish
+2. **W2.2 & W2.3** — Remaining native SDK routines + OAM store thunk (`0.4–0.8 ms`), then 3D rasterizer inner-loop polish
    (`0.2–0.5 ms`).
-5. **Wave 0** *(parallel, anytime on CX II)* — 3–5 min continuous Platinum hardware run to check steady-state ROM read ms and
+3. **Wave 0** *(parallel, anytime on CX II)* — 3–5 min continuous Platinum hardware run to check steady-state ROM read ms and
    real 396 MHz frame times.
+
+Done: **W1.2** ([EXP-0114](experiments/EXP-0114-geometry-kernels.md)), then the **clean PGO retrain and SRAM re-rank**
+([EXP-0115](experiments/EXP-0115-pgo-retrain-sram-rerank.md)).
 
 ---
 

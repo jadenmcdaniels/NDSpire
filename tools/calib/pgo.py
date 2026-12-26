@@ -54,9 +54,7 @@ def ordering(training, order=BUILD / 'gen/hot_sections_arm.ld', paired=False):
         # Instrumentation expands the cold sound objects. Keep the final 60 KiB assertion intact.
         edit('nds_cold_begin + 0xF000', 'nds_cold_begin + 0x40000', 2)
     else:
-        # GCC merges sendInterrupt and changes the hot set. Keep the stretch within 16 pages.
-        for name in ('_ZN3Spu11decodeAheadEj', 'jit_step_post', '_ZNK3Spu13captureLockedEii'):
-            edit(f'  *(.text.{name})\n', '')
+        # GCC merges sendInterrupt under the profile.
         edit('_ZN11Interpreter13sendInterruptEi.part.0)', '_ZN11Interpreter13sendInterruptEi)')
         # Wave A grew replayDlRef (0x8dc -> 0xda8 B): from a page boundary the replay chain stays within the 0x3000
         # the display-list group may take before the mask kernels (it overflowed from 0xc00 into page four).
@@ -75,6 +73,9 @@ def ordering(training, order=BUILD / 'gen/hot_sections_arm.ld', paired=False):
             anchor = '    *(.text.r3df_mask_w4_arm)\n'
             edit(line, '')
             edit(anchor, anchor + line)
+        else:
+            # With jit.c profiled too (not in the shipped pair) GCC folds jit_step_post into its caller.
+            edit('  *(.text.jit_step_post)\n', '')
     return text
 
 

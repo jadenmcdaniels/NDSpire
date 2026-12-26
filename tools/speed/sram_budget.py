@@ -6,7 +6,8 @@ JIT's counts on, the plugin's pages=1, memlog=1).
 HOT.txt is sram_hot.py's list (no --ld) over the same runs with a budget past the stretch (sram_rank.sh: 160 KB), so
 its chunks past level 2's 16 show. Every candidate page is valued as model ms given back a frame with a miss filled
 from the SRAM in 34 cycles instead of 118 (the calculator probe, FINDINGS Part 28: 3.51 times faster), per scene and
-weighted to the scenes played most (a run named nsmb* 0.4; mkds*, plat*, intro* 0.2 each):
+weighted to the scenes played most (a run named nsmb* 0.4; mkds*, plat*, intro* 0.2 each; several runs of one
+game, turn=0 and turn=1 say, share its weight):
   - the hot stretch's 4 KB chunks in the ranking's order (level 1 maps 1-7, level 2 8-16);
   - each JIT arena's pages from its start: the stubs' copy, then the hot zone (ARM9: level 1 maps 1-2; ARM7);
   - the context's and the Core's pages, labelled by the smallest heap object holding the page (memlog): level 2's
@@ -29,14 +30,14 @@ WEIGHT = (('nsmb', 0.4), ('mkds', 0.2), ('plat', 0.2), ('intro', 0.2))
 if len(sys.argv) < 3:
     sys.exit(__doc__)
 hot, runs = sys.argv[1], sys.argv[2:]
-names = []
+names, games = [], []
 for r in runs:
     b = os.path.basename(r.rstrip('/'))
     n = next((k for k, _ in WEIGHT if b.startswith(k)), None)
-    if n is None or n in names:
-        sys.exit('%s: a run per scene, named mkds*, nsmb*, plat*, intro*' % r)
-    names.append(n)
-W = dict(WEIGHT)
+    if n is None or b in names:
+        sys.exit('%s: runs of different names, each mkds*, nsmb*, plat* or intro*' % r)
+    names.append(b); games.append(n)
+W = {b: dict(WEIGHT)[n] / games.count(n) for b, n in zip(names, games)}
 def wv(d): return sum(W[n] * d.get(n, 0) for n in names)
 
 cand = []   # (kind, index, {scene: ms})
@@ -116,7 +117,7 @@ for c in (9, 7):
 for lab, d in data.items(): cand.append(('data', lab, d))
 
 print('model ms given back a page a frame (a fill from SRAM 34 cycles), weighted (%s); runs %s'
-      % (', '.join('%s %.1f' % (n, W[n]) for n in names), ' '.join(runs)))
+      % (', '.join('%s %.2f' % (n, W[n]) for n in names), ' '.join(runs)))
 for kind in ('stretch', 'zone9', 'zone7'):
     print(kind, ' '.join('%d:%.2f' % (c[1], wv(c[2])) for c in cand if c[0] == kind and c[1] <= 24))
 top = sorted([c for c in cand if c[0] == 'data'], key=lambda c: -wv(c[2]))[:16]

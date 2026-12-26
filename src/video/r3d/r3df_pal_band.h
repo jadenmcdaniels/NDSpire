@@ -60,8 +60,9 @@ static R3DF_LCD_FN void r3df_pal_edges_lcd(const uint32_t *z, const uint32_t *up
 }
 
 /* W1.3 (r3df_lcd.h): a band's four rows into the output, then the edge marking of the rows that now have both
- * neighbours (r3df_pal_frame's loop) into the tokens and the output. */
-static R3DF_LCD_FN void r3df_pal_lcd_band(scan_mem *m, uint32_t (*zr)[256], uint32_t (*pr)[256], uint32_t *out, int start) {
+ * neighbours (r3df_pal_frame's loop) into the tokens and the output. In a section of its own (not .palext): it runs 48
+ * times a picture, so the link order places it (hot_sections.ld). */
+static __attribute__((noinline)) void r3df_pal_lcd_band(scan_mem *m, uint32_t (*zr)[256], uint32_t (*pr)[256], uint32_t *out, int start) {
     uint16_t *const lut = r3df_lcd.lut;
     for (unsigned b = 0; b < 2; b++) {   /* the colours interned since the last band */
         unsigned i = r3df_lcd.n[b], end = palWork->used[b];

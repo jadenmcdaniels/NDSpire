@@ -48,12 +48,15 @@
     nds_small_end = .;
     /* EXP-0102: code added in the fixed block's spare room (scan_join.h NDS_COLD_FN), so that nothing else moves */
     *(.jitcold)
-    *(.palext)
     /* (perf/snd-hle2 4) a fixed 60 KB, as cold_tail_arm.ld: what follows does not move with the cold code's size */
     . = MAX(., nds_cold_begin + 0xF000);
     /* .jitcold did not fit in the room left (sound code compiled without its profile is larger): whole pages more */
     . = nds_cold_begin + ((. - nds_cold_begin + 0xFFF) & ~0xFFF);
     nds_cold_end = .;
+    /* EXP-0115: .palext (24 KB since W1.2's C++ fallbacks) is past the block's spare room: whole pages after it, as in
+       cold_tail_arm.ld, so that the block keeps its fixed 60 KB (tools/calib/pgo.py checks it) */
+    *(.palext)
+    . = nds_cold_end + ((. - nds_cold_end + 0xFFF) & ~0xFFF);
 }
 .data : {
     EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.rodata*)
