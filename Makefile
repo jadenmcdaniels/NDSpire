@@ -149,8 +149,8 @@ SND_COLD_FLAGS := -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-ta
 NOODS_SRCS := $(filter-out $(SND_COLD_SRCS),$(NOODS_SRCS))
 # EXP-0116: SRAM_L3=MASK builds for the on-chip SRAM's level 3 with those of its 13 pages (hex, bit n: sram.c sram_page[35 + n];
 # 1fff: all): the calculator's switch then goes to level 3, and every ARM link takes the hot static data next to the hot
-# stretch (src/core/sram/l3_order.sed, l3_block.ld). 0, the default until tools/sram_probe's sram3_probe has passed on a
-# CX II: level 2, and the link order without the block, which costs level 2 0.1-0.6 ms a frame.
+# stretch (src/core/sram/l3_order.sed, l3_block.ld). 0, the default: level 2, and the link order without the block,
+# which costs level 2 0.1-0.6 ms a frame. tools/sram_probe's sram3_probe says a calculator's mask (1fff on the one it ran on).
 SRAM_L3 ?= 0
 ifneq ($(SRAM_L3),0)
 L3_ORDER := -f src/core/sram/l3_order.sed

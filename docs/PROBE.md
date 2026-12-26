@@ -62,9 +62,14 @@ It never writes 0xA4000000-0xA4007FFF, 0xA402C000-0xA402FFFF, 0xA4035000 or 0xA4
 4. After about 2 minutes it shows how many pages passed. Any key goes back to the OS.
 5. Send `nds4nspire_sram3_probe.txt.tns` (beside the program) to the PC.
 
+Or with no hand on it, while the autotest's server runs there ([CALC-AUTOTEST.md](CALC-AUTOTEST.md); back up first here too):
+`make tns-autotest SRAM_PROBE=1 PGO=1`, `tools/calc_run.sh --update`, `tools/sram_probe/calc_sram3.sh`. The USB part is then the
+server's soft detach; `calc_sram3.sh cable` asks for the cable by hand.
+
 | Line | Meaning |
 |---|---|
 | `K a40xxxxx: N of N known blocks` | the boot loader's data is as in the two dumps; fewer: the page is excluded |
+| `K a40xxxxx: +NNN is other text of the boot loader's` | its console text, which says how the calculator was woken: not a reason to exclude |
 | `H0 a40xxxxx: N words CHANGED BY THE OS` | something writes the page: excluded, never written |
 | `H a40xxxxx: N words CHANGED` | the OS wrote into the held pattern: excluded |
 | `M3 ok` | the mover ran at level 3 with the pages that passed |

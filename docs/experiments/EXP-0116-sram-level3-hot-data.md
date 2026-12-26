@@ -7,13 +7,13 @@ date: 2026-12-26
 branch: sram-level3
 bar: no scene slower beyond its noise band at two layouts, every picture, the PCM and the save states exact, empty nopgo.txt, both stretches <= 0x10000, no level 3 page written on a calculator before the hardware probe has passed it
 predicted: "roadmap W2.1: platinum -0.8..-1.2 ms, NSMB and MKDS -1.0..-2.5 ms (scan_mem / jobs[] 0.6-0.7, core stack 0.25-0.35, g2d 0.11 on Platinum)"
-result: "model, layouts 0 / 1, level 3 against main: platinum -0.77 / -0.72 ms (turn=1 -0.86 / -0.83), plat-walk-long -0.59 / -0.58, nsmb -0.87 / -0.84, mkds -2.72 / -2.80, nsmb-map -2.57 / -2.75; none of 28 scenes slower past its band; pictures, PCM and states exact. Off by default (SRAM_L3=0): the hardware probe has not run on a CX II yet"
+result: "model, layouts 0 / 1, level 3 against main: platinum -0.77 / -0.72 ms (turn=1 -0.86 / -0.83), plat-walk-long -0.59 / -0.58, nsmb -0.87 / -0.84, mkds -2.72 / -2.80, nsmb-map -2.57 / -2.75; none of 28 scenes slower past its band; pictures, PCM and states exact. On a CX II (OS 6.4.0.74) the probe passed all 13 pages, and Platinum at 396 MHz is 0.93 ms a frame faster at turn=1 and 0.90 at turn=0, pictures and sound exact. Off by default (SRAM_L3=0)"
 ---
 
 The CX II's SRAM has 64 pages of 4 KB. Levels 1 and 2 use 35 of them and two for page tables; the OS's first 32 KB, someone's
 small tables, the clock switch's page and the top page are never touched. That leaves 13: 0xA4023000, 0xA4027000-2AFFF,
 0xA4034000 and 0xA4036000-3CFFF (EXP-0055). This experiment prices them, uses them in the mover, and builds the probe that has
-to say on a calculator whether they may be used. **The probe has not run on a CX II yet: the shipped default is still level 2.**
+to say on a calculator whether they may be used. **On one CX II all 13 pages passed, and Platinum runs 0.9 ms a frame faster there. The default is still level 2.**
 
 ## Phase 1: what the pages can give
 
@@ -185,10 +185,47 @@ different. So it checks the known blocks one by one, and watches everything word
 6. **M3**: the mover itself at level 3 on heap pages, with the OS running.
 
 The last line gives the mask for `SRAM_L3`. An excluded page only costs its share. The host stand-in covers every path
-(`tools/sram_probe/host_checks3.sh`, 14 cases with the two dumps).
+(`tools/sram_probe/host_checks3.sh`, 15 cases with the two dumps).
 
-**Not shown:** anything on a calculator. The mask, the speed and the translation costs in a game are open until the probe and
-a level 3 build have run there.
+### As a job, with no hand on the calculator
+
+`make tns-autotest SRAM_PROBE=1` links the probe into the autotest's server, with a mover of its own; `calc_sram3.sh` runs it.
+R, K, H0, W, H and M3 are the same code. The server's start, screen and OS sleep stand in for the message, the countdown and the
+probe's own; its watchdog restarts a probe that hangs. The cable is "pulled" by the server's soft detach, four times in all, and
+the PC lists the folder and sends and deletes a 64 KB file each time it comes back.
+
+## On the calculator
+
+One CX II, OS 6.4.0.74, 2026-12-26, the cable in.
+
+**Run 1** (`ee3cd78`, 288 MHz): 12 of 13 pages, mask 1eff. 0xA4038000 was excluded before any write: the block at +340, alike in both
+dumps, was another. It is the boot loader's console text: "Wakeup Status: wakeupOnKey" in the dumps, "Wakeup Status: \*\*unknown\*\*"
+here. Since then a block that is all text is logged and does not exclude its page, which goes on to H0, W and H.
+
+**Run 2** (`ee3cd78+1e17c230`): **all 13 pages, mask 1fff.**
+
+| Part | Result |
+|---|---|
+| H0, nothing written | 0 words changed: 5 s of OS sleeps, six files, twice 20 s on the USB bus |
+| W | 13 pages, 0 words wrong, each put back |
+| H | 0 words changed: 485 OS sleeps (the 7 pages with noise), then 5,325 with six files and twice 20 s of USB (all 13) |
+| M3 | 48 pages mapped, every page called, read and written through the mapping, the OS's time with it on: 0 wrong; put back unchanged |
+| restore | the pages hold their bytes from before the run |
+
+**Platinum**, 299 frames from the bench's saved state, `clock=set396`, `cache=2M`, `d4c930c` with `SRAM_L3=1fff` and `sram=5` against the
+default build with `sram=2`, the two builds in turn, twice, three runs each time. ms a frame, mean (least to most of 6 runs):
+
+| | level 2 | level 3 | change | model (layouts 0 / 1) |
+|---|---:|---:|---:|---:|
+| turn=1, as the calculator plays | 26.85 (26.76-26.91) | 25.91 (25.87-25.99) | **-0.93** (-3.5 %) | -0.86 / -0.83 |
+| turn=0 | 25.58 (25.47-25.64) | 24.68 (24.59-24.77) | **-0.90** (-3.5 %) | -0.77 / -0.72 |
+
+The slowest 5 % of frames start 1.7 ms (turn=1) and 2.0 ms (turn=0) lower. All 24 runs have the same pictures and sound
+(`top=647658ac all=d7640b25 audio=29c6994f`, as `main` in EXP-0113). No run left a page out.
+
+**Not shown:** another calculator or OS version; the cable pulled by hand, where the OS changes the CPU's clock (the soft detach
+does not; `calc_sram3.sh cable` asks for it); NSMB and MKDS on the calculator; the program itself with its menu, saves and the LCD
+at level 3 (the runs above are the headless runner's, which puts no picture on the LCD); a long session.
 
 ## Reproduce
 
@@ -197,4 +234,5 @@ tools/speed/sram_stage0.py OUT jobs6,jobs13,g2d,stack-off RUN...       # stage 0
 SRAM_L3=1fff ENGINE=core tools/speed/bench.sh LABEL                    # with sram=5 on the scene lines
 make test SUITE=sram_map,sram_map_l2,tns_link
 make -C tools/sram_probe host tns && tools/sram_probe/host_checks3.sh
+make tns-autotest SRAM_PROBE=1 PGO=1 && tools/calc_run.sh --update && tools/sram_probe/calc_sram3.sh   # the server up
 ```

@@ -201,6 +201,12 @@ When the data channel is not answering, `--update` cannot send `restart` over it
 The job `memprobe 1` (add `clock=set396`) runs no game: it times single kinds of memory access (`src/fe/autotest_probe.c`),
 in hundredths of a CPU cycle. `tools/calib/memprobe.sh` runs the same machine code under the speed model.
 
+## The on-chip SRAM's level 3 check
+
+In a server made with `SRAM_PROBE=1`, the job `sram3probe 1` checks the 13 pages of the SRAM's level 3 ([PROBE.md](PROBE.md), section 3).
+Run it with `tools/sram_probe/calc_sram3.sh`, not `calc_run.sh`: it needs the PC's USB traffic while it runs. `sram3probe 0 from=N` gives 1000
+bytes of its log from byte N on. A build made with `SRAM_L3=MASK` has `-l3.MASK` in its name; its jobs ask for level 3 with `sram=5`.
+
 ## Timed jobs
 
 `profclock=0|1|2` with `measure=N` times the frames after N, in CPU cycles: 0 the frame's true time, 1 the logger's

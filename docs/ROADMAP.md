@@ -58,7 +58,7 @@ flowchart TD
     W1B["W1.2: 3D geometry ARM replay, lazy lighting & light-frame audit (re-size; dlcache already on)"]
     W1C["W1.3: Direct SRAM-to-screen 3D emit (done, EXP-0113)"]
     W1D["W1.4: View-cache fast polygon digest & cheaper store (1.0-2.0 ms walks)"]
-    W2A["W2.1: Level-3 SRAM 13 unused pages for hot data (built, EXP-0116; waits for the CX II probe)"]
+    W2A["W2.1: Level-3 SRAM 13 unused pages for hot data (built, EXP-0116; passed on a CX II, -0.9 ms there)"]
     W2B["W2.2: Remaining SDK routines + OAM thunk + 3D inner-loop polish (0.5-1.1 ms)"]
     W3A["W3.1: Shifted-frame incremental 3D - Idea 7b (2.5-5.0+ ms heavy scrolling)"]
     W3B["W3.2: Guest MMU fastmem (0.6-0.7 ms Plat; 1.3 ms NSMB; 1.9 ms MKDS)"]
@@ -221,10 +221,11 @@ flowchart TD
 
 ### Wave 2 — Hardware-Probed SRAM Expansion & Clean Incremental Stackers
 
-#### W2.1 — Level-3 On-Chip SRAM (13 Unused Boot-Loader Pages = 52 KB) for Hot Data (Built: [EXP-0116](experiments/EXP-0116-sram-level3-hot-data.md); Off Until the Probe Has Run)
+#### W2.1 — Level-3 On-Chip SRAM (13 Unused Boot-Loader Pages = 52 KB) for Hot Data (Built: [EXP-0116](experiments/EXP-0116-sram-level3-hot-data.md); Passed on a CX II, Off by Default)
 - **Status:** built and measured in the model, **off by default** (`SRAM_L3=0`). A calculator build uses a page only when it is
   named in `make tns SRAM_L3=MASK`, and the mask comes from the hardware probe `sram3_probe.tns` ([PROBE.md](PROBE.md),
-  section 3). **The probe has not run on a CX II yet**, so nothing is known about the pages' safety there.
+  section 3). **On one CX II all 13 pages passed**, and Platinum is 0.93 ms
+  a frame faster there (`turn=1`, 396 MHz). Off by default.
 - **Measured, model, layouts 0 / 1:** platinum `-0.77 / -0.72 ms` (`turn=1`: `-0.86 / -0.83`), plat-walk-long `-0.59 / -0.58`, NSMB
   `-0.87 / -0.84`, MKDS `-2.72 / -2.80`; none of 28 scenes slower past its band; pictures, sound and save states exact.
 - **What the estimate got wrong:** the three items as whole pages give far less than their miss counts say (`scan_mem` / `jobs[]`
@@ -313,8 +314,9 @@ flowchart TD
   and commit the initial `calc-4` rows.
 
 #### Execution Order From Here
-1. **W2.1, the hardware part** — run `sram3_probe.tns` on a CX II ([PROBE.md](PROBE.md), section 3), build with the mask it
-   prints (`make tns SRAM_L3=MASK`), and time it in a game. The software is done ([EXP-0116](experiments/EXP-0116-sram-level3-hot-data.md)).
+1. **W2.1, what is left** — the pages passed on one CX II and Platinum is `0.93 ms` faster there
+   ([EXP-0116](experiments/EXP-0116-sram-level3-hot-data.md)). Open: the program itself at level 3 in a long session, the cable pulled by
+   hand, NSMB and MKDS on the calculator, and then whether `SRAM_L3=1fff` becomes the default.
 2. **W2.2 & W2.3** — Remaining native SDK routines + OAM store thunk (`0.4–0.8 ms`), then 3D rasterizer inner-loop polish
    (`0.2–0.5 ms`).
 3. **Wave 0** *(parallel, anytime on CX II)* — 3–5 min continuous Platinum hardware run to check steady-state ROM read ms and
@@ -330,7 +332,7 @@ Done: **W1.2** ([EXP-0114](experiments/EXP-0114-geometry-kernels.md)), then the 
 | Experiment | Area | Measured / Sized Upside | Old Reason Stopped | Wave |
 |---|---|---|---|---|
 | [EXP-0013](experiments/EXP-0013-io-row-divsqrt.md) | jit/io | OAM family thunk `~1 ms` (older timings; re-size) | Skipped as Platinum-only | W2.2 |
-| [EXP-0055](experiments/EXP-0055-sram-not-built-stack-zone-level3.md) | sram | 13 unused Level-3 SRAM pages: **built** in `EXP-0116`, off by default | Masked hardware probe built, not yet run on a CX II | W2.1 |
+| [EXP-0055](experiments/EXP-0055-sram-not-built-stack-zone-level3.md) | sram | 13 unused Level-3 SRAM pages: **built** in `EXP-0116`, off by default | Masked hardware probe passed all 13 pages on one CX II | W2.1 |
 | [EXP-0062](experiments/EXP-0062-direct-memory-block-guards.md) | jit | Software per-block base guards: re-sized in `EXP-0111` to `0.09–0.20 ms` Plat mean, `0.31–0.68` NSMB, `0.61–1.16` MKDS (old unit costs) | `1.5 ms` bar | W1.1 (MKDS/NSMB) |
 | [EXP-0067](experiments/EXP-0067-cached-display-list-runs.md) | geom | Cached DMA display-list runs + boxes — **already shipped** (`nds_dlcache`/`nds_dlcull` in `gpu_3d.cpp`, on since v1.0) | Listed in error; already in `main` | Done |
 | [EXP-0070](experiments/EXP-0070-geom-replay-in-assembler.md) | geom | ARM geometry replay `-0.18 ms` Platinum / **`-2.75 ms` MKDS** | `0.8 ms` Platinum stop rule | W1.2 |
