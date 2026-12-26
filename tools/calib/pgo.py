@@ -191,10 +191,9 @@ def check(elf, link, tns=False):
     hot = {name for name, addr in symbols.items() if begin <= addr < end}
     order = (elf.parent / 'hot.ld').read_text()
     named = set(re.findall(r'^  \*\(\.text\.([\w.$]+)\)$', order, re.M))
-    named.remove('jit_io_hot')
     objects = [o for o in link if o.endswith('.o')]
     table = sp.check_output(['arm-none-eabi-objdump', '-t', *objects], text=True)
-    thunks = set(re.findall(r' F \.text\.jit_io_hot\s+\w+ (\S+)', table))
+    thunks = set(re.findall(r' F \.text\.\S*jit_tk_\S*\s+\w+ (\S+)', table))
     cold = set(re.findall(r' F \.text\.unlikely\S*\s+\w+ (\S+)', table))
     require(len(named) > 50 and len(thunks) >= 50, 'Missing hot sections')
     missing = (named | thunks) - hot

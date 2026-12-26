@@ -1,7 +1,7 @@
 # Calculator probes (what to run, what comes back)
 
 These are run by hand on a calculator; nothing deploys them. Build, with the Ndless toolchain on PATH (`. $NSPIRE_TOOLS`): `make probe-tns` (host builds: `make probe-host`).
-Outputs: `build/calc_probe/calc_probe.tns` and `build/sram_probe/sram_probe.tns`.
+Outputs: `build/calc_probe/calc_probe.tns`, `build/sram_probe/sram_probe.tns` and `build/sram_probe/sram3_probe.tns`.
 
 ## 1. calc_probe (default, safe)
 
@@ -49,3 +49,33 @@ is back. If it is there at start, the probe touches nothing and appends `status 
 to the log, whose line before names the step it froze in.
 
 Probe results are recorded in FINDINGS.md (development notes, not public).
+
+## 3. sram3_probe (opt-in, only if you choose; level 3's 13 pages, EXP-0116)
+
+`make -C tools/sram_probe tns` -> `build/sram_probe/sram3_probe.tns`, CX II with OS 6.4.0.74 only. Run it after `sram_probe` has ended
+with `level2 ok`. It says which of the 13 pages 0xA4023000, 0xA4027000-2AFFF, 0xA4034000 and 0xA4036000-3CFFF a build may use.
+It never writes 0xA4000000-0xA4007FFF, 0xA402C000-0xA402FFFF, 0xA4035000 or 0xA403F000.
+
+1. Back up the calculator's documents to the PC. Have a USB cable to the PC at hand, **not plugged in**.
+2. Copy `sram3_probe.tns` to the calculator and open it. Press OK, then no key (to stop: hold ESC during the 5 s countdown).
+3. Plug the cable in when the screen says so. Later it asks to unplug it and plug it in again. Each request waits 60 s.
+4. After about 2 minutes it shows how many pages passed. Any key goes back to the OS.
+5. Send `nds4nspire_sram3_probe.txt.tns` (beside the program) to the PC.
+
+Or with no hand on it, while the autotest's server runs there ([CALC-AUTOTEST.md](CALC-AUTOTEST.md); back up first here too):
+`make tns-autotest SRAM_PROBE=1 PGO=1`, `tools/calc_run.sh --update`, `tools/sram_probe/calc_sram3.sh`. The USB part is then the
+server's soft detach; `calc_sram3.sh cable` asks for the cable by hand.
+
+| Line | Meaning |
+|---|---|
+| `K a40xxxxx: N of N known blocks` | the boot loader's data is as in the two dumps; fewer: the page is excluded |
+| `K a40xxxxx: +NNN is other text of the boot loader's` | its console text, which says how the calculator was woken: not a reason to exclude |
+| `H0 a40xxxxx: N words CHANGED BY THE OS` | something writes the page: excluded, never written |
+| `H a40xxxxx: N words CHANGED` | the OS wrote into the held pattern: excluded |
+| `M3 ok` | the mover ran at level 3 with the pages that passed |
+| `level3 ok: N of 13 pages passed` | the verdict |
+| `mask: SRAM_L3=XXXX` | what to build with: `make tns SRAM_L3=XXXX` |
+
+`level3 no ... (no USB cable was plugged in within 60 s)` only means the USB part did not happen: run it again. If the calculator
+freezes, reset it: a reset puts the SRAM back. The marker `nds4nspire_sram3_probe_running.tns` then stops the next start from
+touching anything, and the log's last line names the step. One pass on one calculator covers that calculator and OS version.

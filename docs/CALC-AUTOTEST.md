@@ -201,6 +201,12 @@ When the data channel is not answering, `--update` cannot send `restart` over it
 The job `memprobe 1` (add `clock=set396`) runs no game: it times single kinds of memory access (`src/fe/autotest_probe.c`),
 in hundredths of a CPU cycle. `tools/calib/memprobe.sh` runs the same machine code under the speed model.
 
+## The on-chip SRAM's level 3 check
+
+In a server made with `SRAM_PROBE=1`, the job `sram3probe 1` checks the 13 pages of the SRAM's level 3 ([PROBE.md](PROBE.md), section 3).
+Run it with `tools/sram_probe/calc_sram3.sh`, not `calc_run.sh`: it needs the PC's USB traffic while it runs. `sram3probe 0 from=N` gives 1000
+bytes of its log from byte N on. A build made with `SRAM_L3=MASK` has `-l3.MASK` in its name; its jobs ask for level 3 with `sram=5`.
+
 ## Timed jobs
 
 `profclock=0|1|2` with `measure=N` times the frames after N, in CPU cycles: 0 the frame's true time, 1 the logger's
@@ -259,7 +265,7 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `clock_wait` | `clock=`: the calculator did not come to that clock in 5 minutes, or Esc was pressed |
 | `clock_changed` | a timed job: the CPU's clock was not the same all the way. The times are no good |
 | `no_clock` | a timed job: the clock is neither 288 nor 396 MHz, or there is no timer to read |
-| `sram_off`, `sram_level2_refused`, `sram_level2_partial` | the job asked for on-chip memory (`sram=`) and did not get it, or not all of it (the `note sram` line says how much was left out: the heap put a page in a megabyte the OS keeps; its times are not those of the full mapping). After a job with it that did not end, the server refuses it until it is started again (`note sram refused`) |
+| `sram_off`, `sram_level2_refused`, `sram_level2_partial`, `sram_level3_refused`, `sram_no_level3` (a build without `SRAM_L3`) | the job asked for on-chip memory (`sram=`) and did not get it, or not all of it (the `note sram` line says how much was left out: the heap put a page in a megabyte the OS keeps; its times are not those of the full mapping). After a job with it that did not end, the server refuses it until it is started again (`note sram refused`) |
 | `core_open_failed` | `nds_core_open` could not allocate `Core` (about 9.3 MB in one contiguous block on 32-bit ARM, beside the ROM `cache=`). The status line prints the largest free block beside the ROM cache. Over the data channel (`by_nn=1`), `calc_run.sh` restarts the server once and retries (`MEM_AGAIN=0` disables it); under `CALC_NN=0` it does not auto-restart. If `mem` still reports `largest` below ~9,500 KB right after a restart even with `own` tiny and plenty of total `free` KB, the OS heap itself is fragmented: close open OS documents or reboot the calculator |
 | `no_memory_dlcache`, `no_memory_geomskip` | timed jobs: the heap had no room for the 3D engine's display-list cache (443 KB) or the geometry skip's recordings (456 KB). The pictures are the same and the frames slower. Over the data channel (`by_nn=1`), the script starts the server again and sends the job once more (`MEM_AGAIN=0`: it does not); when that fails too, give the ROM cache less (`cache=2M`; the default is 4 MB) |
 | `link_busy` | data channel only: a connection to the server's service did not end in time, so the job was not run. Send it again (the same `job_id` is taken) |

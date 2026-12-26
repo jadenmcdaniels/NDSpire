@@ -10,6 +10,11 @@ ifeq ($(PGO)-$(VIEWCACHE)-$(CPU),1-1-block)
 PGO_TNS_OBJ := $(BUILD)/tns/obj$(OBJ_SUFFIX)
 include pgo/profile.mk
 HOT_LD_TNS := pgo/hot_tns.ld
+ifneq ($(L3_ORDER),)
+HOT_LD_TNS := $(BUILD)/gen/hot_tns_l3.ld
+$(shell sed $(L3_ORDER) pgo/hot_tns.ld > $(HOT_LD_TNS).new; \
+        cmp -s $(HOT_LD_TNS).new $(HOT_LD_TNS) || cp $(HOT_LD_TNS).new $(HOT_LD_TNS); rm -f $(HOT_LD_TNS).new)
+endif
 # the counters where the training's dump path names them (GCC keys local functions on it)
 $(PGO_DUMPDIR)%.gcda: pgo/%.gcda
 	@mkdir -p $(@D)

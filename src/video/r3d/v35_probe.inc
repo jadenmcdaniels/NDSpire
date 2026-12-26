@@ -102,7 +102,7 @@ R3DF_INLINE void probeQuad(scan_job *j, int y, unsigned *rowPtr, int L, int R, u
 }
 static __attribute__((noinline)) void evalTrans(scan_mem *m, int n) {
     for (int i = 0; i < n; i++) {
-        scan_job *j = m->jobs + i;
+        scan_job *j = m->job + i;
         if (!(j->flags & SCAN_TRANS)) continue;
         for (unsigned k = 0; k < me.n + have; k++) {
             Box a = me.box[k];

@@ -58,7 +58,7 @@ flowchart TD
     W1B["W1.2: 3D geometry ARM replay, lazy lighting & light-frame audit (re-size; dlcache already on)"]
     W1C["W1.3: Direct SRAM-to-screen 3D emit (done, EXP-0113)"]
     W1D["W1.4: View-cache fast polygon digest & cheaper store (1.0-2.0 ms walks)"]
-    W2A["W2.1: Level-3 SRAM 13 unused pages for hot data + core stack (0.8-1.2 ms; MKDS +2.5 ms)"]
+    W2A["W2.1: Level-3 SRAM 13 unused pages for hot data (built, EXP-0116; passed on a CX II, -0.9 ms there)"]
     W2B["W2.2: Remaining SDK routines + OAM thunk + 3D inner-loop polish (0.5-1.1 ms)"]
     W3A["W3.1: Shifted-frame incremental 3D - Idea 7b (2.5-5.0+ ms heavy scrolling)"]
     W3B["W3.2: Guest MMU fastmem (0.6-0.7 ms Plat; 1.3 ms NSMB; 1.9 ms MKDS)"]
@@ -221,19 +221,19 @@ flowchart TD
 
 ### Wave 2 — Hardware-Probed SRAM Expansion & Clean Incremental Stackers
 
-#### W2.1 — Level-3 On-Chip SRAM (13 Unused Boot-Loader Pages = 52 KB) for Hot Data
-- **Revives:** [EXP-0055](experiments/EXP-0055-sram-not-built-stack-zone-level3.md) (13 unused SRAM pages) +
-  [EXP-0088](experiments/EXP-0088-core-stack-in-sram.md) (core stack in SRAM: **actually built and measured `-0.35 ms`
-  Platinum walk, `-0.97 ms` NSMB, `-2.46 ms` MKDS, zero regressions**, reverted solely for a `0.5 ms` walk bar!).
-- **Why `EXP-0109` does NOT close this:** [EXP-0109](experiments/EXP-0109-sram-ranked-for-platinum.md) only reshuffled the
-  existing 35 code pages (evicting MKDS/NSMB code). Adding up to **13 new pages strictly for hot data** evicts zero code:
-  - 3D `scan_mem` / `jobs[]` ring (`~0.6–0.7 ms` calibrated, from `EXP-0086`),
-  - Core stack top page (`~0.25–0.35 ms` Platinum, `~0.97 ms` NSMB, `~1.7–2.5 ms` MKDS, from `EXP-0088`),
-  - `g2d` hot state (`~0.11 ms`, from `EXP-0109`).
-- **Prerequisite:** CX II hardware safety probe (like [EXP-0056](experiments/EXP-0056-sram-level2-probe-hardware.md)) using a
-  masked watch across file I/O, sleep, and USB audio (since boot-loader pages have power-on noise where whole-page CRC doesn't
-  hold).
-- **Estimated upside:** **`0.8–1.2 ms/frame`** on Platinum (`~1.0–2.5 ms` on NSMB and MKDS).
+#### W2.1 — Level-3 On-Chip SRAM (13 Unused Boot-Loader Pages = 52 KB) for Hot Data (Built: [EXP-0116](experiments/EXP-0116-sram-level3-hot-data.md); Passed on a CX II, Off by Default)
+- **Status:** built and measured in the model, **off by default** (`SRAM_L3=0`). A calculator build uses a page only when it is
+  named in `make tns SRAM_L3=MASK`, and the mask comes from the hardware probe `sram3_probe.tns` ([PROBE.md](PROBE.md),
+  section 3). **On one CX II all 13 pages passed**, and Platinum is 0.93 ms
+  a frame faster there (`turn=1`, 396 MHz). Off by default.
+- **Measured, model, layouts 0 / 1:** platinum `-0.83 / -0.82 ms` (`turn=1`: `-0.92 / -0.92`), plat-walk-long `-0.62 / -0.63`
+  (`turn=1`: `-0.64 / -0.66`), NSMB `-0.90 / -0.89`, MKDS `-3.04 / -3.15`; none of 28 scenes slower past its band; pictures,
+  sound and save states exact.
+- **What the estimate got wrong:** the three items as whole pages give far less than their miss counts say (`scan_mem` / `jobs[]`
+  `-0.21 ms` on Platinum; `g2d` hot state `+0.13`), because a page in a new megabyte costs `0.13 ms` of table walks in every
+  scene. The gain comes from picking the hottest **lines** of all static data and linking them behind the hot code.
+- **The core stack's top page was already on-chip:** [EXP-0088](experiments/EXP-0088-core-stack-in-sram.md) came back before
+  NDSpire 1.0. It gives `0.30 ms` on Platinum, `0.17` on the walk, `0.29` on NSMB and `1.7` on MKDS, and is in every baseline.
 
 #### W2.2 — Remaining Native SDK Routines & OAM Family Thunk
 - **Revives:** [EXP-0102](experiments/EXP-0102-sdk-routines-first-count.md) (stopped after `MIi_CpuSend32` won `-0.50 ms` on
@@ -315,8 +315,9 @@ flowchart TD
   and commit the initial `calc-4` rows.
 
 #### Execution Order From Here
-1. **W2.1** — Level-3 SRAM masked hardware safety probe on CX II (`EXP-0055`/`0056`), then place `scan_mem`/`jobs[]`, core
-   stack top page (`EXP-0088`), and `g2d` hot state in the 13 free pages (`0.8–1.2 ms` Plat, `1.0–2.5 ms` NSMB/MKDS).
+1. **W2.1, what is left** — the pages passed on one CX II and Platinum is `0.93 ms` faster there
+   ([EXP-0116](experiments/EXP-0116-sram-level3-hot-data.md)). Open: the program itself at level 3 in a long session, the cable pulled by
+   hand, NSMB and MKDS on the calculator, and then whether `SRAM_L3=1fff` becomes the default.
 2. **W2.2 & W2.3** — Remaining native SDK routines + OAM store thunk (`0.4–0.8 ms`), then 3D rasterizer inner-loop polish
    (`0.2–0.5 ms`).
 3. **Wave 0** *(parallel, anytime on CX II)* — 3–5 min continuous Platinum hardware run to check steady-state ROM read ms and
@@ -332,14 +333,14 @@ Done: **W1.2** ([EXP-0114](experiments/EXP-0114-geometry-kernels.md)), then the 
 | Experiment | Area | Measured / Sized Upside | Old Reason Stopped | Wave |
 |---|---|---|---|---|
 | [EXP-0013](experiments/EXP-0013-io-row-divsqrt.md) | jit/io | OAM family thunk `~1 ms` (older timings; re-size) | Skipped as Platinum-only | W2.2 |
-| [EXP-0055](experiments/EXP-0055-sram-not-built-stack-zone-level3.md) | sram | 13 unused Level-3 SRAM pages (`~0.8–1.2 ms` data) | Masked hardware probe deferred | W2.1 |
+| [EXP-0055](experiments/EXP-0055-sram-not-built-stack-zone-level3.md) | sram | 13 unused Level-3 SRAM pages: **built** in `EXP-0116`, off by default | Masked hardware probe passed all 13 pages on one CX II | W2.1 |
 | [EXP-0062](experiments/EXP-0062-direct-memory-block-guards.md) | jit | Software per-block base guards: re-sized in `EXP-0111` to `0.09–0.20 ms` Plat mean, `0.31–0.68` NSMB, `0.61–1.16` MKDS (old unit costs) | `1.5 ms` bar | W1.1 (MKDS/NSMB) |
 | [EXP-0067](experiments/EXP-0067-cached-display-list-runs.md) | geom | Cached DMA display-list runs + boxes — **already shipped** (`nds_dlcache`/`nds_dlcull` in `gpu_3d.cpp`, on since v1.0) | Listed in error; already in `main` | Done |
 | [EXP-0070](experiments/EXP-0070-geom-replay-in-assembler.md) | geom | ARM geometry replay `-0.18 ms` Platinum / **`-2.75 ms` MKDS** | `0.8 ms` Platinum stop rule | W1.2 |
 | [EXP-0073](experiments/EXP-0073-denser-block-format.md) | jit | Dead-flag checks & denser blocks (`EXP-0111`: `~0.06–0.08 ms`; block head already 4→2 words) | `2.5 ms` bar; closed by `EXP-0111` | Closed |
 | [EXP-0074](experiments/EXP-0074-geom-lazy-lighting-early-culling.md) | geom | Lazy lighting `~0.23 ms` Platinum / **`0.96 ms` MKDS** | `1.5 ms` bar | W1.2 |
 | [EXP-0086](experiments/EXP-0086-band-pipe.md) | r3d/g2d | Direct SRAM→screen emit: **shipped** in `EXP-0113` (`-0.62..-0.67 ms` Platinum at `turn=0`, `-0.18..-0.25` at `turn=1`) | Old full-band pipe failed; reframed | Done |
-| [EXP-0088](experiments/EXP-0088-core-stack-in-sram.md) | sram | Core stack in SRAM `-0.35 ms` walk, `-0.97` NSMB, **`-2.46` MKDS** | `0.5 ms` walk bar (reverted) | W2.1 |
+| [EXP-0088](experiments/EXP-0088-core-stack-in-sram.md) | sram | Core stack's top page in SRAM: **already shipped** since NDSpire 1.0 (`core_stack.h`) | Listed in error; already in `main` | Done |
 | [EXP-0094](experiments/EXP-0094-tile-depth-groups.md) / [0095](experiments/EXP-0095-indexed-texture-rows.md) | r3d | Tile depth groups / indexed texture rows (`~0.12 ms` each) | Link-shift guard before `.palext` | W2.3 |
 | [EXP-0102](experiments/EXP-0102-sdk-routines-first-count.md) | jit | Unbuilt SDK routines (`MI_SendGXCommandAsync`, etc. `~0.4–0.6 ms`) | `2.0 ms` bar | W2.2 |
 | [EXP-0103](experiments/EXP-0103-guest-mmu-count.md) | jit | Guest MMU `0.59–0.74 ms` Plat, **`1.30` NSMB, `1.87` MKDS** | `1.5 ms` bar + freeze risk | W3.2 |

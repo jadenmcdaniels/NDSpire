@@ -74,8 +74,9 @@ static const char *log_line(void)
 }
 
 /* the settings' value (0 Off, 1 On, 2 Test, 3 On 2, 4 Test 2) as the core's switch (sram.h: 0, 1, 3 TEST, 2 level 2,
- * 4 TEST 2) */
-static int core_value(int v) { return v == 2 ? 3 : v == 3 ? 2 : v; }
+ * 4 TEST 2). EXP-0116: in a build that has level 3's pages (make tns SRAM_L3=MASK) On 2 asks for level 3 (5); refused, the
+ * mover goes down to level 2 by itself */
+static int core_value(int v) { return v == 2 ? 3 : v == 3 ? (sram_has_level3() ? 5 : 2) : v; }
 
 void sram_mode_boot(int esc_held)
 {
@@ -201,7 +202,9 @@ void sram_mode_about_line(char *out, size_t n)
 {
     if (sram_active() && cfg.sram == 2) snprintf(out, n, "TEST, TABLES ONLY");
     else if (sram_active() && cfg.sram == 4) snprintf(out, n, sram_level() == 2 ? "TEST 2, TABLES ONLY" : "TEST (TEST 2 REFUSED)");
-    else if (sram_active() && sram_level() == 2) snprintf(out, n, "ON 2, %u PAGES", (unsigned) sram_pages_on());
+    else if (sram_active() && sram_level() == 3) snprintf(out, n, "ON 3, %u PAGES", (unsigned) sram_pages_on());
+    else if (sram_active() && sram_level() == 2) snprintf(out, n, nds_sram == 5 ? "ON 2 (3 REFUSED), %u PAGES" : "ON 2, %u PAGES",
+                                                          (unsigned) sram_pages_on());
     else if (sram_active() && cfg.sram == 3) snprintf(out, n, "ON (ON 2 REFUSED), %u PAGES", (unsigned) sram_pages_on());
     else if (sram_active()) snprintf(out, n, "ON, %u PAGES", (unsigned) sram_pages_on());
     else if (cfg.sram) snprintf(out, n, strstr(sram_state(), "not a 32-bit") ? "ON, NOT ON THIS MACHINE" : "ON, NOT MAPPED");

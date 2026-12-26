@@ -63,6 +63,25 @@ void suite_run(void)
     CHECK(run("arm-none-eabi-nm " ELF " | grep -q '^00000000 T _start$'") == 0);
     unsigned long hb = sym("nds_hot_begin"), he = sym("nds_hot_end");
     CHECK(hb == 0x1000 && he > hb && he - hb <= 0x10000);   /* (M7 level 2: exact 16 pages = 64 KB) */
+    /* EXP-0116, a build for the SRAM's level 3 (make tns SRAM_L3=MASK): the block after the stretch: its data starts on the
+     * very next 4 KB page (a gap would waste a page, a shared page is left out of the stretch) and lies in the image's
+     * first megabyte with the stretch; every table and array it is there for is in it (ld skips a name that no longer
+     * exists without a word), the raster's array last; the calculator's mover has the pages of the mask, a build
+     * without the block none */
+    unsigned long l3b = sym("nds_l3_begin"), l3d = sym("nds_l3_data"), l3p = sym("nds_l3_pf"), l3e = sym("nds_l3_end");
+    CHECK(!l3b == !l3d && !l3b == !l3p && !l3b == !l3e);
+    if (l3b) {
+        static const char *const in[] = { "g2d_strip", "r3d_recip_table", "_ZN5Gpu3D11paramCountsE", "_ZL6logTab", "k2list",
+            "modLut", "rcp32", "geom_arm_data", "nds_jit_memreg", "_ZN8ExactDiv10recipTableE", "r3df_st", "_ZN3Spu8deferMixEj" };
+        CHECK(l3b >= he && l3b - he < 0x40 && l3d == ((he + 0xFFF) & ~0xFFFul) && l3e < 0x80000);
+        for (unsigned k = 0; k < sizeof in / sizeof in[0]; k++) {
+            unsigned long a = sym(in[k]);
+            if (!(a >= l3d && a < l3p)) printf("tns_link: not in level 3's block: %s (%08lx)\n", in[k], a);
+            CHECK(a >= l3d && a < l3p);
+        }
+        CHECK(sym("pf") == l3p && (l3p & 31) == 0 && l3e - l3p >= 0x14000);
+        CHECK(l3p - l3d <= 0xC000);   /* (13 pages at most: the array's first ones are among them) */
+    }
     /* Keep the idle-line range and its checks in the space between crt0 and the first hot page. */
     unsigned long range = sym("_ZN3Gpu14rangeIdleLinesEjjRjPKjj");
     unsigned long check = sym("_ZZN3Gpu14rangeIdleLinesEjjRjPKjjENKUljE_clEj");
@@ -78,7 +97,7 @@ void suite_run(void)
         }
         fclose(hf);
     }
-    snprintf(cmd, sizeof cmd, "sed -n 's/^  \\*(\\.text\\.\\([A-Za-z0-9_.$]*\\))$/\\1/p' '%s' | grep -v '^jit_io_hot$' "
+    snprintf(cmd, sizeof cmd, "sed -n 's/^  \\*(\\.text\\.\\([A-Za-z0-9_.$]*\\))$/\\1/p' '%s' "
              "> build/tests/tns_link_hot.txt && test -s build/tests/tns_link_hot.txt", hot_order);
     CHECK(run(cmd) == 0);
     /* (nm's 8-digit lower-case addresses compare as strings: mawk has no strtonum) */
@@ -86,16 +105,18 @@ void suite_run(void)
              "($3 in want) && $2 ~ /[tTwW]/ && \"\" $1 >= lo && \"\" $1 < hi {seen[$3] = 1} "
              "END {k = 0; for (w in want) if (w in seen) k++; exit !(n > 50 && k == n)}' build/tests/tns_link_hot.txt -", hb, he);
     CHECK(run(cmd) == 0);
-    /* review-sram1 N5: what the names above cannot see. (1) The thunks' section .text.jit_io_hot (one section for all
-     * of interp_glue.cpp's jit_tk_* functions, named by section): every function the object file has in it lies inside
-     * the stretch (at least 50 of them). (2) A compiler clone (.part.N, .isra.N, .constprop.N) of a listed function,
+    /* review-sram1 N5: what the names above cannot see. (1) The register thunks (interp_glue.cpp's jit_tk_* functions,
+     * taken by one pattern line): every one the object file has lies inside
+     * the stretch (at least 50 of them; EXP-0116, with level 3's block: in the stretch or in the block). (2) A compiler clone (.part.N, .isra.N, .constprop.N) of a listed function,
      * where GCC may move the hot body after a merge: inside the stretch too (sram_hot.py lists a chosen function's
      * clones with it); a .cold part may stay out. Either failing: tools/speed/sram_rank.sh again (TESTING 5). */
+    unsigned long l3c = sym("nds_l3_cold"), l3ce = sym("nds_l3_cold_end");
     snprintf(cmd, sizeof cmd, "f=build/tns/obj-block/src/core/cpu/interp_glue.o; [ -s $f ] || f=build/tns/obj/src/core/cpu/interp_glue.o; "
-             "arm-none-eabi-objdump -t $f | awk '$3 == \"F\" && $4 == \".text.jit_io_hot\" {print $NF}' > build/tests/tns_link_io.txt && "
-             "arm-none-eabi-nm " ELF " | awk -v lo=%08lx -v hi=%08lx 'NR == FNR {want[$1] = 1; n++; next} "
-             "($3 in want) && $2 ~ /[tT]/ && \"\" $1 >= lo && \"\" $1 < hi {seen[$3] = 1} "
-             "END {k = 0; for (w in want) if (w in seen) k++; exit !(n >= 50 && k == n)}' build/tests/tns_link_io.txt -", hb, he);
+             "arm-none-eabi-objdump -t $f | awk '$3 == \"F\" && $4 ~ /^[.]text[.].*jit_tk_/ {print $NF}' > build/tests/tns_link_io.txt && "
+             "arm-none-eabi-nm " ELF " | awk -v lo=%08lx -v hi=%08lx -v clo=%08lx -v chi=%08lx 'NR == FNR {want[$1] = 1; n++; next} "
+             "($3 in want) && $2 ~ /[tT]/ && ((\"\" $1 >= lo && \"\" $1 < hi) || (clo != \"00000000\" && \"\" $1 >= clo && \"\" $1 < chi)) {seen[$3] = 1} "
+             "END {k = 0; for (w in want) if (w in seen) k++; exit !(n >= 50 && k == n)}' build/tests/tns_link_io.txt -",
+             hb, he, l3c, l3ce);
     CHECK(run(cmd) == 0);
     snprintf(cmd, sizeof cmd, "arm-none-eabi-nm " ELF " | awk -v lo=%08lx -v hi=%08lx 'NR == FNR {w = $1; "
              "while (match(w, /\\.(part|isra|constprop)\\.[0-9]+$/)) w = substr(w, 1, RSTART - 1); base[w] = 1; next} "

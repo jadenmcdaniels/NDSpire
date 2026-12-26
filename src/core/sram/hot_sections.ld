@@ -114,7 +114,7 @@
   *(.text.interp_host)
   *(.text._Z11g2dFlushAllP4Corei)
   *(.text._ZN5Gpu3D11writeMtxPopEjj)
-  *(.text.jit_io_hot)
+  *(.text.*jit_tk_*)
   *(.text._ZN3Spu8deferMixEj)
   *(.text._ZN6SndDrv3iowEjij)
   *(.text.g2d_pages_ensure)

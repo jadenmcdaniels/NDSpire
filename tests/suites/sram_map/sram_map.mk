@@ -4,3 +4,4 @@
 SUITE_sram_map_SRCS   := tests/suites/sram_map/sram_map.c src/core/sram/sram.c
 SUITE_sram_map_TARGET := arm
 SUITE_sram_map_INC    := src/core/sram
+SUITE_sram_map_CFLAGS := -DNDS_SRAM_LEVEL3=1   # (EXP-0116; sram_map_l2: the same suite on the mover without it)

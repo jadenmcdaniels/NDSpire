@@ -46,7 +46,8 @@
  *                       instead of NooDS's per-instruction interleave (timing differs from NooDS); a block cache of
  *                       at most N blocks per CPU
  *     sram=N            M7: the hot stretch and the JIT arenas' first pages remapped onto the on-chip SRAM (0 off, the
- *                       default; 1 level 1: 9 pages; 2 level 2: 35 pages; 3 TEST: level 1's tables only, nothing moved; 4 TEST 2: level 2's). Off the calculator the mover runs on a simulated MMU and the
+ *                       default; 1 level 1: 9 pages; 2 level 2: 35 pages; 3 TEST: level 1's tables only, nothing moved; 4 TEST 2: level 2's; 5 level 3: level 2 and
+ *                       up to 13 pages more, sraml3=MASK of them). Off the calculator the mover runs on a simulated MMU and the
  *                       qemu build tells the ARM926 plugin (fastmark=); frames, PCM and states are unchanged.
  *                       sramplan=MASK: what it may take (1 the ARM9 arena's 2 pages, 2 the hot stretch; default 3)
  *                       sramdata=MASK: level 2's data regions (interp_glue.cpp nds_sram_data: 1 ARM9 state, 2 3D engine,
@@ -328,6 +329,7 @@ int sram_active(void) __attribute__((weak));
 void sram_quit(void) __attribute__((weak));
 const char *sram_state(void) __attribute__((weak));
 extern uint32_t nds_sram_data __attribute__((weak));   /* raster-mem: sramdata=MASK (interp_glue.cpp) */
+extern uint32_t nds_sram_l3 __attribute__((weak));     /* sraml3=MASK: level 3's pages allowed (sram.h) */
 extern uint32_t nds_core_pad __attribute__((weak));    /* perf/core-stack: corepad=N (noods_core.cpp new_core) */
 #include "../core/sram/core_stack.h"                     /* perf/core-stack: csmark=N (fe_vblank) */
 static uint32_t cs_mark;
@@ -940,6 +942,7 @@ uint32_t headless_switches(uint8_t *store, int save)
 #ifdef NDS_CPU_BLOCK
     SW(nds_cpu_block); SW(nds_lockstep); SW(nds_cpu_slices); SW(nds_cpu_quantum); SW(nds_cpu_cache_blocks);
     SW(nds_cpu_litfold); SW(nds_mem_log); SW(nds_sram); SW(nds_sram_plan); SW(nds_sram_avoid); SW(nds_sram_data); SW(nds_core_pad);
+    SW(nds_sram_l3);
     SW(nds_core_stack); SW(nds_r3d_rows); SW(nds_cpu_jit); SW(nds_jit_arena_kb); SW(nds_jit_lookaside); SW(nds_jit_la0);
     SW(nds_jit_la2); SW(nds_jit_link); SW(nds_jit_max_recs); SW(nds_jit_native); SW(nds_jit_lockstep); SW(nds_jit_drv);
     SW(nds_jit_x); SW(nds_jit_sdk); SW(nds_jit_swi7); SW(nds_jit_cut); SW(nds_jit_memreg); SW(nds_jit_fmt); SW(nds_jit_io7);
@@ -965,10 +968,12 @@ static const char *memory_missing(uint32_t nomem0)
 /* sram=1|2 asked for and not there: NULL, or why. Without it a job runs slower and says nothing. */
 static const char *sram_missing(void)
 {
-    if (!&nds_sram || !sram_active || !sram_state || (nds_sram != 1 && nds_sram != 2)) return NULL;
+    if (!&nds_sram || !sram_active || !sram_state || (nds_sram != 1 && nds_sram != 2 && nds_sram != 5)) return NULL;
     if (!sram_active()) return "sram_off";
-    if (nds_sram == 2 && strstr(sram_state(), "level 2 refused")) return "sram_level2_refused";
-    return nds_sram == 2 && strstr(sram_state(), "left out") ? "sram_level2_partial" : NULL;   /* (a region's megabyte) */
+    if (nds_sram == 5 && strstr(sram_state(), "level 3 refused")) return "sram_level3_refused";
+    if (nds_sram != 1 && strstr(sram_state(), "level 2 refused")) return "sram_level2_refused";
+    if (nds_sram == 5 && !strstr(sram_state(), "(level 3)")) return "sram_no_level3";   /* (a build without it: SRAM_L3) */
+    return nds_sram != 1 && strstr(sram_state(), "left out") ? "sram_level2_partial" : NULL;   /* (a region's megabyte) */
 }
 #endif
 
@@ -1052,6 +1057,7 @@ int main(int argc, char **argv)
         else if (!strncmp(a, "cpustats=", 9)) nds_cpu_stats_path = a + 9;
         else if (!strncmp(a, "memlog=", 7) && &nds_mem_log) nds_mem_log = atoi(a + 7);   /* M7 sram1: "mem:" lines */
         else if (!strncmp(a, "sram=", 5) && &nds_sram) nds_sram = atoi(a + 5);   /* M7: the on-chip SRAM (level) */
+        else if (!strncmp(a, "sraml3=", 7) && &nds_sram_l3) nds_sram_l3 = (uint32_t) strtoul(a + 7, 0, 0);
         else if (!strncmp(a, "sramplan=", 9) && &nds_sram_plan) nds_sram_plan = (uint32_t) strtoul(a + 9, 0, 0);
         else if (!strncmp(a, "sramavoid=", 10) && &nds_sram_avoid) nds_sram_avoid = (uint32_t) strtoul(a + 10, 0, 0);
         else if (!strncmp(a, "sramdata=", 9) && &nds_sram_data) nds_sram_data = (uint32_t) strtoul(a + 9, 0, 0);

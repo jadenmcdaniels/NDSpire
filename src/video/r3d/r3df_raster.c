@@ -82,7 +82,7 @@ static int ringColStale;        /* a direct frame left the ring's colour words a
 #define ATT_Z 0x10000u          /* attribute bit 16: the pixel's alpha is 0 */
 #define ATT_N 0x20000u          /* attribute bit 17: the pixel's alpha is not 63 */
 
-static r3df_poly pf[2048];
+static _Alignas(32) r3df_poly pf[2048]; int r3df_pf_onchip;   /* (EXP-0116: 1 while its first pages are: sram.c; r3df_scan.h) */
 _Static_assert(sizeof(void *) != 4 || sizeof(r3df_poly) == 40, "r3df_poly: 40 bytes on the calculator (w2 in padding)");
 static uint16_t byBand[2048], active[2048];
 /* Packed draws and conversion never run inside the ordinary band merge.

@@ -248,10 +248,12 @@ def calc_settings(run, test):
     mhz = (int(s.group(4)) or at_open) if s else 0   # (clock 0: no clock register; the open's measured MHz)
     moved = header(run, r"^H on-chip memory: setting (.*?), (\d+) pages moved \(.*?\); (.*)$")
     sram = SRAM.get(moved.group(1)) if moved else None
-    if sram in (1, 2) and not int(moved.group(2)):
+    if sram == 2 and "(level 3)" in moved.group(3):
+        sram = 5   # (EXP-0116: an SRAM_L3 build's On 2 asks for level 3 and runs it unless refused)
+    if sram in (1, 2, 5) and not int(moved.group(2)):
         sram = 0
-    elif sram == 2 and "left out" in moved.group(3):
-        sram = "2 in part"   # (a region in a megabyte the OS keeps: neither of the model's levels)
+    elif sram in (2, 5) and "left out" in moved.group(3):
+        sram = "%d in part" % sram   # (a region in a megabyte the OS keeps: neither of the model's levels)
     elif sram in (2, 4) and "level 2: " in moved.group(3):
         sram -= 1   # (On 2 -> On, Test 2 -> Test)
     return {

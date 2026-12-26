@@ -147,12 +147,22 @@ HOT_LD := src/core/sram/hot_sections.ld
 SND_COLD_SRCS := src/noods/core/hle/snd_drv.cpp src/noods/core/hle/snd_hle.cpp src/noods/core/hle/snd_shadow.cpp
 SND_COLD_FLAGS := -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-merge-constants
 NOODS_SRCS := $(filter-out $(SND_COLD_SRCS),$(NOODS_SRCS))
+# EXP-0116: SRAM_L3=MASK builds for the on-chip SRAM's level 3 with those of its 13 pages (hex, bit n: sram.c sram_page[35 + n];
+# 1fff: all): the calculator's switch then goes to level 3, and every ARM link takes the hot static data next to the hot
+# stretch (src/core/sram/l3_order.sed, l3_block.ld). 0, the default: level 2, and the link order without the block,
+# which costs level 2 0.1-0.6 ms a frame. tools/sram_probe's sram3_probe says a calculator's mask (1fff on the one it ran on).
+SRAM_L3 ?= 0
+ifneq ($(SRAM_L3),0)
+L3_ORDER := -f src/core/sram/l3_order.sed
+L3_DEF   := -DNDS_SRAM_LEVEL3=1
+endif
 HOT_LD_ARM := $(BUILD)/gen/hot_sections_arm.ld
 HOT_LD_TNS := $(BUILD)/gen/hot_sections_tns.ld
 # (made when make reads this file, as cpu.txt below: every ARM link names them; rewritten only when they change)
 $(shell mkdir -p $(BUILD)/gen; for t in arm tns; do o=$(BUILD)/gen/hot_sections_$$t.ld; \
-        { sed $(VIEW_ORDER) -e '$$d' $(HOT_LD); cat src/core/sram/cold_tail_$$t.ld; } > $$o.new; \
-        cmp -s $$o.new $$o || mv -f $$o.new $$o; done)
+        { sed $(VIEW_ORDER) $(L3_ORDER) -e '$$d' $(HOT_LD); cat src/core/sram/cold_tail_$$t.ld; } > $$o.new; \
+        cmp -s $$o.new $$o || mv -f $$o.new $$o; done; \
+        l=$(BUILD)/gen/sram_l3.txt; echo '$(SRAM_L3)' | cmp -s - $$l || echo '$(SRAM_L3)' > $$l)
 # CPU=block (M3a) adds the block interpreter (src/core/cpu, -DNDS_CPU_BLOCK; NooDS's interpreter stays as the oracle,
 # selected at run time with cpu=noods); CPU=noods builds NooDS's interpreter only. Each variant has its own object
 # directory (build/pc/obj, build/pc/obj-block) and the program is relinked when CPU changes (build/<target>/cpu.txt).
@@ -253,6 +263,11 @@ $(filter-out $(CORE_CXX_DEPS:.d=.o),$(wildcard $(CORE_CXX_OBJS))): FORCE
 # Assembly rules do not generate header dependencies.
 $(ARM_OBJ)/src/video/r3d/r3df_scan_arm.o $(if $(ARMP_OBJ),$(ARMP_OBJ)/src/video/r3d/r3df_scan_arm.o) $(TNS_OBJ)/src/video/r3d/r3df_scan_arm.o: src/video/r3d/r3df_scan_job.h
 $(ARM_OBJ)/src/video/r3d/r3df_palette_arm.o $(if $(ARMP_OBJ),$(ARMP_OBJ)/src/video/r3d/r3df_palette_arm.o) $(TNS_OBJ)/src/video/r3d/r3df_palette_arm.o: src/video/r3d/r3df_scan_job.h
+
+# EXP-0116: level 3 of the SRAM mover, only in a build made with SRAM_L3 (the calculator's: mk/tns.mk)
+ARM_L3_OBJS := $(ARM_OBJ)/src/core/sram/sram.o $(if $(ARMP_OBJ),$(ARMP_OBJ)/src/core/sram/sram.o)
+$(ARM_L3_OBJS): private ARM_CFLAGS += $(L3_DEF)
+$(ARM_L3_OBJS): $(BUILD)/gen/sram_l3.txt
 
 # ---- the ARM926 cache-model plugin for qemu-arm (tools/calc_speed/arm926.c, forked in WI-3) ------
 QEMU_PLUGIN_DIR ?= $(HOME)/nspire/build/tools/qemu-plugins/qemu-10.2.1/build

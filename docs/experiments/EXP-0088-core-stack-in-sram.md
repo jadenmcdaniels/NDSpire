@@ -10,6 +10,10 @@ result: walk key on -0.267 ms (A) / -0.352 ms (B, with the Core packing); MKDS -
 source: DEVNOTES "core-stack: the core on its own stack, its top page in the on-chip SRAM: not kept"; FINDINGS Part 74
 ---
 
+> **Later (EXP-0116):** this came back. The core stack (`src/core/sram/core_stack.h`, `cs_run`) with its top page on-chip has been
+> in the program since NDSpire 1.0. In the model of 2026-12-26, taking the page out costs platinum 0.30 ms, plat-walk-long 0.17,
+> nsmb 0.29 and mkds 1.68. The text below is the state at the time.
+
 ## The idea
 
 EXP-0087 priced the stack's hottest page at walk -0.61 / -0.55 ms and MKDS -2.47 / -2.64 if it were in SRAM, but that

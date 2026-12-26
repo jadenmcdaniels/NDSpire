@@ -14,7 +14,7 @@ HOT_LD_ARMP := $(BUILD)/gen/hot_arm_pgo.ld
 # (both end the file; rewritten only when they change, as the other ordering files in the Makefile)
 $(shell mkdir -p $(BUILD)/gen; \
         sed -e 's/PGO_TNS_OBJ/ARMP_OBJ/g; s/PGO_OBJS/ARMP_PGO_OBJS/g; s/TNS_CFLAGS/ARM_CFLAGS/g' pgo/profile.mk > $(ARMP_MK).new; \
-        { sed -e '/perf\/snd-hle2: the cold tail of the calculator/,$$d' pgo/hot_tns.ld; \
+        { sed $(L3_ORDER) -e '/perf\/snd-hle2: the cold tail of the calculator/,$$d' pgo/hot_tns.ld; \
           sed 's|^    nds_small_end = .;$$|&\n    *(.jitcold)|' src/core/sram/cold_tail_arm.ld; } > $(HOT_LD_ARMP).new; \
         for f in $(ARMP_MK) $(HOT_LD_ARMP); do cmp -s $$f.new $$f || cp $$f.new $$f; rm -f $$f.new; done)
 include $(ARMP_MK)
