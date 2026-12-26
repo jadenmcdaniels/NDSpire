@@ -75,19 +75,22 @@ def ordering(training, order=BUILD / 'gen/hot_sections_arm.ld', paired=False):
             edit(anchor, anchor + line)
         if paired:
             # PGO shrinks the hot stretch by ~2 KB vs PGO=0 (Dma::transfer, lazyEnd, interp_glue),
-            # so jit_c_fallback fits back in its trace-searched slot and the spare ~1.3 KB holds
-            # clipPolygonSlow's inner lambda, v35_decode, and jit_head.constprop.0. Placing jit_head
-            # right after scanline355 offsets scanline355's -204 B PGO shrink so the rest of the
-            # trace-searched stretch stays near its cache-set offsets.
+            # so jit_c_fallback fits back in its trace-searched slot while leaving >1 KB of headroom
+            # inside 0x10000 (0xfbe8). Placing jit_head.constprop.0 + v35_decode right after
+            # scanline355 offsets scanline355's -204 B PGO shrink so downstream trace-searched
+            # cache-set offsets stay intact.
             edit('    *(.text.jit_c_fallback)\n', '')
             edit('  *(.text._ZL8g2dGet3dPvi)\n', '  *(.text._ZL8g2dGet3dPvi)\n  *(.text.jit_c_fallback)\n')
             edit('    *(.text.interp_scan_block .text.jit_head .text.jit_head.*)',
                  '    *(.text.interp_scan_block)')
             edit('  *(.text._ZN3Gpu11scanline355Ev)\n',
                  '  *(.text._ZN3Gpu11scanline355Ev)\n  *(.text.jit_head.constprop.0)\n  *(.text.v35_decode)\n')
+            # Keep clipPolygonSlow's inner lambda (1,000 B) right after nds_hot_end rather than
+            # inside the 64 KB stretch: leaves >1 KB spare (0xfbe8 <= 0x10000) while preserving
+            # the exact addresses of the post-stretch helpers (memo_irq etc.) and unlisted tail.
             edit('  KEEP(*(.text.nds_hot_end))\n',
-                 '  *(.text._ZZN5Gpu3D15clipPolygonSlowEiENKUlbiP6VertexS1_E_clEbiS1_S1_)\n'
-                 '  KEEP(*(.text.nds_hot_end))\n')
+                 '  KEEP(*(.text.nds_hot_end))\n'
+                 '    *(.text._ZZN5Gpu3D15clipPolygonSlowEiENKUlbiP6VertexS1_E_clEbiS1_S1_)\n')
         else:
             # With jit.c profiled too (not in the shipped pair) GCC folds jit_step_post into its caller.
             edit('  *(.text.jit_step_post)\n', '')

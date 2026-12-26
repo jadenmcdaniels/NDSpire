@@ -307,8 +307,10 @@ flowchart TD
     now reproduces `pgo/hot_tns.ld` whole: edit `hot_sections.ld`, never the exported file.
   - `.palext` (24 KB) did not fit in the calculator's 60 KB cold block and now follows it; `nds_small_begin` is aligned to
     `0x9dc` on TNS too so `r3df_sp_vals` clears `r3df_side_make`, and the block's size check holds again.
-  - Both stretches stay strictly within `0x10000` (`tns_link` enforces `<= 0x10000`): `PGO=0` holds `0xf98c`, `PGO=1` holds
-    `0xffd0`. A function promoted still evicts another.
+  - Both stretches stay strictly within `0x10000` (`tns_link` enforces `<= 0x10000`): `PGO=0` holds `0xf98c` (1,652 B spare),
+    `PGO=1` holds `0xfbe8` (1,048 B spare), and lenient `PGO=1` builds with stale profiles automatically fall back to a
+    reduced ordering (`hot_stale.ld`, moving `jit_c_fallback` after `nds_hot_end`) so ordinary edits or another GCC version
+    stay within `0x10000`. A function promoted still evicts another.
 - **Populate `docs/bench/scoreboard.csv`:** run `tools/speed/scoreboard.sh` on a clean `main` checkout with the bench ROMs
   and commit the initial `calc-4` rows.
 

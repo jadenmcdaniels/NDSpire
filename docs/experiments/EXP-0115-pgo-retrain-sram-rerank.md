@@ -6,7 +6,7 @@ area: sram
 date: 2026-12-25
 branch: pgo-sram-rerank
 bar: no scene slower beyond its noise band at two layouts, every picture exact, no byte pads, empty nopgo.txt, both PGO=0 and PGO=1 stretches <= 0x10000
-result: "layouts 0 / 1: platinum -0.34 / -0.37 ms (turn=1 -0.29 / -0.32), plat-walk-long -0.32 / -0.36 (turn=1 -0.26 / -0.30), mkds -0.85 / -1.05, nsmb -0.17 / -0.19, nsmb-map -0.84 / -0.99, nsmb-intro -2.13 / -2.33, delve -1.55 / -2.70, cvdos -1.34 / -1.13, jamclown -1.40 / -2.30; none of 28 scenes slower past its band; 31 paired PGO modules (adding r3df_raster, interp_glue, v35_codec, r3df_lcd, g2d_lcd, geom_arm, hle_arm7, cartridge, scan_join); PGO=0 0xf98c and PGO=1 0xffd0 of 0x10000; all byte pads gone"
+result: "layouts 0 / 1: platinum -0.34 / -0.37 ms (turn=1 -0.29 / -0.32), plat-walk-long -0.32 / -0.36 (turn=1 -0.26 / -0.30), mkds -0.85 / -1.05, nsmb -0.17 / -0.19, nsmb-map -0.84 / -0.99, nsmb-intro -2.13 / -2.33, delve -1.55 / -2.70, cvdos -1.34 / -1.13, jamclown -1.40 / -2.30; none of 28 scenes slower past its band; 31 paired PGO modules (adding r3df_raster, interp_glue, v35_codec, r3df_lcd, g2d_lcd, geom_arm, hle_arm7, cartridge, scan_join); PGO=0 0xf98c and PGO=1 0xfbe8 of 0x10000 (1,048 B spare, plus stale-profile fallback); all byte pads gone"
 ---
 
 The roadmap's step between W1.2 and Wave 2. The paired PGO set is expanded from 21 to 31 modules (adding `r3df_raster`,
@@ -60,13 +60,18 @@ Nothing here has been timed on a calculator.
   `test_pgo.py` `Paired.test_pair`). `BlkGlue::page_ptr` and `BlkGlue::tracked` are marked `always_inline` so `LIMIT`'s
   inlining cap does not emit out-of-line calls inside `tlb_compute`. Training runs now cover `platinum` (`turn=1`),
   `plat-walk-long` (`turn=0`, view-cache hits), `nsmb` (`turn=0`), and `mkds` (`turn=1`).
-- **Stretch (both `PGO=0` and `PGO=1` strictly `<= 0x10000`).** 20 functions in, 16 out on the shipped `PGO=1` link (`0xffd0`
-  of `0x10000` bytes). In `src/core/sram/hot_sections.ld`, `jit_c_fallback` (2,420 B) stays after `nds_hot_end` so unprofiled
-  `PGO=0` builds fit at `0xf98c` (`<= 0x10000`, instead of overflowing to `0x1030c`). Under `PGO=1`, `pgo.py`'s `ordering()`
-  restores `jit_c_fallback` into the ~2 KB saved by profiling `Dma::transfer`/`lazyEnd`/`interp_glue`, places
-  `jit_head.constprop.0` + `v35_decode` right after `Gpu::scanline355` (offsetting `scanline355`'s -204 B PGO shrink to keep
-  the trace-searched stretch offsets intact), and appends `Gpu3D::clipPolygonSlow`'s inner lambda (1,000 B, `0.089 ms/KB`) at
-  the tail. `tests/suites/tns_link/tns_link.c` tightens the stretch cap from `0x10400` to `0x10000`.
+- **Stretch (both `PGO=0` and `PGO=1` strictly `<= 0x10000`, with >1 KB headroom and stale-profile fallback).** 19 functions in,
+  16 out on the shipped `PGO=1` link (`0xfbe8` of `0x10000` bytes — 1,048 B spare). In `src/core/sram/hot_sections.ld`,
+  `jit_c_fallback` (2,420 B) stays after `nds_hot_end` so unprofiled `PGO=0` builds fit at `0xf98c` (`<= 0x10000`, instead of
+  overflowing to `0x1030c`). Under `PGO=1`, `pgo.py`'s `ordering()` restores `jit_c_fallback` into the ~2 KB saved by profiling
+  `Dma::transfer`/`lazyEnd`/`interp_glue`, places `jit_head.constprop.0` + `v35_decode` right after `Gpu::scanline355`
+  (offsetting `scanline355`'s -204 B PGO shrink to keep the trace-searched stretch offsets intact), and places
+  `Gpu3D::clipPolygonSlow`'s inner lambda (1,000 B) right after `nds_hot_end` (preserving post-stretch addresses while keeping
+  1,048 B spare inside `0x10000`). If a `PGO=1` lenient build drops one or more profiles via `tools/pgo_cc.sh` (e.g. an edited
+  `dma.cpp` or another GCC version), `mk/tns.mk` (`TNS_PICK_HOT`) automatically writes `build/tns/hot_stale.ld` moving
+  `jit_c_fallback` after `nds_hot_end` (and switching `sendInterrupt` to `.part.0` when `gpu_3d.o` is stale) so the stretch
+  still fits strictly `<= 0x10000` (`0xfa08` with stale `dma.o`, `0xfa4c` with all 31 modules stale). `tests/suites/tns_link/tns_link.c`
+  tightens the stretch cap from `0x10400` to `0x10000` and checks the ordering file recorded in `build/tns/hot_order.txt`.
 - **Byte pads gone.** `. += 168/40/12/208/20/124` are out of `pgo/hot_tns.ld` and `mk/arm-pgo.mk`. Eight lines in
   `hot_sections.ld` now start at a fixed offset in the 4 KB page (one way of the instruction cache), whatever the code before
   them weighs: `r3df_frame` 0xaf0, `skimTrailBeginEv` 0xe40, `lightVectorCmdEj` 0x5ac, `r3df_side_make` 0x400, `interp_drive`
@@ -98,13 +103,12 @@ The exact difference between the two calculator links (`main` vs shipped `PGO=1`
 frame of having the function on chip (gained in the first table, given up in the second), from two runs a game with the audio on
 (Platinum: `turn=1` and `plat-walk-long`).
 
-In (8,036 B):
+In (7,036 B):
 
 | Function | bytes | platinum | nsmb | mkds | largest in any scene (size of the effect) |
 |---|---:|---:|---:|---:|---|
 | `jit_step_post` | 580 | -0.029 | -0.022 | -0.106 | rockwrestler 1.519, mkds 0.096 |
 | `Gpu3D::geomNormalSlow` | 544 | -0.012 | -0.009 | -0.088 | mkds 0.076, nsmb-intro 0.013 |
-| `Gpu3D::clipPolygonSlow` lambda | 1000 | -0.007 | 0 | -0.080 | mkds 0.080 |
 | `r3df_kspan_poly` | 720 | 0 | -0.010 | -0.075 | jamclown 0.081, nsmb-map 0.079 |
 | `jit_c_fallback` | 2420 | -0.011 | -0.009 | -0.022 | delve 1.067, nmap 0.184 |
 | `Gpu3D::addEntry` | 828 | -0.003 | -0.028 | -0.010 | cvdos 0.272, delve 0.267 |

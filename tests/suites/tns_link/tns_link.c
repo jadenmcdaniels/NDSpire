@@ -68,8 +68,19 @@ void suite_run(void)
     unsigned long check = sym("_ZZN3Gpu14rangeIdleLinesEjjRjPKjjENKUljE_clEj");
     unsigned long noop = sym("_ZNK13Gpu3DRenderer11canFastNoopEi");
     CHECK(range && range < noop && noop < hb && (!check || (range < check && check < noop)));
-    CHECK(run("sed -n 's/^  \\*(\\.text\\.\\([A-Za-z0-9_.$]*\\))$/\\1/p' " TNS_HOT_ORDER " | grep -v '^jit_io_hot$' "
-              "> build/tests/tns_link_hot.txt && test -s build/tests/tns_link_hot.txt") == 0);
+    char hot_order[256] = TNS_HOT_ORDER, buf[256];
+    FILE *hf = fopen("build/tns/hot_order.txt", "r");
+    if (hf) {
+        if (fgets(buf, sizeof buf, hf)) {
+            buf[strcspn(buf, "\r\n")] = '\0';
+            FILE *tf = fopen(buf, "r");
+            if (tf) { fclose(tf); strcpy(hot_order, buf); }
+        }
+        fclose(hf);
+    }
+    snprintf(cmd, sizeof cmd, "sed -n 's/^  \\*(\\.text\\.\\([A-Za-z0-9_.$]*\\))$/\\1/p' '%s' | grep -v '^jit_io_hot$' "
+             "> build/tests/tns_link_hot.txt && test -s build/tests/tns_link_hot.txt", hot_order);
+    CHECK(run(cmd) == 0);
     /* (nm's 8-digit lower-case addresses compare as strings: mawk has no strtonum) */
     snprintf(cmd, sizeof cmd, "arm-none-eabi-nm " ELF " | awk -v lo=%08lx -v hi=%08lx 'NR == FNR {want[$1] = 1; n++; next} "
              "($3 in want) && $2 ~ /[tTwW]/ && \"\" $1 >= lo && \"\" $1 < hi {seen[$3] = 1} "
