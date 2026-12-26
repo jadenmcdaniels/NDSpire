@@ -30,7 +30,7 @@ if args and args[0] == '--sizes':
     args = args[2:]
 keep = []
 if args and args[0] == '--keep':
-    keep = [m.group(1) for m in re.finditer(r'^  \*\(\.text\.([A-Za-z0-9_.$]+)\)$', open(args[1]).read(), re.M)]
+    keep = [m.group(1) for m in re.finditer(r'^  \*\(\.text\.([A-Za-z0-9_.$]+|\*jit_tk_\*)\)$', open(args[1]).read(), re.M)]
     args = args[2:]
 budget = int(args[0], 0)
 runs = args[1:]
@@ -99,7 +99,7 @@ if sizes_elf:
 # assembler objects: their functions share one section; jit_stubs.S never (copies run). (perf/layout: spu_arm.S has one
 # section per function now, .text.spu_batch_arm: named like a C function)
 ASM = {}
-SECT_OF = [(re.compile(r'jit_tk_'), '*(.text.jit_io_hot)'),   # interp_glue.cpp JTK: one section for all of them
+SECT_OF = [(re.compile(r'jit_tk_'), '*(.text.*jit_tk_*)'),   # interp_glue.cpp JTK: one line for all of them (EXP-0116)
            (re.compile(r'^_ZL\d+jit_io7_(?!family|thunk)'), '*(.text.jit_io7)')]   # integ/spu: JTK7, the ARM7's (whole)
 # the stubs' originals never run (their copies do); library and assembler functions whose input section is not
 # .text.NAME cannot be placed by name (newlib's, libgcc's, src/platform's shims, the .S kernels)
@@ -126,7 +126,7 @@ class _Skip:
 skip = _Skip()
 cands = [n for n in score if size.get(n, 0) > 0 and not skip.match(n) and (present is None or n in present)
          and n not in tail_placed]
-# M7: a section that holds many functions (SECT_OF: jit_io_hot, every jit_tk_* of interp_glue.cpp) goes in whole, so it
+# M7: a line that takes many functions (SECT_OF: every jit_tk_* of interp_glue.cpp) goes in whole, so it
 # is one unit: all its functions' ms over all its bytes (with --sizes: every function of it in that ELF), placed
 # where its best function would go; its first member stands for it in chosen[] (the others follow it)
 group_size, group_members = {}, {}
@@ -167,8 +167,8 @@ def unit_size(n): return group_size.get(n, size[n])
 def unit_score(n): return score[n + ' (group)'] if n in group_size else score[n]
 cands.sort(key=lambda n: -unit_score(n) / unit_size(n))
 chosen, used = [], 0
-for n in keep:   # (jit_io_hot: the section of the jit_tk_* functions, SECT_OF: they go where it was)
-    group = [c for c in group_size] if n == 'jit_io_hot' else [n]
+for n in keep:   # (the line of the jit_tk_* functions, SECT_OF: they go where it was)
+    group = [c for c in group_size] if n == '*jit_tk_*' else [n]
     for g in group:
         sz = unit_size(g) if g in group_size else size.get(g, 0)
         if not sz or skip.match(g) or g in chosen: continue

@@ -19,13 +19,20 @@
  * pages of 0xA4008000-0xA4021FFF and a second table page 0xA4022000 for the megabytes that come in: the boot loader's
  * bytes, the same in both dumps (RESEARCH.txt 2.3, "second choice"); each is checked against the dumps' CRC-32 before
  * it is used (a page that differs: level 2 is off), saved and put back like level 1's.
+ * Level 3 (nds_sram 5, EXP-0116): the same two mappings with the 13 pages left, 0xA4023000, 0xA4027000-2AFFF, 0xA4034000
+ * and 0xA4036000-3CFFF, or those of them nds_sram_l3 allows. No more megabytes and no more tables: the hot stretch's
+ * mapping goes on past nds_hot_end into the code and the hot static data the linker puts there (the data's pages are
+ * dynamic: copied back at the stop), the dynamic mapping takes more of the Core's and the context's pages. These pages
+ * hold power-on noise in part, different at every start, so there is no checksum of a page to test them against: on the
+ * calculator only pages that tools/sram_probe/sram3_probe.c has watched and written on a CX II are used (SRAM_L3_PROVEN,
+ * 0 until then).
  * Their pages are copied into SRAM pages nothing had written since power-on in two CX II SRAM dumps
  * (handoff-2026-11-09/sram/RESEARCH.txt 2.3: 0xA4030000-33FFF, 0xA4024000-26FFF, 0xA403D000-3EFFF), and each megabyte
  * they are in gets a second-level table (in 0xA402B000, a page of zeros in both dumps) that maps everything else to the
  * same physical memory as before (64 KB pages; 4 KB pages in the 64 KB around the moved ones) and the moved pages to
  * their SRAM copies, with the section's access and cache bits. Everything keeps its address.
  *
- * Writes, all of them: the 9 SRAM pages of sram_page[] and the table page 0xA402B000 (constants: sram_guard is asserted
+ * Writes, all of them (level 1): the 9 SRAM pages of sram_page[] and the table page 0xA402B000 (constants: sram_guard is asserted
  * on them before any write, and run on the addresses a record from a dead run gives), and in the OS's first-level
  * table at 0xA4004000 the entries of at most 3 megabytes, each checked to be a 1:1 section of normal memory
  * (0x10000000-0x13FFFFFF) before it is replaced and to point at our own table before it is put back. Never the rest of
@@ -48,9 +55,19 @@ typedef uint32_t u32;
 typedef uint8_t u8;
 
 int nds_sram;
-/* the switch's values (sram.h): 1 level 1, 2 level 2, 3 TEST (level 1's tables), 4 TEST 2 (level 2's tables) */
+/* the switch's values (sram.h): 1 level 1, 2 level 2, 3 TEST (level 1's tables), 4 TEST 2 (level 2's tables), 5 level 3 */
 #define TABLES_ONLY() (nds_sram == 3 || nds_sram == 4)
-#define WANT_L2() (nds_sram == 2 || nds_sram == 4)
+#define WANT_L2() (nds_sram == 2 || nds_sram == 4 || nds_sram == 5)
+uint32_t nds_sram_l3 = SRAM_L3_ALL;
+#if !NDS_SRAM_LEVEL3
+#define L3_MASK() 0u
+#elif defined(_TINSPIRE)
+#define L3_MASK() (nds_sram_l3 & SRAM_L3_ALL & SRAM_L3_PROVEN)
+#else
+#define L3_MASK() (nds_sram_l3 & SRAM_L3_ALL)
+#endif
+#define IS_L3(level) (NDS_SRAM_LEVEL3 && (level) == 3)
+#define WANT_L3() (nds_sram == 5 && L3_MASK())
 uint32_t nds_sram_avoid;       /* measurement knob (headless sramavoid=MASK): level 2's dynamic regions treated as in a megabyte
                                 * the mover may not take, a bit each in core_regions' order; all of them: refused, as one was before */
 uint32_t nds_sram_plan = 3;   /* measurement knob (headless sramplan=): 1 the ARM9 arena's pages, 2 the hot stretch */
@@ -82,6 +99,8 @@ __attribute__((noinline, noclone, noipa)) void sram_model_mark(uint32_t va, uint
 #define SRAM_SLOTS   7
 #define SRAM_RECORD1 (SRAM_TABLES + 0x800)   /* gpSP's older GPS1 record (its magic word cleared as gpSP does) */
 #define SRAM_MAGIC   0x3253444Eu   /* nds4nspire: "NDS2" (struct sram_record) */
+#define SRAM_MAGIC3  0x3353444Eu   /* "NDS3": NDS2's layout, some of its pages level 3's. Another magic because a build that knows
+                                     * only level 2 would undo it without copying those pages back, over whatever lives there now */
 #define SRAM_MAGIC1  0x3153444Eu   /* "NDS1": a level-1 build's record (gpSP's layout, struct sram_record_g) */
 #define SRAM_MAGIC_GPSP  0x32535047u   /* gpSP r19's "GPS2" */
 #define SRAM_MAGIC_GPSP1 0x31535047u   /* gpSP's older "GPS1" */
@@ -89,7 +108,7 @@ __attribute__((noinline, noclone, noipa)) void sram_model_mark(uint32_t va, uint
 /* The pages nothing had written in either CX II dump, first choice first (RESEARCH.txt 2.3, 7.1: "whole pages
  * nothing has written: 24 25 26 2B 30 31 32 33 3D 3E"; 2B holds the tables). Not 0xA4035000 (the clock switch's), not
  * 0xA403F000 (the top could be a stack's: a guess). (gpSP's list, in gpSP's order.) */
-static const u32 sram_page[SRAM_PAGES] =
+static const u32 sram_page[SRAM_PAGES + SRAM_PAGES3] =
 {
     0xA4030000u, 0xA4031000u, 0xA4032000u, 0xA4033000u,
     0xA4024000u, 0xA4025000u, 0xA4026000u, 0xA403D000u, 0xA403E000u,
@@ -101,7 +120,13 @@ static const u32 sram_page[SRAM_PAGES] =
     0xA4008000u, 0xA4009000u, 0xA400A000u, 0xA400B000u, 0xA400C000u, 0xA400D000u, 0xA400E000u, 0xA400F000u,
     0xA4010000u, 0xA4011000u, 0xA4012000u, 0xA4013000u, 0xA4014000u, 0xA4015000u, 0xA4016000u, 0xA4017000u,
     0xA4018000u, 0xA4019000u, 0xA401A000u, 0xA401B000u, 0xA401C000u, 0xA401D000u, 0xA401E000u, 0xA401F000u,
-    0xA4020000u, 0xA4021000u
+    0xA4020000u, 0xA4021000u,
+    /* level 3: what neither level 1's list nor the boot loader's image covers and no table, clock switch or top page is in.
+     * In both dumps they hold the boot loader's data in some 64-byte blocks (0xA4034000, 36000, 37000 and 3B000 whole) and
+     * power-on noise in the others (0xA4039000 whole): tools/sram_probe/l3_known.py. Never 0xA402C000-0xA402FFFF (someone's
+     * small tables), 0xA4035000 or 0xA403F000 */
+    0xA4023000u, 0xA4027000u, 0xA4028000u, 0xA4029000u, 0xA402A000u, 0xA4034000u,
+    0xA4036000u, 0xA4037000u, 0xA4038000u, 0xA4039000u, 0xA403A000u, 0xA403B000u, 0xA403C000u
 };
 /* level 2's pages as the boot loader leaves them: zlib's CRC-32 of 0xA4008000 + n x 4 KB, n = 0..26 (the 26 pages
  * above, then the table page), the same in two CX II dumps (computed from pocketsnes-nspire's
@@ -131,7 +156,20 @@ static int sram_guard(u32 pa, u32 len)
     for (n = 0; n < SRAM_PAGES; n++)
         if ((pa & ~0xFFFu) == sram_page[n])
             return (pa & ~0xFFFu) != 0xA4035000u;
+    for (n = 0; n < SRAM_PAGES3; n++)   /* (level 3's: only those allowed) */
+        if ((pa & ~0xFFFu) == sram_page[SRAM_PAGES + n])
+            return L3_MASK() >> n & 1;
     return 0;
+}
+/* a page a record may name: read at a boot's undo, never written, so level 3's all count, whatever this run allows (the
+ * run that died was allowed them) */
+static __attribute__((noinline)) int sram_page_known(u32 pa)
+{
+    u32 n;
+    for (n = 0; n < SRAM_PAGES3; n++)
+        if (pa == sram_page[SRAM_PAGES + n])
+            return 1;
+    return sram_guard(pa, 4096);
 }
 int sram_test_guard(uint32_t pa, uint32_t len) { return sram_guard(pa, len); }
 
@@ -150,7 +188,7 @@ static u32 page_crc(const volatile u8 *p)
     }
     return ~c;
 }
-uint32_t sram_test_page(int n) { return n >= 0 && n < SRAM_PAGES ? sram_page[n] : 0; }
+uint32_t sram_test_page(int n) { return n >= 0 && n < SRAM_PAGES + SRAM_PAGES3 ? sram_page[n] : 0; }
 uint32_t sram_test_crc(const void *page) { return page_crc((const volatile u8 *) page); }
 
 
@@ -159,7 +197,7 @@ uint32_t sram_test_crc(const void *page) { return page_crc((const volatile u8 *)
  * the record in the SRAM is only for the next start: this run keeps its own copy in RAM, review-sram1 finding 4.) */
 struct sram_record
 {
-    u32 magic;                   /* nds4nspire: "NDS2" */
+    u32 magic;                   /* nds4nspire: "NDS2"; "NDS3" when level 3's pages are among sram[] */
     u32 sections;                /* megabytes with a coarse table: 1 to SRAM_SECTIONS */
     u32 mb[SRAM_SECTIONS];       /* their first-level entries */
     u32 original[SRAM_SECTIONS]; /* the section descriptors they had */
@@ -170,6 +208,11 @@ struct sram_record
     u32 sum[SRAM_MAP_PAGES];     /* each page's sum when copied */
 };
 _Static_assert(sizeof(struct sram_record) <= 0x200, "two records fit after the three tables");
+/* the record's n-th SRAM page is one its level may have used */
+static int record_page(const struct sram_record *r, u32 n)
+{
+    return r->magic == SRAM_MAGIC3 ? sram_page_known(r->sram[n]) : sram_guard(r->sram[n], 4096);
+}
 /* gpSP r19's record ("GPS2", nspire_sram.c) and a level-1 build's ("NDS1"): the same layout, table i in slot table0 + i */
 struct sram_record_g
 {
@@ -195,26 +238,89 @@ static const u8 d2_pages[] = { 0, 1, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
 #define PLAN(p, t) { sizeof(p), p, sizeof(t), t }
 _Static_assert(sizeof(s2_pages) + sizeof(d2_pages) == SRAM_PAGES && sizeof(s2_pages) <= SRAM_MAP_PAGES &&
                sizeof(d2_slots) <= SRAM_SECTIONS, "level 2 uses every page once");
+/* level 3's (l3_plans): each mapping has level 2's number of pages and its share of those allowed. The hot stretch's gets
+ * all of 0xA4010000-0xA401FFFF, 64 KB in a row at a 64 KB boundary, first: they back a 64 KB piece of it that one table
+ * entry maps (big_chunk) */
+static u8 s3_pages[sizeof(s2_pages) + SRAM_L3_STRETCH], d3_pages[sizeof(d2_pages) + SRAM_PAGES3 - SRAM_L3_STRETCH];
+#define SRAM_BIG 0xA4010000u
+#define BIG_PAGE 17u             /* its index in sram_page[] */
+_Static_assert(sizeof(s3_pages) <= SRAM_MAP_PAGES && sizeof(d3_pages) <= SRAM_MAP_PAGES, "a record holds level 3's plan");
 
 /* nds4nspire: the two mappings */
 struct sram_inst
 {
     const char *name;
-    struct sram_plan plan[2];    /* level 1, level 2 */
+    struct sram_plan plan[3];    /* level 1, level 2, level 3 (its pages: l3_plans) */
     u32 record;                  /* its record's address */
-    int on, tables_only, level;  /* tables_only: TEST (nds_sram 3): the tables, nothing moved; level: 1 or 2 */
+    int on, tables_only, level;  /* tables_only: TEST (nds_sram 3): the tables, nothing moved; level: 1 to 3 */
     struct sram_record live;     /* what it put where, in RAM */
+    u8 use[SRAM_MAP_PAGES];      /* its n-th moved page's SRAM page (an index into sram_page[]): the plan's order, or as
+                                  * big_chunk put them */
     u8 *saved;                   /* its SRAM pages' bytes */
     char state[160];
 };
 static struct sram_inst inst[2] =
 {
-    { "hot stretch", { PLAN(s1_pages, s1_slots), PLAN(s2_pages, s2_slots) }, SRAM_TABLES + 0xC00, 0, 0, 1, { 0 }, 0,
+    { "hot stretch", { PLAN(s1_pages, s1_slots), PLAN(s2_pages, s2_slots), PLAN(s3_pages, s2_slots) }, SRAM_TABLES + 0xC00, 0, 0, 1, { 0 }, { 0 }, 0,
       "hot stretch off" },
-    { "arena", { PLAN(d1_pages, d1_slots), PLAN(d2_pages, d2_slots) }, SRAM_TABLES + 0xE00, 0, 0, 1, { 0 }, 0,
+    { "arena", { PLAN(d1_pages, d1_slots), PLAN(d2_pages, d2_slots), PLAN(d3_pages, d2_slots) }, SRAM_TABLES + 0xE00, 0, 0, 1, { 0 }, { 0 }, 0,
       "arena off" },
 };
-static const struct sram_plan *plan_of(const struct sram_inst *m) { return &m->plan[m->level == 2]; }
+static const struct sram_plan *plan_of(const struct sram_inst *m) { return &m->plan[m->level - 1]; }
+/* how many of level 3's allowed pages mapping k gets (0 the hot stretch, 1 the dynamic one) */
+static u32 l3_share(int k)
+{
+    u32 n, all = 0, s;
+    for (n = 0; n < SRAM_PAGES3; n++)
+        all += L3_MASK() >> n & 1;
+    s = all < SRAM_L3_STRETCH ? all : SRAM_L3_STRETCH;
+    return k == 0 ? s : all - s;
+}
+/* level 3's plans for the pages allowed now; only while neither mapping is on */
+static void l3_plans(void)
+{
+    static const u8 d_own[] = { 0, 1, 9, 10, 11, 12, 13, 14, 15, 16, 33, 34 };   /* (never the hot stretch's) */
+    u32 n, s = 0, d = sizeof(d_own), smax = (u32) sizeof(s2_pages) + l3_share(0);
+    memcpy(d3_pages, d_own, sizeof(d_own));
+    for (n = 0; n < 16 + 7 + SRAM_PAGES3; n++)
+    {
+        /* 0xA4010000-1FFFF, then the rest of level 1's pages, then level 3's */
+        u32 pg = n < 16 ? BIG_PAGE + n : n < 23 ? n - 16 + 2 : SRAM_PAGES + n - 23;
+        if (pg >= SRAM_PAGES && !(L3_MASK() >> (pg - SRAM_PAGES) & 1))
+            continue;
+        if (s < smax) s3_pages[s++] = (u8) pg;
+        else d3_pages[d++] = (u8) pg;
+    }
+    inst[0].plan[2].npages = s;
+    inst[1].plan[2].npages = d;
+}
+/* The SRAM page of each of the pages va[0..pages-1] into use[]: the plan's, in order. Level 3's hot stretch: when a whole
+ * 64 KB piece of the addresses is among them, 0xA4010000-0xA401FFFF go to it in order, and one 64 KB entry can map it: the
+ * CPU's few translation entries then hold 16 pages of code and data in one (in the model 0.1-0.7 ms a frame against 4 KB
+ * entries: EXP-0116). Where the piece lies depends on where the program was loaded; none: 4 KB entries. Returns the
+ * piece's address, or ~0. */
+static u32 big_chunk(const struct sram_plan *p, const u32 *va, u32 pages, u8 *use)
+{
+    u32 n, k, at = ~0u, next = 0;
+    int whole = NDS_SRAM_LEVEL3 && p->npages >= 16;
+    for (n = 0; n < 16 && whole; n++)
+        whole = p->page[n] == BIG_PAGE + n;
+    for (n = 0; n < pages && whole && at == ~0u; n++)
+        if (!(va[n] & 0xFFFFu))
+        {
+            u32 seen = 0;
+            for (k = 0; k < pages; k++)
+                if ((va[k] & ~0xFFFFu) == va[n])
+                    seen |= 1u << (va[k] >> 12 & 15);
+            if (seen == 0xFFFFu)
+                at = va[n];
+        }
+    if (at != ~0u)
+        next = 16;
+    for (n = 0; n < pages; n++)
+        use[n] = at != ~0u && (va[n] & ~0xFFFFu) == at ? (u8) (BIG_PAGE + (va[n] >> 12 & 15)) : p->page[next++];
+    return at;
+}
 static u32 slot_addr(u32 k) { return k < 3 ? SRAM_TABLES + k * 0x400 : SRAM_TABLES2 + (k - 3) * 0x400; }
 static int is_slot(u32 t)
 {
@@ -234,8 +340,17 @@ static int plan_uses_b(const struct sram_plan *p)
 }
 static u8 *saved_tables;         /* the table page's bytes: saved by the first mapping of a run, back with the last */
 static u8 *saved_tables2;        /* level 2's table page: saved by the first mapping using it, back with the last */
-static int l2_refused;           /* level 2 was refused in this run (its reason in l2_why): level 1 is used */
-static char l2_why[160];
+static int level_cap = 3;        /* the highest level not refused in this run (the reason in why, for level why_level) */
+static int why_level = 2;
+static char why[160];
+/* the level the switch asks for, and what is left of it after this run's refusals */
+static int asked_level(void) { return WANT_L3() ? 3 : WANT_L2() ? 2 : 1; }
+static int want_level(void) { int l = asked_level(); return l < level_cap ? l : level_cap; }
+static void refused(int level, const char *state)
+{
+    why_level = level;
+    snprintf(why, sizeof(why), "%s", state);
+}
 static int exit_set;
 static char state_text[520] = "sram: off";
 
@@ -406,7 +521,7 @@ static void sim_live_to_sram(const struct sram_record *r, u32 which)
 {
     u32 n;
     for (n = 0; n < r->pages && n < SRAM_MAP_PAGES; n++)
-        if ((which >> n & 1) && sram_guard(r->sram[n], 4096))
+        if ((which >> n & 1) && record_page(r, n))
             memcpy(SB(r->sram[n]), (const void *) (uintptr_t) r->va[n], 4096);
 }
 /* nds4nspire, simulated MMU: a page copied back holds the same bytes as the code that ran from its SRAM copy, and on the
@@ -475,7 +590,7 @@ static u32 undo_rec(const struct sram_record *r, volatile u32 *srec, int copy_ba
             int in = 0;
             for (i = 0; i < r->sections && i < SRAM_SECTIONS; i++)
                 in |= (put >> i & 1) && r->va[n] >> 20 == r->mb[i];
-            if ((which >> n & 1) && in && !(r->va[n] & 0xFFFu) && sram_guard(r->sram[n], 4096))
+            if ((which >> n & 1) && in && !(r->va[n] & 0xFFFu) && record_page(r, n))
             {
                 memcpy((void *) (uintptr_t) r->va[n], SB(r->sram[n]), 4096);
                 sim_code_back(r->va[n]);   /* (nds4nspire: simulated MMU only) */
@@ -522,7 +637,7 @@ static void put_back(struct sram_inst *m)
     dcache_clean_flush();
     if (m->saved)
         for (n = 0; n < m->live.pages && n < plan_of(m)->npages; n++)
-            memcpy(SB(sram_page[plan_of(m)->page[n]]), m->saved + n * 4096, 4096);
+            memcpy(SB(sram_page[m->use[n]]), m->saved + n * 4096, 4096);
     if (!others_on(m) && saved_tables)
         memcpy(SB(SRAM_TABLES), saved_tables, 4096);
     if (plan_uses_b(plan_of(m)) && !on_using_b(other_of(m)) && saved_tables2)
@@ -545,14 +660,19 @@ static void put_back(struct sram_inst *m)
 
 /* exit() by any other way than sram_quit(), and the abort path: the mappings and the bytes back, no file calls (the
  * marker stays: the next start turns the setting off). */
+static void tell_raster(void);
 static void at_exit(void)
 {
     int k;
     for (k = 1; k >= 0; k--)
         if (inst[k].on)
         {
-            undo(&inst[k], 0, 0);
+            /* (EXP-0116: level 3's hot static data goes back with what was written there: exit()'s other handlers may
+             * still read it; the arena's and the Core's pages do not matter any more) */
+            if (NDS_SRAM_LEVEL3 && k == 0 && inst[k].live.dynamic) undo(&inst[k], 1, inst[k].live.dynamic);
+            else undo(&inst[k], 0, 0);
             inst[k].on = 0;      /* (before put_back: the table page goes back with the last one) */
+            tell_raster();
             put_back(&inst[k]);
         }
 }
@@ -635,7 +755,7 @@ static void marker_remove(void)
 }
 
 /* nds4nspire: the lists the mover writes, checked once (constants: on the calculator this folds away) */
-static int sram_check_lists(void)
+static int sram_check_lists(const struct sram_plan *p)
 {
     u32 n;
     if (!sram_guard(SRAM_TABLES, 4096) || !sram_guard(SRAM_TABLES2, 4096))
@@ -643,7 +763,20 @@ static int sram_check_lists(void)
     for (n = 0; n < SRAM_PAGES; n++)
         if (!sram_guard(sram_page[n], 4096))
             return 0;
+    for (n = 0; NDS_SRAM_LEVEL3 && n < p->npages; n++)
+        if (p->page[n] >= SRAM_PAGES + SRAM_PAGES3 || !sram_guard(sram_page[p->page[n]], 4096))
+            return 0;
     return 1;
+}
+
+/* level 3: base is in one of its pages the plan uses */
+static int l3_in_plan(const struct sram_plan *p, u32 base)
+{
+    u32 n;
+    for (n = 0; n < p->npages; n++)
+        if (p->page[n] >= SRAM_PAGES && sram_page[p->page[n]] == (base & ~0xFFFu))
+            return 1;
+    return 0;
 }
 
 /* nds4nspire level 2: the boot loader's pages a mapping is about to use still hold what the dumps hold (nothing has
@@ -705,8 +838,22 @@ static int regions_free(const u32 *table, const struct sram_inst *o, const sram_
     return kept;
 }
 
-/* gpSP's sram_enable for one mapping. 0 = on; else off (its state says why). nds4nspire: level 1 or 2's plan. */
+/* gpSP's sram_enable for one mapping. 0 = on; else off (its state says why). nds4nspire: the level's plan. */
 uint32_t sram_map_gen;
+static const char *const level_text[3] = { "", " (level 2)", " (level 3)" };
+#define SRAM_REGIONS (NDS_SRAM_LEVEL3 ? 16 : 12)   /* at most regions of the dynamic mapping */
+/* EXP-0116: whether the first whole page of the raster's polygon array, the block's last item, is on-chip: it then holds the
+ * packed frame's jobs too (r3df_scan.h). The frames are the same either way */
+static void tell_raster(void)
+{
+    const struct sram_inst *m = &inst[0];
+    u32 n, pf = ((u32) (uintptr_t) nds_l3_pf + 0xFFF) & ~0xFFFu, on = 0;
+    if (!NDS_SRAM_LEVEL3 || !&r3df_pf_onchip)
+        return;
+    for (n = 0; m->on && nds_l3_pf && n < m->live.pages && n < SRAM_MAP_PAGES; n++)
+        on |= m->live.va[n] == pf;
+    r3df_pf_onchip = (int) on;
+}
 static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregions, int tables_only, int level)
 {
     u32 *table = first_level();
@@ -719,13 +866,15 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
     const struct sram_plan *p;
     int first = !others_on(m), first_b, wrote_marker = 0;
     u32 flip_n[SRAM_SECTIONS], flip_orig[SRAM_SECTIONS], flip_seen[SRAM_SECTIONS], flips_ok = 1;
-    sram_region_t usable[12];
-    u32 left_kb = 0, left_mb = 0;
+    sram_region_t usable[SRAM_REGIONS];
+    u32 left_kb = 0, left_mb = 0, big;
 
     if (m->on)
         return 0;
     sram_map_gen++;   /* (review-sram1 N4: made or refused, the JIT asks again) */
-    m->level = level == 2 ? 2 : 1;
+    m->level = level;
+    if (IS_L3(level) && first)
+        l3_plans();
     p = plan_of(m);
     first_b = plan_uses_b(p) && !on_using_b(o);
     if (sram_tainted)
@@ -752,14 +901,23 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
         snprintf(m->state, sizeof(m->state), "%s off: the SRAM is mapped %08lx", m->name, (unsigned long) se);
         return -1;
     }
-    if (!sram_check_lists())
+    /* (EXP-0116: and never an SRAM page the other mapping is using, whatever the two levels) */
+    for (n = 0; NDS_SRAM_LEVEL3 && n < p->npages && o->on && !tables_only; n++)
+        for (i = 0; i < o->live.pages && i < SRAM_MAP_PAGES; i++)
+            if (o->live.sram[i] == sram_page[p->page[n]])
+            {
+                snprintf(m->state, sizeof(m->state), "%s off: page %08lx is the other mapping's", m->name,
+                         (unsigned long) o->live.sram[i]);
+                return -1;
+            }
+    if (!sram_check_lists(p))
     {
         snprintf(m->state, sizeof(m->state), "%s off: a page of the list is not allowed", m->name);
         return -1;
     }
-    if (m == &inst[1] && m->level == 2 && nregions <= 12)
+    if (m == &inst[1] && m->level >= 2 && nregions <= SRAM_REGIONS)
     {
-        nregions = regions_free(table, o, regions, nregions, usable, 12, &left_kb, &left_mb);
+        nregions = regions_free(table, o, regions, nregions, usable, SRAM_REGIONS, &left_kb, &left_mb);
         regions = usable;
     }
     pages = sram_pick(regions, nregions, p->npages, p->ntables, va, &dyn, mb, &sections);
@@ -768,6 +926,7 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
         snprintf(m->state, sizeof(m->state), "%s off: nothing to move (%d regions)", m->name, nregions);
         return -1;
     }
+    big = big_chunk(p, va, pages, m->use);
     for (i = 0; i < sections; i++)
     {
         int theirs = 0;
@@ -782,7 +941,8 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
         checked[i] = table[mb[i]];
     }
     /* No table of the OS's (or of another program's mover: gpSP's tables are in the same page) in the pages used;
-     * (nds4nspire) our other mapping's own entries excepted; level 2: none in 0xA4008000-0xA4022FFF either. */
+     * (nds4nspire) our other mapping's own entries excepted; level 2: none in 0xA4008000-0xA4022FFF either; level 3: none in its
+     * pages. */
     for (i = 0; i < 4096; i++)
     {
         u32 e = table[i], base;
@@ -793,7 +953,8 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
             ours |= o->live.mb[n] == i && (e & 0xFFFFFC00u) == o->live.table[n] && (e & 3) == 1;
         base = e & ((e & 3) == 1 ? 0xFFFFFC00u : 0xFFFFF000u);
         if (!ours && ((base >= 0xA4024000u && base < 0xA4034000u) || (base >= 0xA403D000u && base < 0xA403F000u) ||
-                      (m->level == 2 && base >= 0xA4008000u && base < 0xA4023000u)))
+                      (m->level >= 2 && base >= 0xA4008000u && base < 0xA4023000u) ||
+                      (IS_L3(m->level) && l3_in_plan(p, base))))
         {
             snprintf(m->state, sizeof(m->state), "%s off: entry %03lx has a table at %08lx%s", m->name, (unsigned long) i,
                      (unsigned long) base, (u32) (e & 0xFFFFF000u) == SRAM_TABLES ? " (gpSP's? start gpSP once)" : "");
@@ -808,7 +969,7 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
             return -1;
         }
     /* nds4nspire level 2: the boot loader's pages to be used are as the dumps have them */
-    if (m->level == 2)
+    if (m->level >= 2)
     {
         u32 bad = l2_not_as_dumped(p, first_b);
         if (bad)
@@ -887,7 +1048,7 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
         for (n = 0; n < 2; n++)
         {
             u32 *w = (u32 *) (void *) (saved_tables + inst[n].record - SRAM_TABLES);
-            if (w[0] == SRAM_MAGIC || w[0] == SRAM_MAGIC1)
+            if (w[0] == SRAM_MAGIC || w[0] == SRAM_MAGIC1 || w[0] == SRAM_MAGIC3)
                 w[0] = 0;
         }
     }
@@ -898,8 +1059,8 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
         sum[n] = page_sum((const volatile u32 *) (uintptr_t) va[n]);
         if (tables_only)
             continue;
-        memcpy(m->saved + n * 4096, SB(sram_page[p->page[n]]), 4096);
-        memcpy(SB(sram_page[p->page[n]]), (const void *) (uintptr_t) va[n], 4096);
+        memcpy(m->saved + n * 4096, SB(sram_page[m->use[n]]), 4096);
+        memcpy(SB(sram_page[m->use[n]]), (const void *) (uintptr_t) va[n], 4096);
     }
     r->magic = 0;
     if (first)
@@ -913,16 +1074,16 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
         for (chunk = 0; chunk < 16; chunk++)
         {
             u32 chunk_va = (mb[i] << 20) + chunk * 0x10000;
-            int small = 0;
-            for (n = 0; n < pages; n++)
+            int small = 0, whole = chunk_va == big && !tables_only;   /* (the 64 KB in a row: one entry, 16 times) */
+            for (n = 0; n < pages && !whole; n++)
                 small |= (va[n] & ~0xFFFFu) == chunk_va;
             for (k = 0; k < 16; k++)
             {
                 u32 page_va = chunk_va + k * 4096;
-                u32 pa = small ? base + (page_va & 0xFF000u) : base + (chunk_va & 0xF0000u);
-                for (n = 0; n < pages && !tables_only; n++)
+                u32 pa = whole ? SRAM_BIG : small ? base + (page_va & 0xFF000u) : base + (chunk_va & 0xF0000u);
+                for (n = 0; n < pages && !tables_only && !whole; n++)
                     if (va[n] == page_va)
-                        pa = sram_page[p->page[n]];
+                        pa = sram_page[m->use[n]];
                 pt[chunk * 16 + k] = page_entry(pa, section, small);
             }
         }
@@ -933,25 +1094,28 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
     for (n = 0; n < pages; n++)
     {
         l->va[n] = va[n];
-        l->sram[n] = tables_only ? 0 : sram_page[p->page[n]];
+        l->sram[n] = tables_only ? 0 : sram_page[m->use[n]];
         l->sum[n] = sum[n];
     }
     l->sections = sections;
     l->pages = tables_only ? 0 : pages;
     l->dynamic = tables_only ? 0 : dyn;
     l->magic = SRAM_MAGIC;
+    for (n = 0; NDS_SRAM_LEVEL3 && n < l->pages; n++)
+        if (m->use[n] >= SRAM_PAGES)
+            l->magic = SRAM_MAGIC3;
     for (i = 0; i < sections; i++) { r->mb[i] = l->mb[i]; r->original[i] = l->original[i]; r->table[i] = l->table[i]; }
     for (n = 0; n < l->pages; n++) { r->va[n] = l->va[n]; r->sram[n] = l->sram[n]; r->sum[n] = l->sum[n]; }
     r->sections = l->sections;
     r->pages = l->pages;
     r->dynamic = l->dynamic;
-    r->magic = SRAM_MAGIC;
+    r->magic = l->magic;
     /* nds4nspire (review-sram1 finding 9, S2-4): one word of each megabyte's first moved page's SRAM copy flipped
      * through the SRAM's own address, read through the page's own address after the switch (a megabyte whose switch
      * did not take reads it unflipped: the SDRAM's word), then put back through the page's address */
     for (i = 0; i < sections && !tables_only; i++)
         if (flip_n[i] < pages)
-            S(sram_page[p->page[flip_n[i]]])[0] = ~flip_orig[i];
+            S(sram_page[m->use[flip_n[i]]])[0] = ~flip_orig[i];
     dcache_clean_flush();
     /* The domain from the section (bits 8-5); bit 4 set, as the ARM926 wants. */
     for (i = 0; i < sections; i++)
@@ -972,7 +1136,7 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
     /* Through the moved pages' own addresses now: the SRAM, with their bytes (the arena's pages too: nothing ran since
      * the copy). TEST: every page still its own. */
     for (n = 0; n < pages; n++)
-        if (lookup(va[n]) != (tables_only ? va[n] : sram_page[p->page[n]]) ||
+        if (lookup(va[n]) != (tables_only ? va[n] : sram_page[m->use[n]]) ||
             page_sum((const volatile u32 *) (uintptr_t) va[n]) != sum[n] || (sram_test_flags & 1) || !flips_ok)
             break;
     if (n < pages)
@@ -989,13 +1153,14 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
     }
     if (tables_only)
         snprintf(m->state, sizeof(m->state), "%s TEST: the tables for %lu pages (%lu MB), nothing moved%s", m->name,
-                 (unsigned long) pages, (unsigned long) sections, m->level == 2 ? " (level 2)" : "");
+                 (unsigned long) pages, (unsigned long) sections, level_text[m->level - 1]);
     else
         snprintf(m->state, sizeof(m->state), "%s on: %lu KB from %08lx, %lu MB%s", m->name, (unsigned long) pages * 4,
-                 (unsigned long) va[0], (unsigned long) sections, m->level == 2 ? " (level 2)" : "");
+                 (unsigned long) va[0], (unsigned long) sections, level_text[m->level - 1]);
     if (left_kb)
         snprintf(m->state + strlen(m->state), sizeof(m->state) - strlen(m->state), "; %lu KB left out: the megabyte %03lx",
                  (unsigned long) left_kb, (unsigned long) left_mb);
+    tell_raster();
     return 0;
 }
 
@@ -1022,11 +1187,12 @@ static void map_off(struct sram_inst *m)
         if (!(dyn >> n & 1))
         {
             code++;
-            if (page_sum(S(sram_page[plan_of(m)->page[n]])) != page_sum((const volatile u32 *) (uintptr_t) va[n]) ||
+            if (page_sum(S(sram_page[m->use[n]])) != page_sum((const volatile u32 *) (uintptr_t) va[n]) ||
                 (sram_test_flags & 2))
                 changed++;
         }
     m->on = 0;
+    tell_raster();
     if (skipped)
     {
         /* nds4nspire (finding 4): an entry that is not ours any more was left as it is: our tables and copies may still
@@ -1051,7 +1217,7 @@ static void map_off(struct sram_inst *m)
         snprintf(m->state, sizeof(m->state), m->tables_only ? "%s was on (TEST, tables only), put back"
                                                             : "%s was on (%lu KB from %08lx%s), put back, unchanged",
                  m->name, (unsigned long) pages * 4, (unsigned long) (pages ? va[0] : 0),
-                 m->level == 2 ? ", level 2" : "");
+                 IS_L3(m->level) ? ", level 3" : m->level == 2 ? ", level 2" : "");
     }
     if (skipped)
         snprintf(m->state, sizeof(m->state), "%s was on; %lu entries NOT put back (not ours any more)", m->name,
@@ -1061,32 +1227,37 @@ static void map_off(struct sram_inst *m)
 /* ---- the calls (sram.h) ---------------------------------------------------------------------------------------- */
 const char *sram_state(void)
 {
-    snprintf(state_text, sizeof(state_text), "sram: %s; %s%s%s%s", inst[0].state, inst[1].state,
-             sram_tainted ? "; CHANGED in this run" : "", l2_refused || strstr(inst[1].state, "level 2 refused") ?
-             "; level 2: " : "", l2_refused || strstr(inst[1].state, "level 2 refused") ? l2_why : "");
+    int said = level_cap < 3 || strstr(inst[1].state, " refused") != 0;
+    snprintf(state_text, sizeof(state_text), "sram: %s; %s%s", inst[0].state, inst[1].state,
+             sram_tainted ? "; CHANGED in this run" : "");
+    if (said)
+        snprintf(state_text + strlen(state_text), sizeof(state_text) - strlen(state_text), "; level %d: %s", why_level, why);
     return state_text;
 }
 int sram_active(void) { return inst[0].on || inst[1].on; }
 int sram_arena_on(void) { return inst[1].on; }
 int sram_arena_keep(void) { return inst[1].on && inst[1].level == 1; }
 int sram_wants_level2(void) { return WANT_L2(); }
+int sram_has_level3(void) { return L3_MASK() != 0; }
 /* level 2's hot zones (jit.c jit_zone_pages): the ARM9 arena's first N9 pages (its stubs' copy and the zone the JIT
  * promotes its hottest blocks into), the ARM7's first N7 (FINDINGS Part 38: the budget) */
 const uint32_t sram_zone_pages_l2[2] = { 10u, 4u };
 int sram_level(void) { return inst[0].on ? inst[0].level : 0; }
 uint32_t sram_open_heap_bytes(void)
 {
-    int tonly = TABLES_ONLY(), level = WANT_L2() && !l2_refused ? 2 : 1;
-    u32 n = 0;
+    int tonly = TABLES_ONLY(), level = want_level();
+    u32 n = 0, pages[2];
     if (!nds_sram || sizeof(void *) != 4)
         return 0;
+    pages[0] = inst[0].plan[level > 1].npages + (IS_L3(level) ? l3_share(0) : 0);
+    pages[1] = inst[1].plan[level > 1].npages + (IS_L3(level) ? l3_share(1) : 0);
     /* the hot stretch: made at this open unless it is on as the switch wants it (sram_core_on) */
-    if ((nds_sram_plan & 2) && !(inst[0].on && inst[0].tables_only == tonly && (inst[0].level == 2) == (level == 2)) &&
+    if ((nds_sram_plan & 2) && !(inst[0].on && inst[0].tables_only == tonly && inst[0].level == level) &&
         !start_refused)
-        n += (tonly ? 0u : inst[0].plan[level == 2].npages * 4096u) + 4096u;   /* (its pages, the table page) */
+        n += (tonly ? 0u : pages[0] * 4096u) + 4096u;   /* (its pages, the table page) */
     /* the dynamic mapping: made at every open (taken down at the close) */
     if (nds_sram_plan & 1)
-        n += (tonly ? 0u : inst[1].plan[level == 2].npages * 4096u) + (level == 2 ? 4096u : 0u);   /* (+ 0xA4022000's) */
+        n += (tonly ? 0u : pages[1] * 4096u) + (level > 1 ? 4096u : 0u);   /* (+ 0xA4022000's) */
     return n;
 }
 uint32_t sram_region_page(uint32_t lo, uint32_t len)
@@ -1143,7 +1314,7 @@ uint32_t sram_pages_on(void)
 void sram_set_marker(int (*fn)(int on)) { marker_fn = fn; }
 void sram_test_reset_run(void)
 {
-    sram_tainted = 0; start_refused = 0; keep_sram = 0; l2_refused = 0; marker_written = 0;
+    sram_tainted = 0; start_refused = 0; keep_sram = 0; level_cap = 3; marker_written = 0;
     free(saved_tables); saved_tables = NULL;
     free(saved_tables2); saved_tables2 = NULL;
 }
@@ -1151,13 +1322,49 @@ void sram_test_reset_run(void)
 /* (the probe and the tests: the switch's level; TEST: level 1's tables) */
 int sram_enable(const sram_region_t *regions, int nregions)
 {
-    return map_on(&inst[0], regions, nregions, TABLES_ONLY(), WANT_L2() ? 2 : 1);
+    return map_on(&inst[0], regions, nregions, TABLES_ONLY(), asked_level());
 }
 void sram_stop(void) { map_off(&inst[1]); map_off(&inst[0]); }
 
+/* what the hot stretch's mapping takes: the stretch; at level 3 also what the linker puts after it (hot_sections.ld): code
+ * up to the page the data starts in, if any, then from that page on the hot static data and the code after it, whose pages
+ * are written while they are mapped (dynamic: copied back). The link starts the data on a 4 KB page (tests/suites/tns_link),
+ * and Ndless loads the program on one; if it ever does not, the stretch's last page, which then holds data too, is left
+ * out of the stretch: a static page is not copied back. */
+static int stretch_split(u32 begin, u32 end, u32 data, u32 stop, int level, sram_region_t *rg)
+{
+    u32 n = 1;
+    int block = NDS_SRAM_LEVEL3 && data && stop;
+    data &= ~0xFFFu;
+    stop &= ~0xFFFu;
+    if (block && data >= begin && data < end)
+        end = data;
+    rg[0].va = begin; rg[0].len = end - begin; rg[0].dynamic = 0;
+    rg[0].max_pages = SRAM_MAP_PAGES;   /* (the level's plan takes the first 7, or 16, pages of it) */
+    if (!IS_L3(level) || !block || data < end || stop <= data)
+        return 1;
+    end = (end + 0xFFF) & ~0xFFFu;
+    if (data > end)
+    {
+        rg[n].va = end; rg[n].len = data - end; rg[n].max_pages = SRAM_MAP_PAGES; rg[n++].dynamic = 0;
+    }
+    rg[n].va = data; rg[n].len = stop - data; rg[n].max_pages = SRAM_MAP_PAGES; rg[n++].dynamic = 1;
+    return (int) n;
+}
+static int stretch_regions(sram_region_t *rg, int level)
+{
+    return stretch_split((u32) (uintptr_t) nds_hot_begin, (u32) (uintptr_t) nds_hot_end, (u32) (uintptr_t) nds_l3_data,
+                         (u32) (uintptr_t) nds_l3_end, level, rg);
+}
+int sram_test_stretch(uint32_t begin, uint32_t end, uint32_t data, uint32_t stop, int level, sram_region_t *rg)
+{
+    return stretch_split(begin, end, data, stop, level, rg);
+}
+
 int sram_start(void)
 {
-    sram_region_t rg;
+    sram_region_t rg[3];
+    int level, asked;
     if (inst[0].on)
         return 0;
     if (sizeof(void *) != 4)
@@ -1169,35 +1376,35 @@ int sram_start(void)
     }
     if (!nds_sram || !(nds_sram_plan & 2))
         return -1;
-    rg.va = (u32) (uintptr_t) nds_hot_begin;
-    rg.len = (u32) (uintptr_t) nds_hot_end - rg.va;
-    rg.max_pages = SRAM_MAP_PAGES;   /* (the level's plan takes the first 7, or 21, pages of it) */
-    rg.dynamic = 0;
-    if (map_on(&inst[0], &rg, 1, TABLES_ONLY(), 1))
+    if (map_on(&inst[0], rg, stretch_regions(rg, 1), TABLES_ONLY(), 1))
     {
         start_refused = 1;
         return -1;
     }
-    if (!WANT_L2() || l2_refused)
+    asked = level = want_level();
+    if (level == 1)
         return 0;
-    /* nds4nspire level 2: only after level 1's pages mapped and verified in this run (just now: the verification of
-     * map_on), and level 1's put back unchanged; then level 2's plan; refused: level 1 again for this run */
+    /* nds4nspire levels 2 and 3: only after level 1's pages mapped and verified in this run (just now: the verification
+     * of map_on), and level 1's put back unchanged; then the level's plan; refused: the next lower one for this run */
     map_off(&inst[0]);
     if (sram_tainted)
     {
         start_refused = 1;
         return -1;
     }
-    if (map_on(&inst[0], &rg, 1, TABLES_ONLY(), 2) == 0)
-        return 0;
-    l2_refused = 1;
-    snprintf(l2_why, sizeof(l2_why), "%s", inst[0].state);
-    if (map_on(&inst[0], &rg, 1, TABLES_ONLY(), 1))
+    for (; map_on(&inst[0], rg, stretch_regions(rg, level), TABLES_ONLY(), level); level--)
     {
-        start_refused = 1;
-        return -1;
+        if (level == 1)
+        {
+            start_refused = 1;
+            return -1;
+        }
+        level_cap = level - 1;
+        refused(level, inst[0].state);
     }
-    snprintf(inst[0].state + strlen(inst[0].state), sizeof(inst[0].state) - strlen(inst[0].state), "; level 2 refused");
+    if (level < asked)
+        snprintf(inst[0].state + strlen(inst[0].state), sizeof(inst[0].state) - strlen(inst[0].state),
+                 "; level %d refused", level + 1);
     return 0;
 }
 
@@ -1206,21 +1413,26 @@ void sram_quit(void) { sram_stop(); }
 extern void jit_sram_regions(void *jit_ctx, sram_region_t *out, int *n, int max);   /* src/core/jit/jit.c */
 /* (src/core/cpu/interp_glue.cpp; absent from the probe's and the tests' builds) */
 extern int blk_sram_regions2(void *jit_ctx, sram_region_t *out, int max) __attribute__((weak));
+/* (src/noods/noods_core.cpp: level 3's) */
+extern int noods_sram_regions3(sram_region_t *out, int max) __attribute__((weak));
 /* the dynamic mapping's regions: level 1 the ARM9 arena's first two pages (its stubs' copy and the JIT's hot zone);
  * level 2 the arenas' zones (jit.c jit_sram_regions: both arenas' first pages, then the rest of their zones, as level
- * 2's budget sram_zone_pages_l2 makes them), then the context's and the Core's pages (blk_sram_regions2) */
+ * 2's budget sram_zone_pages_l2 makes them), then the context's and the Core's pages (blk_sram_regions2); level 3 the
+ * same and more of the Core's (noods_sram_regions3) */
 static int core_regions(void *jit_ctx, sram_region_t *rg, int level)
 {
     int n = 0;
-    jit_sram_regions(jit_ctx, rg, &n, level == 2 ? 2 : 1);
-    if (level == 2 && blk_sram_regions2)
-        n += blk_sram_regions2(jit_ctx, rg + n, 12 - n);
+    jit_sram_regions(jit_ctx, rg, &n, level >= 2 ? 2 : 1);
+    if (level >= 2 && blk_sram_regions2)
+        n += blk_sram_regions2(jit_ctx, rg + n, SRAM_REGIONS - n);
+    if (IS_L3(level) && noods_sram_regions3)
+        n += noods_sram_regions3(rg + n, SRAM_REGIONS - n);
     return n;
 }
 int sram_core_on(void *jit_ctx)
 {
-    sram_region_t rg[12];
-    int n = 0, level, tonly = TABLES_ONLY();
+    sram_region_t rg[SRAM_REGIONS];
+    int n = 0, level, asked, tonly = TABLES_ONLY();
     /* the switch as it is now: the hot stretch follows it at this open (on: mapped once and left until the program
      * quits; off: put back now) */
     if (!nds_sram)
@@ -1235,29 +1447,40 @@ int sram_core_on(void *jit_ctx)
         return -1;
     }
     /* the switch changed (TEST, on, level 2 or back) since the mappings were made: off now, made again below */
-    if (inst[0].on && (inst[0].tables_only != tonly || (inst[0].level == 2) != (WANT_L2() && !l2_refused)))
+    if (inst[0].on && (inst[0].tables_only != tonly || inst[0].level != want_level()))
     {
         map_off(&inst[1]);
         map_off(&inst[0]);
     }
     if (!inst[0].on && !start_refused)
         sram_start();
-    level = WANT_L2() && inst[0].on && inst[0].level == 2 ? 2 : 1;   /* (level 2 only after the hot stretch's) */
+    asked = level = inst[0].on ? inst[0].level : 1;   /* (level 2 or 3 only after the hot stretch's) */
     if (inst[1].on && (inst[1].tables_only != tonly || inst[1].level != level))
         map_off(&inst[1]);   /* (a reset that kept the arena, with the switch changed) */
     if (inst[1].on || !jit_ctx || !(nds_sram_plan & 1))
         return inst[0].on ? 0 : -1;
-    n = core_regions(jit_ctx, rg, level);
-    if (map_on(&inst[1], rg, n, tonly, level) == 0)
-        return 0;
-    if (level == 1)
-        return -1;
-    /* level 2's dynamic mapping refused: level 1's, its reason kept */
-    snprintf(l2_why, sizeof(l2_why), "%s", inst[1].state);
-    n = core_regions(jit_ctx, rg, 1);
-    if (map_on(&inst[1], rg, n, tonly, 1))
-        return -1;
-    snprintf(inst[1].state + strlen(inst[1].state), sizeof(inst[1].state) - strlen(inst[1].state), "; level 2 refused");
+    /* the hot stretch's level; refused: the next lower one, the reason kept */
+    for (; ; level--)
+    {
+        n = core_regions(jit_ctx, rg, level);
+        if (map_on(&inst[1], rg, n, tonly, level) == 0)
+            break;
+        if (level == 1)
+            return -1;
+        refused(level, inst[1].state);
+        if (IS_L3(level))
+        {
+            /* (EXP-0116: level 2's plan of this mapping has SRAM pages that level 3's of the hot stretch uses, so the two
+             * levels are never mixed: the hot stretch goes down with it, for the rest of the run) */
+            level_cap = 2;
+            map_off(&inst[0]);
+            sram_start();
+            level = (inst[0].on ? inst[0].level : 1) + 1;   /* (the loop's next: level 2, or 1) */
+        }
+    }
+    if (level < asked)
+        snprintf(inst[1].state + strlen(inst[1].state), sizeof(inst[1].state) - strlen(inst[1].state),
+                 "; level %d refused", level + 1);
     return 0;
 }
 void sram_core_off(void) { map_off(&inst[1]); }
@@ -1292,7 +1515,7 @@ static int record_ok(const struct sram_record *r)
         u32 in_mb = 0;
         for (i = 0; i < r->sections; i++)
             in_mb |= r->va[n] >> 20 == r->mb[i];
-        if ((r->va[n] & 0xFFFu) || !in_mb || !sram_guard(r->sram[n], 4096))
+        if ((r->va[n] & 0xFFFu) || !in_mb || !record_page(r, n))
             return 0;
     }
     return 1;
@@ -1328,16 +1551,16 @@ static int boot_one(u32 rec, u32 magic, u32 table0, int *left)
     for (n = 0; n < 9; n++) { r.va[n] = g->va[n]; r.sram[n] = g->sram[n]; r.sum[n] = g->sum[n]; }
     return boot_rec(&r, (volatile u32 *) g, g->pages > 9, left);
 }
-/* ours ("NDS2") */
+/* ours ("NDS2", "NDS3") */
 static int boot_new(u32 rec, int *left)
 {
     volatile struct sram_record *g = (volatile struct sram_record *) S(rec);
     struct sram_record r;
     u32 n;
-    if (g->magic != SRAM_MAGIC || g->sections < 1 || g->sections > SRAM_SECTIONS)
+    if ((g->magic != SRAM_MAGIC && g->magic != SRAM_MAGIC3) || g->sections < 1 || g->sections > SRAM_SECTIONS)
         return 0;
     memset(&r, 0, sizeof r);
-    r.magic = SRAM_MAGIC; r.sections = g->sections; r.pages = g->pages > SRAM_MAP_PAGES ? 0 : g->pages;
+    r.magic = g->magic; r.sections = g->sections; r.pages = g->pages > SRAM_MAP_PAGES ? 0 : g->pages;
     r.dynamic = g->dynamic;
     for (n = 0; n < SRAM_SECTIONS; n++) { r.mb[n] = g->mb[n]; r.original[n] = g->original[n]; r.table[n] = g->table[n]; }
     for (n = 0; n < SRAM_MAP_PAGES; n++) { r.va[n] = g->va[n]; r.sram[n] = g->sram[n]; r.sum[n] = g->sum[n]; }

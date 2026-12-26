@@ -1,0 +1,200 @@
+---
+id: EXP-0116
+title: "On-chip SRAM level 3: the last 13 pages for hot data (jobs[], tables, small variables) next to the hot code"
+status: partial
+area: sram
+date: 2026-12-26
+branch: sram-level3
+bar: no scene slower beyond its noise band at two layouts, every picture, the PCM and the save states exact, empty nopgo.txt, both stretches <= 0x10000, no level 3 page written on a calculator before the hardware probe has passed it
+predicted: "roadmap W2.1: platinum -0.8..-1.2 ms, NSMB and MKDS -1.0..-2.5 ms (scan_mem / jobs[] 0.6-0.7, core stack 0.25-0.35, g2d 0.11 on Platinum)"
+result: "model, layouts 0 / 1, level 3 against main: platinum -0.77 / -0.72 ms (turn=1 -0.86 / -0.83), plat-walk-long -0.59 / -0.58, nsmb -0.87 / -0.84, mkds -2.72 / -2.80, nsmb-map -2.57 / -2.75; none of 28 scenes slower past its band; pictures, PCM and states exact. Off by default (SRAM_L3=0): the hardware probe has not run on a CX II yet"
+---
+
+The CX II's SRAM has 64 pages of 4 KB. Levels 1 and 2 use 35 of them and two for page tables; the OS's first 32 KB, someone's
+small tables, the clock switch's page and the top page are never touched. That leaves 13: 0xA4023000, 0xA4027000-2AFFF,
+0xA4034000 and 0xA4036000-3CFFF (EXP-0055). This experiment prices them, uses them in the mover, and builds the probe that has
+to say on a calculator whether they may be used. **The probe has not run on a CX II yet: the shipped default is still level 2.**
+
+## Phase 1: what the pages can give
+
+### No third table page, and the core stack is there already
+
+A megabyte with a moved page needs one of the 7 coarse tables, and all 7 are in use. Where the candidates are:
+
+| Item | Megabyte | Table |
+|---|---|---|
+| the hot stretch, and what the linker puts behind it | the program's first | has one |
+| `ringB` with `scan_mem` / `jobs[]`, `pf`, the g2d strip, the tables, as main links them | the program's `.bss` / `.rodata` | none |
+| the core stack's top page, the Core's hottest lines | the Core's | has one |
+
+So a data page left where main links it costs a table, and in the model a walk for it: 0.13 ms a frame in every scene. Data
+moved by the linker into the hot stretch's megabyte needs no table at all. All 13 pages therefore hold data; none becomes a
+third table page.
+
+**The core stack's top page has been on-chip since NDSpire 1.0** (`core_stack.h`, `interp_glue.cpp` `sram_regions2`):
+EXP-0088's "reverted" is out of date. Taking it out of the SRAM costs, so its gain is real and already in every number since:
+platinum +0.30 / +0.29 ms, plat-walk-long +0.18 / +0.17, nsmb +0.30 / +0.28, mkds +1.69 / +1.67 (turn=1: +0.27 / +0.27 and
++0.19 / +0.19). Its second page gives 0.00.
+
+### Each item where main links it (stage 0)
+
+`tools/speed/sram_stage0.py` marks more pages as SRAM in the model; the program does not change. Model ms a frame, layouts 0 /
+1:
+
+| Pages | platinum | plat-walk-long | nsmb | mkds | platinum turn=1 | walk turn=1 |
+|---|---:|---:|---:|---:|---:|---:|
+| (a) `jobs[]`, first 6 pages | -0.12 / -0.11 | -0.03 / -0.02 | +0.15 / +0.14 | +0.05 / +0.20 | -0.12 / -0.10 | -0.03 / -0.01 |
+| (a) `scan_mem`, 13 pages | -0.21 / -0.20 | -0.09 / -0.08 | +0.14 / +0.14 | -0.47 / -0.39 | -0.20 / -0.18 | -0.09 / -0.07 |
+| (b) core stack top page | in main | in main | in main | in main | in main | in main |
+| (c) g2d hot state | +0.13 / +0.14 | +0.06 / +0.07 | -0.15 / -0.18 | +0.30 / +0.47 | +0.13 / +0.15 | +0.07 / +0.08 |
+| (a) 9 pages + (c) 4 pages | -0.14 / -0.11 | -0.04 / -0.03 | -0.16 / -0.18 | -0.30 / -0.10 | -0.14 / -0.10 | -0.04 / -0.02 |
+
+As pages, the roadmap's items are worth a fraction of its estimate, and some cost time: the walks for a new megabyte eat the
+gain, and most of a 4 KB page is cold. The estimate counted cache misses; the misses are there, but spread over many objects.
+What pays is choosing **lines**, and putting them where no new page is needed.
+
+## Phase 2: what was built
+
+**The block** (`src/core/sram/l3_block.ld`, put after the hot stretch by `l3_order.sed`). Every static object of the program
+was ranked by the model time its misses cost per byte (`tools/speed/sram_objects.py`). The densest go behind the hot stretch,
+from the first 4 KB page after it: `r3d_recip_table`, the command tables, `logTab`, the reciprocals, the g2d strip, the MKDS
+span list, and the hot modules' small variables, which cost little by themselves but took one of the CPU's 8 small translation
+entries for the program's data megabyte. Then the warmest code the 64 KB stretch had no room for. Last comes `pf`, whose first
+pages are on-chip.
+
+**`jobs[]` in `pf`'s memory** (`r3df_scan.h`). A frame drawn from the projected list does not use `pf`. With `pf`'s first
+pages on-chip (`r3df_pf_onchip`, set by the mover) such a frame's jobs go there. A frame whose input is `pf` keeps them in
+`ringB`, where `jobs[]` keeps its room, so the scratch budget and every fallback are as before.
+
+**One translation entry for 64 KB.** SRAM pages 0xA4010000-1FFFF are 64 KB in a row on a 64 KB boundary. Level 3 gives them, in
+order, to the 64 KB-aligned piece of the stretch and the block, so one entry maps it where 16 did.
+
+**The mover** (`src/core/sram/sram.c`). Level 3 is the switch's value 5: the same two mappings, tables and verification with 28 and
+20 pages. The block's data pages are written while mapped, so they are dynamic: copied back at the stop and at exit. The
+record is `NDS3`; `NDS1`, `NDS2`, `GPS1` and `GPS2` are still undone as before. A refusal goes down one level at a time.
+
+**The gate.** `make tns SRAM_L3=MASK` names the pages a calculator build may use, and "On 2" then asks for level 3. It
+defaults to 0: level 3 is then not in the program at all (`NDS_SRAM_LEVEL3` 0 folds it away), the write trap refuses all 13
+pages, and the link has no block (with level 2 only, the block costs 0.1-0.6 ms, its pages being off-chip). What stays is the
+undo of an `NDS3` record another build left. The model builds take the same switch.
+
+### The default build is main's size
+
+The first version left level 3's code in every build. That is 5 KB of cold code, and it made the default build 0.10 ms slower
+than main on Platinum and the walk at layout 0, past their bands (also at turn=1, and in jamclown and minecraftds).
+`LAYOUT_SEED` does not show this: it leaves the image's size alone, so all five layouts agreed. Main with one 4 KB page of
+padding loses 0.04-0.05 ms in the same two scenes, so about half of it was the addresses behind the code, which the JIT writes
+into its blocks. With level 3 folded away the default build has main's addresses, on the calculator main's exact `.text` size,
+and the loss is gone.
+
+### A bug the unit tests found
+
+When the arena's mapping was refused at level 3 while the hot stretch was on at level 3, the arena fell back to level 2's page
+list, which overlaps the stretch's 64 KB window: five SRAM pages were mapped twice. The hot stretch now goes down with it, and
+the mover refuses any SRAM page the other mapping is using. `sram_map` has both cases; `sram_map_l2` runs the same suite on
+the mover as the default build has it.
+
+## Results
+
+Model ms a frame, shipped settings, `PGO=1`, main at `133f737`, `LAYOUT_SEED` 0 / 1. Level 3: `SRAM_L3=1fff`, `sram=5`, all 13
+pages. Bold: past the band.
+
+| Scene | main | level 3 | layout 0 | layout 1 | default build: layout 0 / 1 | band |
+|---|---:|---:|---:|---:|---:|---:|
+| mkds | 94.875 / 95.101 | 92.157 / 92.300 | **-2.718** | **-2.801** | -0.103 / +0.015 | 0.363 |
+| nsmb | 24.781 / 24.837 | 23.916 / 24.000 | **-0.865** | **-0.837** | -0.012 / +0.016 | 0.156 |
+| platinum | 23.416 / 23.404 | 22.644 / 22.680 | **-0.771** | **-0.724** | -0.026 / -0.030 | 0.086 |
+| plat-walk-long | 17.398 / 17.407 | 16.806 / 16.825 | **-0.592** | **-0.583** | -0.025 / -0.026 | 0.077 |
+| nsmb-map | 92.359 / 92.568 | 89.792 / 89.820 | **-2.566** | **-2.748** | +0.090 / +0.020 | 0.301 |
+| mkds-menu-L3 | 11.408 / 11.415 | 11.107 / 11.137 | **-0.301** | **-0.278** | -0.005 / +0.013 | 0.050 |
+| plat-bag | 8.196 / 8.191 | 8.110 / 8.107 | **-0.086** | **-0.084** | -0.008 / +0.010 | 0.030 |
+| plat-door | 14.599 / 14.613 | 14.022 / 14.040 | **-0.576** | **-0.573** | -0.026 / -0.026 | 0.074 |
+| nsmb-intro | 97.965 / 98.096 | 96.075 / 96.695 | **-1.890** | **-1.401** | +0.127 / -0.023 | 0.512 |
+| nsmb-intro2 | 50.621 / 50.775 | 49.520 / 49.744 | **-1.102** | **-1.031** | +0.009 / -0.018 | 0.190 |
+| mkds-boot | 16.821 / 16.941 | 16.657 / 16.715 | -0.163 | -0.227 | -0.015 / -0.130 | 0.309 |
+| nsmb-boot | 31.452 / 31.553 | 30.753 / 30.862 | **-0.700** | **-0.691** | -0.019 / -0.062 | 0.079 |
+| platinum-boot | 13.149 / 13.194 | 13.039 / 13.126 | -0.110 | -0.067 | -0.114 / -0.037 | 0.428 |
+| rockwrestler | 124.940 / 126.041 | 121.243 / 121.460 | -3.697 | -4.581 | +11.147 / +6.912 | 15.180 |
+| jamclown | 106.769 / 106.431 | 106.351 / 105.645 | -0.418 | **-0.786** | **+0.742** / +0.138 | 0.431 |
+| delve | 89.634 / 88.853 | 86.600 / 86.975 | **-3.034** | **-1.877** | **-0.653** / +0.093 | 0.367 |
+| spirits_ds | 12.066 / 12.055 | 11.907 / 11.873 | **-0.159** | **-0.182** | -0.023 / -0.005 | 0.050 |
+| speedtrap | 36.518 / 36.095 | 35.870 / 35.939 | **-0.648** | -0.157 | -0.234 / -0.031 | 0.325 |
+| nmap | 16.921 / 16.509 | 15.911 / 16.127 | **-1.010** | -0.382 | -0.255 / -0.009 | 0.602 |
+| minecraftds | 35.640 / 35.701 | 35.332 / 35.318 | **-0.308** | **-0.382** | **+0.220** / +0.039 | 0.109 |
+| traffic_escape | 14.498 / 14.506 | 14.255 / 14.244 | **-0.243** | **-0.262** | -0.016 / +0.010 | 0.053 |
+| cvdos | 37.454 / 37.465 | 36.361 / 36.713 | **-1.094** | **-0.752** | -0.189 / **+0.258** | 0.209 |
+| zeldaph | 136.472 / 136.628 | 134.118 / 134.564 | **-2.354** | **-2.064** | -0.537 / +0.052 | 0.742 |
+| mph | 48.154 / 47.772 | 47.575 / 47.875 | **-0.579** | +0.103 | **-0.288** / **+0.348** | 0.272 |
+| sm64ds | 89.353 / 92.265 | 91.761 / 92.145 | +2.409 | -0.120 | -0.034 / -0.044 | 2.943 |
+| acww | 67.752 / 67.734 | 66.076 / 65.909 | **-1.677** | **-1.825** | +0.034 / +0.196 | 0.359 |
+| platinum turn=1 | 24.827 / 24.822 | 23.963 / 23.995 | **-0.864** | **-0.827** | -0.023 / -0.030 | 0.086 |
+| plat-walk-long turn=1 | 18.888 / 18.898 | 18.277 / 18.289 | **-0.611** | **-0.609** | -0.024 / -0.027 | 0.077 |
+
+**Level 3: no scene slower past its band at either layout, 56 of 56 pictures exact.** sm64ds is 2.41 ms slower at layout 0,
+inside its 2.94 band: main itself differs by 2.9 ms between the two layouts there.
+
+The default build: 56 of 56 exact. Four scenes are slower past their band at one layout only (jamclown, minecraftds, cvdos,
+mph; mph is about as much faster at the other). Over five layouts their means are +0.11, +0.06, +0.03 and -0.14 ms, all inside
+the bands, with both signs in each; rockwrestler, up at both layouts here, ranges from -25 to +20 ms.
+
+Means over five layouts (0-4), change against main:
+
+| Build | platinum | plat-walk-long | nsmb | mkds |
+|---|---:|---:|---:|---:|
+| level 3 | -0.773 | -0.555 | -0.864 | -2.769 |
+| default | -0.017 | -0.011 | -0.021 | -0.073 |
+
+**Identity:** in all 26 scenes the hash of every frame, the whole PCM and the save state's bytes are the same in five
+programs: main at level 2, the default build at level 2, level 3 at layouts 0 and 1, and the level 3 build with the SRAM off.
+
+**Guardrails:** `nopgo.txt` empty in every build; hot stretch 0xfbe8 (`PGO=1`) and 0xf98c (`PGO=0`), with the block 0xee0c and
+0xed28; `nds_small_begin` at 0x9dc in its page on every link; the calculator's `.bss` +32 bytes (with the block 98,088 bytes
+less: the data is in the program's text instead). Unit suites with the test ROMs
+and games there: 75, 6,160,933 checks, 0 failed (`noods_memmap` skipped: it needs the NooDS reference tree).
+
+### Against the prediction
+
+The roadmap's 0.8-1.2 ms for Platinum counted 0.25-0.35 ms for the core stack's page, which main already has. The new pages give
+0.77 / 0.72 ms at turn=0 and 0.86 / 0.83 at turn=1; with the stack's 0.30 the total is about 1.1 ms, inside the estimate. NSMB:
+0.86 new, 1.15 with the stack (estimate 1.0-2.5). MKDS: 2.8 new, 4.4 with it (estimate 1.0-2.5). The total was right; the items
+it was made of were not (stage 0 above).
+
+## What did not help
+
+- **Data left in `.bss`, its pages mapped there:** the walks above.
+- **The Core's members packed by heat:** fewer translation misses but more data-cache conflicts (NSMB 155 to 413 misses a frame in
+  one set): NSMB 0.2 ms and MKDS 0.3-0.5 ms worse. The D-cache's set depends only on the offset in a 4 KB page, so this carries
+  over to the CX II.
+- **The ARM9's data TCM moved next to the scheduler's page** (two TCM pages on-chip): MKDS 0.1 ms better,
+  Platinum 0.1 ms worse, and Platinum 0.1 ms worse with level 2 too.
+
+## The hardware probe
+
+`tools/sram_probe/sram3_probe.c`, built by `make -C tools/sram_probe tns`. The pages have no checksum to compare: in two SRAM
+dumps some 64-byte blocks are the boot loader's data, the same in both, and the rest is power-on noise with 1 to 4 bits a word
+different. So it checks the known blocks one by one, and watches everything word by word:
+
+1. The start is EXP-0056's: the OS's one-button message, the screen, 5 s of "hold ESC", no other OS or Ndless call before the
+   first R line.
+2. **K**, reads only: each known block against its CRC-32 (`l3_known.h`, no firmware byte in it).
+3. **H0**, nothing written: the pages copied to RAM, then the OS's sleeps, six files written, read back and deleted, and the USB
+   cable plugged in; after each, every word compared. A page with one word changed is excluded and never written.
+4. **W**: each page left is written, read back and put back.
+5. **H**: a pattern held through the same OS time. Pages 34, 36 and 37 are almost all zeros, and an OS write of zeros there would
+   not show in H0.
+6. **M3**: the mover itself at level 3 on heap pages, with the OS running.
+
+The last line gives the mask for `SRAM_L3`. An excluded page only costs its share. The host stand-in covers every path
+(`tools/sram_probe/host_checks3.sh`, 14 cases with the two dumps).
+
+**Not shown:** anything on a calculator. The mask, the speed and the translation costs in a game are open until the probe and
+a level 3 build have run there.
+
+## Reproduce
+
+```
+tools/speed/sram_stage0.py OUT jobs6,jobs13,g2d,stack-off RUN...       # stage 0, from finished bench runs
+SRAM_L3=1fff ENGINE=core tools/speed/bench.sh LABEL                    # with sram=5 on the scene lines
+make test SUITE=sram_map,sram_map_l2,tns_link
+make -C tools/sram_probe host tns && tools/sram_probe/host_checks3.sh
+```

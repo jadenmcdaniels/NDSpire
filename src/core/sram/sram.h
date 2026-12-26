@@ -16,10 +16,27 @@ extern "C" {
  * run) 26 more pages and a second table page in 0xA4008000-0xA4022FFF, the boot loader's bytes (byte for byte the same
  * in both dumps; checked against their CRC-32 before use, saved and put back); 3 TEST: level 1's tables for the same
  * megabytes, every page mapped to itself, nothing moved (what the TLB costs alone); 4 TEST 2 (review-sram1 L2-4):
- * level 2's tables the same way (after level 1's, as level 2). Read by sram_start and at every
+ * level 2's tables the same way (after level 1's, as level 2); 5 level 3 (EXP-0116): level 2 and up to 13 more pages,
+ * those of nds_sram_l3 (on the calculator only the pages the hardware probe passed: SRAM_L3_PROVEN). Read by sram_start and at every
  * nds_core_open (the hot stretch follows it there: mapped once, left until the program quits or the switch changes). */
 extern int nds_sram;
 extern uint32_t nds_sram_avoid;  /* measurement knob (headless sramavoid=MASK): regions of level 2's dynamic mapping left out */
+/* level 3's pages allowed, a bit each in sram.c's order (0xA4023000, 0xA4027000-0xA402A000, 0xA4034000,
+ * 0xA4036000-0xA403C000); headless sraml3=MASK. On the calculator SRAM_L3_PROVEN is and-ed to it: the pages that
+ * tools/sram_probe's level 3 build passed on a CX II. 0 until then: the switch at 5 is then level 2, and the write trap
+ * refuses these pages. */
+#define SRAM_PAGES3    13
+/* EXP-0116: level 3 is in this program (Makefile SRAM_L3, the probe, the unit suite). 0: all of it folds away but the undo of
+ * a record another build left, so a build without it keeps the size, and with that the addresses, it had before (its 5 KB of
+ * cold code moved everything after it by a page: 0.1 ms a frame slower on Platinum in the model) */
+#ifndef NDS_SRAM_LEVEL3
+#define NDS_SRAM_LEVEL3 0
+#endif
+#define SRAM_L3_ALL    0x1FFFu
+#ifndef SRAM_L3_PROVEN
+#define SRAM_L3_PROVEN 0u
+#endif
+extern uint32_t nds_sram_l3;
 extern uint32_t nds_sram_plan;   /* measurement knob (headless sramplan=MASK): 1 the ARM9 arena's pages, 2 the hot stretch */
 
 /* what may go to the SRAM, in order (the mover takes pages from the first region on while pages and tables last):
@@ -30,6 +47,7 @@ typedef struct sram_region { uint32_t va, len, max_pages, dynamic; } sram_region
 #define SRAM_PAGES1    9            /* level 1: 7 for the hot stretch, 2 for the ARM9 arena */
 #define SRAM_PAGES2    26           /* level 2: 9 more for the hot stretch, 17 for the dynamic mapping */
 #define SRAM_PAGES     (SRAM_PAGES1 + SRAM_PAGES2)
+#define SRAM_L3_STRETCH 12          /* level 3: so many more pages for the hot stretch's mapping, the rest for the dynamic one */
 #define SRAM_MAP_PAGES 32           /* at most in one mapping (its record) */
 #define SRAM_SECTIONS  5            /* at most megabytes with a second-level table in one mapping (1 KB each) */
 
@@ -77,7 +95,7 @@ extern const uint32_t sram_zone_pages_l2[2];   /* the ARM9 / ARM7 zones' pages a
 int sram_io_check(const void *p, size_t n, const char *what);
 extern int sram_io_abort;
 extern uint32_t sram_io_bad;
-int sram_level(void);                  /* the hot stretch's mapping: 0 off, 1, 2 */
+int sram_level(void);                  /* the hot stretch's mapping: 0 off, 1, 2, 3 */
 /* M4 JIT stage 6 (review-jit6-hw finding 1): 1 = the 4 KB page holding va is one the arena's mapping moved to the SRAM
  * now (0 in TEST, where nothing moves); the JIT counts for its hot zone only on an arena whose zone page is moved */
 int sram_arena_page_on(uint32_t va);
@@ -89,20 +107,30 @@ extern uint32_t sram_map_gen;
 uint32_t sram_region_page(uint32_t lo, uint32_t len);
 /* review-sram1 (fourth pass): what the mover will malloc at the next game's open for the switch as it is now (the frontend's
  * "enough memory?" figure, src/app/heapneed.c): the dynamic mapping's copy of the SRAM pages it takes (level 1 2 pages,
- * level 2 19) and level 2's second table page, and when the hot stretch is (re)made at that open (the switch changed since
- * the program's start, or it was never made) its copy and the table page's; 0 with the switch off or on a 64-bit build */
+ * level 2 19, level 3 up to 20) and level 2's second table page, and when the hot stretch is (re)made at that open (the
+ * switch changed since the program's start, or it was never made) its copy and the table page's; 0 with the switch off or
+ * on a 64-bit build */
 uint32_t sram_open_heap_bytes(void);
 /* the generic mover (the probe, the tests): regions[] onto the hot stretch's mapping (its pages and table slots), and
  * every mapping off */
 int sram_enable(const sram_region_t *regions, int n);
+/* level 3 has pages to use (on the calculator: the build was made with the mask the hardware probe gave, SRAM_L3): the
+ * frontend's "On 2" is then the switch's 5 */
+int sram_has_level3(void);
 void sram_stop(void);
 
 /* level 2's pages of the dynamic mapping beyond the arenas' (src/core/cpu/interp_glue.cpp: the interpreter's context
  * and the Core's hottest lines, page-aligned inside their objects); max regions; returns how many */
 int blk_sram_regions2(void *jit_ctx, sram_region_t *out, int max);
+/* level 3's beyond level 2's (src/noods/noods_core.cpp): more pages of the open machine */
+int noods_sram_regions3(sram_region_t *out, int max);
 /* the hot stretch the linker puts first in .text (src/core/sram/hot_sections.ld): nds_hot_begin ... nds_hot_end */
 void nds_hot_begin(void);
 void nds_hot_end(void);
+/* EXP-0116, level 3: the code and the hot static data after the stretch (hot_sections.ld): code up to nds_l3_data, data
+ * from there to nds_l3_end (written while mapped); absent from a link without the ordering file */
+extern char nds_l3_data[] __attribute__((weak)), nds_l3_pf[] __attribute__((weak)), nds_l3_end[] __attribute__((weak));
+extern int r3df_pf_onchip __attribute__((weak));   /* (r3df_raster.c: set when its array's first whole page is mapped) */
 /* the qemu builds' stand-in for the page-table switch: the ARM926 plugin's fastmark= hook (tools/calc_speed/arm926.c)
  * marks [va, va + len) as SRAM (on = 1) or normal memory again (on = 0) */
 void sram_model_mark(uint32_t va, uint32_t len, uint32_t on);
@@ -113,7 +141,9 @@ uint32_t sram_sim_lookup(uint32_t va);  /* the physical address the fake tables 
 void sram_sim_reset(void);              /* fake table and SRAM as the calculator's at power-on (SRAM: a pattern) */
 uint32_t sram_test_undo_page(void);     /* the page of the mover's undo code (finding 10's refusal) */
 int sram_test_guard(uint32_t pa, uint32_t len);   /* the trap on the mover's SRAM writes: 1 = allowed */
-uint32_t sram_test_page(int n);         /* the n-th SRAM page of the list (level 1's 9, then level 2's 26) */
+/* tests: what the hot stretch's mapping takes for a link with these symbols (0 data, 0 stop: no level 3 block): 1 to 3 regions */
+int sram_test_stretch(uint32_t begin, uint32_t end, uint32_t data, uint32_t stop, int level, sram_region_t *rg);
+uint32_t sram_test_page(int n);         /* the n-th SRAM page of the list (level 1's 9, level 2's 26, level 3's 13) */
 uint32_t sram_test_crc(const void *page);   /* level 2's check: zlib's CRC-32 of a 4 KB page */
 void sram_test_reset_run(void);         /* tests: as a new program run (the taint of finding 1 and a refused start cleared) */
 extern uint32_t sram_test_flags;        /* tests: 1 = the verification fails (the undo path), 2 = the checksum at stop finds

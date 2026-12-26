@@ -121,6 +121,9 @@
  *   tlbsdram=LO[-HI]  (dec12-calib) megabytes (hex MB numbers, HI included; repeatable) mapped by 4 KB pages whose
  *                second-level table is in SDRAM (tlb=1: a miss costs tlbpage): the calculator's stack (MB 0x17f, 32 small
  *                pages, its coarse table at 0x12137c00: Part 44 P1b) stands at the qemu stack's MB
+ *   tlbsplit=MB:CHUNKS  (EXP-0116; repeatable) megabyte MB (hex) as the SRAM mover leaves it from the start: a second-level
+ *                table in the on-chip SRAM (a miss costs tlbspage), 4 KB pages in the 64 KB chunks whose bit is set in
+ *                CHUNKS (hex); with fast= it prices pages the program itself does not move
  *   utlb=N utlbsec=N utlbpage=N  what the fetches and the data accesses each look in before the main TLB (tlb=1): utlb
  *                entries (8 measured, EXP-0101; default 0: none), replaced in turn; a miss that the main TLB has costs
  *                utlbsec (a section, default 10) or utlbpage (a 4 KB or 64 KB page, default 12), else the walk
@@ -156,6 +159,13 @@
  *                (hex: an instruction in [LO, HI) ends the tag: the translated code), "x PC" (ends the tag). An entry
  *                inside an open tag is part of it. FILE.rtag at exit, the window's (as wcauses): "kind cpu key calls
  *                insns cycles imiss dmiss smiss tlbmiss tlbstall". Turns bulk off. Nothing else changes.
+ *   utlbpcs=1    (EXP-0116) FILE.utlb: every data access that missed those entries, "PC LINE SIZE COUNT" by the
+ *                instruction, the 32-byte line and the size of the page or section it is in, over the whole run (utlb=N)
+ *   tlbalt=N:ADDR[:ADDR..]  (EXP-0116) line "tlbalt": which of the main TLB's 32 sets a page falls in depends on where the
+ *                program and its blocks lie, which differs between the calculator and qemu. N other placements (64 at most)
+ *                looked up beside the real one, each block (split at the hex ADDRs, below the first the image, as it lies on
+ *                the calculator: 0x12858000 for 0x8000) at its own offset: lookup cycles of this placement, then the N
+ *                placements' mean, least and most. Changes no timing (utlb=N)
  *   gmmusyms=FILE gmmu=BITS gmmutlb=N gmmudtcm=N gmmufault=N gmmupage=N gmmubig=1   (guest-mmu, step 4) what-if: guest
  *                RAM mapped at its own addresses, so a fast ARM9 access is one permission-checked host access in the
  *                block and not a call of a stub9_* memory stub. FILE: the symbols.txt of an earlier run of the same
@@ -241,6 +251,8 @@ static uint8_t tlb_last_d2valid;
 static int p_utlb, utlb_next[2], utlb_last[2];
 static uint64_t p_utlb_sec = 10, p_utlb_page = 12, stat_utlb[2];
 static struct { uint32_t base, mask; } utlb[2][16];	/* (mask 0: empty) */
+#define UTLB_PCS_N (1u << 20)
+static struct { uint64_t key; uint32_t n; } *utlb_pcs;	/* utlbpcs=1 */
 static uint64_t stat_tlb_imiss, stat_tlb_dmiss, stat_tlb_stall;
 static GHashTable *tlb_miss_map;	/* pages=1 && tlb=1: (base | kind) -> misses */
 static GHashTable *sline_miss;	/* causes=1: line address -> store misses */
@@ -876,8 +888,54 @@ static uint64_t line_fill(struct insn *in, uint64_t cost)
     return now - before;
 }
 
+/* tlbalt=N: see above. An entry is its base with the kind in the low bits (1, 2, 3; 0: empty) */
+#define TLB_ALT_MAX 64
+static int p_tlb_alt, tlb_alt_nb;
+static uint32_t tlb_alt_at[8], tlb_alt[TLB_ALT_MAX][32][2];
+static uint8_t tlb_alt_victim[TLB_ALT_MAX][32], tlb_alt_off[TLB_ALT_MAX][9][3];
+static uint64_t stat_tlb_alt[TLB_ALT_MAX], stat_tlb_alt_here;
+static void tlb_alt_init(const char *v)
+{
+    uint32_t x = 2463534242u;
+    p_tlb_alt = atoi(v);
+    if (p_tlb_alt > TLB_ALT_MAX)
+	p_tlb_alt = TLB_ALT_MAX;
+    for (const char *q = strchr(v, ':'); q && tlb_alt_nb < 8; q = strchr(q + 1, ':'))
+	tlb_alt_at[tlb_alt_nb++] = (uint32_t) strtoul(q + 1, NULL, 16);
+    for (int n = 0; n < TLB_ALT_MAX; n++)
+	for (int r = 0; r < 9; r++)
+	    for (int k = 0; k < 3; k++)
+	    {
+		x ^= x << 13;
+		x ^= x >> 17;
+		x ^= x << 5;
+		tlb_alt_off[n][r][k] = r ? (uint8_t) (x >> 27) : (uint8_t) (0x12850000u >> (12 + 4 * k) & 31u);
+	    }
+}
+static void tlb_alt_access(uint32_t va, uint32_t base, int shift, uint64_t miss, uint64_t hit, int here_hit)
+{
+    int r = 0, kind = shift == 12 ? 0 : shift == 16 ? 1 : 2;
+    uint32_t e = base | (uint32_t) (kind + 1);
+    while (r < tlb_alt_nb && va >= tlb_alt_at[r])
+	r++;
+    stat_tlb_alt_here += here_hit ? hit : miss;
+    for (int n = 0; n < p_tlb_alt; n++)
+    {
+	uint32_t set = ((va >> shift) + tlb_alt_off[n][r][kind]) & 31u, *t = tlb_alt[n][set];
+	if (t[0] == e || t[1] == e)
+	    stat_tlb_alt[n] += hit;
+	else
+	{
+	    stat_tlb_alt[n] += miss;
+	    t[tlb_alt_victim[n][set]] = e;
+	    tlb_alt_victim[n][set] ^= 1;
+	}
+    }
+}
+
 static void tlb_flush_main(void)
 {
+    memset(tlb_alt, 0, sizeof tlb_alt);
     memset(utlb, 0, sizeof utlb);
     memset(tlb_main, 0, sizeof tlb_main);
     memset(tlb_victim, 0, sizeof tlb_victim);
@@ -983,6 +1041,18 @@ static inline void tlb_access(struct insn *in, uint32_t va, int is_data)
 	utlb[is_data][k].mask = m;
 	utlb_last[is_data] = k;
 	stat_utlb[is_data]++;
+	if (utlb_pcs && is_data)
+	{
+	    uint64_t key = in->pc << 32 | (va & ~31u) | (sh == 12 ? 1u : sh == 16 ? 2u : 3u);
+	    uint32_t h = (uint32_t) (key * 0x9E3779B97F4A7C15ull >> 44);
+	    for (int n = 0; n < 64; n++, h = (h + 1) & (UTLB_PCS_N - 1))
+		if (utlb_pcs[h].key == key || !utlb_pcs[h].key)
+		{
+		    utlb_pcs[h].key = key;
+		    utlb_pcs[h].n++;
+		    break;
+		}
+	}
     }
     else if (!is_data)
     {
@@ -1018,6 +1088,13 @@ static inline void tlb_access(struct insn *in, uint32_t va, int is_data)
     tlb_geom(va, &mask, &shift, &cost);
     uint32_t base = va & mask;
     int set = (int) ((va >> shift) & 31u);
+    if (p_tlb_alt)
+    {
+	int h = 0;
+	for (int w = 0; w < 2; w++)
+	    h |= tlb_main[set][w].valid && tlb_main[set][w].mask == mask && tlb_main[set][w].base == base;
+	tlb_alt_access(va, base, shift, cost, shift == 20 ? p_utlb_sec : p_utlb_page, h);
+    }
     for (int w = 0; w < 2; w++)
     {
 	if (tlb_main[set][w].valid && tlb_main[set][w].mask == mask && tlb_main[set][w].base == base)
@@ -3319,6 +3396,18 @@ static void plugin_exit(qemu_plugin_id_t id, void *p)
 	fprintf(f, "memory rows_read %" PRIu64 " rows_written %" PRIu64 " wrong_path %" PRIu64 "\n", stat_rowread, stat_rowwrite, stat_wrong);
     if (p_scatter)
 	fprintf(f, "scatter cost %" PRIu64 " count %" PRIu64 "\n", p_scatter, scatter_count);
+    if (p_tlb_alt)
+    {
+	uint64_t sum = 0, lo = ~0ull, hi = 0;
+	for (int n = 0; n < p_tlb_alt; n++)
+	{
+	    sum += stat_tlb_alt[n];
+	    lo = stat_tlb_alt[n] < lo ? stat_tlb_alt[n] : lo;
+	    hi = stat_tlb_alt[n] > hi ? stat_tlb_alt[n] : hi;
+	}
+	fprintf(f, "tlbalt here %" PRIu64 " mean %" PRIu64 " least %" PRIu64 " most %" PRIu64 "\n", stat_tlb_alt_here,
+		sum / (uint64_t) p_tlb_alt, lo, hi);
+    }
     fprintf(f, "frames");
     for (guint i = 1; i < frame_cycles->len; i++)
 	fprintf(f, " %" PRIu64, g_array_index(frame_cycles, uint64_t, i) -
@@ -3456,6 +3545,18 @@ static void plugin_exit(qemu_plugin_id_t id, void *p)
 	    fprintf(cf, "%x %u\n", (GPOINTER_TO_UINT(k) - 1) << LINE_SHIFT, GPOINTER_TO_UINT(v));
 	if (cf)
 	    fclose(cf);
+    }
+    if (utlb_pcs)
+    {
+	char *upath = g_strconcat(out_path, ".utlb", NULL);
+	FILE *uf = fopen(upath, "w");
+	g_free(upath);
+	for (uint32_t n = 0; uf && n < UTLB_PCS_N; n++)
+	    if (utlb_pcs[n].n)
+		fprintf(uf, "%08x %08x %s %u\n", (unsigned) (utlb_pcs[n].key >> 32), (unsigned) utlb_pcs[n].key & ~3u,
+			(utlb_pcs[n].key & 3) == 1 ? "4K" : (utlb_pcs[n].key & 3) == 2 ? "64K" : "1M", utlb_pcs[n].n);
+	if (uf)
+	    fclose(uf);
     }
     if (p_pages && tlb_miss_map)
     {
@@ -3788,10 +3889,30 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
 		return -1;
 	    }
 	}
+	else if (!strcmp(argv[i], "tlbalt"))
+	    tlb_alt_init(v);
+	else if (!strcmp(argv[i], "utlbpcs"))
+	{
+	    if (atoi(v) && !utlb_pcs)
+		utlb_pcs = calloc(UTLB_PCS_N, sizeof *utlb_pcs);
+	}
 	else if (!strcmp(argv[i], "utlbsec"))
 	    p_utlb_sec = strtoull(v, NULL, 0);
 	else if (!strcmp(argv[i], "utlbpage"))
 	    p_utlb_page = strtoull(v, NULL, 0);
+	else if (!strcmp(argv[i], "tlbsplit"))
+	{
+	    char *e;
+	    unsigned long mb = strtoul(v, &e, 16), chunks = *e == ':' ? strtoul(e + 1, NULL, 16) : 0;
+	    if (mb >= 4096 || !chunks || chunks > 0xFFFFu)
+	    {
+		fprintf(stderr, "arm926: tlbsplit=MB:CHUNKS\n");
+		return -1;
+	    }
+	    tlb_mb[mb].split = 1;
+	    tlb_mb[mb].small_mask = (uint16_t) chunks;
+	    tlb_mb[mb].in_sram = 1;
+	}
 	else if (!strcmp(argv[i], "tlbsdram"))
 	{
 	    char *e;

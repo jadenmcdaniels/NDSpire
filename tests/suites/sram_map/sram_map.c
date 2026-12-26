@@ -121,12 +121,344 @@ static int entry_is(uint32_t mb, uint32_t k)
     return (e & 3) == 1 && (e & 0xFFFFFC00u) == TABLES + 0x400u * k && (e & 0x1E0u) == (snap_ttb[mb] & 0x1E0u);
 }
 
+/* ---- EXP-0116, level 3 (nds_sram 5): the 13 pages left, those nds_sram_l3 allows ---------------------------------- */
+#define NDS3 0x3353444Eu
+#define L3P(k) sram_test_page(SRAM_PAGES + (k))
+static const uint32_t L3_PAGES[SRAM_PAGES3] = { 0xA4023000u, 0xA4027000u, 0xA4028000u, 0xA4029000u, 0xA402A000u, 0xA4034000u,
+    0xA4036000u, 0xA4037000u, 0xA4038000u, 0xA4039000u, 0xA403A000u, 0xA403B000u, 0xA403C000u };
+/* the raster's flag and array as sram.c looks for them (r3df_raster.c, the order file) */
+int r3df_pf_onchip;
+char nds_l3_pf[0x3000] __attribute__((aligned(4096)));
+
+/* each of the npages at va[] has an SRAM page of the list, all different, none level 3's outside mask; every other page of
+ * their megabytes is where it was. The number that are wrong */
+static uint32_t map_wrong(const uint32_t *va, int npages, uint32_t mask, uint32_t *used)
+{
+    uint32_t wrong = 0;
+    uint8_t seen[64] = { 0 };
+    for (int n = 0; n < npages; n++) {
+        uint32_t pa = sram_sim_lookup(va[n]), listed = 0;
+        for (int k = 0; k < SRAM_PAGES + SRAM_PAGES3; k++)
+            if (sram_test_page(k) == pa) listed = k < SRAM_PAGES || (mask >> (k - SRAM_PAGES) & 1);
+        if (!listed || seen[(pa >> 12) & 63]++) { wrong++; continue; }
+        wrong += sram_sim_lookup(va[n] + 0xFFC) != pa + 0xFFC;
+        *used += 1;
+    }
+    for (int n = 0; n < npages; n++) {
+        if (n && va[n] >> 20 == va[n - 1] >> 20) continue;
+        for (uint32_t a = va[n] & ~0xFFFFFu, e = a + 0x100000; a < e; a += 4096) {
+            int moved = 0;
+            for (int k = 0; k < npages; k++) moved |= va[k] == a;
+            wrong += !moved && sram_sim_lookup(a + 0x40) != a + 0x40;
+        }
+    }
+    return wrong;
+}
+static int bits(uint32_t m) { int n = 0; for (; m; m &= m - 1) n++; return n; }
+/* the level 3 pages outside mask, and the pages no level may touch, are as in the snapshot */
+static int outside_untouched(uint32_t mask)
+{
+    static const uint32_t never[] = { 0xA402C000u, 0xA402D000u, 0xA402E000u, 0xA402F000u, 0xA4035000u, 0xA403F000u };
+    int ok = !memcmp(sram_sim_sram(), snap_sram, 0x8000);
+    for (int k = 0; k < 6; k++) ok &= !memcmp(sram_sim_sram() + (never[k] - SRAM0), snap_sram + (never[k] - SRAM0), 4096);
+    for (int k = 0; k < SRAM_PAGES3; k++)
+        if (!(mask >> k & 1)) ok &= !memcmp(sram_sim_sram() + (L3P(k) - SRAM0), snap_sram + (L3P(k) - SRAM0), 4096);
+    return ok;
+}
+
+#if !NDS_SRAM_LEVEL3
+/* the suite sram_map_l2: the mover as the default build has it, without level 3 (NDS_SRAM_LEVEL3 0): the switch at 5 is level 2
+ * and no level 3 page is allowed, whatever nds_sram_l3 says; a record that names one is still undone and its page copied back */
+static void level3(void)
+{
+    uint32_t A = mem_base + 0x10000;
+    int n = 0;
+    nds_sram_l3 = ~0u;
+    for (int k = 0; k < SRAM_PAGES3; k++) CHECK(!sram_test_guard(L3P(k), 4096));
+    for (uint32_t pa = SRAM0; pa < SRAM0 + 0x40000; pa += 4096) n += sram_test_guard(pa, 4096);
+    CHECK_EQ_U32(n, SRAM_PAGES + 2);
+    CHECK(!sram_has_level3());
+    nds_sram = 5; nds_sram_plan = 3;
+    new_run();
+    CHECK(sram_start() == 0 && sram_level() == 2 && strstr(sram_state(), "refused") == 0);
+    for (int k = 0; k < SRAM_PAGES3; k++) CHECK_MEM(sram_sim_sram() + (L3P(k) - SRAM0), snap_sram + (L3P(k) - SRAM0), 4096);
+    sram_quit();
+    CHECK(sram_same() && ttb_same() && !marker_on);
+    for (int i = 0; i < 2; i++) {
+        static uint8_t live_sram[0x40000];
+        static uint32_t live_ttb[4096];
+        sram_region_t r = { A, 0x10000, 32, 1 };
+        uint8_t *w = (uint8_t *) malloc(4096);
+        new_run();
+        CHECK(sram_enable(&r, 1) == 0 && W(REC_S) == NDS2);
+        memcpy(live_sram, sram_sim_sram(), sizeof live_sram);
+        memcpy(live_ttb, sram_sim_ttb(), sizeof live_ttb);
+        sram_abort();
+        memcpy(sram_sim_sram(), live_sram, sizeof live_sram);
+        memcpy(sram_sim_ttb(), live_ttb, sizeof live_ttb);
+        fill(A + 0x3000, 0x1000, 61);   /* written through the mapping still on */
+        memcpy(w, (const void *) (uintptr_t) (A + 0x3000), 4096);
+        if (i) Wset(REC_S, NDS3);
+        Wset(REC_S + R_SRAM + 4 * 3, L3P(5));
+        CHECK(sram_boot() == 1);
+        CHECK(ttb_same() && W(REC_S) == 0);
+        if (i) CHECK_MEM((const void *) (uintptr_t) (A + 0x3000), w, 4096);
+        CHECK(sram_boot() == 0);
+        free(w);
+    }
+}
+#else
+static void level3(void)
+{
+    static uint8_t live_sram[0x40000];
+    static uint32_t live_ttb[4096];
+    uint32_t A = mem_base + 0x10000, D = mem_base + 0x300000, E = mem_base + 0x400000, F = mem_base + 0x500000;
+    uint32_t va[48], used;
+    int n;
+
+    /* 20. the trap: a level 3 page is allowed by its bit of nds_sram_l3 alone; bits past the 13th add nothing; the pages no
+     * level may touch stay refused with all of them set */
+    for (int k = 0; k < SRAM_PAGES3; k++) CHECK_EQ_U32(L3P(k), L3_PAGES[k]);
+    CHECK_EQ_U32(sram_test_page(SRAM_PAGES + SRAM_PAGES3), 0);
+    nds_sram_l3 = 0;
+    for (int k = 0; k < SRAM_PAGES3; k++) CHECK(!sram_test_guard(L3P(k), 4096));
+    for (int b = 0; b < SRAM_PAGES3; b++) {
+        nds_sram_l3 = 1u << b;
+        for (int k = 0; k < SRAM_PAGES3; k++) CHECK_EQ_U32(sram_test_guard(L3P(k), 4096), k == b);
+    }
+    nds_sram_l3 = ~0u;
+    n = 0;
+    for (uint32_t pa = SRAM0; pa < SRAM0 + 0x40000; pa += 4096) n += sram_test_guard(pa, 4096);
+    CHECK_EQ_U32(n, SRAM_PAGES + SRAM_PAGES3 + 2);   /* (and the two table pages) */
+    for (uint32_t pa = SRAM0; pa < SRAM0 + 0x8000; pa += 4096) CHECK(!sram_test_guard(pa, 4));
+    for (uint32_t pa = 0xA402C000u; pa < 0xA4030000u; pa += 4096) CHECK(!sram_test_guard(pa, 4));
+    CHECK(!sram_test_guard(0xA4035000u, 4) && !sram_test_guard(0xA403F000u, 4) && !sram_test_guard(0xA4034F00u, 0x200));
+
+    /* 21. the regions of the hot stretch's mapping, by the link's symbols: the data on the page after the stretch; code
+     * between them (static); the data's page shared with the stretch's end (cut off it: a static page is not copied back);
+     * levels 1 and 2, or no block: the stretch alone, a shared page still left out; the end rounded down (its last page also
+     * holds what the program keeps there) */
+    {
+        sram_region_t r[3];
+        CHECK_EQ_U32(sram_test_stretch(0x9000, 0x17E0C, 0x18000, 0x36020, 3, r), 2);
+        CHECK(r[0].va == 0x9000 && r[0].len == 0xEE0C && !r[0].dynamic);
+        CHECK(r[1].va == 0x18000 && r[1].len == 0x1E000 && r[1].dynamic);
+        CHECK_EQ_U32(sram_test_stretch(0x9000, 0x15E0C, 0x18000, 0x36020, 3, r), 3);
+        CHECK(r[1].va == 0x16000 && r[1].len == 0x2000 && !r[1].dynamic && r[2].va == 0x18000 && r[2].dynamic);
+        CHECK_EQ_U32(sram_test_stretch(0x9000, 0x17E0C, 0x17F00, 0x36020, 3, r), 2);
+        CHECK(r[0].len == 0xE000 && r[1].va == 0x17000 && r[1].dynamic);
+        CHECK_EQ_U32(sram_test_stretch(0x9000, 0x17E0C, 0x17F00, 0x36020, 2, r), 1);
+        CHECK(r[0].len == 0xE000 && !r[0].dynamic);
+        CHECK_EQ_U32(sram_test_stretch(0x9000, 0x18C00, 0, 0, 3, r), 1);
+        CHECK(r[0].len == 0xFC00);
+        CHECK_EQ_U32(sram_test_stretch(0x9000, 0x18C00, 0x19000, 0x19800, 3, r), 1);   /* (no whole page of it) */
+    }
+
+    /* 22. the hot stretch's mapping with every page: 15 static pages and 13 dynamic ones from a 64 KB boundary: 28 SRAM pages
+     * in the stretch's two table slots, the first 64 KB on 0xA4010000-1FFFF in their own order by one 64 KB entry (16 equal
+     * words), the record "NDS3" with the dynamic pages' bits */
+    nds_sram = 5; nds_sram_l3 = SRAM_L3_ALL;
+    new_run();
+    fill(A, 0x1C000, 41); fill(D, 0x14000, 42);
+    snapshot();
+    sram_region_t st[2] = { { A, 0xF000, 32, 0 }, { A + 0xF000, 0x10000, 32, 1 } };
+    CHECK(sram_enable(st, 2) == 0 && sram_level() == 3);
+    CHECK(strstr(sram_state(), "hot stretch on: 112 KB") != 0 && strstr(sram_state(), "(level 3)") != 0);
+    for (n = 0; n < 28; n++) va[n] = A + 0x1000u * n;
+    used = 0;
+    CHECK_EQ_U32(map_wrong(va, 28, SRAM_L3_ALL, &used), 0);
+    CHECK_EQ_U32(used, 28);
+    for (n = 0; n < 16; n++) CHECK_EQ_U32(sram_sim_lookup(A + 0x1000u * n), 0xA4010000u + 0x1000u * n);
+    {
+        const uint32_t *t0 = (const uint32_t *) (const void *) (sram_sim_sram() + (TABLES - SRAM0));
+        uint32_t sec = snap_ttb[mem_base >> 20];
+        for (n = 0; n < 16; n++) CHECK_EQ_U32(t0[0x10 + n], 0xA4010000u | ((sec >> 10) & 3) * 0x55u << 4 | (sec & 0xC) | 1u);
+        CHECK_EQ_U32(t0[0x20] & 3u, 2);
+    }
+    CHECK_EQ_U32(sram_sim_ttb()[mem_base >> 20] & 0xFFFFFC00u, TABLES);
+    CHECK_EQ_U32(sram_sim_ttb()[(mem_base >> 20) + 1], snap_ttb[(mem_base >> 20) + 1]);
+    CHECK(W(REC_S) == NDS3 && W(REC_S + R_PAGES) == 28 && W(REC_S + R_PAGES + 4) == 0x0FFF8000u);
+    CHECK(outside_untouched(SRAM_L3_ALL));
+
+    /* 23. the dynamic mapping takes the other 20: all 48 pages, each once; data written through both comes back; nothing else
+     * of the SRAM changed, all of it as before after the quit */
+    arena_rgs[0] = (sram_region_t) { D, 0x8000, 8, 1 };
+    arena_rgs[1] = (sram_region_t) { E, 0x8000, 8, 1 };
+    arena_rgs[2] = (sram_region_t) { F, 0x8000, 8, 1 };
+    arena_rgs_n = 3;
+    CHECK(sram_core_on((void *) 1) == 0 && sram_arena_on() && !sram_arena_keep());
+    CHECK(strstr(sram_state(), "arena on: 80 KB") != 0);
+    CHECK_EQ_U32(sram_pages_on(), 48);
+    for (n = 0; n < 20; n++) va[28 + n] = (n < 8 ? D : n < 16 ? E : F) + 0x1000u * (n & 7);
+    used = 0;
+    CHECK_EQ_U32(map_wrong(va, 48, SRAM_L3_ALL, &used), 0);
+    CHECK_EQ_U32(used, 48);
+    CHECK(W(REC_A) == NDS3 && W(REC_A + R_PAGES) == 20);
+    CHECK(sram_arena_page_on(D) && sram_arena_page_on(F + 0x3000) && !sram_arena_page_on(F + 0x4000));
+    fill(A + 0x12000, 0x1000, 77); fill(E + 0x3000, 0x1000, 78);
+    uint8_t *w77 = (uint8_t *) malloc(0x2000);
+    memcpy(w77, (const void *) (uintptr_t) (A + 0x12000), 4096); memcpy(w77 + 4096, (const void *) (uintptr_t) (E + 0x3000), 4096);
+    sram_core_off();
+    CHECK(!sram_arena_on() && sram_level() == 3);
+    CHECK_MEM((const void *) (uintptr_t) (E + 0x3000), w77 + 4096, 4096);
+    sram_quit();
+    CHECK(strstr(sram_state(), "put back, unchanged") != 0 && !sram_active());
+    CHECK_MEM((const void *) (uintptr_t) (A + 0x12000), w77, 4096);
+    CHECK(sram_same() && ttb_same() && !marker_on);
+
+    /* 24. the exit's undo (atexit): the hot static data goes back with what was written, then the SRAM */
+    CHECK(sram_enable(st, 2) == 0 && sram_core_on((void *) 1) == 0);
+    fill(A + 0x12000, 0x1000, 79);
+    memcpy(w77, (const void *) (uintptr_t) (A + 0x12000), 4096);
+    sram_abort();
+    CHECK_MEM((const void *) (uintptr_t) (A + 0x12000), w77, 4096);
+    CHECK(!sram_active() && !sram_arena_on() && sram_same() && ttb_same());
+
+    /* 25. fewer pages allowed (what a probe that excluded some would leave): that many fewer mapped, the others never
+     * written, at any mask; none allowed: level 2 */
+    static const uint32_t masks[] = { 0x1FFFu, 0x1FFEu, 0x0FFFu, 0x155u, 0x1010u, 0x0001u, 0x1000u, 0x170Bu };
+    for (int i = 0; i < 8; i++) {
+        nds_sram_l3 = masks[i];
+        new_run();
+        CHECK(sram_enable(st, 2) == 0 && sram_level() == 3 && sram_core_on((void *) 1) == 0);
+        CHECK_EQ_U32(sram_pages_on(), SRAM_PAGES + bits(masks[i]));
+        CHECK_EQ_U32(sram_open_heap_bytes(), (sram_pages_on() - W(REC_S + R_PAGES)) * 4096u + 4096u);
+        used = 0;
+        int s = (int) W(REC_S + R_PAGES), d = (int) W(REC_A + R_PAGES);
+        for (n = 0; n < s; n++) va[n] = A + 0x1000u * n;
+        for (n = 0; n < d; n++) va[s + n] = (n < 8 ? D : n < 16 ? E : F) + 0x1000u * (n & 7);
+        CHECK_EQ_U32(map_wrong(va, s + d, masks[i], &used), 0);
+        CHECK(outside_untouched(masks[i]));
+        sram_quit();
+        CHECK(sram_same() && ttb_same());
+    }
+    for (n = 0; n < 28; n++) va[n] = A + 0x1000u * n;
+    nds_sram_l3 = 0;
+    new_run();
+    CHECK(sram_enable(st, 2) == 0 && sram_level() == 2 && W(REC_S) == NDS2);
+    CHECK(outside_untouched(0));
+    sram_quit();
+    CHECK(sram_same() && ttb_same());
+    nds_sram_l3 = SRAM_L3_ALL;
+
+    /* 26. no 64 KB in a row on a 64 KB boundary: single pages, right all the same */
+    new_run();
+    sram_region_t off[1] = { { A + 0x1000, 0xF000, 32, 0 } };
+    CHECK(sram_enable(off, 1) == 0 && sram_level() == 3);
+    used = 0;
+    CHECK_EQ_U32(map_wrong(va + 1, 15, SRAM_L3_ALL, &used), 0);
+    CHECK_EQ_U32(((const uint32_t *) (const void *) (sram_sim_sram() + (TABLES - SRAM0)))[0x11] & 3u, 2);
+    sram_quit();
+    CHECK(sram_same() && ttb_same());
+
+    /* 27. refused, one level at a time: someone's table in a level 3 page of the hot stretch's plan: level 2, the reason
+     * said; in one of the dynamic mapping's: found when that is made, both then at level 2 (level 2's plan of the one
+     * overlaps level 3's of the other: never mixed); in one no plan has (the mask): level 3; in a level 2 page, or its
+     * bytes not the boot loader's: level 1; the switch not taken: undone. sram_start maps level 1's pages first each time */
+    for (int i = 0; i < 3; i++) {   /* (2: the hot stretch's mapping full, 28 pages) */
+        new_run();
+        sram_sim_ttb()[0x123] = (i ? 0xA4038000u : 0xA4023000u) | 1u;
+        CHECK((i == 2 ? sram_enable(st, 2) : sram_start()) == 0);
+        CHECK_EQ_U32(sram_level(), i ? 3 : 2);
+        CHECK(sram_core_on((void *) 1) == 0 && sram_arena_on());
+        CHECK_EQ_U32(sram_level(), 2);
+        CHECK(strstr(sram_state(), i ? "has a table at a4038000" : "has a table at a4023000") != 0);
+        CHECK(strstr(sram_state(), "arena on: 76 KB") != 0);
+        used = 0;
+        int s = (int) W(REC_S + R_PAGES), d = (int) W(REC_A + R_PAGES);
+        for (n = 0; n < s; n++) va[n] = W(REC_S + R_VA + 4 * n);
+        for (n = 0; n < d; n++) va[s + n] = W(REC_A + R_VA + 4 * n);
+        CHECK_EQ_U32(map_wrong(va, s + d, 0, &used), 0);   /* (no SRAM page twice) */
+        CHECK(outside_untouched(0));
+        sram_core_off();
+        CHECK(sram_core_on((void *) 1) == 0 && sram_level() == 2 && sram_arena_on());   /* (the next game: level 2 at once) */
+        sram_quit();
+        sram_sim_ttb()[0x123] = snap_ttb[0x123];
+        CHECK(sram_same() && ttb_same());
+    }
+    new_run();
+    sram_sim_ttb()[0x123] = 0xA4038000u | 1u;
+    nds_sram_l3 = SRAM_L3_ALL & ~(1u << 8);
+    CHECK(sram_start() == 0 && sram_level() == 3);
+    sram_quit();
+    nds_sram_l3 = SRAM_L3_ALL;
+    new_run();
+    sram_sim_ttb()[0x123] = 0xA4010000u | 1u;
+    CHECK(sram_start() == 0 && sram_level() == 1 && strstr(sram_state(), "level 2 refused") != 0);
+    sram_quit();
+    new_run();
+    sram_sim_sram()[L2P(3) - SRAM0 + 9] ^= 4;
+    snapshot();
+    CHECK(sram_start() == 0);   /* (0xA400B000: the dynamic mapping's at level 3, the hot stretch's at level 2) */
+    CHECK(sram_core_on((void *) 1) == 0 && sram_level() == 1 && sram_arena_keep());
+    CHECK(outside_untouched(0));
+    sram_quit();
+    CHECK(sram_same());
+    sram_sim_reset();
+    new_run();
+    sram_test_flags = 4;
+    CHECK(sram_enable(st, 2) != 0 && !sram_active() && strstr(sram_state(), "the SRAM's word not seen") != 0);
+    sram_test_flags = 0;
+    CHECK(sram_same() && ttb_same() && !marker_on);
+    new_run();
+    CHECK(sram_start() == 0 && sram_level() == 3 && marker_writes == 2 && marker_removes == 1);
+    sram_quit();
+    CHECK(sram_same() && ttb_same());
+
+    /* 28. a level 3 run that died with both mappings on: the next start, allowed no level 3 page, undoes both "NDS3" records
+     * and copies the written pages back; the same record called "NDS2" by a build that has no level 3: its entries go
+     * back, nothing is copied (a page it may not name); one that names the clock switch's page: the same */
+    for (int i = 0; i < 3; i++) {
+        nds_sram_l3 = SRAM_L3_ALL;
+        new_run();
+        fill(A, 0x1C000, 51);
+        CHECK(sram_enable(st, 2) == 0 && sram_core_on((void *) 1) == 0);
+        memcpy(live_sram, sram_sim_sram(), sizeof live_sram);
+        memcpy(live_ttb, sram_sim_ttb(), sizeof live_ttb);
+        sram_abort();
+        memcpy(sram_sim_sram(), live_sram, sizeof live_sram);
+        memcpy(sram_sim_ttb(), live_ttb, sizeof live_ttb);
+        fill(A + 0x1A000, 0x1000, 52);   /* written through the mapping still on */
+        memcpy(w77, (const void *) (uintptr_t) (A + 0x1A000), 4096);
+        nds_sram_l3 = 0;
+        if (i == 1) Wset(REC_S, NDS2);
+        if (i == 2) Wset(REC_S + R_SRAM + 4 * 5, 0xA4035000u);
+        CHECK(sram_boot() == 1);
+        CHECK(ttb_same() && W(REC_S) == 0 && W(REC_A) == 0);
+        if (i == 0) CHECK_MEM((const void *) (uintptr_t) (A + 0x1A000), w77, 4096);
+        CHECK_MEM(sram_sim_sram() + 0x35000, snap_sram + 0x35000, 4096);
+        CHECK(sram_boot() == 0);
+    }
+
+    /* 29. the raster told whether its array's first whole page is on-chip (it then draws its jobs there): only while it is */
+    nds_sram_l3 = SRAM_L3_ALL;
+    new_run();
+    CHECK(r3df_pf_onchip == 0);
+    CHECK(sram_enable(st, 2) == 0 && r3df_pf_onchip == 0);
+    sram_quit();
+    sram_region_t pfr = { (uint32_t) (uintptr_t) nds_l3_pf, 0x3000, 32, 1 };
+    CHECK(sram_enable(&pfr, 1) == 0 && r3df_pf_onchip == 1);
+    sram_quit();
+    CHECK(r3df_pf_onchip == 0);
+    CHECK(sram_enable(&pfr, 1) == 0 && r3df_pf_onchip == 1);
+    sram_abort();
+    CHECK(r3df_pf_onchip == 0 && ttb_same());
+    pfr.va += 0x1000;
+    CHECK(sram_enable(&pfr, 1) == 0 && r3df_pf_onchip == 0);
+    sram_quit();
+    CHECK(sram_same() && ttb_same() && !marker_on);
+    free(w77);
+    arena_rgs_n = 0;
+}
+#endif
+
 void suite_run(void)
 {
     /* off: nothing made, nothing touched */
     nds_sram = 0;
     CHECK(sram_core_on(0) == -1);
     CHECK(sram_sim_sram() == 0 && sram_sim_ttb() == 0);
+    nds_sram_l3 = 0;           /* (as the shipped calculator build until level 3's pages are signed off; cases 20-29 allow them) */
     CHECK(sram_boot() == 0);   /* (makes the simulated machine: a fresh one has no record) */
     CHECK(sram_sim_sram() != 0);
     guard_checks();
@@ -707,6 +1039,7 @@ void suite_run(void)
         free(g31);
         arena_rgs_n = 0;
     }
+    level3();
     sram_test_reset_run();
     nds_sram = 0;
     free(mem);

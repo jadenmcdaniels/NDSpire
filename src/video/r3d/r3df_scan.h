@@ -52,7 +52,8 @@ typedef struct __attribute__((may_alias)) {
     /* Keep the same ringB scratch budget as the original six 264-word
      * rows and 258-word clear row, including the two side guards.
      * A list that used to overflow must still take the normal walker. */
-    uint32_t reserved[(SCAN_BAND+2)*8 + 2];
+    uint32_t reserved[(SCAN_BAND+2)*8 + 2 - sizeof(void *) / 4];
+    scan_job *job;       /* the frame's jobs: jobs[] below, or pf's memory (r3df_scan_frame) */
     uint32_t nz[194], ed[192], orz[192];
     uint16_t count[192 / SCAN_BAND];
     uint16_t rows[192 / SCAN_BAND][SCAN_ACTIVE];
@@ -60,6 +61,7 @@ typedef struct __attribute__((may_alias)) {
     scan_lut_key colors[64];
     _Alignas(32) scan_job jobs[SCAN_LIMIT];
 } scan_mem;
+_Static_assert(sizeof(((scan_mem *)0)->jobs) <= sizeof(pf), "pf holds a packed frame's jobs");
 static scan_rows *scanRows;
 void r3df_set_rows(void *block) {
     scanRows = (scan_rows *)block;
@@ -873,7 +875,7 @@ R3DF_INLINE uint8_t scan_finish(const uint32_t *z, const uint32_t *up, const uin
  * Dropping eight depth bits widens the effective comparison intervals. */
 static __attribute__((noinline)) int r3df_scan_insert(scan_mem *m, uint16_t *nearZ,
     unsigned job, const r3d_vertex *v, unsigned size, int first, int last) {
-    const int opaque = !(m->jobs[job].flags & SCAN_TRANS);
+    const int opaque = !(m->job[job].flags & SCAN_TRANS);
     unsigned lo = 0, hi = 0;
     if (opaque) {
         lo = hi = (unsigned)v->z;
@@ -932,6 +934,10 @@ static __attribute__((noinline)) int r3df_scan_frame(const r3d_ctx *c, uint32_t 
     uint32_t *cursor = (uint32_t *)(void *)(m + 1);
     uint32_t *end = (uint32_t *)(void *)(ringB + RING);
     ringKeyOk = 0;
+    /* EXP-0116: a frame drawn from the projected list has no pf: with pf's first pages on-chip its jobs go there (jobs[]
+     * keeps its room in ringB, so the scratch budget and every fallback stay the same). frame_setup writes pf from
+     * scratch if this attempt fails. With raw 0, pf is the input: the jobs stay in ringB */
+    m->job = raw && r3df_pf_onchip ? (scan_job *)(void *)pf : m->jobs;
     memset(m->count, 0, sizeof(m->count));
     memset(m->curves, 0, sizeof(m->curves));
     memset(m->colors, 0, sizeof(m->colors));
@@ -1000,7 +1006,7 @@ static __attribute__((noinline)) int r3df_scan_frame(const r3d_ctx *c, uint32_t 
             p->trans = i >= raw;
             p->kflags = R3DF_KF_TEX8 | (flip ? R3DF_KF_FLIP : 0);
         }
-        scan_job *j = &m->jobs[n];
+        scan_job *j = &m->job[n];
         j->top = p->top; j->bottom = p->bot-1;
         j->rcp = rcp32;
         j->flags = a->id | (p->trans ? SCAN_TRANS : 0) | (!p->flat ? SCAN_GOUR : 0) |
@@ -1100,11 +1106,11 @@ static __attribute__((noinline)) int r3df_scan_frame(const r3d_ctx *c, uint32_t 
             b.trans = &tr[0][0];
             b.start = start;
             for (int r = 0; r < SCAN_BAND; r++) b.depth[r] = zr[r];
-            r3df_scan_band_arm(m->jobs, m->rows[band], m->rows[band]+count, &b);
+            r3df_scan_band_arm(m->job, m->rows[band], m->rows[band]+count, &b);
         } else
 #endif
         for (int i = 0; i < count; i++) {
-            scan_job *j = &m->jobs[m->rows[band][i]];
+            scan_job *j = &m->job[m->rows[band][i]];
             int lo = j->top > start ? j->top : start, hi = j->bottom + 1 < stop ? j->bottom + 1 : stop;
             if (j->flags & SCAN_TILE) {
                 for (int y=lo; y<hi; y++) {

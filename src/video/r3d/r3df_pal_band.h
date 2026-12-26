@@ -119,7 +119,7 @@ static __attribute__((noinline)) int r3df_pal_frame(scan_mem *m, const r3d_ctx *
         if (rejectCode || ovlRejected) goto fail;
     }
 #endif
-    if (!r3df_pal_build(m->jobs, &m->material, n, cc, ca)) goto fail;
+    if (!r3df_pal_build(m->job, &m->material, n, cc, ca)) goto fail;
     fill_words(m->empty, palWork->clear, 256);
     m->nz[0] = m->nz[193] = ~0u;
     const int lcd = r3df_lcd_begin();
@@ -138,11 +138,11 @@ static __attribute__((noinline)) int r3df_pal_frame(scan_mem *m, const r3d_ctx *
 #ifdef __arm__
         if (r3df_use_asm) {
             scan_band b = {{zr[0],zr[1],zr[2],zr[3]}, (uint32_t *)(void *)palWork, NULL, start, palWork->bias};
-            r3df_palette_band_arm(m->jobs,m->rows[band],m->rows[band]+count,&b);
+            r3df_palette_band_arm(m->job,m->rows[band],m->rows[band]+count,&b);
         } else
 #endif
         for (int i=0; i<count; i++) {
-            scan_job *j = m->jobs + m->rows[band][i];
+            scan_job *j = m->job + m->rows[band][i];
             int lo = j->top > start ? j->top : start;
             int hi = j->bottom+1 < stop ? j->bottom+1 : stop;
             if (j->flags & SCAN_TILE) {
@@ -213,7 +213,7 @@ fail:
     /* Only the tile X walkers advance in place. Restore exactly the
      * rows already attempted before the ordinary scan overwrites fb. */
     for (int i=0; i<n; i++) {
-        scan_job *j = &m->jobs[i];
+        scan_job *j = &m->job[i];
         j->flags &= FLAG_HOLE-1;
         if (j->flags & SCAN_TILE && stop > j->top) {
             int k = (j->bottom+1 < stop ? j->bottom+1 : stop) - j->top;

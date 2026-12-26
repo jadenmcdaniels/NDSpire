@@ -1785,8 +1785,8 @@ extern "C" uint32_t blk_test_io(void *p, int cpu, uint32_t a, int size, uint32_t
  * same call jit_io_read / jit_io_write make for an aligned access of the register's width. Only the registers whose
  * handlers can neither end the slice nor change a map, the code, the pipeline or the CPU state are here; which of them
  * may schedule (and so need the budget re-derived after the call) is the class (DEVNOTES "CPU track: M4 JIT, stage
- * 3", the proof per register). Kept together in one section (one hot run of I-cache lines). */
-#define JTK __attribute__((section(".text.jit_io_hot"), noinline)) static uint32_t
+ * 3", the proof per register). Kept together by name in the hot stretch (sram/hot_sections.ld; one hot run of I-cache lines). */
+#define JTK __attribute__((noinline)) static uint32_t
 #define JC(st) (*(Core *) (st)->core)
 JTK jit_tk_r_ime(interp_cpu_t *st, uint32_t) { return JC(st).interpreter[st->arm7].readIme(); }
 JTK jit_tk_r_ie(interp_cpu_t *st, uint32_t) { return JC(st).interpreter[st->arm7].readIe(0); }
@@ -1922,7 +1922,7 @@ extern "C" void jit_sdk_fns(uint32_t *w_ime, uint32_t *w_ie, uint32_t *w_if)
 #undef JTK
 /* dec05 arm7-io: the ARM7's register functions for its thunks (jit_io7_read's calls, the same cuts), in .text.jit_io7
  * with jit_io7_read (not in the hot stretch: brief-arm7-io.md "Placement"). Named jit_io7_* (not jit_tk_*: the
- * stretch's tools take every jit_tk_* for .text.jit_io_hot, tools/speed/sram_hot.py SECT_OF). Stage 1, the sound
+ * stretch's line takes every jit_tk_*, sram/hot_sections.ld, tools/speed/sram_hot.py SECT_OF). Stage 1, the sound
  * reads, class 0: Spu::readSoundCnt / readSndCapCnt / readMainSoundCnt are syncLate() and a field (spu.h), and no
  * thunk is made while syncLate can do anything (spuev, Spu::lateEvents(): it mixes, and a capture store could reach
  * code; lateN only ever goes to 0 after the core is built, spu.cpp setLate / setSilent, so a thunk made with it 0 stays

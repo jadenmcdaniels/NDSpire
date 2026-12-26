@@ -2295,6 +2295,18 @@ static void test_sram(void)
     sram_mode_about_line(a, sizeof a);
     CHECK(!strcmp(a, "ON (ON 2 REFUSED), 35 PAGES"));
     fake_sram_l2_refuse = 0;
+    /* EXP-0116: a build with level 3's pages: the same setting asks for them at the next open; refused: level 2, said */
+    fake_sram_l3 = 1;
+    sram_mode_before_open();
+    CHECK(cfg.sram == 3 && nds_sram == 5);
+    sram_mode_about_line(a, sizeof a);
+    CHECK(!strcmp(a, "ON 3, 48 PAGES"));
+    fake_sram_l3_refuse = 1;
+    sram_mode_about_line(a, sizeof a);
+    CHECK(!strcmp(a, "ON 2 (3 REFUSED), 35 PAGES"));
+    fake_sram_l3 = fake_sram_l3_refuse = 0;
+    sram_mode_before_open();
+    CHECK(nds_sram == 2);
     sram_mode_after("open");
     sram_mode_after("close");
     CHECK(cfg.sram == 3);

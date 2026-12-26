@@ -21,5 +21,5 @@ extern int fake_settings_writes, fake_settings_fail, fake_settings_busy, fake_se
 /* M7: the core's SRAM mover (src/core/sram/sram.h) for srammode.c: sram_boot's answer, a refusal, a page found changed,
  * the mapping on, how often it started / aborted; the start writes the marker through the hook as the real one does */
 extern int fake_sram_boot_ret, fake_sram_refuse, fake_sram_changed, fake_sram_on, fake_sram_starts, fake_sram_aborts;
-extern int fake_sram_l2_refuse;   /* M7 level 2: the fake mover's sram_level says 1 with the switch at 2 */
+extern int fake_sram_l2_refuse, fake_sram_l3, fake_sram_l3_refuse;   /* M7 level 2: the fake mover's sram_level says 1 with the switch at 2 */
 #endif

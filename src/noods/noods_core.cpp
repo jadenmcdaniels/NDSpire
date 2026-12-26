@@ -135,6 +135,15 @@ static_assert(sizeof(void *) != 4 || (offsetof(Core, globalCycles) < offsetof(Co
               offsetof(Core, events) < offsetof(Core, spu) && offsetof(Core, spu) + 0xb68u - offsetof(Core, events) <= 4096u),
               "32-bit builds (the mover's): from the scheduler's members to Spu's first 0xb68 bytes in one 4 KB page "
               "(core.h, perf/core-stack)");
+/* EXP-0116: what level 3 adds to the dynamic mapping (sram.c core_regions, after level 2's): the rows block's second page
+ * (interp_glue.cpp sram_regions2 has the first), in the megabyte of the scheduler's page, which has its table already. Only
+ * the open machine's (its tail). */
+extern "C" int noods_sram_regions3(sram_region_t *out, int max)
+{
+    if (!g_core || !noods_core_tail(g_core) || max < 1) return 0;
+    out[0] = { (uint32_t) (uintptr_t) noods_rows_block(g_core, sizeof(Core)) + 4096u, 4096u, 1u, 1u };
+    return 1;
+}
 static Core *new_core(size_t tail = 0)
 {
     const size_t pad = tail ? ((size_t) nds_core_pad + 7u) & ~(size_t) 7u : 0u;   /* (perf/core-stack: corepad) */

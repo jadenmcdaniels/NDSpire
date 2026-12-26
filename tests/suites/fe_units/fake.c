@@ -127,7 +127,8 @@ int app_settings_try(void)
 int nds_sram;
 uint32_t nds_sram_plan = 3;
 int fake_sram_boot_ret, fake_sram_refuse, fake_sram_changed, fake_sram_on, fake_sram_starts, fake_sram_aborts;
-int fake_sram_l2_refuse;
+int fake_sram_l2_refuse, fake_sram_l3, fake_sram_l3_refuse;   /* (l3: the build has level 3's pages) */
+int sram_has_level3(void) { return fake_sram_l3; }
 static int (*fake_sram_marker)(int on);
 void sram_set_marker(int (*fn)(int on)) { fake_sram_marker = fn; }
 int sram_boot(void) { return fake_sram_boot_ret; }
@@ -142,9 +143,9 @@ int sram_start(void)
 void sram_quit(void) { if (!fake_sram_on) return; fake_sram_on = 0; if (!fake_sram_changed) fake_sram_marker(0); }
 void sram_abort(void) { fake_sram_on = 0; fake_sram_aborts++; }
 int sram_active(void) { return fake_sram_on; }
-uint32_t sram_pages_on(void) { return fake_sram_on && nds_sram == 1 ? 9 : fake_sram_on && nds_sram == 2 ? 35 : 0; }
+uint32_t sram_pages_on(void) { return fake_sram_on && nds_sram == 1 ? 9 : fake_sram_on && nds_sram == 2 ? 35 : fake_sram_on && nds_sram == 5 ? (fake_sram_l3_refuse ? 35 : 48) : 0; }
 uint32_t sram_pages_arena(void) { return fake_sram_on && nds_sram == 1 ? 2 : fake_sram_on && nds_sram == 2 ? 19 : 0; }
-int sram_level(void) { return fake_sram_on ? ((nds_sram == 2 || nds_sram == 4) && !fake_sram_l2_refuse ? 2 : 1) : 0; }
+int sram_level(void) { return fake_sram_on ? (nds_sram == 5 && !fake_sram_l3_refuse && !fake_sram_l2_refuse ? 3 : (nds_sram == 2 || nds_sram == 5 || nds_sram == 4) && !fake_sram_l2_refuse ? 2 : 1) : 0; }
 int sram_was_changed(void) { return fake_sram_changed; }
 const char *sram_state(void) { return fake_sram_on ? "sram: fake on" : "sram: fake off"; }
 void app_osd(const char *text) { (void) text; }   /* saves.c: a drive game's save kept on the calculator (said) */

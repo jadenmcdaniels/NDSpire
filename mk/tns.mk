@@ -42,6 +42,10 @@ TNS_ZEHN    := --name "ndspire" --author "ndspire" --version 1 --color-support=t
 ZEHN_CX2     = genzehn --info --input $(1) | grep -q "supports the HW-W 240x320 LCD" || { echo "$(1): not marked for the CX II's screen" >&2; exit 1; }
 
 TNS_OUT     := $(if $(filter 1,$(VIEWCACHE)),,$(BUILD)/tns/)_NDSpire.tns
+# EXP-0116: the pages of the SRAM's level 3 this build may use (Makefile SRAM_L3)
+TNS_L3_OBJS := $(TNS_OBJ)/src/core/sram/sram.o
+$(TNS_L3_OBJS): private TNS_CFLAGS += -DSRAM_L3_PROVEN=0x$(SRAM_L3)u $(L3_DEF)
+$(TNS_L3_OBJS): $(BUILD)/gen/sram_l3.txt
 tns: $(TNS_OUT)
 $(TNS_OBJ)/src/app/dev/%.o $(TNS_OBJ)/third_party/%.o: XFLAGS = $(DEV_XFLAGS)
 # nspire-usbms at -Os (gpSP Makefile:290-301, PocketSNES Makefile.nspire: its retry loops are not inlined into every
