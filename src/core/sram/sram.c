@@ -79,6 +79,7 @@ uint32_t sram_test_flags, sram_test_stale_mb;
 static int sram_tainted;
 static int (*marker_fn)(int on);
 static int marker_written;      /* this run wrote the marker and has not removed it */
+static int marker_hold;         /* internal remap in progress: keep the marker on flash instead of deleting and rewriting it */
 static int start_refused;       /* sram_start said no in this run: not tried again at every open */
 
 /* the hot stretch's ends (hot_sections.ld puts them around the chosen functions) */
@@ -1003,7 +1004,7 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
             if (first_b) { free(saved_tables2); saved_tables2 = NULL; }
             marker_remove();
             snprintf(m->state, sizeof(m->state), "%s off: the marker couldn't be written", m->name);
-            return -1;
+            return -2;
         }
         marker_written = wrote_marker = 1;
     }
@@ -1214,7 +1215,7 @@ static void map_off(struct sram_inst *m)
                  m->name);
     else
     {
-        if (!others_on(m) && marker_written) { marker_remove(); marker_written = 0; }
+        if (!others_on(m) && marker_written && !marker_hold) { marker_remove(); marker_written = 0; }
         snprintf(m->state, sizeof(m->state), m->tables_only ? "%s was on (TEST, tables only), put back"
                                                             : "%s was on (%lu KB from %08lx%s), put back, unchanged",
                  m->name, (unsigned long) pages * 4, (unsigned long) (pages ? va[0] : 0),
@@ -1228,7 +1229,7 @@ static void map_off(struct sram_inst *m)
 /* ---- the calls (sram.h) ---------------------------------------------------------------------------------------- */
 const char *sram_state(void)
 {
-    int said = level_cap < 3 || strstr(inst[1].state, " refused") != 0;
+    int said = level_cap < 3 || strstr(inst[0].state, " refused") != 0 || strstr(inst[1].state, " refused") != 0;
     snprintf(state_text, sizeof(state_text), "sram: %s; %s%s", inst[0].state, inst[1].state,
              sram_tainted ? "; CHANGED in this run" : "");
     if (said)
@@ -1315,7 +1316,7 @@ uint32_t sram_pages_on(void)
 void sram_set_marker(int (*fn)(int on)) { marker_fn = fn; }
 void sram_test_reset_run(void)
 {
-    sram_tainted = 0; start_refused = 0; keep_sram = 0; level_cap = 3; marker_written = 0;
+    sram_tainted = 0; start_refused = 0; keep_sram = 0; level_cap = 3; marker_written = 0; marker_hold = 0;
     free(saved_tables); saved_tables = NULL;
     free(saved_tables2); saved_tables2 = NULL;
 }
@@ -1370,7 +1371,7 @@ int sram_test_stretch(uint32_t begin, uint32_t end, uint32_t data, uint32_t stop
 int sram_start(void)
 {
     sram_region_t rg[3];
-    int level, asked;
+    int level, asked, rc;
     if (inst[0].on)
         return 0;
     if (sizeof(void *) != 4)
@@ -1382,30 +1383,34 @@ int sram_start(void)
     }
     if (!nds_sram || !(nds_sram_plan & 2))
         return -1;
-    if (map_on(&inst[0], rg, stretch_regions(rg, 1), TABLES_ONLY(), 1))
+    if ((rc = map_on(&inst[0], rg, stretch_regions(rg, 1), TABLES_ONLY(), 1)) != 0)
     {
-        start_refused = 1;
+        if (rc != -2)
+            start_refused = 1;
         return -1;
     }
     asked = level = want_level();
     if (level == 1)
         return 0;
     /* nds4nspire levels 2 and 3: only after level 1's pages mapped and verified in this run (just now: the verification
-     * of map_on), and level 1's put back unchanged; then the level's plan; refused: the next lower one for this run */
+     * of map_on), and level 1's put back unchanged; then the level's plan; refused: the next lower one (a transient -2
+     * refusal such as a short heap or busy marker drops only this start, not level_cap for the rest of the run) */
     map_off(&inst[0]);
     if (sram_tainted)
     {
         start_refused = 1;
         return -1;
     }
-    for (; map_on(&inst[0], rg, stretch_regions(rg, level), TABLES_ONLY(), level); level--)
+    for (; (rc = map_on(&inst[0], rg, stretch_regions(rg, level), TABLES_ONLY(), level)) != 0; level--)
     {
         if (level == 1)
         {
-            start_refused = 1;
+            if (rc != -2)
+                start_refused = 1;
             return -1;
         }
-        level_cap = level - 1;
+        if (rc != -2)
+            level_cap = level - 1;
         refused(level, inst[0].state);
     }
     if (level < asked)
@@ -1452,14 +1457,27 @@ int sram_core_on(void *jit_ctx)
         snprintf(inst[0].state, sizeof(inst[0].state), "off (not a 32-bit build)");
         return -1;
     }
-    /* the switch changed (TEST, on, level 2 or back) since the mappings were made: off now, made again below */
+    /* the switch changed (TEST, on, level 2 or back) since the mappings were made: off now, made again below
+     * (keep the crash marker in place across the internal remap so a busy USB flash cannot refuse it) */
+    int held = 0;
     if (inst[0].on && (inst[0].tables_only != tonly || inst[0].level != want_level()))
     {
+        held = marker_written;
+        marker_hold = held;
         map_off(&inst[1]);
         map_off(&inst[0]);
     }
     if (!inst[0].on && !start_refused)
         sram_start();
+    if (held)
+    {
+        marker_hold = 0;
+        if (!inst[0].on && !inst[1].on && !sram_tainted && marker_written)
+        {
+            marker_remove();
+            marker_written = 0;
+        }
+    }
     asked = level = inst[0].on ? inst[0].level : 1;   /* (level 2 or 3 only after the hot stretch's) */
     if (inst[1].on && (inst[1].tables_only != tonly || inst[1].level != level))
         map_off(&inst[1]);   /* (a reset that kept the arena, with the switch changed) */
@@ -1480,11 +1498,19 @@ int sram_core_on(void *jit_ctx)
         {
             /* (EXP-0116: level 2's plan of this mapping has SRAM pages that level 3's of the hot stretch uses, so the two
              * levels are never mixed: the hot stretch goes down with it; a permanent refusal caps the rest of the run,
-             * while a transient one (heap shortage or this open's megabytes) only drops this open) */
-            int saved_cap = level_cap;
+             * while a transient one (heap shortage or this open's megabytes) only drops this open. Hold the crash
+             * marker across the internal remap so a busy USB flash cannot turn SRAM off.) */
+            int saved_cap = level_cap, rheld = marker_written;
             level_cap = 2;
+            marker_hold = rheld;
             map_off(&inst[0]);
             sram_start();
+            marker_hold = 0;
+            if (!inst[0].on && !inst[1].on && !sram_tainted && marker_written)
+            {
+                marker_remove();
+                marker_written = 0;
+            }
             if (rc == -2)
                 level_cap = saved_cap;
             level = (inst[0].on ? inst[0].level : 1) + 1;   /* (the loop's next: level 2, or 1) */

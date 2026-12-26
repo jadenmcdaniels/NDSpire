@@ -40,14 +40,14 @@ void jit_sram_regions(void *ctx, sram_region_t *out, int *n, int max)
 }
 #define L2P(k) sram_test_page(SRAM_PAGES1 + (k))   /* level 2's k-th page (0xA4008000 + k x 4 KB) */
 
-static int marker_on, marker_writes, marker_removes, marker_fail;
+static int marker_on, marker_writes, marker_removes, marker_fail, marker_fail_on;
 static uint32_t marker_poke_mb, marker_poke_val;   /* finding 8: an entry changed during the marker's file calls */
 static int marker(int on)
 {
     if (on) {
         marker_writes++;
         if (marker_poke_mb) sram_sim_ttb()[marker_poke_mb] = marker_poke_val;
-        if (marker_fail) return 0;
+        if (marker_fail || (marker_fail_on && marker_writes == marker_fail_on)) return 0;
         marker_on = 1;
         return 1;
     }
@@ -411,18 +411,41 @@ static void level3(void)
     CHECK(sram_same() && ttb_same());
 
     /* 27b. a transient level 3 refusal on the arena (e.g. heap fragmentation / megabytes unavailable on one open)
-     * drops that open to level 2/1 without permanently capping level 3 for the next game open */
+     * drops that open to level 2/1 without permanently capping level 3 for the next game open, and holds the crash
+     * marker in place across both internal remaps (safe even when flash writes are refused while USB is busy) */
     new_run();
-    CHECK(sram_start() == 0 && sram_level() == 3);
+    CHECK(sram_start() == 0 && sram_level() == 3 && marker_writes == 2 && marker_removes == 1 && marker_on);
+    marker_fail = 1;
     nds_sram_avoid = 0xFFFu;
     CHECK(sram_core_on((void *) 1) == 0 && sram_arena_on() && sram_level() == 2 && sram_arena_keep());
     CHECK(strstr(sram_state(), "level 2 refused") != 0);
+    CHECK(marker_writes == 2 && marker_removes == 1 && marker_on);
     sram_core_off();
     nds_sram_avoid = 0;
     CHECK(sram_core_on((void *) 1) == 0 && sram_arena_on() && sram_level() == 3 && !sram_arena_keep());
     CHECK(strstr(sram_state(), "refused") == 0);
+    CHECK(marker_writes == 2 && marker_removes == 1 && marker_on);
+    marker_fail = 0;
     sram_quit();
-    CHECK(sram_same() && ttb_same());
+    CHECK(sram_same() && ttb_same() && !marker_on);
+
+    /* 27c. a transient refusal in sram_start() (e.g. busy marker or short heap at level 3) neither sets start_refused
+     * permanently nor lowers level_cap for the rest of the run */
+    new_run();
+    marker_fail = 1;
+    CHECK(sram_start() != 0 && !sram_active() && !marker_on);
+    marker_fail = 0;
+    CHECK(sram_core_on((void *) 1) == 0 && sram_level() == 3 && sram_arena_on());
+    sram_quit();
+    CHECK(sram_same() && ttb_same() && !marker_on);
+    new_run();
+    marker_fail_on = 2;   /* level 1 succeeds (#1), level 3's marker write fails transiently (#2), level 2 succeeds (#3) */
+    CHECK(sram_start() == 0 && sram_level() == 2 && strstr(sram_state(), "level 3 refused") != 0 &&
+          strstr(sram_state(), "level 3: hot stretch off: the marker") != 0);
+    marker_fail_on = 0;
+    CHECK(sram_core_on((void *) 1) == 0 && sram_level() == 3 && sram_arena_on() && strstr(sram_state(), "refused") == 0);
+    sram_quit();
+    CHECK(sram_same() && ttb_same() && !marker_on);
 
     /* 28. a level 3 run that died with both mappings on: the next start, allowed no level 3 page, undoes both "NDS3" records
      * and copies the written pages back; the same record called "NDS2" by a build that has no level 3: its entries go
