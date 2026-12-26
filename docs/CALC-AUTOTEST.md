@@ -323,7 +323,7 @@ in 64 KB pieces (`B`), and what the server itself holds (`C` KB in `D` blocks). 
 until the calculator is restarted, so the server notes its blocks and frees what is left at its end (`src/fe/heap_track.c`).
 Opening a game requires `Core` (~9.3 MB contiguous on 32-bit ARM) plus the ROM `cache=`: if `largest` stays below ~9.5 MB
 right after a `restart` while `own` is a few KB, the OS heap itself is fragmented and needs a calculator reboot (or open OS
-documents closed).
+documents closed). The plan to do without the reboot: [CALC-MEMORY.md](CALC-MEMORY.md).
 
 The battery and the charger (seen on one CX II, OS 6.4.0.74): `batt` answers the level, `charging` or `not`, and the eight
 channels of the calculator's ADC, raw, in hex. Channel 1 follows the battery. The level is "about": its scale is two looks
