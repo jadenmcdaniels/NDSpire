@@ -235,6 +235,16 @@ class Drift(unittest.TestCase):
         self.skip(run, self.log(game(sram=refused), test()), "calculator 1, model 2")
         part = "setting On 2, 32 pages moved (hot stretch 16, arena 16); sram: on; on (level 2); 12 KB left out: the megabyte 13e"
         self.skip(run, self.log(game(sram=part), test()), "calculator 2 in part, model 2")
+        # EXP-0116: On 2 on an SRAM_L3 build runs level 3 (sram=5), not level 2
+        l3 = "setting On 2, 48 pages moved (hot stretch 28, arena 20); sram: hot stretch on: 112 KB (level 3); arena on: 80 KB (level 3)"
+        self.skip(run, self.log(game(sram=l3), test()), "calculator 5, model 2")
+        self.assertEqual(drift.compare(str(make_run(self.root, label="l3", args=without("sram", more=["sram=5"]))),
+                                       self.log(game(sram=l3), test()))[2], 200)
+        l3_part = "setting On 2, 45 pages moved (hot stretch 28, arena 17); sram: hot stretch on: 112 KB (level 3); arena on: 68 KB (level 3); 12 KB left out: the megabyte 13e"
+        self.skip(make_run(self.root, label="l3p", args=without("sram", more=["sram=5"])),
+                  self.log(game(sram=l3_part), test()), "calculator 5 in part, model 5")
+        l3_ref = "setting On 2, 35 pages moved (hot stretch 16, arena 19); sram: hot stretch on: 64 KB (level 2); arena on: 76 KB (level 2); level 3: arena off"
+        self.assertEqual(drift.compare(str(run), self.log(game(sram=l3_ref), test()))[2], 200)
         self.skip(run, self.log([h for h in game() if "on-chip" not in h], test()), "does not give: sram")
 
     def main(self, *argv):

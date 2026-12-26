@@ -101,7 +101,7 @@
     *(.text._ZN5Gpu3D8skipTestEjjPKj)
     *(.text._ZNK3Spu9memoApartEPKjj)
     *(.text._ZN5Gpu3D14mtxIdentityCmdEv)
-    *_popcountsi2.o(.text)
+    *(.text.__popcountsi2)
     *(.text.interp_an_fetch)
     *snd_hle.o(.text._ZN6SndHle9eventTaskEPvi .text._ZN6SndHle5eventEv .text._ZN6SndHle7iterateEb)
     *snd_drv.o(.text._ZN6SndDrv15updateExChannelEv .text._ZN6SndDrv15setChannelTimerEij)
@@ -114,11 +114,10 @@
     *snd_drv.o(.text._ZN6SndDrv6sinIdxEi)
     *snd_hle.o(.text._ZN6SndHle10chanActiveEii .text._ZN6SndHle10activeMaskEi .text._ZN6SndHle9capActiveEi)
     *snd_drv.o(.text._ZN6SndDrv16updateSharedWorkEv .text._ZN6SndDrv17exChannelEnvelope*)
-    /* what l3_order.sed took from the stretch's end and from after it: the register thunks no test scene calls once a frame
-       (their 3 KB kept the data out of a page of the window), then the first helpers after the stretch */
+    /* what l3_order.sed took from the stretch's end and from after it: hot moved helpers stay on-chip; the zero-call
+       register thunks go after nds_l3_end (off-chip) so pf / jobs[] gets another full page on-chip */
     nds_l3_moved = .;
     *(.text._ZN3Spu8deferMixEj)
-    *(.text.*jit_tk_*)
     *(.text._ZZN5Gpu3D15clipPolygonSlowEiENKUlbiP6VertexS1_E_clEbiS1_S1_)
     *(.text.jit_c_fallback)
     *(.text._ZN7BlkGlue8memo_irqEP4Core)
@@ -128,5 +127,8 @@
     nds_l3_pf = .;
     *r3df_raster.o(.bss.pf)
     nds_l3_end = .;
+    nds_l3_cold = .;
+    *(.text.*jit_tk_*)
+    nds_l3_cold_end = .;
     /* what follows keeps its place in a 4 KB page, one way of the instruction cache, as without the block */
-    . = nds_l3_begin + ((. - nds_l3_begin + 0xFFF) & ~0xFFF) + (nds_l3_moved_end - nds_l3_moved);
+    . = nds_l3_begin + ((. - nds_l3_begin + 0xFFF) & ~0xFFF) + ((nds_l3_moved_end - nds_l3_moved) + (nds_l3_cold_end - nds_l3_cold));

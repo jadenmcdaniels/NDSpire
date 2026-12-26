@@ -252,6 +252,11 @@ static void level3(void)
         CHECK_EQ_U32(sram_test_stretch(0x9000, 0x18C00, 0, 0, 3, r), 1);
         CHECK(r[0].len == 0xFC00);
         CHECK_EQ_U32(sram_test_stretch(0x9000, 0x18C00, 0x19000, 0x19800, 3, r), 1);   /* (no whole page of it) */
+        /* 64 KB-aligned load (_start at +0x0000, nds_hot_begin at +0x1000): level 3 includes page 0 for big_chunk */
+        CHECK_EQ_U32(sram_test_stretch(0x1000, 0xFE0C, 0x10000, 0x2E000, 3, r), 2);
+        CHECK(r[0].va == 0x0000 && r[0].len == 0xFE0C && !r[0].dynamic && r[1].va == 0x10000 && r[1].dynamic);
+        CHECK_EQ_U32(sram_test_stretch(0x1000, 0xFE0C, 0x10000, 0x2E000, 2, r), 1);
+        CHECK(r[0].va == 0x1000 && r[0].len == 0xEE0C && !r[0].dynamic);
     }
 
     /* 22. the hot stretch's mapping with every page: 15 static pages and 13 dynamic ones from a 64 KB boundary: 28 SRAM pages
@@ -402,6 +407,20 @@ static void level3(void)
     CHECK(sram_same() && ttb_same() && !marker_on);
     new_run();
     CHECK(sram_start() == 0 && sram_level() == 3 && marker_writes == 2 && marker_removes == 1);
+    sram_quit();
+    CHECK(sram_same() && ttb_same());
+
+    /* 27b. a transient level 3 refusal on the arena (e.g. heap fragmentation / megabytes unavailable on one open)
+     * drops that open to level 2/1 without permanently capping level 3 for the next game open */
+    new_run();
+    CHECK(sram_start() == 0 && sram_level() == 3);
+    nds_sram_avoid = 0xFFFu;
+    CHECK(sram_core_on((void *) 1) == 0 && sram_arena_on() && sram_level() == 2 && sram_arena_keep());
+    CHECK(strstr(sram_state(), "level 2 refused") != 0);
+    sram_core_off();
+    nds_sram_avoid = 0;
+    CHECK(sram_core_on((void *) 1) == 0 && sram_arena_on() && sram_level() == 3 && !sram_arena_keep());
+    CHECK(strstr(sram_state(), "refused") == 0);
     sram_quit();
     CHECK(sram_same() && ttb_same());
 

@@ -226,8 +226,9 @@ flowchart TD
   named in `make tns SRAM_L3=MASK`, and the mask comes from the hardware probe `sram3_probe.tns` ([PROBE.md](PROBE.md),
   section 3). **On one CX II all 13 pages passed**, and Platinum is 0.93 ms
   a frame faster there (`turn=1`, 396 MHz). Off by default.
-- **Measured, model, layouts 0 / 1:** platinum `-0.77 / -0.72 ms` (`turn=1`: `-0.86 / -0.83`), plat-walk-long `-0.59 / -0.58`, NSMB
-  `-0.87 / -0.84`, MKDS `-2.72 / -2.80`; none of 28 scenes slower past its band; pictures, sound and save states exact.
+- **Measured, model, layouts 0 / 1:** platinum `-0.83 / -0.82 ms` (`turn=1`: `-0.92 / -0.92`), plat-walk-long `-0.62 / -0.63`
+  (`turn=1`: `-0.64 / -0.66`), NSMB `-0.90 / -0.89`, MKDS `-3.04 / -3.15`; none of 28 scenes slower past its band; pictures,
+  sound and save states exact.
 - **What the estimate got wrong:** the three items as whole pages give far less than their miss counts say (`scan_mem` / `jobs[]`
   `-0.21 ms` on Platinum; `g2d` hot state `+0.13`), because a page in a new megabyte costs `0.13 ms` of table walks in every
   scene. The gain comes from picking the hottest **lines** of all static data and linking them behind the hot code.

@@ -847,7 +847,7 @@ static const char *const level_text[3] = { "", " (level 2)", " (level 3)" };
 static void tell_raster(void)
 {
     const struct sram_inst *m = &inst[0];
-    u32 n, pf = ((u32) (uintptr_t) nds_l3_pf + 0xFFF) & ~0xFFFu, on = 0;
+    u32 n, pf = ((u32) (uintptr_t) nds_l3_pf + 0x7FFu) & ~0xFFFu, on = 0;
     if (!NDS_SRAM_LEVEL3 || !&r3df_pf_onchip)
         return;
     for (n = 0; m->on && nds_l3_pf && n < m->live.pages && n < SRAM_MAP_PAGES; n++)
@@ -924,7 +924,7 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
     if (!pages)
     {
         snprintf(m->state, sizeof(m->state), "%s off: nothing to move (%d regions)", m->name, nregions);
-        return -1;
+        return -2;
     }
     big = big_chunk(p, va, pages, m->use);
     for (i = 0; i < sections; i++)
@@ -936,7 +936,7 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
         {
             snprintf(m->state, sizeof(m->state), "%s off: the megabyte %03lx is mapped %08lx%s", m->name,
                      (unsigned long) mb[i], (unsigned long) table[mb[i]], theirs ? " (the other mapping's)" : "");
-            return -1;
+            return -2;
         }
         checked[i] = table[mb[i]];
     }
@@ -991,7 +991,7 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
         if (first) { free(saved_tables); saved_tables = NULL; }
         if (first_b) { free(saved_tables2); saved_tables2 = NULL; }
         snprintf(m->state, sizeof(m->state), "%s off: no %lu KB free", m->name, (unsigned long) (pages + 2) * 4);
-        return -1;
+        return -2;
     }
     if (!marker_written)
     {
@@ -1155,8 +1155,9 @@ static int map_on(struct sram_inst *m, const sram_region_t *regions, int nregion
         snprintf(m->state, sizeof(m->state), "%s TEST: the tables for %lu pages (%lu MB), nothing moved%s", m->name,
                  (unsigned long) pages, (unsigned long) sections, level_text[m->level - 1]);
     else
-        snprintf(m->state, sizeof(m->state), "%s on: %lu KB from %08lx, %lu MB%s", m->name, (unsigned long) pages * 4,
-                 (unsigned long) va[0], (unsigned long) sections, level_text[m->level - 1]);
+        snprintf(m->state, sizeof(m->state), "%s on: %lu KB from %08lx, %lu MB%s%s", m->name, (unsigned long) pages * 4,
+                 (unsigned long) va[0], (unsigned long) sections, level_text[m->level - 1],
+                 big != ~0u ? ", 64K" : "");
     if (left_kb)
         snprintf(m->state + strlen(m->state), sizeof(m->state) - strlen(m->state), "; %lu KB left out: the megabyte %03lx",
                  (unsigned long) left_kb, (unsigned long) left_mb);
@@ -1337,6 +1338,11 @@ static int stretch_split(u32 begin, u32 end, u32 data, u32 stop, int level, sram
     int block = NDS_SRAM_LEVEL3 && data && stop;
     data &= ~0xFFFu;
     stop &= ~0xFFFu;
+    /* EXP-0116: when level 3's 28-page stretch starts at +0x1000 in a 64 KB window (e.g. a 64 KB-aligned Ndless load,
+     * where _start is at +0x0000 and nds_hot_begin at +0x1000), [0x1000..0x1CFFF] holds no whole 64 KB chunk and
+     * big_chunk() would miss. Including the program's own page 0 (_start, static) restores [0x0000..0xFFFF]. */
+    if (IS_L3(level) && block && (begin & 0xFFFFu) == 0x1000u && begin >= 0x1000u)
+        begin -= 0x1000u;
     if (block && data >= begin && data < end)
         end = data;
     rg[0].va = begin; rg[0].len = end - begin; rg[0].dynamic = 0;
@@ -1462,8 +1468,10 @@ int sram_core_on(void *jit_ctx)
     /* the hot stretch's level; refused: the next lower one, the reason kept */
     for (; ; level--)
     {
+        int rc;
         n = core_regions(jit_ctx, rg, level);
-        if (map_on(&inst[1], rg, n, tonly, level) == 0)
+        rc = map_on(&inst[1], rg, n, tonly, level);
+        if (rc == 0)
             break;
         if (level == 1)
             return -1;
@@ -1471,10 +1479,14 @@ int sram_core_on(void *jit_ctx)
         if (IS_L3(level))
         {
             /* (EXP-0116: level 2's plan of this mapping has SRAM pages that level 3's of the hot stretch uses, so the two
-             * levels are never mixed: the hot stretch goes down with it, for the rest of the run) */
+             * levels are never mixed: the hot stretch goes down with it; a permanent refusal caps the rest of the run,
+             * while a transient one (heap shortage or this open's megabytes) only drops this open) */
+            int saved_cap = level_cap;
             level_cap = 2;
             map_off(&inst[0]);
             sram_start();
+            if (rc == -2)
+                level_cap = saved_cap;
             level = (inst[0].on ? inst[0].level : 1) + 1;   /* (the loop's next: level 2, or 1) */
         }
     }

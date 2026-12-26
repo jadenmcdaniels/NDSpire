@@ -523,7 +523,8 @@ int main(int argc, char **argv)
             if (known[n][b]) {
                 char t[65];
                 if (crc64b(p + 64 * b) == known[n][b]) nk++;
-                else if (block_text(p + 64 * b, t)) logf_("K %08x: +%03x is other text of the boot loader's: \"%s\"", (unsigned) pg3[n], b * 64, t);
+                else if (pg3[n] == 0xA4038000u && block_text(p + 64 * b, t))
+                    logf_("K %08x: +%03x is other text of the boot loader's: \"%s\"", (unsigned) pg3[n], b * 64, t);
                 else { nk++; if (!differ++) first = b; }
             }
         if (nk < 62) noise |= 1u << n;

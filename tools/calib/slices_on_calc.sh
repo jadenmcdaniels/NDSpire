@@ -36,7 +36,7 @@ for n; do
     for try in 1 2; do
         NO_SEND=1 START_WAIT=45 tools/calc_run.sh "$R/$n.job" > "$R/$n.log" 2>&1; rc=$?
         # no room for a cache, the arena in a bad megabyte, or the switch to 396 MHz not made: once more in a server just started
-        [ "$rc" = 1 ] && [ "$try" = 1 ] && grep -qE '^status (no_memory|clock_set|sram_level2)' build/calc_run/result.txt && fresh || break
+        [ "$rc" = 1 ] && [ "$try" = 1 ] && grep -qE '^status (no_memory|clock_set|sram_level[23])' build/calc_run/result.txt && fresh || break
     done
     [ "$rc" = 2 ] || [ "$rc" = 3 ] || cp build/calc_run/result.txt "$R/$n.got"
     if [ "$rc" = 0 ] && [ "$(grep -c '^done ' "$R/$n.got")" = "$(grep -cxF -f "$S/$n/want.txt" "$R/$n.got")" ]; then

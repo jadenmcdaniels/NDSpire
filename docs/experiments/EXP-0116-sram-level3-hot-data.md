@@ -7,7 +7,7 @@ date: 2026-12-26
 branch: sram-level3
 bar: no scene slower beyond its noise band at two layouts, every picture, the PCM and the save states exact, empty nopgo.txt, both stretches <= 0x10000, no level 3 page written on a calculator before the hardware probe has passed it
 predicted: "roadmap W2.1: platinum -0.8..-1.2 ms, NSMB and MKDS -1.0..-2.5 ms (scan_mem / jobs[] 0.6-0.7, core stack 0.25-0.35, g2d 0.11 on Platinum)"
-result: "model, layouts 0 / 1, level 3 against main: platinum -0.77 / -0.72 ms (turn=1 -0.86 / -0.83), plat-walk-long -0.59 / -0.58, nsmb -0.87 / -0.84, mkds -2.72 / -2.80, nsmb-map -2.57 / -2.75; none of 28 scenes slower past its band; pictures, PCM and states exact. On a CX II (OS 6.4.0.74) the probe passed all 13 pages, and Platinum at 396 MHz is 0.93 ms a frame faster at turn=1 and 0.90 at turn=0, pictures and sound exact. Off by default (SRAM_L3=0)"
+result: "model, layouts 0 / 1, level 3 against main: platinum -0.83 / -0.82 ms (turn=1 -0.92 / -0.92), plat-walk-long -0.62 / -0.63 (turn=1 -0.64 / -0.66), nsmb -0.90 / -0.89, mkds -3.04 / -3.15, nsmb-map -2.99 / -3.13; none of 28 scenes slower past its band; pictures, PCM and states exact. On a CX II (OS 6.4.0.74) the probe passed all 13 pages, and Platinum at 396 MHz was 0.93 ms a frame faster at turn=1 and 0.90 at turn=0 before the follow-up layout squeeze, pictures and sound exact. Off by default (SRAM_L3=0)"
 ---
 
 The CX II's SRAM has 64 pages of 4 KB. Levels 1 and 2 use 35 of them and two for page tables; the OS's first 32 KB, someone's
@@ -59,15 +59,19 @@ What pays is choosing **lines**, and putting them where no new page is needed.
 was ranked by the model time its misses cost per byte (`tools/speed/sram_objects.py`). The densest go behind the hot stretch,
 from the first 4 KB page after it: `r3d_recip_table`, the command tables, `logTab`, the reciprocals, the g2d strip, the MKDS
 span list, and the hot modules' small variables, which cost little by themselves but took one of the CPU's 8 small translation
-entries for the program's data megabyte. Then the warmest code the 64 KB stretch had no room for. Last comes `pf`, whose first
-pages are on-chip.
+entries for the program's data megabyte. The 2.1 KB one-time recording scratch (`g_run_irq_rec`) is split out of `g_run_irq`
+(`src/core/cpu/irq_running.h`), and the 83 zero-call register thunks (`jit_tk_*`, 3.1 KB) sit after `nds_l3_end` off-chip,
+giving `pf` (`jobs[]`) over four full pages on-chip (`0x20be0..0x24fff` in QEMU). Then the warmest code the 64 KB stretch had
+no room for. Last comes `pf`, whose first pages are on-chip.
 
 **`jobs[]` in `pf`'s memory** (`r3df_scan.h`). A frame drawn from the projected list does not use `pf`. With `pf`'s first
 pages on-chip (`r3df_pf_onchip`, set by the mover) such a frame's jobs go there. A frame whose input is `pf` keeps them in
 `ringB`, where `jobs[]` keeps its room, so the scratch budget and every fallback are as before.
 
 **One translation entry for 64 KB.** SRAM pages 0xA4010000-1FFFF are 64 KB in a row on a 64 KB boundary. Level 3 gives them, in
-order, to the 64 KB-aligned piece of the stretch and the block, so one entry maps it where 16 did.
+order, to the 64 KB-aligned piece of the stretch and the block, so one entry maps it where 16 did. When a 64 KB-aligned load
+places `nds_hot_begin` at `+0x1000` (where 28 pages `[0x1000..0x1CFFF]` would miss any whole 64 KB window), `stretch_split()`
+includes the program's own page 0 (`_start`) so `[0x0000..0xFFFF]` still gets the 64 KB entry.
 
 **The mover** (`src/core/sram/sram.c`). Level 3 is the switch's value 5: the same two mappings, tables and verification with 28 and
 20 pages. The block's data pages are written while mapped, so they are dynamic: copied back at the stop and at exit. The
@@ -101,34 +105,34 @@ pages. Bold: past the band.
 
 | Scene | main | level 3 | layout 0 | layout 1 | default build: layout 0 / 1 | band |
 |---|---:|---:|---:|---:|---:|---:|
-| mkds | 94.875 / 95.101 | 92.157 / 92.300 | **-2.718** | **-2.801** | -0.103 / +0.015 | 0.363 |
-| nsmb | 24.781 / 24.837 | 23.916 / 24.000 | **-0.865** | **-0.837** | -0.012 / +0.016 | 0.156 |
-| platinum | 23.416 / 23.404 | 22.644 / 22.680 | **-0.771** | **-0.724** | -0.026 / -0.030 | 0.086 |
-| plat-walk-long | 17.398 / 17.407 | 16.806 / 16.825 | **-0.592** | **-0.583** | -0.025 / -0.026 | 0.077 |
-| nsmb-map | 92.359 / 92.568 | 89.792 / 89.820 | **-2.566** | **-2.748** | +0.090 / +0.020 | 0.301 |
-| mkds-menu-L3 | 11.408 / 11.415 | 11.107 / 11.137 | **-0.301** | **-0.278** | -0.005 / +0.013 | 0.050 |
-| plat-bag | 8.196 / 8.191 | 8.110 / 8.107 | **-0.086** | **-0.084** | -0.008 / +0.010 | 0.030 |
-| plat-door | 14.599 / 14.613 | 14.022 / 14.040 | **-0.576** | **-0.573** | -0.026 / -0.026 | 0.074 |
-| nsmb-intro | 97.965 / 98.096 | 96.075 / 96.695 | **-1.890** | **-1.401** | +0.127 / -0.023 | 0.512 |
-| nsmb-intro2 | 50.621 / 50.775 | 49.520 / 49.744 | **-1.102** | **-1.031** | +0.009 / -0.018 | 0.190 |
-| mkds-boot | 16.821 / 16.941 | 16.657 / 16.715 | -0.163 | -0.227 | -0.015 / -0.130 | 0.309 |
-| nsmb-boot | 31.452 / 31.553 | 30.753 / 30.862 | **-0.700** | **-0.691** | -0.019 / -0.062 | 0.079 |
-| platinum-boot | 13.149 / 13.194 | 13.039 / 13.126 | -0.110 | -0.067 | -0.114 / -0.037 | 0.428 |
-| rockwrestler | 124.940 / 126.041 | 121.243 / 121.460 | -3.697 | -4.581 | +11.147 / +6.912 | 15.180 |
-| jamclown | 106.769 / 106.431 | 106.351 / 105.645 | -0.418 | **-0.786** | **+0.742** / +0.138 | 0.431 |
-| delve | 89.634 / 88.853 | 86.600 / 86.975 | **-3.034** | **-1.877** | **-0.653** / +0.093 | 0.367 |
-| spirits_ds | 12.066 / 12.055 | 11.907 / 11.873 | **-0.159** | **-0.182** | -0.023 / -0.005 | 0.050 |
-| speedtrap | 36.518 / 36.095 | 35.870 / 35.939 | **-0.648** | -0.157 | -0.234 / -0.031 | 0.325 |
-| nmap | 16.921 / 16.509 | 15.911 / 16.127 | **-1.010** | -0.382 | -0.255 / -0.009 | 0.602 |
-| minecraftds | 35.640 / 35.701 | 35.332 / 35.318 | **-0.308** | **-0.382** | **+0.220** / +0.039 | 0.109 |
-| traffic_escape | 14.498 / 14.506 | 14.255 / 14.244 | **-0.243** | **-0.262** | -0.016 / +0.010 | 0.053 |
-| cvdos | 37.454 / 37.465 | 36.361 / 36.713 | **-1.094** | **-0.752** | -0.189 / **+0.258** | 0.209 |
-| zeldaph | 136.472 / 136.628 | 134.118 / 134.564 | **-2.354** | **-2.064** | -0.537 / +0.052 | 0.742 |
-| mph | 48.154 / 47.772 | 47.575 / 47.875 | **-0.579** | +0.103 | **-0.288** / **+0.348** | 0.272 |
-| sm64ds | 89.353 / 92.265 | 91.761 / 92.145 | +2.409 | -0.120 | -0.034 / -0.044 | 2.943 |
-| acww | 67.752 / 67.734 | 66.076 / 65.909 | **-1.677** | **-1.825** | +0.034 / +0.196 | 0.359 |
-| platinum turn=1 | 24.827 / 24.822 | 23.963 / 23.995 | **-0.864** | **-0.827** | -0.023 / -0.030 | 0.086 |
-| plat-walk-long turn=1 | 18.888 / 18.898 | 18.277 / 18.289 | **-0.611** | **-0.609** | -0.024 / -0.027 | 0.077 |
+| mkds | 94.875 / 95.101 | 91.832 / 91.952 | **-3.043** | **-3.149** | -0.117 / +0.011 | 0.363 |
+| nsmb | 24.781 / 24.837 | 23.882 / 23.947 | **-0.899** | **-0.890** | -0.014 / +0.019 | 0.156 |
+| platinum | 23.416 / 23.404 | 22.590 / 22.589 | **-0.826** | **-0.815** | -0.017 / -0.035 | 0.086 |
+| plat-walk-long | 17.398 / 17.407 | 16.783 / 16.777 | **-0.615** | **-0.630** | -0.019 / -0.032 | 0.077 |
+| nsmb-map | 92.359 / 92.568 | 89.369 / 89.438 | **-2.990** | **-3.130** | +0.110 / +0.020 | 0.301 |
+| mkds-menu-L3 | 11.408 / 11.415 | 11.095 / 11.113 | **-0.313** | **-0.302** | -0.011 / +0.003 | 0.050 |
+| plat-bag | 8.196 / 8.191 | 8.116 / 8.098 | **-0.080** | **-0.093** | +0.006 / +0.006 | 0.030 |
+| plat-door | 14.599 / 14.613 | 14.001 / 13.993 | **-0.598** | **-0.620** | -0.023 / -0.032 | 0.074 |
+| nsmb-intro | 97.965 / 98.096 | 95.639 / 96.505 | **-2.326** | **-1.591** | +0.217 / -0.018 | 0.512 |
+| nsmb-intro2 | 50.621 / 50.775 | 49.285 / 49.586 | **-1.336** | **-1.189** | +0.033 / -0.020 | 0.190 |
+| mkds-boot | 16.821 / 16.941 | 16.720 / 16.653 | -0.101 | -0.288 | -0.054 / -0.126 | 0.309 |
+| nsmb-boot | 31.452 / 31.553 | 30.662 / 30.799 | **-0.790** | **-0.754** | -0.025 / -0.059 | 0.079 |
+| platinum-boot | 13.149 / 13.194 | 13.187 / 13.022 | +0.038 | -0.172 | -0.161 / -0.033 | 0.428 |
+| rockwrestler | 124.940 / 126.041 | 124.455 / 123.883 | -0.485 | -2.158 | +11.064 / +14.059 | 15.180 |
+| jamclown | 106.769 / 106.431 | 105.894 / 105.504 | **-0.875** | **-0.927** | **+0.817** / +0.141 | 0.431 |
+| delve | 89.634 / 88.853 | 86.755 / 86.968 | **-2.879** | **-1.885** | **-0.744** / +0.118 | 0.367 |
+| spirits_ds | 12.066 / 12.055 | 11.914 / 11.859 | **-0.152** | **-0.196** | -0.012 / +0.002 | 0.050 |
+| speedtrap | 36.518 / 36.095 | 35.987 / 35.895 | **-0.531** | -0.200 | **-0.501** / -0.025 | 0.325 |
+| nmap | 16.921 / 16.509 | 15.917 / 16.022 | **-1.004** | -0.487 | -0.289 / -0.010 | 0.602 |
+| minecraftds | 35.640 / 35.701 | 35.299 / 35.316 | **-0.341** | **-0.385** | **+0.215** / +0.044 | 0.109 |
+| traffic_escape | 14.498 / 14.506 | 14.238 / 14.217 | **-0.260** | **-0.289** | -0.012 / +0.015 | 0.053 |
+| cvdos | 37.454 / 37.465 | 36.461 / 36.673 | **-0.993** | **-0.792** | -0.192 / **+0.223** | 0.209 |
+| zeldaph | 136.472 / 136.628 | 133.873 / 134.348 | **-2.599** | **-2.280** | -0.391 / +0.098 | 0.742 |
+| mph | 48.154 / 47.772 | 47.580 / 47.899 | **-0.574** | +0.127 | **-0.455** / **+0.384** | 0.272 |
+| sm64ds | 89.353 / 92.265 | 91.803 / 92.074 | +2.450 | -0.191 | -0.103 / -0.038 | 2.943 |
+| acww | 67.752 / 67.734 | 65.434 / 65.659 | **-2.318** | **-2.075** | +0.106 / +0.260 | 0.359 |
+| platinum turn=1 | 24.827 / 24.822 | 23.911 / 23.903 | **-0.916** | **-0.919** | -0.011 / -0.037 | 0.086 |
+| plat-walk-long turn=1 | 18.888 / 18.898 | 18.252 / 18.242 | **-0.636** | **-0.656** | -0.018 / -0.032 | 0.077 |
 
 **Level 3: no scene slower past its band at either layout, 56 of 56 pictures exact.** sm64ds is 2.41 ms slower at layout 0,
 inside its 2.94 band: main itself differs by 2.9 ms between the two layouts there.

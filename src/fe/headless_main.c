@@ -942,7 +942,7 @@ uint32_t headless_switches(uint8_t *store, int save)
 #ifdef NDS_CPU_BLOCK
     SW(nds_cpu_block); SW(nds_lockstep); SW(nds_cpu_slices); SW(nds_cpu_quantum); SW(nds_cpu_cache_blocks);
     SW(nds_cpu_litfold); SW(nds_mem_log); SW(nds_sram); SW(nds_sram_plan); SW(nds_sram_avoid); SW(nds_sram_data); SW(nds_core_pad);
-    if (nds_sram == 5) SW(nds_sram_l3);
+    SW(nds_sram_l3);
     SW(nds_core_stack); SW(nds_r3d_rows); SW(nds_cpu_jit); SW(nds_jit_arena_kb); SW(nds_jit_lookaside); SW(nds_jit_la0);
     SW(nds_jit_la2); SW(nds_jit_link); SW(nds_jit_max_recs); SW(nds_jit_native); SW(nds_jit_lockstep); SW(nds_jit_drv);
     SW(nds_jit_x); SW(nds_jit_sdk); SW(nds_jit_swi7); SW(nds_jit_cut); SW(nds_jit_memreg); SW(nds_jit_fmt); SW(nds_jit_io7);

@@ -443,7 +443,7 @@ if grep -q '^status battery_low' "$RES" && [ "$BATT_WAIT" -gt 0 ]; then
 fi
 # The calculator's memory in pieces: no room for a block, or one in a place the on-chip memory cannot take. A server just
 # started has it whole, so once more in one (not without _NDSpire_loop, which starts it: then the failure stands).
-if [ "${MEM_AGAIN:-1}" = 1 ] && [ "$by_nn" = 1 ] && grep -qE '^status (no_memory|core_open_failed|sram_level2)' "$RES"; then
+if [ "${MEM_AGAIN:-1}" = 1 ] && [ "$by_nn" = 1 ] && grep -qE '^status (no_memory|core_open_failed|sram_level[23])' "$RES"; then
     place=$(bus_place)
     kept=$(settings) || { kept=""; echo "note: the server did not say its settings: after a restart idle, lowbat, bright, names and drain are as at any start" >&2; }
     case $(nn cmd restart 2> /dev/null) in *_restart_now)

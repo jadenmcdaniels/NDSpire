@@ -20,7 +20,6 @@ struct RunningIrq {
     const Word *end, *saved;
     uint32_t hits, miss, cool, insns;
     Word check[40 + RUN_STACK];
-    MemoRec rec;
     struct {
         uint32_t known, sp, depth, peak, address, count;
         int8_t source[RUN_STACK];
@@ -28,6 +27,7 @@ struct RunningIrq {
     } s;
 };
 static RunningIrq g_run_irq;
+static MemoRec g_run_irq_rec;   /* EXP-0116: ~2.1 KB recording-only scratch kept out of hot SRAM */
 #else
     static bool running_stack(bool store, uint32_t list)
     {
@@ -148,7 +148,7 @@ static RunningIrq g_run_irq;
     static void running_finish(interp_cpu_t *st)
     {
         RunningIrq &a = g_run_irq;
-        MemoRec &r = a.rec;
+        MemoRec &r = g_run_irq_rec;
         Memo &m = g_memo;
         Core &core = C(st);
         Interpreter &i = I(st);

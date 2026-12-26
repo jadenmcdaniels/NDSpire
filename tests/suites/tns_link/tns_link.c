@@ -110,11 +110,13 @@ void suite_run(void)
      * the stretch (at least 50 of them; EXP-0116, with level 3's block: in the stretch or in the block). (2) A compiler clone (.part.N, .isra.N, .constprop.N) of a listed function,
      * where GCC may move the hot body after a merge: inside the stretch too (sram_hot.py lists a chosen function's
      * clones with it); a .cold part may stay out. Either failing: tools/speed/sram_rank.sh again (TESTING 5). */
+    unsigned long l3c = sym("nds_l3_cold"), l3ce = sym("nds_l3_cold_end");
     snprintf(cmd, sizeof cmd, "f=build/tns/obj-block/src/core/cpu/interp_glue.o; [ -s $f ] || f=build/tns/obj/src/core/cpu/interp_glue.o; "
              "arm-none-eabi-objdump -t $f | awk '$3 == \"F\" && $4 ~ /^[.]text[.].*jit_tk_/ {print $NF}' > build/tests/tns_link_io.txt && "
-             "arm-none-eabi-nm " ELF " | awk -v lo=%08lx -v hi=%08lx 'NR == FNR {want[$1] = 1; n++; next} "
-             "($3 in want) && $2 ~ /[tT]/ && \"\" $1 >= lo && \"\" $1 < hi {seen[$3] = 1} "
-             "END {k = 0; for (w in want) if (w in seen) k++; exit !(n >= 50 && k == n)}' build/tests/tns_link_io.txt -", hb, l3p ? l3p : he);
+             "arm-none-eabi-nm " ELF " | awk -v lo=%08lx -v hi=%08lx -v clo=%08lx -v chi=%08lx 'NR == FNR {want[$1] = 1; n++; next} "
+             "($3 in want) && $2 ~ /[tT]/ && ((\"\" $1 >= lo && \"\" $1 < hi) || (clo != \"00000000\" && \"\" $1 >= clo && \"\" $1 < chi)) {seen[$3] = 1} "
+             "END {k = 0; for (w in want) if (w in seen) k++; exit !(n >= 50 && k == n)}' build/tests/tns_link_io.txt -",
+             hb, he, l3c, l3ce);
     CHECK(run(cmd) == 0);
     snprintf(cmd, sizeof cmd, "arm-none-eabi-nm " ELF " | awk -v lo=%08lx -v hi=%08lx 'NR == FNR {w = $1; "
              "while (match(w, /\\.(part|isra|constprop)\\.[0-9]+$/)) w = substr(w, 1, RSTART - 1); base[w] = 1; next} "
