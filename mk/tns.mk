@@ -20,7 +20,19 @@ TNS_OBJS    += $(patsubst %.S,$(TNS_OBJ)/%.o,$(filter %.S,$(CORE_SRCS)))   # the
 TNS_OBJS    += $(patsubst %.S,$(TNS_OBJ)/%.o,$(APP_CLOCK_TNS))   # clock1: gpSP's clock switch (runs from on-chip SRAM)
 TNS_LDFLAGS := -Wl,--gc-sections $(APP_DEV_LD) -Wl,--wrap=abort   # review-fe-hw 1: abort() restores the LCD and timer (platform_nspire.c)
 TNS_LDFLAGS += $(CS_WRAP_LD) -Wl,--wrap=fwrite,--wrap=fread   # perf/core-stack: OS calls from the core's stack (core_stack_wrap.c)
-TNS_LDFLAGS += -Wl,--section-ordering-file=$(HOT_LD_TNS)   # M7: the hot stretch first in .text, after crt0 (hot_sections.ld; snd-hle2: + cold_tail_tns.ld)
+# M7: hot ordering file (hot_sections.ld or pgo/hot_tns.ld). When PGO=1 lenient builds fall back on any stale
+# module (e.g. an edited dma.cpp or another GCC version), move jit_c_fallback after nds_hot_end so the stretch
+# stays strictly <= 0x10000 instead of overflowing 64 KB on-chip SRAM.
+TNS_PICK_HOT = hot='$(HOT_LD_TNS)'; \
+	if [ -n '$(PGO_OBJS)' ] && [ -n "$$(tools/pgo_cc.sh stale $(PGO_OBJS))" ]; then \
+	    hot='$(BUILD)/tns/hot_stale.ld'; \
+	    sed -e '/^  \*(\.text\.jit_c_fallback)$$/d' \
+	        -e 's|^  KEEP(\*(\.text\.nds_hot_end))$$|&\n    *(.text.jit_c_fallback)|' \
+	        '$(HOT_LD_TNS)' > "$$hot"; \
+	    if [ -f '$(TNS_OBJ)/src/noods/core/gpu/gpu_3d.nopgo' ]; then \
+	        sed -i 's|_ZN11Interpreter13sendInterruptEi)|_ZN11Interpreter13sendInterruptEi.part.0)|' "$$hot"; \
+	    fi; \
+	fi
 # color-support marks the program as supporting the CX II screen (no compatibility-mode dialog). --name stays "ndspire",
 # the program's own message boxes' title (tns_main.c, platform_nspire.c); only the file's name changed (fe/trim)
 TNS_ZEHN    := --name "ndspire" --author "ndspire" --version 1 --color-support=true --clickpad-support=false \
@@ -51,7 +63,8 @@ $(TNS_OBJ)/$(BUILD)/gen/%.o: $(BUILD)/gen/%.c
 	@mkdir -p $(dir $@)
 	$(TNS_CC) -std=gnu11 $(ARCH) -O2 -c $< -o $@
 $(BUILD)/tns/nds4nspire.elf: $(TNS_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS)
-	$(TNS_LD) $(TNS_OBJS) -o $@ $(TNS_LDFLAGS) -Wl,-Map=$(BUILD)/tns/nds4nspire.map   # (the map: tools/cpu/core_stack_audit.py)
+	@$(TNS_PICK_HOT); printf '%s\n' "$$hot" > $(BUILD)/tns/hot_order.txt; \
+	$(TNS_LD) $(TNS_OBJS) -o $@ $(TNS_LDFLAGS) -Wl,--section-ordering-file="$$hot" -Wl,-Map=$(BUILD)/tns/nds4nspire.map   # (the map: tools/cpu/core_stack_audit.py)
 $(TNS_OUT): $(BUILD)/tns/nds4nspire.elf
 	genzehn --input $< --output $(BUILD)/tns/nds4nspire.zehn $(TNS_ZEHN)
 	@$(call ZEHN_CX2,$(BUILD)/tns/nds4nspire.zehn)
@@ -95,7 +108,8 @@ $(AUTOTEST_ID_H): FORCE
 $(TNS_OBJ)/src/fe/tns_autotest.o: $(AUTOTEST_ID_H)
 $(TNS_OBJ)/src/fe/clock_switch_timing.o: src/app/dev/clock_switch_nspire.S
 $(BUILD)/tns/autotest.elf: $(AUTOTEST_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS)
-	$(TNS_LD) $(AUTOTEST_OBJS) -o $@ $(TNS_LDFLAGS) -Wl,--wrap=time,--wrap=localtime \
+	@$(TNS_PICK_HOT); \
+	$(TNS_LD) $(AUTOTEST_OBJS) -o $@ $(TNS_LDFLAGS) -Wl,--section-ordering-file="$$hot" -Wl,--wrap=time,--wrap=localtime \
 	    -Wl,--wrap=_malloc_r,--wrap=_calloc_r,--wrap=_realloc_r,--wrap=_free_r,--wrap=_exit
 $(AUTOTEST_OUT): $(BUILD)/tns/autotest.elf
 	genzehn --input $< --output $(BUILD)/tns/autotest.zehn $(subst "ndspire","ndspire-autotest",$(TNS_ZEHN))

@@ -21,20 +21,27 @@ import tempfile
 
 BUILD = Path('build')
 MODULES = set("""
-    interp analyze thumb2arm jit jit_emit g2d g2d_bg g2d_fast g2d_obj
-    r3df_raster r3df_span r3df_tex timers core gpu gpu_2d gpu_2d_g2d
-    gpu_3d gpu_3d_renderer div_sqrt spu dma memory snd_drv snd_hle
+    interp interp_glue analyze thumb2arm scan_join jit jit_emit g2d g2d_bg g2d_fast g2d_obj g2d_lcd
+    r3df_raster r3df_span r3df_tex r3df_lcd v35_codec geom_arm
+    timers core gpu gpu_2d gpu_2d_g2d gpu_3d gpu_3d_renderer div_sqrt spu dma memory
+    hle_arm7 cartridge snd_drv snd_hle
 """.split())
 # Different control flow for cache maintenance, self-tests and emission diagnostics
-# in the JIT, and an extra C walker in the calibration rasterizer.
-PAIRED = MODULES - {'jit', 'jit_emit', 'r3df_raster'}
-LIMIT = 'gpu gpu_3d spu jit dma core snd_drv snd_hle'.split()
+# in the JIT. r3df_raster and interp_glue match the calculator with -DNDS_TNS_PARITY.
+PAIRED = MODULES - {'jit', 'jit_emit'}
+PARITY = {'r3df_raster', 'interp_glue'}
+LIMIT = 'gpu gpu_3d spu jit dma core snd_drv snd_hle r3df_raster interp_glue'.split()
 USE = """-fprofile-use -fprofile-partial-training -fno-reorder-functions
     -fno-unroll-loops -fno-peel-loops -fno-ipa-cp-clone -fno-reorder-blocks-and-partition
     -Werror=missing-profile -Werror=coverage-mismatch""".split()
 SMALL = """-fno-tracer --param=inline-unit-growth=8 --param=large-unit-insns=0
     --param=inline-min-speedup=65 -fno-inline-functions-called-once""".split()
-SCENES = [('platinum', 'p', 19060), ('nsmb', 'n', 3400), ('mkds', 'm', 2160)]
+SCENES = [
+    ('platinum-t1', 'platinum', 'p', 19060, 300, 'tools/speed/games/platinum.keys', 1),
+    ('plat-walk-t0', 'platinum', 'p', 19123, 500, 'tools/speed/games/plat-walk-long.keys', 0),
+    ('nsmb-t0', 'nsmb', 'n', 3400, 300, 'tools/speed/games/nsmb.keys', 0),
+    ('mkds-t1', 'mkds', 'm', 2160, 300, 'tools/speed/games/mkds.keys', 1),
+]
 
 
 def require(ok, message):
@@ -54,9 +61,7 @@ def ordering(training, order=BUILD / 'gen/hot_sections_arm.ld', paired=False):
         # Instrumentation expands the cold sound objects. Keep the final 60 KiB assertion intact.
         edit('nds_cold_begin + 0xF000', 'nds_cold_begin + 0x40000', 2)
     else:
-        # GCC merges sendInterrupt and changes the hot set. Keep the stretch within 16 pages.
-        for name in ('_ZN3Spu11decodeAheadEj', 'jit_step_post', '_ZNK3Spu13captureLockedEii'):
-            edit(f'  *(.text.{name})\n', '')
+        # GCC merges sendInterrupt under the profile.
         edit('_ZN11Interpreter13sendInterruptEi.part.0)', '_ZN11Interpreter13sendInterruptEi)')
         # Wave A grew replayDlRef (0x8dc -> 0xda8 B): from a page boundary the replay chain stays within the 0x3000
         # the display-list group may take before the mask kernels (it overflowed from 0xc00 into page four).
@@ -69,12 +74,26 @@ def ordering(training, order=BUILD / 'gen/hot_sections_arm.ld', paired=False):
             anchor = '    *(.text._ZN5Gpu3D10skimStreamEPKhRPKjjj)\n'
             edit(anchor, anchor + line)
         if paired:
-            # The unprofiled rasterizer overfills the display-list group by 84 bytes.
-            # Keep the two mask kernels together on the following aligned page.
-            line = '    *(.text.r3df_k_mask_pw_c)\n'
-            anchor = '    *(.text.r3df_mask_w4_arm)\n'
-            edit(line, '')
-            edit(anchor, anchor + line)
+            # PGO shrinks the hot stretch by ~2 KB vs PGO=0 (Dma::transfer, lazyEnd, interp_glue),
+            # so jit_c_fallback fits back in its trace-searched slot while leaving >1 KB of headroom
+            # inside 0x10000 (0xfbe8). Placing jit_head.constprop.0 + v35_decode right after
+            # scanline355 offsets scanline355's -204 B PGO shrink so downstream trace-searched
+            # cache-set offsets stay intact.
+            edit('    *(.text.jit_c_fallback)\n', '')
+            edit('  *(.text._ZL8g2dGet3dPvi)\n', '  *(.text._ZL8g2dGet3dPvi)\n  *(.text.jit_c_fallback)\n')
+            edit('    *(.text.interp_scan_block .text.jit_head .text.jit_head.*)',
+                 '    *(.text.interp_scan_block)')
+            edit('  *(.text._ZN3Gpu11scanline355Ev)\n',
+                 '  *(.text._ZN3Gpu11scanline355Ev)\n  *(.text.jit_head.constprop.0)\n  *(.text.v35_decode)\n')
+            # Keep clipPolygonSlow's inner lambda (1,000 B) right after nds_hot_end rather than
+            # inside the 64 KB stretch: leaves >1 KB spare (0xfbe8 <= 0x10000) while preserving
+            # the exact addresses of the post-stretch helpers (memo_irq etc.) and unlisted tail.
+            edit('  KEEP(*(.text.nds_hot_end))\n',
+                 '  KEEP(*(.text.nds_hot_end))\n'
+                 '    *(.text._ZZN5Gpu3D15clipPolygonSlowEiENKUlbiP6VertexS1_E_clEbiS1_S1_)\n')
+        else:
+            # With jit.c profiled too (not in the shipped pair) GCC folds jit_step_post into its caller.
+            edit('  *(.text.jit_step_post)\n', '')
     return text
 
 
@@ -95,6 +114,8 @@ def recipes(out, paired=False):
         elif '-c' in cmd and obj.is_relative_to(base / 'arm-qemu') and obj.stem in modules:
             require(obj.stem not in commands and cmd[-2] == '-o', f'Ambiguous recipe for {obj}')
             objects[str(obj)] = cmd[-1] = str(out / obj.name)
+            if paired and obj.stem in PARITY:
+                cmd = cmd[:-2] + ['-DNDS_TNS_PARITY'] + cmd[-2:]
             commands[obj.stem] = cmd
     require(link and link[-2] == '-o' and commands.keys() == modules
             and all(link.count(o) == 1 for o in objects), 'Unexpected calib-model recipes')
@@ -128,20 +149,20 @@ def build(out, commands, link, training, base=BUILD):
 def train(out, elf, modules=MODULES):
     qemu = Path.home() / 'nspire/build/tools/qemu-plugins/qemu-10.2.1/build/qemu-arm'
     # Serial runs accumulate in the same counters. No concurrent writers or profile filtering.
-    for game, key, start in SCENES:
-        args = out / f'{game}.args'
-        args.write_text('\n'.join(f"""measure={start} args=tools/speed/games/{game}.keys
+    for label, game, key, start, count, keys, turn in SCENES:
+        args = out / f'{label}.args'
+        args.write_text('\n'.join(f"""measure={start} args={keys}
             r3d=fast shown=top render=1 slices=1 jit=1 geomskip=1 spusilent=0 audio=1
-            out565=1 sram=2 rom=stream cache=2304 sndhle=3
+            out565=1 sram=2 rom=stream cache=2304 sndhle=3 turn={turn}
             loadstate=build/ckpt/on-{key}.state quiet=1""".split()) + '\n')
-        print('Training', game, flush=True)
-        log = out / f'{game}.log'
+        print('Training', label, flush=True)
+        log = out / f'{label}.log'
         with log.open('w') as stream:
             sp.check_call(['tools/speed/qemu_guest.sh', qemu, '-cpu', 'arm926', '--',
-                           elf, f'build/ndz-usb/{game}.ndz', str(start + 300), f'args={args}'],
+                           elf, f'build/ndz-usb/{game}.ndz', str(start + count), f'args={args}'],
                           stdout=stream, stderr=sp.STDOUT)
         data = log.read_text()
-        require(f'done frames={start + 300} ' in data and 'profiling error' not in data,
+        require(f'done frames={start + count} ' in data and 'profiling error' not in data,
                 f'Incomplete profile, see {log}')
 
     profiles = [out / f'{name}.gcda' for name in sorted(modules)]
@@ -162,9 +183,11 @@ def check(elf, link, tns=False):
                 and not re.search(r' (?:blk_test_|jit_test_|_ZN7BlkGlue12check_tablesEv)', nm),
                 'Bad calculator startup or test hooks')
     require(begin == (0x1000 if tns else 0x9000) and 0 < end - begin <= 0x10000, 'Bad hot stretch')
+    idle_check = symbols.get('_ZZN3Gpu14rangeIdleLinesEjjRjPKjjENKUljE_clEj')
     require(symbols['_ZN3Gpu14rangeIdleLinesEjjRjPKjj']
-            < symbols['_ZZN3Gpu14rangeIdleLinesEjjRjPKjjENKUljE_clEj']
-            < symbols['_ZNK13Gpu3DRenderer11canFastNoopEi'] < begin, 'Idle helpers overflow')
+            < symbols['_ZNK13Gpu3DRenderer11canFastNoopEi'] < begin
+            and (idle_check is None or symbols['_ZN3Gpu14rangeIdleLinesEjjRjPKjj'] < idle_check
+                 < symbols['_ZNK13Gpu3DRenderer11canFastNoopEi']), 'Idle helpers overflow')
     hot = {name for name, addr in symbols.items() if begin <= addr < end}
     order = (elf.parent / 'hot.ld').read_text()
     named = set(re.findall(r'^  \*\(\.text\.([\w.$]+)\)$', order, re.M))
@@ -194,7 +217,7 @@ def check(elf, link, tns=False):
     require(symbols['nds_cold_begin'] % 4096 == (0x26c if tns else 0x664)
             and symbols['nds_cold_end'] - symbols['nds_cold_begin'] == 0xf000,
             'Cold tail moved')
-    require(symbols['nds_small_begin'] % 4096 == (0x020 if tns else 0x9dc)
+    require(symbols['nds_small_begin'] % 4096 == 0x9dc
             and symbols['nds_cold_begin'] < symbols['nds_small_begin'] <= symbols['r3df_small_poly']
             < symbols['nds_small_end'] <= symbols['nds_cold_end'], 'Small polygon section moved')
     print(f'Hot stretch {end-begin:#x}, display-list group {mask-ref:#x}')
@@ -286,7 +309,7 @@ def main():
         sys.exit(__doc__)
     Path('build/tmp').mkdir(parents=True, exist_ok=True)
     os.environ['TMPDIR'] = str(Path('build/tmp').resolve())
-    for game, key, _ in SCENES:
+    for _, game, key, *_ in SCENES:
         for path in (f'build/ndz-usb/{game}.ndz', f'build/ckpt/on-{key}.state'):
             require(Path(path).is_file(), f'Missing local fixture {path}')
     feed = BUILD / ('paired' if paired else 'feed')

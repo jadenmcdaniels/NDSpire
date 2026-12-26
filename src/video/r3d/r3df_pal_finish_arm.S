@@ -153,7 +153,7 @@ r3df_pal_edge_arm:
     ldrh    r9, [ip]
     strh    r9, [lr]
     .endm
-    .section .palext,"ax",%progbits
+    .section .text.r3df_pal_edge_lcd_arm,"ax",%progbits
     .global r3df_pal_edge_lcd_arm
     .type r3df_pal_edge_lcd_arm, %function
     .balign 32

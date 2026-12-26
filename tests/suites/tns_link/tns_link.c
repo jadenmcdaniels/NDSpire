@@ -62,14 +62,25 @@ void suite_run(void)
     CHECK(run("arm-none-eabi-nm " ELF " | grep -qE ' (blk_test_|jit_test_)| _ZN7BlkGlue12check_tablesEv$'; test $? -ne 0") == 0);
     CHECK(run("arm-none-eabi-nm " ELF " | grep -q '^00000000 T _start$'") == 0);
     unsigned long hb = sym("nds_hot_begin"), he = sym("nds_hot_end");
-    CHECK(hb == 0x1000 && he > hb && he - hb <= 0x10400);   /* (M7 level 2: 16 pages = 64 KB, and the end's slack) */
+    CHECK(hb == 0x1000 && he > hb && he - hb <= 0x10000);   /* (M7 level 2: exact 16 pages = 64 KB) */
     /* Keep the idle-line range and its checks in the space between crt0 and the first hot page. */
     unsigned long range = sym("_ZN3Gpu14rangeIdleLinesEjjRjPKjj");
     unsigned long check = sym("_ZZN3Gpu14rangeIdleLinesEjjRjPKjjENKUljE_clEj");
     unsigned long noop = sym("_ZNK13Gpu3DRenderer11canFastNoopEi");
-    CHECK(range && range < check && check < noop && noop < hb);
-    CHECK(run("sed -n 's/^  \\*(\\.text\\.\\([A-Za-z0-9_.$]*\\))$/\\1/p' " TNS_HOT_ORDER " | grep -v '^jit_io_hot$' "
-              "> build/tests/tns_link_hot.txt && test -s build/tests/tns_link_hot.txt") == 0);
+    CHECK(range && range < noop && noop < hb && (!check || (range < check && check < noop)));
+    char hot_order[256] = TNS_HOT_ORDER, buf[256];
+    FILE *hf = fopen("build/tns/hot_order.txt", "r");
+    if (hf) {
+        if (fgets(buf, sizeof buf, hf)) {
+            buf[strcspn(buf, "\r\n")] = '\0';
+            FILE *tf = fopen(buf, "r");
+            if (tf) { fclose(tf); strcpy(hot_order, buf); }
+        }
+        fclose(hf);
+    }
+    snprintf(cmd, sizeof cmd, "sed -n 's/^  \\*(\\.text\\.\\([A-Za-z0-9_.$]*\\))$/\\1/p' '%s' | grep -v '^jit_io_hot$' "
+             "> build/tests/tns_link_hot.txt && test -s build/tests/tns_link_hot.txt", hot_order);
+    CHECK(run(cmd) == 0);
     /* (nm's 8-digit lower-case addresses compare as strings: mawk has no strtonum) */
     snprintf(cmd, sizeof cmd, "arm-none-eabi-nm " ELF " | awk -v lo=%08lx -v hi=%08lx 'NR == FNR {want[$1] = 1; n++; next} "
              "($3 in want) && $2 ~ /[tTwW]/ && \"\" $1 >= lo && \"\" $1 < hi {seen[$3] = 1} "

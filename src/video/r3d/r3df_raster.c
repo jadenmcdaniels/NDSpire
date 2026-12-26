@@ -898,7 +898,7 @@ static int32_t *cap_new(int kind) {
 static void cap_common(int32_t *o, const r3df_kspan *k) {
     o[1] = (int32_t)(k->dp - ringB[0].dep); o[2] = (int32_t)k->n; o[3] = k->e0; o[4] = k->e1; o[5] = (int32_t)k->attr;
     o[6] = (int32_t)k->attrI; o[7] = (int32_t)k->flags; o[8] = (int32_t)k->D;
-#if !defined(_TINSPIRE)
+#if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)
     o[CAP_W - 1] = (int32_t)k->co; /* (wwalk2: the colour offset, rfin) */
 #endif
 }
@@ -2066,7 +2066,7 @@ static R3DF_SMALL_SECT __attribute__((noinline)) void r3df_small_poly(const r3df
     if (lb - la > R3DF_SMALL_LINES || (r3df_walk2 & R3DF_SMALL_OFF)) { r3df_band_poly(P, la, lb, d3, k); return; }
     small_run(P, la, lb, d3, k, 0);
 }
-#if !defined(_TINSPIRE)
+#if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)
 static R3DF_SMALL_TEST __attribute__((noinline)) void r3df_small_poly_cap(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k) {
     small_run(P, la, lb, d3, k, 1);
 }
@@ -3296,7 +3296,7 @@ int r3df_test_walk2(const r3d_ctx *c, int count, int first, int mode, const uint
  * espan), the lines' drawn ranges and stencil-clear marks after; returns the polygon-bands that differ. made[0]:
  * kernel calls, made[1]: lines compared. kf: per polygon, kernel flags to add. The polygon's record as
  * r3df_test_walk3 makes it */
-#if !defined(_TINSPIRE)
+#if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)
 /* (in the small path's section, its buffers allocated, its message there too: nothing of the base moves) */
 static const char smallTestMsg[] R3DF_SMALL_TRO =
     "r3df_test_small poly %d lines %d-%d: %d / %d words, first difference in call %d word %d: %d / %d (kind %d / %d)\n";

@@ -23,8 +23,8 @@ void geom_replay_quads_arm(Gpu3D *gpu, const void *q, const void *end);
 
 static inline bool fits(int32_t v) { return (uint32_t)v + 21840u <= 43680u; }
 
-// NORMAL's miss: pack the light and run the kernel again, or run the C++ body
-__attribute__((section(".palext"), noinline)) void Gpu3D::geomNormalSlow(uint32_t param) {
+// NORMAL's miss: pack the light and run the kernel again, or run the C++ body (warm: every change of light comes here)
+__attribute__((noinline)) void Gpu3D::geomNormalSlow(uint32_t param) {
     GeomArmData &p = geom_arm_data;
     const uint32_t lights = enabledLights, one = lights & 0xF;
     if (!one || (one & (one - 1)) || textureCoordMode == 2 || !nds_geomarm ||
@@ -641,6 +641,7 @@ R"(
     ldmia   sp!, {r4-r7, r11, lr}
     b       _ZN5Gpu3D14geomNormalSlowEj
 1:  .word   geom_arm_data + P_D
+    .size   _ZN5Gpu3D9normalCmdEj, . - _ZN5Gpu3D9normalCmdEj
 
     fn      _ZN5Gpu3D9addVertexEv
     stmdb   sp!, {r4-r7, r11, lr}
@@ -663,6 +664,7 @@ R"(
     b       geom_c_addVertex
 1:  .word   geom_arm_data + P_D
     .ltorg
+    .size   _ZN5Gpu3D9addVertexEv, . - _ZN5Gpu3D9addVertexEv
 
     @ ---- the clip matrix made if it is out of date, and clipOwner: do its first three rows fit the 16-bit products (a
     @ sum of three, each below 2^15 x 21841, in 32 bits)? r11 = the engine; clobbers r0-r6, r12, lr
@@ -739,6 +741,7 @@ R"(
     sub     r1, lr, #24 * \to
     stmia   r1, {r3-r8}
     .endm
+    .size   geom_clip_check, . - geom_clip_check
 
     fn      _ZN5Gpu3D10addPolygonEv
     ldr     r1, =nds_geomarm
@@ -1132,6 +1135,7 @@ geom_poly:
     addhs   r8, r8, #1
     and     \n, r8, r12
     .endm
+    .size   _ZN5Gpu3D10addPolygonEv, . - _ZN5Gpu3D10addPolygonEv
     fn      _ZN5Gpu3D15processVerticesEv
     ldr     r1, =geom_arm_data
     ldrb    r2, [r0, #oGF]
@@ -1261,6 +1265,7 @@ geom_poly:
     ldr     r10, =_ZN8ExactDiv10recipTableE
     b       .Lv_fnext
     .ltorg
+    .size   _ZN5Gpu3D15processVerticesEv, . - _ZN5Gpu3D15processVerticesEv
 
     @ Non-default viewport or highRes3D != 0 fallback (kept in .palext out of SRAM hot stretch)
     .section .palext,"ax",%%progbits
@@ -1760,6 +1765,7 @@ geom_proc_gen:
     .endif
     XYZ     \cmd, .Lr_vbig
     .endm
+    .size   _ZN5Gpu3D10directFastEPKjS1_jRb, . - _ZN5Gpu3D10directFastEPKjS1_jRb
 
     fn      geom_replay_hot
     stmdb   sp!, {r3-r11, lr}
@@ -1900,6 +1906,7 @@ geom_proc_gen:
     NEXT_R
 .Lr_table: .word geom_arm_data + P_R
     .ltorg
+    .size   geom_replay_hot, . - geom_replay_hot
 
     @ ================ Gpu3D::clipPolygon(unclipped, clipped, size): 6-plane Sutherland-Hodgman in ARMv5TE.
     @ When all input coordinates satisfy |c| < 0x3FFFFFFE (almost all polygons), no 32-bit overflow can occur across
@@ -2307,6 +2314,7 @@ geom_clip_lerp:
     bicne   r9, r9, #0x80000000
     bx      lr
     .ltorg
+    .size   _ZN5Gpu3D11clipPolygonEP6VertexS1_Ph, . - _ZN5Gpu3D11clipPolygonEP6VertexS1_Ph
 
     @ ================ geom_replay_quads_arm(gpu, q, end): ARMv5TE inner loop of Gpu3D::replayQuads.
     @ Uses the axis-separated clip matrix (m[1]=m[2]=m[3]=m[4]=m[8]=0) and quad symmetry:
@@ -2749,6 +2757,7 @@ geom_replay_quads_arm:
     add     sp, sp, #84
     ldmia   sp!, {r4-r11, pc}
     .ltorg
+    .size   geom_replay_quads_arm, . - geom_replay_quads_arm
 
     @ ================ Gpu3D::mtxTransCmd(params): ARMv5TE translation with identity/diagonal fast paths and unstalled 9/12-mul path.
     fn      _ZN5Gpu3D11mtxTransCmdEPKj
@@ -2882,6 +2891,7 @@ geom_trans_row_arm:
     str     r6, [r0, #60]
     ldr     pc, [sp], #4
     .ltorg
+    .size   _ZN5Gpu3D11mtxTransCmdEPKj, . - _ZN5Gpu3D11mtxTransCmdEPKj
 
     @ ================ the data and the tables
     .section .data.geom_arm_data,"aw",%%progbits

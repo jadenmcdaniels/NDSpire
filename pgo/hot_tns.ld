@@ -1,7 +1,6 @@
 /* M7: the hot stretch the SRAM mover remaps (src/core/sram/sram.c, DEVNOTES "M7 on-chip SRAM").
-   Wave 4 ranking, reordered within the same pages using Wave 7 fetch traces. The link map counts the
-   whole geom_skim_stream section, including its local body. Move that and low-density sections to warm
-   code so mtxScaleCmd, outputRun and writeGxFifo32Word fit in the first 16 pages. Passed to the link as
+   Wave 4 ranking, reordered within the same pages using Wave 7 fetch traces, re-ranked in EXP-0115 on two runs each of
+   Platinum, NSMB and MKDS (tools/speed/sram_rank.sh), without a loss for any other bench scene. Passed to the link as
    --section-ordering-file (ld 2.43 or later): these statements come first in .text. */
 .text : {
   *crt0.o(.text)
@@ -11,124 +10,136 @@
     *(.text._ZNK13Gpu3DRenderer11canFastNoopEi)
   . = ALIGN(0x1000);
   KEEP(*(.text.nds_hot_begin))
-  *(.text._ZN11Interpreter8writeIrfEijj)
-  *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE5_4_FUNES6_i)
   *(.text._ZN3Dma11writeDmaSadEijj)
+  *(.text._ZN3Gpu11scanline355Ev)
+  *(.text.jit_head.constprop.0)
+  *(.text.v35_decode)
+  *(.text._ZN11Interpreter8writeIrfEijj)
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE8_4_FUNES6_i)
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE7_4_FUNES6_i)
   *(.text._ZN4Core8scheduleE9SchedTaskj)
   *(.text._ZN3Spu9runSampleEv)
-  *(.text._ZN3Spu12windowSampleEv)
-  *(.text._ZN3Gpu11scanline355Ev)
   *(.text.jit_hle_irq_enter)
-  *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE14_4_FUNES6_i)
-  *(.text._ZN3Spu12outputSampleEii)
   *(.text.interp_g_irq_fast)
   *(.text._ZN3Dma10readDmaCntEi)
   *(.text._ZN5Gpu3D7gxDrainEv)
   *(.text._ZN3Gpu11scanline256Ev)
   *(.text._ZN5Gpu3D5wsAddEv)
   *(.text.interp_g_irq_check)
-  *(.text._ZN3Spu12windowSelectEjRiS0_)
+  *(.text._ZN5Gpu3D12beginVtxsCmdEj)
   *(.text._ZN3Dma11writeDmaCntEijj)
   *(.text._ZN3Dma11writeDmaDadEijj)
+  *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE14_4_FUNES6_i)
   *(.text.memcpy)
-  *(.text._ZN11Interpreter16sendInterruptActEv)
-  *(.text._ZN11Interpreter7writeIeEijj)
-  *(.text._ZdaPv)
-  *(.text._ZN11Interpreter9unhaltActEi)
-  *(.text.interp_jit_find)
-  *(.text._ZN7BlkGlue9memo_taskEPvi)
-  *(.text.memset)
   *(.text._ZN3Spu11deferSampleEv)
+  *(.text._ZN11Interpreter7writeIeEijj)
+  *(.text._ZN6Timers11writeTmCntLEitt)
   *(.text._Z17blk_dl_mark_pagesP4Corejj)
-  *(.text._ZN3Dma10gxFifoFastEiiiiRi)
+  *(.text.memset)
+  *(.text.jit_drv_after_c)
   *(.text.interp_jit_peek)
   *(.text._ZN11Interpreter13sendInterruptEi)
-  *(.text.jit_c_msr)
+  *(.text._ZN11Interpreter16sendInterruptActEv)
   *(.text.jit_resume_peek)
-  *(.text._ZN5Gpu3D12beginVtxsCmdEj)
+  *(.text.jit_step_post)
+  *(.text._ZN3Dma10gxFifoFastEiiiiRi)
   *(.text._ZN3Dma8gxFifoDlEijjRi)
-  *(.text.jit_c_mem)
   *(.text._ZN11Interpreter4haltEi)
+  *(.text._ZN11Interpreter9unhaltActEi)
+  *(.text._ZN3Spu12windowSelectEjRiS0_)
+  *(.text._ZN5Gpu3D10readSettleEv)
+  *(.text.jit_c_msr)
+  *(.text._ZN7BlkGlue9memo_taskEPvi)
   *(.text._ZN5Gpu3D9addVertexEv)
   *(.text.jit_drv_slice_c)
-  *(.text.jit_drv_after_c)
+  *(.text._ZN5Gpu3D8gxqCloseEv)
+  *(.text.interp_jit_find)
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE_4_FUNES6_i)
   *(.text._ZN5Gpu3D15processVerticesEv)
-  *(.text.geom_clip_check)
+  *(.text._ZN3Spu10deferEventEv)
   *(.text.jit_indirect)
   *(.text.geom_matmul43_in_arm)
-  *(.text._ZN5Gpu3D8gxqCloseEv)
-  *(.text._ZN5Gpu3D13writeGxFifo32Ej)
   *(.text.geom_matmul_arm)
   *(.text._ZN5Gpu3D12gxqMaybeOpenEv)
-  *(.text._ZN3Dma16scheduleTransferEi)
-  *(.text._ZN5Gpu3D10vtxDiffCmdEj)
-  *(.text._ZN5Gpu3D15execCommandSlowEjjPKj)
-  *(.text.geom_matmul33_in_arm)
-  *(.text._ZN5Gpu3D9directRunEPKjS1_)
-  *(.text._ZN6Timers11writeTmCntLEitt)
   *(.text._ZN5Gpu2D11writeBgHOfsEitt)
-  *(.text._ZN5Gpu3D9normalCmdEj)
-  *(.text._ZN5Gpu3D10gxIrqLevelEv)
   *(.text._Z16blk_on_interruptP4Corei)
   *(.text.spu_batch_arm)
-  *(.text._ZN5Gpu3D10readSettleEv)
+  *(.text._ZN5Gpu3D13writeGxFifo32Ej)
+  *(.text.jit_c_mem)
   *(.text._ZN5Gpu3D7lazyRunEPKjS1_)
+  *(.text._ZN5Gpu3D9normalCmdEj)
+  *(.text._ZN5Gpu3D10gxIrqLevelEv)
   *(.text._ZN5Gpu3D10addPolygonEv)
-  *(.text.geom_replay_hot)
   *(.text._ZN5Gpu3D11mtxScaleCmdEPKj)
   *(.text.__udivmoddi4)
+  *(.text._ZN3Dma16scheduleTransferEi)
+  *(.text._ZN5Gpu3D15execCommandSlowEjjPKj)
   *(.text._ZN6Timers10readTmCntLEi)
+  *(.text._ZN5Gpu3D9directRunEPKjS1_)
   *(.text._ZN5Gpu2D15skipScanlineOutEi)
-  *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE13_4_FUNES6_i)
-  *(.text._ZN3Spu10deferEventEv)
+  *(.text.geom_clip_check)
   *(.text.jit_step)
-  *(.text._ZNK9GeomDiv323divEx)
-  *(.text._ZN5Gpu3D10directSkipEv)
-  *(.text.interp_jit_alu)
   *(.text._ZN5Gpu3D8tryDlRefEjPKjj)
+  *(.text.jit_memo_ok)
+  *(.text._ZN6SndHle4rd32Ej)
+  *(.text._ZN5Gpu3D10directFastEPKjS1_jRb)
   *(.text._ZN5Gpu3D11writeGxStatEjj)
   *(.text._ZN3Spu11startWindowEv)
   *(.text._ZN5Gpu3D7lazyEndEj)
   *(.text._ZN5Gpu3D11writeGxFifoEjj)
-  *(.text.jit_exit_at)
-  *(.text.r3df_w3_cross_span)
+  *(.text._Z14blk_vram_guardP4Core)
   *(.text.interp_g_write)
   *(.text._ZN3Dma8transferEi)
   *(.text._ZN7DivSqrt10squareRootEv)
+  *(.text.an_scan_block)
   *(.text._ZN5Gpu3D11runCommandsEv)
   *(.text._Z14spu_defer_wakeP4Core)
-  *(.text._ZN5Gpu3D10directFastEPKjS1_jRb)
-    . += 124;   /* W1.2: directFast as a kernel is smaller; keep the handlers after it where they were */
-  *(.text.jit_io_hot)
-  *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE6_4_FUNES6_i)
-  *(.text._ZN7BlkGlue8memo_irqEP4Core)
-  *(.text.interp_blk_lits_ok)
-  *(.text.jit_memo_ok)
+  *(.text._ZN5Gpu3D12writeMtxModeEjj)
+  *(.text._ZN7DivSqrt6divideEv)
+  *(.text._ZN5Gpu3D12mtxLoad43CmdEPKj)
+  *(.text._ZN5Gpu3D13gxDrainIfNeedEv)
+  *(.text._ZN5Gpu3D15clipPolygonSlowEi)
+  *(.text._ZN5Gpu3D17writeGxFifo32WordEj)
+  *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE3_4_FUNES6_i)
+  *(.text._ZN5Gpu3D11mtxTransCmdEPKj)
+  *(.text._ZN5Gpu3D8addEntryE5Entry.isra.0)
   *(.text._ZN5Gpu3D13mtxRestoreCmdEj)
   *(.text.interp_set_cpsr)
   *(.text._ZL8g2dGet3dPvi)
-  *(.text._ZN5Gpu3D15clipPolygonSlowEi)
-  *(.text._ZN5Gpu3D12mtxLoad43CmdEPKj)
-  *(.text._ZN3Spu9outputRunEPKij)
-  *(.text.an_scan_block)
-  *(.text._ZN7DivSqrt6divideEv)
-  *(.text._ZN5Gpu3D13gxDrainIfNeedEv)
-  *(.text._ZN5Gpu3D17writeGxFifo32WordEj)
-  *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE3_4_FUNES6_i)
+  *(.text.jit_c_fallback)
+  *(.text._ZN5Gpu3D14geomNormalSlowEj)
+  *(.text._ZN5Gpu3D11skipCommandEjjj)
+  *(.text.r3df_kspan_poly)
   *(.text._ZN5Gpu3D11clipPolygonEP6VertexS1_Ph)
-  *(.text._ZN5Gpu3D11mtxTransCmdEPKj)
+  *(.text._ZN5Gpu3D10directSkipEv)
+  *(.text._ZN5Gpu3D11skipRunLazyEPKjS1_Pj)
+  *(.text._ZN5Gpu3D13writeTexCoordEjj)
+  *(.text.interp_host)
+  *(.text._Z11g2dFlushAllP4Corei)
+  *(.text._ZN5Gpu3D11writeMtxPopEjj)
+  *(.text.jit_io_hot)
+  *(.text._ZN3Spu8deferMixEj)
+  *(.text._ZN6SndDrv3iowEjij)
+  *(.text.g2d_pages_ensure)
   KEEP(*(.text.nds_hot_end))
-    /* Keep helpers with fewer misses per byte in the space before the page-aligned raster group. */
+    *(.text._ZZN5Gpu3D15clipPolygonSlowEiENKUlbiP6VertexS1_E_clEbiS1_S1_)
+    /* Keep helpers with fewer misses per byte in the space before the page-aligned raster group.
+       jit_c_fallback (2,420 B) stays here in PGO=0 so the unprofiled stretch fits within 64 KB (0x10000);
+       pgo.py restores it inside the stretch when PGO shrinks Dma::transfer / lazyEnd / interp_glue. */
+    *(.text._ZN7BlkGlue8memo_irqEP4Core)
+    *(.text.geom_replay_hot)
+    *(.text._ZN3Spu12windowSampleEv)
+    *(.text._ZN3Spu9outputRunEPKij)
+    *(.text._ZN3Spu12outputSampleEii)
+    *(.text.interp_blk_lits_ok)
+    *(.text._ZNK9GeomDiv323divEx)
+    *(.text.jit_exit_at)
+    *(.text.geom_matmul33_in_arm)
+    *(.text.r3df_w3_cross_span)
     *(.text.jit_c_hle_la)
     *(.text._Z17blk_on_code_writeP4CorePhij)
-    *(.text._ZN5Gpu3D11skipRunLazyEPKjS1_Pj)
     *(.text._ZN5Gpu3D10rgb5ToRgb6Et)
-    *(.text._ZN5Gpu3D11skipCommandEjjj)
     *(.text._ZN5Gpu3D10skipMatrixEjjj)
-    *(.text._ZN3Spu8deferMixEj)
     *(.text._ZN6Timers8overflowEi)
     *(.text._ZN6Timers11writeTmCntHEitt)
     *(.text.r3df_k_mod_8l)
@@ -162,7 +173,8 @@
     *(.text.r3df_k_white_8w)
     *(.text.r3df_k_trans_8p)
     *(.text.r3df_palette_slow)
-    . += 168;   /* EXP-0110: tail-call to .palext shrank it; keep r3df_frame at main's address */
+    /* EXP-0115: a fixed offset in the 4 KB page (one way of the instruction cache), whatever the code before it weighs */
+    . = ALIGN(0x1000) - 0x1000 + 0xaf0 >= . ? ALIGN(0x1000) - 0x1000 + 0xaf0 : ALIGN(0x1000) + 0xaf0;
     *(.text.r3df_frame)
     *(.text.r3df_w3_side_vals_w)
     . = MAX(., ALIGN(0x1000) - (0x1000 - 0x6c0));
@@ -217,7 +229,7 @@
     *(.text._ZN5Gpu3D8skimPlayEPKNS_8SkimSlotE)
     *(.text._ZN5Gpu3D17readClipMtxResultEi)
     *(.text._ZN5Gpu3D8skimExitEv)
-    *(.text._ZN5Gpu3D8addEntryE5Entry.isra.0)
+    . = ALIGN(0x1000) - 0x1000 + 0xe40 >= . ? ALIGN(0x1000) - 0x1000 + 0xe40 : ALIGN(0x1000) + 0xe40;
     *(.text._ZN5Gpu3D14skimTrailBeginEv)
     *(.text._ZN13Gpu3DRenderer7getLineEi)
     *(.text._ZN5Gpu3D12mtxMult33CmdEPKj)
@@ -260,7 +272,7 @@
     *(.text.r3df_w3_band_arm)
     *(.text.r3df_w2_step_init)
     *(.text.r3df_w3_side_make_w)
-    *(.text.r3df_kspan_poly)
+    . = ALIGN(0x1000) - 0x1000 + 0x5ac >= . ? ALIGN(0x1000) - 0x1000 + 0x5ac : ALIGN(0x1000) + 0x5ac;
     *(.text._ZN5Gpu3D14lightVectorCmdEj)
     *(.text.r3df_scan_opaque)
     *(.text.r3df_udiv)
@@ -284,7 +296,7 @@
     *(.text.r3df_scan_reduce_arm)
     /* Keep r3df_side_make clear of r3df_sp_ilin/r3df_sp_vals/r3df_small_poly I-cache sets. */
     *(.text._ZN5Gpu3D11replayQuadsEPNS_7DlChunkEPKhPKj)
-    . = ALIGN(0x400);
+    . = ALIGN(0x1000) - 0x1000 + 0x400 >= . ? ALIGN(0x1000) - 0x1000 + 0x400 : ALIGN(0x1000) + 0x400;
     *(.text.r3df_side_make)
     *(.text._ZNK6SndDrv4dbsqEj.isra.0)
     *(.text._ZL17intersectionPlanePK6VertexS1_iii)
@@ -298,10 +310,10 @@
     *(.text._ZNK5Gpu3D17dlNextBreaksStripEPKhS1_PKj)
     *(.text.r3df_scan_frame)
     *(.text.g2d_f_d3_is_full)
+    *(.text.r3df_k_mask_pw_c)
     /* Start the next group on a cache way boundary even when replay changes size. */
     . = ALIGN(0x1000);
     *(.text.r3df_mask_w4_arm)
-    *(.text.r3df_k_mask_pw_c)
     *(.text.interp_an_fetch)
     *(.text.geom_skim_stream)
     *(.text._ZN5Gpu3D9skimEnterEv.part.0)
@@ -334,19 +346,18 @@
     *_aeabi_ldivmod.o(.text)
     *(.text.r3df_walk_init.isra.0)
     *(.text.geom_skim_loop)
-    *(.text._ZN6SndDrv3iowEjij)
     *(.text.jit_memo_slice)
     *(.text.interp_run9)
     *(.text.memo_stepped)
     *(.text.memo_step)
     *(.text._ZN7BlkGlue11memo_finishEP10interp_cpu)
     *(.text._ZN7BlkGlue11memo_windowEP4CorejjRK7MemoRec)
-    *(.text._ZN6SndHle4rd32Ej)
     *(.text._ZN5Gpu3D14runVertexPairsEPK5Entryj)
     *(.text.emit_fields_c)
     *(.text.src_reg)
     *(.text.g2d_copy_arm)
     *(.text._ZNK5Gpu3D14dlBuildFrustumERNS_9DlFrustumE)
+    . = ALIGN(0x1000) - 0x1000 + 0xc1c >= . ? ALIGN(0x1000) - 0x1000 + 0xc1c : ALIGN(0x1000) + 0xc1c;
     *(.text.jit_g_read)
     *(.text._ZN12CartridgeNds13readRomDataInEb)
     *(.text.r3df_k_generic)
@@ -359,7 +370,6 @@
     *(.text.jit_c_block)
     *(.text.jit_g_write)
     *(.text._ZN13Gpu3DRenderer14writeToonTableEitt)
-    *(.text._ZN5Gpu3D12writeMtxModeEjj)
     *(.text.emit_const.constprop.0)
     *(.text._ZN4Dldi8patchRomEPhjj)
     *(.text._ZN3Spu13writeSoundCntEijj)
@@ -379,7 +389,6 @@
     *(.text.r3df_w2_mask)
     *(.text.jit_heat_end)
     *(.text.jit_kill_copy)
-    . += 12;   /* EXP-0102: what the functions here lost in size, so that interp_drive and the rest stay where they were */
     *(.text.emit_addi.constprop.0)
     *(.text.g2d_f_copy16n)
     *(.text.classify.isra.0)
@@ -423,6 +432,7 @@
     *(.text._ZN3Spu9stepAdpcmEij)
     *(.text._ZN3Spu8adpcmEndEiPNS_3HotERPKh)
     *(.text._ZN3Spu13stepAdpcmMoreEijPKh)
+    . = ALIGN(0x1000) - 0x1000 + 0xe1c >= . ? ALIGN(0x1000) - 0x1000 + 0xe1c : ALIGN(0x1000) + 0xe1c;
     *(.text.jit_io7)
     *(.text._ZN3Spi11writeSpiCntEtt)
     *(.text._ZN3Gpu13writeDispStatEbtt)
@@ -430,13 +440,11 @@
     *(.text._ZN3Rtc8writeRtcEh)
     *_udivsi3.o(.text)
     *(.text.jit_emit_block)
-    . += 208; /* arm-pgo: 0 */
     *(.text.jit_site_fill)
     *(.text.jit_rec_cycles)
     *(.text._Z15interp_run_noneR4Core)
     *(.text.interp_link_page)
     *(.text.interp_g_code_page)
-    *(.text._ZN5Gpu3D11writeMtxPopEjj)
     *(.text._ZN5Gpu3D10directPassEPKjS1_jRbb)
     *(.text.emit_branch)
     *(.text.add_exit)
@@ -465,20 +473,18 @@
     *(.text._ZN5Gpu3D13writeMtxScaleEjj)
     *(.text.r3df_w3_line_c)
     *(.text.g2d_f_ext565)
-    *(.text.g2d_pages_ensure)
     *(.text._ZN5Gpu3D15runCommandsSkipEv)
     *(.text.cond_close.part.0)
     *(.text.r3df_k_mod_8w_f)
-    *(.text.jit_c_fallback)
     *(.text.interp_spsr)
     *(.text._ZN12CartridgeNds14writeAuxSpiCntEbtt)
     *(.text.timing_frame_mark)
     *(.text.r3df_k_gour_8l_f)
     *(.text._write)
+    . = ALIGN(0x1000) - 0x1000 + 0x338 >= . ? ALIGN(0x1000) - 0x1000 + 0x338 : ALIGN(0x1000) + 0x338;
     *(.text._ZN3Gpu15scanline256FullEv)
     *(.text._ZN3Gpu9turnLatchEv)
     *(.text._ZN5Gpu2D7lineDueEib)
-    *(.text._Z14blk_vram_guardP4Core)
     *(.text.jit_run_nds)
     *(.text.romsrc_drive_stats_get)
     *(.text._ZN5Gpu2D7g2dSyncEv)
@@ -491,7 +497,6 @@
     *(.text.nds_core_frame_gen)
     *(.text._ZN3Gpu15scanline355FullEv)
     *(.text._ZN5Gpu2D15reloadRegistersEv)
-    *(.text._Z11g2dFlushAllP4Corei)
     *(.text._ZN4Core8endFrameEv)
     *(.text._ZN7HleArm79fastFrameEv)
     *(.text._ZN3Gpu7turnEndEii)
@@ -552,7 +557,6 @@
     *(.text._ZN5Gpu3D13writeMtxTransEjj)
     *(.text._ZN5Gpu2D12writeDispCntEjj)
     *(.text._ZN5Gpu3D10writeVtx10Ejj)
-    *(.text._ZN5Gpu3D13writeTexCoordEjj)
     *(.text._ZN3Gpu8turnKeepEi)
     *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE1_4_FUNES6_i)
     *(.text._ZN12CartridgeNds9wordReadyEb)
@@ -579,6 +583,7 @@
     *(.text.pacer_frame)
     *_aeabi_uldivmod.o(.text)
     *(.text.interp_alu_generic)
+    . = ALIGN(0x1000) - 0x1000 + 0xc4c >= . ? ALIGN(0x1000) - 0x1000 + 0xc4c : ALIGN(0x1000) + 0xc4c;
     *(.text.interp_drive)
     *(.text._ZN6Memory7ioRead9ItEET_j)
     *(.text.r3df_k_mask_c)
@@ -587,7 +592,6 @@
     *(.text.platform_present_turned)
     *(.text.present_rest)
     *(.text.jit_thunk_try)
-    . += 20;
     *(.text.jit_emit_cwthunk)
     *(.text.jit_tlb_in_wram7)
     *(.text.jit_jump_mark)
@@ -614,7 +618,7 @@
     *(.text.__wrap_localtime)
     /* Keep the shadow fallback here, then group indexed finish and setup on a cache way boundary. */
     *(.text.r3df_k_shadow_pw_c)
-    *(.text.interp_scan_block .text.jit_head .text.jit_head.*)   /* EXP-0102: in the room before the next boundary */
+    *(.text.interp_scan_block)   /* EXP-0102: in the room before the next boundary */
     . = ALIGN(0x1000);
     *(.text.r3df_pal_blend)
     *(.text.r3df_p1_z_arm)
@@ -628,7 +632,15 @@
     *(.text.r3df_pal_pack)
     *(.text.r3df_pal_intern)
     *(.text.r3df_pal_build.constprop.0)
-    . += 40;   /* EXP-0110: interleaved mix/solid shrank pal_frame/quad/general; keep main's addresses after */
+    /* EXP-0113's direct output (r3df_lcd.h): the band's loop, its edge marking and the row kernels, in call order. */
+    *(.text.r3df_pal_lcd_band.constprop.0)
+    *(.text.r3df_pal_edge_lcd_arm)
+    *(.text.r3df_lcd_rows_flat_arm)
+    *(.text.r3df_lcd_rows_arm)
+    *(.text.r3df_lcd_tokens_flat_arm)
+    *(.text.r3df_lcd_tokens_arm)
+    /* the rest of the text too */
+    . = ALIGN(0x1000) - 0x1000 + 0xd7c >= . ? ALIGN(0x1000) - 0x1000 + 0xd7c : ALIGN(0x1000) + 0xd7c;
     /* perf/snd-hle2: the cold tail of the calculator's link (Ndless's ldscript: .text is *(.text), the init and fini
        arrays, then *(.text.*); .data is *(.rodata*) then *(.data*)). As cold_tail_arm.ld: everything but the cold
        objects (Makefile SND_COLD_SRCS) by the script's own rules in its order, then the cold objects, padded to whole
@@ -668,23 +680,25 @@
     /* perf/small-poly: the small-polygon path (r3df_raster.c, section .r3dsmall: NSMB's frames only) after every other
        function, inside the fixed block, so that nothing of the base moves (DEVNOTES "A direct path for polygons of a
        few lines"); .r3dsmall.test and .r3dsmall.tro: its tests' code and message (dropped: nothing refers to them).
-       (sound/r4 4) at the offset in its 4 KB page it had at master 40aca64 (0x020), whatever the sound code before it
-       weighs: the sound code grew 8,808 B and moved it with it, and NSMB with the key on lost 0.187 ms at equal
-       instructions in the model (r3df_small_poly 1.55 -> 1.62 cycles an instruction; DEVNOTES "sound/r4 4") */
-    . = ALIGN(0x1000) - 0x1000 + 0x020 >= . ? ALIGN(0x1000) - 0x1000 + 0x020 : ALIGN(0x1000) + 0x020;
+       (sound/r4 4) at 0x9dc in its 4 KB page (as cold_tail_arm.ld: r3df_sp_vals sits at 0xd7c..0xfec, clear of
+       r3df_side_make at 0x400..0x737 in the 4-way I-cache, instead of overlapping it at 0x3c0). */
+    . = ALIGN(0x1000) - 0x1000 + 0x9dc >= . ? ALIGN(0x1000) - 0x1000 + 0x9dc : ALIGN(0x1000) + 0x9dc;
     nds_small_begin = .;
     *(.r3dsmall) *(.r3dsmall.test) *(.r3dsmall.tro)
     /* (integ/r2 review 12) the one size this block keeps: this code past it moves everything after the block */
     ASSERT(. <= nds_cold_begin + 0xF000, "cold code (snd_drv, snd_hle, snd_shadow) past its fixed 60 KB");
     nds_small_end = .;
-    /* EXP-0102 / EXP-0110: code added in the fixed block's spare room, so that nothing else moves */
+    /* EXP-0102: code added in the fixed block's spare room (scan_join.h NDS_COLD_FN), so that nothing else moves */
     *(.jitcold)
-    *(.palext)
     /* (perf/snd-hle2 4) a fixed 60 KB, as cold_tail_arm.ld: what follows does not move with the cold code's size */
     . = MAX(., nds_cold_begin + 0xF000);
     /* .jitcold did not fit in the room left (sound code compiled without its profile is larger): whole pages more */
     . = nds_cold_begin + ((. - nds_cold_begin + 0xFFF) & ~0xFFF);
     nds_cold_end = .;
+    /* EXP-0115: .palext (24 KB since W1.2's C++ fallbacks) is past the block's spare room: whole pages after it, as in
+       cold_tail_arm.ld, so that the block keeps its fixed 60 KB (tools/calib/pgo.py checks it) */
+    *(.palext)
+    . = nds_cold_end + ((. - nds_cold_end + 0xFFF) & ~0xFFF);
 }
 .data : {
     EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.rodata*)

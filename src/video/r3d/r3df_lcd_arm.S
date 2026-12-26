@@ -3,7 +3,7 @@
     .arm
     @ r0 four depth rows 1 KB apart, r1 LCD words of rows y+3/y+2 and y+1/y, r2 pitch in bytes, r3 halfword table (SRAM).
     @ Software-pipelined 2 columns per loop so ARM926's 3-cycle LDRH latency never stalls.
-    .section .palext,"ax",%progbits
+    .section .text.r3df_lcd_rows_arm,"ax",%progbits
     .global r3df_lcd_rows_arm
     .type r3df_lcd_rows_arm, %function
     .balign 32
@@ -85,6 +85,7 @@ r3df_lcd_rows_arm:
 
     @ Four rows of halfword tokens (512 B/row = 2 KB = 1 D-cache way), rows 512 bytes apart (all below 1024).
     @ r0 tokens (may be odd-halfword aligned), r1 LCD words of rows y+3..y, r2 pitch in bytes, r3 2 KB halfword table (SRAM).
+    .section .text.r3df_lcd_tokens_arm,"ax",%progbits
     .global r3df_lcd_tokens_arm
     .type r3df_lcd_tokens_arm, %function
     .balign 32
@@ -156,6 +157,7 @@ r3df_lcd_tokens_arm:
 
     @ Four depth rows as a flat 256-pixel RGB565 strip: 8 pixels per iteration in one 4-word STM.
     @ r0 depth words, r1 pixels, r2 halfword table (in SRAM).
+    .section .text.r3df_lcd_rows_flat_arm,"ax",%progbits
     .global r3df_lcd_rows_flat_arm
     .type r3df_lcd_rows_flat_arm, %function
     .balign 32
@@ -194,6 +196,7 @@ r3df_lcd_rows_flat_arm:
 
     @ Four rows of 4-byte-aligned 10-bit halfword tokens (1024 px = 2 KB) as flat RGB565.
     @ r0 tokens, r1 pixels, r2 2 KB halfword table (in SRAM).
+    .section .text.r3df_lcd_tokens_flat_arm,"ax",%progbits
     .global r3df_lcd_tokens_flat_arm
     .type r3df_lcd_tokens_flat_arm, %function
     .balign 32
