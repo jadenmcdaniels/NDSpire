@@ -285,6 +285,7 @@ instead of three, and has not run on a calculator. A "session" below is one run 
 | 2026-12-21 | PR 31's, same start | the same with `CALC_NN=0` | the result came (1512 bytes, cut as expected); while the PC deleted its 65 file names the calculator froze | problem 7 |
 | 2026-12-21 | protocol 3 (no files), with a marker of the server's step on its screen | started by hand while the script waited | seen by the two seconds off the bus; nothing had been sent to the calculator meanwhile | the wait without files |
 | 2026-12-21 | the same start | 120 frames with `hash=all`, 5 pings, `--cmd count`, `--quit` | PASS in 65 s, 4870 bytes, the frames' hashes as before; all answered (`count_events119_calls138`); no job, ping, command, answer or result-name file on the calculator; after the quit no ping was answered and a listing was | the whole path without files |
+| 2026-12-25 | `geom-w12` (`ef24777+0dd4e663`), loop restart | `CALC_NN_TRACE=1 calc_nn ping`, then file commands `settings`, `count`, `nncount`, `mem` | `calc_nn ping` reached `[init done 0][write done 0][read]` then timed out after 15 s while `CALC_NN=0` worked; `settings` answered `i300_l15_b-1_n0_d1` (`drain` on), `count` `events250_calls374`, `nncount` `nn_on1_c0` (service started, zero callbacks delivered), `mem` `largest7808_free20608_own3_in4` | distinguishes a `[read]` routing stall (`nn_on1_c0`, link and `drain` alive) from the event-queue `[init]` stall |
 
 Testing stopped there at the person's word. The calculator was left with build C in `/nds` and the server running
 (it quits after 900 s without the PC, or at Esc).
@@ -313,6 +314,12 @@ out from these numbers, not read in the OS.
 ## Problems seen in the first runs
 
 1. **The link's limit**, above. Fixed.
+   Note that `calc_nn` prints the same timeout message (`The link's limit`) for any 15 s timeout, so use
+   `CALC_NN_TRACE=1 build/pc/calc_nn ping` to separate the two cases:
+   - Stuck in `[init]` (and `nspire-link` also hangs): the OS event queue filled (`drain` off/refused).
+   - Passes `[init done 0][write done 0]` and hangs in `[read]` while `CALC_NN=0` works and `nncount` shows `nn_on1_c0`:
+     `drain` and the file link are healthy, but NavNet did not route service `0x4E44` to the callback. Use `CALC_NN=0`
+     (results under 1536 bytes) or reboot the calculator to reset NavNet state.
 2. **A job that started three minutes late.** The first plain job's clock started 189 s after the script had
    printed `server up` and sent the job; the person at the calculator had started the server late. Likeliest: the
    script took the server for up before it was (a ping file that a listing did not show), and the job file waited.
