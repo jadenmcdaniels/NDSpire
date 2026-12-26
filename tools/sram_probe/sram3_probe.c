@@ -22,6 +22,12 @@
  * the OS's one-button message, the screen, 5 s to hold ESC, no other OS or Ndless call before the first R line. The
  * marker nds4nspire_sram3_probe_running.tns is on flash from before the first write until every byte is back.
  *
+ * As a job of the autotest's server (-DSRAM_PROBE_JOB; make tns-autotest SRAM_PROBE=1, tools/sram_probe/calc_sram3.sh)
+ * nobody touches the calculator: the server's start, screen and OS sleep, which ran there many times, in place of the
+ * above, its watchdog fed at every sleep and log line, and the cable pulled and put back by the server's soft detach
+ * while the PC lists the folder and sends files. "cable=1": by hand, as in the program. R, K, H0, W, H, M3 are the same
+ * code. One run for each start of the server.
+ *
  * Host build (-DSRAM_PROBE_HOST): the same steps on a stand-in (tools/sram_probe/host_checks3.sh); M3 is skipped there
  * (64-bit; tests/suites/sram_map has the mover's level 3 under qemu). */
 #include <stdint.h>
@@ -32,7 +38,12 @@
 #include <os.h>
 #include <libndls.h>
 #include "../../src/core/sram/sram.h"
+#ifdef SRAM_PROBE_JOB
+#include "../../src/app/dev/nspire_os.h"
+#include "../../src/fe/autotest.h"
+#else
 #include "../../src/app/uikit.h"
+#endif
 #endif
 
 #define MARKER "nds4nspire_sram3_probe_running.tns"
@@ -180,14 +191,54 @@ static const char *part_usb(void)
     keypad_back();
     return fault;
 }
+#ifdef SRAM_PROBE_JOB
+/* the job's: twice on the bus for 20 s and off it for 3 s, by the server's soft detach; the PC, seeing the calculator come,
+ * lists the folder and sends and deletes a file. On the bus: the controller's frame number moves (its 0x10C) or it was
+ * given an address (0x104); both only read. cable=1: the hand's, on the bus first */
+static int job_cable;
+static const char *part_bus(void)
+{
+    const char *fault = 0;
+    if (job_cable) {
+        if (!autotest_bus(1)) return "the USB controller is not a device's";
+        for (int i = 0; i < 300; i++) os_nap();
+        return part_usb();
+    }
+    for (int round = 0; round < 2 && !fault; round++) {
+        uint32_t events = autotest_events(), last = 0, moved = 0;
+        logf_("   USB: on the bus next, 20 s");
+        screen_ask("USB: ON THE BUS", "");
+        if (!autotest_bus(1)) return "the USB controller is not a device's";
+        for (int i = 0; i < 2000; i++) {
+            uint32_t f = W32(0xB000010Cu) & 0x3FFFu;
+            moved += f != last;
+            last = f;
+            os_nap();
+        }
+        logf_("   USB: frame numbers %u, address %u, the OS's events %u; off the bus next, 3 s", (unsigned) moved,
+              (unsigned) (W32(0xB0000104u) & 0x7Fu), (unsigned) (autotest_events() - events));
+        if (moved < 100 && !(W32(0xB0000104u) & 0x7Fu)) fault = "the USB bus did not come up";
+        autotest_bus(0);
+        for (int i = 0; i < 300; i++) os_nap();
+    }
+    return fault;
+}
+static const char *(*const part[3])(void) = { part_sleeps, part_files, part_bus };
+#else
 static const char *(*const part[3])(void) = { part_sleeps, part_files, part_usb };
+#endif
 static const char *const part_name[3] = { "the OS's sleeps, 5 s", "files", "USB" };
 static const char *run_part(int k)
 {
 #ifdef SRAM_PROBE_HOST
     host_part = k;
 #endif
+#ifdef SRAM_PROBE_JOB
+    const char *f = part[k]();
+    return f ? f : naps_refused ? "the OS's sleep was refused" : 0;
+#else
     return part[k]();
+#endif
 }
 
 static uint32_t pattern(int n, uint32_t i) { return (i * 0x9E3779B1u) ^ pg3[n] ^ 0x5A5A5A5Au; }
@@ -307,7 +358,21 @@ static int part_m3(uint32_t mask)
 }
 #endif
 
+#ifdef SRAM_PROBE_JOB
+/* the log into the job's result; the job's exit: 0 when pages passed. show: only the log there is, from a run before */
+static int job_end(int rc)
+{
+    char t[256];
+    FILE *f = fopen(log_path, "rb");
+    if (!f) { printf("no log %s\n", log_path); return 2; }
+    while (fgets(t, sizeof t, f)) fputs(t, stdout);
+    fclose(f);
+    return rc;
+}
+int sram3_probe_job(const char *folder, int show, int cable)
+#else
 int main(int argc, char **argv)
+#endif
 {
     static uint8_t save[4096];
     static char why[NPAGES3][56];
@@ -333,6 +398,15 @@ int main(int argc, char **argv)
     }
     if (host_is("known")) fake[0x28000 + 5] ^= 0x10;
     if (host_is("watchfail")) hold_path = "/nonexistent-dir/nds4nspire_sram3_probe_hold.tmp.tns";
+#elif defined(SRAM_PROBE_JOB)
+    static int ran;
+    snprintf(log_buf, sizeof log_buf, "%s%s", folder, LOG);
+    snprintf(marker_buf, sizeof marker_buf, "%s%s", folder, MARKER);
+    snprintf(hold_buf, sizeof hold_buf, "%s%s", folder, HOLD);
+    log_path = log_buf; marker_path = marker_buf; hold_path = hold_buf;
+    if (show) return job_end(0);
+    if (ran++) { printf("one run for each start of the server\n"); return 2; }
+    job_cable = cable;
 #else
     if (!is_cx2) { show_msgbox("ndspire sram probe", "This needs a TI-Nspire CX II."); return 0; }
     if (argc > 0 && argv[0] && strrchr(argv[0], '/')) {   /* (its files beside the probe) */
@@ -347,7 +421,9 @@ int main(int argc, char **argv)
     if (m) {
         fclose(m);
         logf_("status previous_run_did_not_end_nothing_touched (the line before this one names the step it froze in)");
-#ifndef SRAM_PROBE_HOST
+#ifdef SRAM_PROBE_JOB
+        return job_end(3);
+#elif !defined(SRAM_PROBE_HOST)
         show_msgbox("ndspire sram probe", "A previous run did not end (the calculator froze). Nothing was touched. "
                     "Send nds4nspire_sram3_probe.txt.tns to the PC; delete the marker file to try again.");
 #endif
@@ -355,6 +431,9 @@ int main(int argc, char **argv)
     }
     remove(log_path);
     logf_("nds4nspire sram probe, level 3's 13 pages (src/core/sram/sram.c)");
+#ifdef SRAM_PROBE_JOB
+    logf_("start: a job of the autotest's server, the cable %s", cable ? "by hand" : "by the soft detach");
+#else
     logf_("start: the OS's one-button message next");
 #ifndef SRAM_PROBE_HOST
     show_msgbox("ndspire sram probe", "An opt-in check of 13 more on-chip memory pages, 1 to 2 minutes. Back up your "
@@ -376,6 +455,7 @@ int main(int argc, char **argv)
         return 0;
     }
     logf_("start: no ESC, going on");
+#endif
     nlines = 0;
     screen_line("R: the page table (reads only)");
 #ifndef SRAM_PROBE_HOST
@@ -392,10 +472,14 @@ int main(int argc, char **argv)
         }
         if (ttb() != 0xA4004000u || (t[0xA40] & 0xFFF00003u) != 0xA4000002u || !((t[0xA40] >> 10) & 3) || tables) {
             logf_("status not_as_expected_nothing_written");
+#ifdef SRAM_PROBE_JOB
+            return job_end(1);
+#else
             screen_line("Not as expected: nothing written.");
             screen_wait_end("NOT AS EXPECTED");
             screen_end();
             return 0;
+#endif
         }
     }
     timer_start();
@@ -535,6 +619,9 @@ int main(int argc, char **argv)
           wok < 0 ? "not_run" : wok ? "ok" : "FAILED", hok < 0 ? "not_run" : hok ? "ok" : "FAILED",
           mok < 0 ? "not_run" : mok ? "ok" : "FAILED");
     logf_("mask: SRAM_L3=%x", (unsigned) good);
+#ifdef SRAM_PROBE_JOB
+    return job_end(good ? 0 : 1);
+#else
     {
         char t[48];
         snprintf(t, sizeof t, "Level 3: %d of 13 pages, mask %x", popcount(good), (unsigned) good);
@@ -549,4 +636,5 @@ int main(int argc, char **argv)
     free(fake);
 #endif
     return 0;
+#endif
 }

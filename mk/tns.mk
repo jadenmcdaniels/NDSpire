@@ -87,6 +87,29 @@ AUTOTEST_OBJS := $(TNS_OBJ)/src/fe/tns_autotest.o $(TNS_OBJ)/src/fe/autotest_clo
                  $(TNS_OBJ)/autotest/core_stack_wrap.o $(TNS_OBJ)/src/fe/heap_track.o \
                  $(patsubst %.c,$(TNS_OBJ)/%.o,$(filter %.c,$(CORE_SRCS))) $(patsubst %.cpp,$(TNS_OBJ)/%.o,$(TNS_CORE)) \
                  $(patsubst %.S,$(TNS_OBJ)/%.o,$(filter %.S,$(CORE_SRCS))) $(TNS_OBJ)/src/noods/rtc_fixed.o
+# SRAM_PROBE=1: the hardware check of the SRAM's level 3 as a job (tools/sram_probe/sram3_probe.c, calc_sram3.sh). One
+# object: the probe with a mover of its own that may use all 13 pages, every name in it local but the job's, and the
+# places of the program that the mover looks for (weak) renamed so that it finds none: neither sees the server's own
+# mover, JIT or raster.
+SRAM_PROBE ?= 0
+ifeq ($(SRAM_PROBE),1)
+AUTOTEST_OBJS += $(TNS_OBJ)/autotest/sram3_job.o
+$(TNS_OBJ)/src/fe/tns_autotest.o: private TNS_CFLAGS += -DAUTOTEST_SRAM_PROBE
+endif
+$(BUILD)/gen/sram_probe.txt: FORCE
+	@mkdir -p $(dir $@)
+	@echo '$(SRAM_PROBE)' | cmp -s - $@ || echo '$(SRAM_PROBE)' > $@
+$(TNS_OBJ)/src/fe/tns_autotest.o $(BUILD)/tns/autotest.elf: $(BUILD)/gen/sram_probe.txt
+SRAM3_JOB_CC := nspire-gcc -marm -mcpu=arm926ej-s -fomit-frame-pointer -fno-strict-aliasing -Wall -Wextra -DNDS_SRAM_LEVEL3=1 -DSRAM_L3_PROVEN=0x1FFFu
+SRAM3_WEAK   := blk_sram_regions2 noods_sram_regions3 nds_l3_data nds_l3_end nds_l3_pf r3df_pf_onchip jit_write_code
+$(TNS_OBJ)/autotest/sram3_job.o: tools/sram_probe/sram3_probe.c tools/sram_probe/probe_common.h tools/sram_probe/l3_known.h \
+                                 src/core/sram/sram.c src/core/sram/sram.h src/fe/autotest.h
+	@mkdir -p $(dir $@)
+	$(SRAM3_JOB_CC) -Os -DSRAM_PROBE_JOB -Isrc/app/dev -Isrc/app -c $< -o $(@:.o=_probe.o)
+	$(SRAM3_JOB_CC) -O2 -c src/core/sram/sram.c -o $(@:.o=_mover.o)
+	arm-none-eabi-ld -r $(@:.o=_probe.o) $(@:.o=_mover.o) -o $(@:.o=_all.o)
+	arm-none-eabi-objcopy --keep-global-symbol=sram3_probe_job $(foreach s,$(SRAM3_WEAK),--redefine-sym $(s)=sram3_job_no_$(s)) \
+	    --rename-section .text.nds_hot_begin=.text.sram3_job_begin --rename-section .text.nds_hot_end=.text.sram3_job_end $(@:.o=_all.o) $@
 .PHONY: tns-autotest
 tns-autotest: $(AUTOTEST_OUT)
 $(TNS_OBJ)/autotest/headless_main.o: src/fe/headless_main.c $(BUILD)/tns/.sound

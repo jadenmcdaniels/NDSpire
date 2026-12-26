@@ -1,7 +1,9 @@
 /* What the SRAM probes share (sram_probe.c: levels 1 and 2; sram3_probe.c: level 3), moved here unchanged from
  * sram_probe.c, whose build ran on a CX II (EXP-0056): the screen, the keypad's words, the log closed after every line,
  * the timer, the OS's own sleep, the keypad's interrupt, and the page test. Before it: MARKER, LOG, HOLD (file names) and
- * PROBE_TITLE. In a host build (SRAM_PROBE_HOST) the program gives os_sleep_find and os_sleep_once. */
+ * PROBE_TITLE. In a host build (SRAM_PROBE_HOST) the program gives os_sleep_find and os_sleep_once. As a job of the
+ * autotest's server (SRAM_PROBE_JOB, sram3_probe only) the screen, the keypad, the OS's sleep and the watchdog are the
+ * server's (src/fe/autotest.h). */
 #ifndef SRAM_PROBE_COMMON_H
 #define SRAM_PROBE_COMMON_H
 
@@ -23,7 +25,18 @@ static const char *hold_path = HOLD;
  * hardware cursor (the PL111's, the pointer the touchpad moves) parked off the panel and switched off as the main
  * program does (src/app/dev/nspire_os.c nspire_os_hw_note_start / after_os_time), both put back at the end */
 static void logf_(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-#ifndef SRAM_PROBE_HOST
+#ifdef SRAM_PROBE_JOB
+static int nlines;
+static void cursor_off(void) { }   /* (the server's screen is not the OS's) */
+static void screen_draw(const char *big, const char *foot)
+{
+    char t[96];
+    snprintf(t, sizeof t, "%s  %s", big ? big : "", foot ? foot : "");
+    autotest_show(t);
+}
+static void screen_line(const char *text) { autotest_show(text); }
+static uint32_t cpu_mhz(void) { return ((*(volatile uint32_t *) 0x90140030u >> 24) & 0x3F) * 12; }
+#elif !defined(SRAM_PROBE_HOST)
 #define LCD_CURSOR    (*(volatile uint32_t *) 0xC0000C00u)
 #define LCD_CURSOR_XY (*(volatile uint32_t *) 0xC0000C10u)
 static uint16_t frame[SCREEN_W * SCREEN_H], scratch[SCREEN_W * 16];
@@ -161,6 +174,9 @@ static void logf_(const char *fmt, ...)
     fputc('\n', f);
     fflush(f);
     fclose(f);   /* (closed every line: the line is on flash before the next step) */
+#ifdef SRAM_PROBE_JOB
+    autotest_feed();
+#endif
 }
 
 #ifdef SRAM_PROBE_HOST
@@ -252,6 +268,15 @@ static uint32_t ttb(void) { uint32_t t; __asm__ volatile ("mrc p15, 0, %0, c2, c
  * watchdog turned off again after it if the OS turned it on (the frontend's R3). Ndless's msleep is not this: it masks
  * everything but its own timer at the controller and waits with WFI, so no OS code runs. */
 #define W32(a) (*(volatile uint32_t *) (uintptr_t) (a))
+#ifdef SRAM_PROBE_JOB
+/* the server's: the same TCC_Sleep, found and called by src/app/dev/nspire_os.c, with what the server does after each */
+static uint32_t naps_refused;
+static const char *os_sleep_find(void) { return nspire_os_ready() ? 0 : "the server has no OS sleep"; }
+static void os_sleep_once(void) { if (!autotest_nap()) naps_refused++; }
+static void keypad_off(void) { }      /* (the server has the keypad's line off from its start) */
+static void keypad_keep_off(void) { }
+static void keypad_back(void) { }
+#else
 static void (*tcc_sleep)(unsigned);
 static uint32_t tcc_at, task_var;
 static int sleep_code_ok(uint32_t at)
@@ -309,6 +334,7 @@ static uint32_t keypad_was, keypad_retaken;
 static void keypad_off(void) { keypad_was = W32(IRQ_ENABLE) & KEYPAD_IRQ; W32(IRQ_DISABLE) = KEYPAD_IRQ; }
 static void keypad_keep_off(void) { if (W32(IRQ_ENABLE) & KEYPAD_IRQ) { W32(IRQ_DISABLE) = KEYPAD_IRQ; keypad_retaken++; } }
 static void keypad_back(void) { if (keypad_was) W32(IRQ_ENABLE) = KEYPAD_IRQ; }
+#endif
 #endif
 
 static __attribute__((unused)) uint32_t sum4k(volatile const uint32_t *p)

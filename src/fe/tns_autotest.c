@@ -1432,11 +1432,50 @@ static int run_once(void)
     return rc;
 }
 
+#ifdef AUTOTEST_SRAM_PROBE
+/* The job sram3probe (autotest.h). The probe gives the OS its time, so this is the server's wait (main) without its keys and
+ * its files, the calculator's place on the bus the probe's to say. No connection of the data channel is served in it
+ * (nn_quiet, job_run). The watchdog as for a game: fed until the job's timeout, a probe that hangs restarts the calculator
+ * (its OS's sleep turns the watchdog off, so it is armed again each time). */
+static int drain_on;   /* (below) */
+static uint32_t drained;
+static void drain(void);
+void autotest_feed(void) { if (RTC_S - job_s0 < job_timeout_s) wd_arm(); }
+int autotest_nap(void)
+{
+    static uint32_t s;
+    int ok = nspire_os_sleep();
+    bat_catch();
+    chg_look();
+    scr_keep();
+    if (RTC_S != s) { s = RTC_S; if (drain_on) drain(); }
+    autotest_feed();
+    return ok;
+}
+void autotest_show(const char *text) { scr_draw(text); }
+int autotest_bus(int on) { if (on) { usb_attach(); return usb_is_device(); } return usb_detach(); }
+uint32_t autotest_events(void) { return drained; }
+static int job_is_probe(void)
+{
+    const char *slash = strrchr(jargv[1], '/');
+    return !strcmp(slash ? slash + 1 : jargv[1], "sram3probe");
+}
+static int job_probe(void)
+{
+    int cable = 0;
+    for (int i = 3; i < jargc; i++) cable |= !strcmp(jargv[i], "cable=1");
+    return sram3_probe_job(dir, !strcmp(jargv[2], "0"), cable);
+}
+#endif
+
 /* The job: one run, or one for each of profruns= (its profclock= after the job's own words: the last one wins). The
  * first exit that is not 0 ends it. */
 static int job_once(void)
 {
     static char word[] = "profclock=0";
+#ifdef AUTOTEST_SRAM_PROBE
+    if (job_is_probe()) return job_probe();
+#endif
     if (!job_runs[0]) return run_once();
     int rc = 0;
     char *kept = jargv[jargc];
