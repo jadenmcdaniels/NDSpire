@@ -551,7 +551,7 @@ private:
     void mtxScaleCmd(const uint32_t *params);
     void mtxTransCmd(const uint32_t *params);
     void colorCmd(uint32_t param);
-    void normalCmd(uint32_t param); void geomNormalSlow(uint32_t param); bool geomPolyClip(int size); void geomVertexSlow(Vertex *v); static void geomArmCode(); // (W1.2, geom_arm.cpp)
+    void normalCmd(uint32_t param); void geomNormalSlow(uint32_t param); void geomVertexSlow(Vertex *v); static void geomArmCode(); // (W1.2, geom_arm.cpp)
     void texCoordCmd(uint32_t param);
     void vtx16Cmd(const uint32_t *params);
     void vtx10Cmd(uint32_t param);

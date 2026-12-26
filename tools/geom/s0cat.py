@@ -14,17 +14,18 @@ import sys
 
 KINDS = [
     ('skim (off-screen vertices passed over)', r'skim|geom_skim'),
-    ('delivery: recording, CPU words, FIFO, IRQ', r'lazyRun|writeGxFifo|skipCommand|skipRun|gxIrqLevel|lazyEnd|lazyFlush|'
+    ('delivery: recording, CPU words, FIFO, IRQ, DL-cache', r'lazyRun|writeGxFifo|skipCommand|skipRun|gxIrqLevel|lazyEnd|lazyFlush|'
      r'writeGxStat|skipMatrix|runCommands|addEntry|gxDrain|Gpu3D::write|geomPlan|setSkip|ringToRec|recToRing|'
-     r'materialiseIn|swapBuffers|snapTake|skipOne|readGxStat|readRamCount'),
+     r'materialiseIn|swapBuffers|snapTake|skipOne|readGxStat|readRamCount|directRun|directPass|directSkip|directCatch|'
+     r'tryDlRef|dlCloseOpen|gxqClose|gxqMaybeOpen|dlBuild|dlSkipCmds'),
     ('tests and matrix reads in skip mode', r'skipTest|boxTestCmd|posTestCmd|vecTestCmd|readClipMtx|readVecMtx|mtxCatchUp|mtxApply'),
-    ('matrix commands + clip rebuild', r'mtx[A-Z][a-zA-Z0-9]*Cmd|geomMatMul|geomScaleRows|geomTransRow|Matrix::'),
-    ('lighting (NORMAL, light terms)', r'normalCmd|lightOf|updateLightTerms|light[A-Z][a-z]*Cmd|difAmbCmd|speEmiCmd|shininessCmd|normalTexCoord'),
-    ('vertex: transform, setup (addVertex)', r'addVertex|runVertexPairs|vtx[A-Z0-9a-z]*Cmd|texCoordCmd'),
-    ('polygon: cull, inside test, W shift', r'addPolygon|wsAdd|finishList'),
-    ('clipping', r'clipPolygon|intersection'),
-    ('viewport transform (processVertices)', r'processVert'),
-    ('replay loop (dispatch, inlined COLOR/TEXCOORD/VTX setup)', r'Gpu3D::replay|snapRestore|materialiseOut'),
+    ('matrix commands + clip rebuild', r'mtx[A-Z][a-zA-Z0-9]*Cmd|geomMatMul|geom_matmul|geom_clip_check|geomScaleRows|geomTransRow|Matrix::'),
+    ('lighting (NORMAL, light terms)', r'normalCmd|geomNormalSlow|geom_c_normalCmd|lightOf|updateLightTerms|light[A-Z][a-z]*Cmd|difAmbCmd|speEmiCmd|shininessCmd|normalTexCoord'),
+    ('vertex: transform, setup (addVertex)', r'addVertex|geom_c_addVertex|runVertexPairs|vtx[A-Z0-9a-z]*Cmd|texCoordCmd'),
+    ('polygon: cull, inside test, W shift', r'addPolygon|geom_poly|geom_c_addPolygon|wsAdd|finishList'),
+    ('clipping', r'clipPolygon|geomPolyClip|geom_clip_poly|intersection|GeomDiv32'),
+    ('viewport transform (processVertices)', r'processVert|geomVertexSlow|geom_c_processVertices|geom_c_vertexSlow'),
+    ('replay / direct command loop', r'Gpu3D::replay|geom_replay_hot|directFast|geom_c_directFast|snapRestore|materialiseOut'),
     ('other state commands', r'execCommandSlow|beginVtxsCmd|polygonAttr|texImageParam|viewportCmd|swapBuffersCmd'),
     ('other', r'.'),
 ]

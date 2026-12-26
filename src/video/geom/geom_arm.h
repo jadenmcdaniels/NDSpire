@@ -28,8 +28,8 @@ struct GeomArmData {
     const char *clipOwner; // the engine whose clip matrix fits 16 bits (plus 1: checked, and does not), or null
     uint32_t v35High;     // live35's high (v35_prefix.inc), which every vertex reads
     uint32_t on;          // nds_geomarm (its symbol is this word)
-    uint32_t pad2[13];
-    const void *direct[256], *replay[256]; // the two loops' handlers by command
+    uint32_t pad2;
+    const void *direct[256], *replay[50]; // direct: 0x00..0xFF; replay: 0x10..0x41
 };
 enum { GEOM_PACK_BAD = 0x100 };
 extern "C" GeomArmData geom_arm_data;

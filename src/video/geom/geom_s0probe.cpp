@@ -103,7 +103,7 @@ void report() {
     FILE *outs[2] = { stderr, nullptr };
     const char *op = getenv("S0P_OUT");
     if (op) outs[1] = fopen(op, "w");
-    double s = T.replays ? (double)T.replays : 1;
+    double s = T.replays ? (double)T.replays : (T.swaps ? (double)T.swaps : 1);
     static const char *cn[256] = {};
     cn[0x10] = "MTX_MODE"; cn[0x11] = "MTX_PUSH"; cn[0x12] = "MTX_POP"; cn[0x13] = "MTX_STORE"; cn[0x14] = "MTX_RESTORE";
     cn[0x15] = "MTX_IDENTITY"; cn[0x16] = "MTX_LOAD_4x4"; cn[0x17] = "MTX_LOAD_4x3"; cn[0x18] = "MTX_MULT_4x4";
@@ -119,8 +119,9 @@ void report() {
     static const char *ok[7] = { "kept inside", "culled", "outside X/Y", "clipped to nothing", "clipped, kept", "?", "list full" };
     for (FILE *f : outs) {
         if (!f) continue;
-        fprintf(f, "s0probe: swaps %llu, build replays %llu (out %llu); per replay below\n",
-                (unsigned long long)T.swaps, (unsigned long long)T.replays, (unsigned long long)T.replayOut);
+        fprintf(f, "s0probe: swaps %llu, build replays %llu (out %llu); per %s below\n",
+                (unsigned long long)T.swaps, (unsigned long long)T.replays, (unsigned long long)T.replayOut,
+                T.replays ? "replay" : "swap");
         for (int c = 0; c < CX_N; c++) {
             uint64_t all = 0;
             for (int k = 0; k < 256; k++) all += T.cmd[c][k];
@@ -256,7 +257,7 @@ void S0Probe::vertex(Gpu3D *g) {
 void S0Probe::ev(Gpu3D *g, uint32_t kind, uint32_t a, uint32_t b) {
     (void)a; (void)b;
     start();
-    if (kind == 0x202) { T.swaps++; return; }
+    if (kind == 0x202) { T.swaps++; if (!ctxReplay && !g->skipping()) flushBuild(); return; }
     int c = ctxOf(g);
     if (c == CX_OTHER && !g->skipping()) c = CX_EAGER;
     if (kind == 0x201) { if (c == CX_BUILD || c == CX_EAGER) T.dropped++; return; }

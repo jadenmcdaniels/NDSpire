@@ -73,7 +73,8 @@
     . = nds_cold_ro_begin + ((. - nds_cold_ro_begin + 0xFFF) & ~0xFFF);
 }
 .data : {
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.data .data.* .gnu.linkonce.d.*)
+    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o *geom_arm.o) *(.data .data.* .gnu.linkonce.d.*)
+    *geom_arm.o(.data .data.*)
     *snd_drv.o(.data .data.*) *snd_hle.o(.data .data.*) *snd_shadow.o(.data .data.*)
 }
 .bss : {

@@ -591,7 +591,7 @@ static inline int clipPlane(const Vertex *src, int oldSize, Vertex *dst, bool *c
     return n;
 }
 
-bool Gpu3D::clipPolygon(Vertex *unclipped, Vertex *clipped, uint8_t *size) {
+GEOM_REPLACED_WEAK bool Gpu3D::clipPolygon(Vertex *unclipped, Vertex *clipped, uint8_t *size) {
     // NooDS's clipper (Sutherland-Hodgman against -w <= x, y, z <= w): 6-bit outcodes for fast trivial accept/reject
     // and plane skipping, templated per-plane passes with clip-plane coord identity, ping-pong directly with clipped.
     int n = *size;
@@ -2609,7 +2609,7 @@ void Gpu3D::mtxScaleCmd(const uint32_t *params) {
     }
 }
 
-void Gpu3D::mtxTransCmd(const uint32_t *params) {
+GEOM_REPLACED_WEAK void Gpu3D::mtxTransCmd(const uint32_t *params) {
     // Multiply a matrix by the translation matrix (identity, row 3 = (params[0..2], 1); geom2: as its last row,
     // geomTransRow)
     switch (matrixMode) {
@@ -6937,7 +6937,7 @@ __attribute__((noinline)) bool Gpu3D::compileQuads(DlChunk *ch, const uint8_t *c
 // and two (Y,Z,W) transforms. Leave room even for maximal clip expansion.
 // Mode zero lets us replay NORMAL with the live lights and apply the last
 // TEXCOORD to the registers once, independently of those normal writes.
-__attribute__((noinline)) bool Gpu3D::replayQuads(DlChunk *ch, const uint8_t *cmd, const uint32_t *word) {
+GEOM_REPLACED_WEAK __attribute__((noinline)) bool Gpu3D::replayQuads(DlChunk *ch, const uint8_t *cmd, const uint32_t *word) {
     const int32_t *m = clip.data;
     if (textureCoordMode || geomFlags || skimPlane || !(ch->exit.flags & DLE_VALID) ||
         (ch->nVtx & 3) || ((ch->exit.flags & DLE_BEGIN) ? ch->exit.begin != 1 :
@@ -7123,6 +7123,12 @@ void geom_c_processVertices(Gpu3D *) __attribute__((alias("_ZN5Gpu3D15processVer
 void geom_c_vertexSlow(Vertex *, uint16_t, uint16_t, uint16_t, uint16_t, uint16_t, uint16_t)
     __attribute__((alias("_ZL17processVertexSlowP6Vertextttttt")));
 void geom_c_addPolygon(Gpu3D *) __attribute__((alias("_ZN5Gpu3D10addPolygonEv")));
+bool geom_c_clipPolygon(Vertex *, Vertex *, uint8_t *)
+    __attribute__((alias("_ZN5Gpu3D11clipPolygonEP6VertexS1_Ph")));
+bool geom_c_replayQuads(Gpu3D *, void *, const uint8_t *, const uint32_t *)
+    __attribute__((alias("_ZN5Gpu3D11replayQuadsEPNS_7DlChunkEPKhPKj")));
+void geom_c_mtxTransCmd(Gpu3D *, const uint32_t *)
+    __attribute__((alias("_ZN5Gpu3D11mtxTransCmdEPKj")));
 const uint32_t *geom_c_directFast(Gpu3D *, const uint32_t *, const uint32_t *, uint32_t, bool &)
     __attribute__((alias("_ZN5Gpu3D10directFastEPKjS1_jRb")));
 }
