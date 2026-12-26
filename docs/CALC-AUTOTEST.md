@@ -158,14 +158,43 @@ Start `_NDSpire_loop` (from the same folder) instead of `_NDSpire_autotest`: it 
 the PC says so. `tools/calc_run.sh --update` then sends the program built here and has the server start again as it. Esc,
 `--quit` and being left alone (`--cmd idle SECONDS`) end both.
 
-When the data channel is not answering, `--update` cannot send `restart` over it. Update by files instead (one
-`nspire-link` at a time):
+When the data channel is not answering, `--update` cannot send `restart` over it. Update by files instead, one
+`nspire-link` at a time. This too needs a server that `_NDSpire_loop` started.
 
-```
-nspire-link put -f build/tns/_NDSpire_autotest.tns /nds/_NDSpire_autotest.tns
-printf 'restart\n' > /tmp/cmd.txt && nspire-link put -f /tmp/cmd.txt /nds/ndspire_autotest_cmd.txt.tns
-sleep 8 && CALC_NN=0 tools/calc_run.sh --ping
-```
+1. Send the program. **Go on only if this prints `sent`**: after an upload that failed or hung, the file there may be
+   incomplete, and a `restart` would end the working server with nothing to start in its place. Try again instead.
+
+   ```
+   timeout 90 nspire-link put -f build/tns/_NDSpire_autotest.tns /nds/_NDSpire_autotest.tns && echo sent
+   ```
+
+2. List the answers. An earlier server's stay in the folder: delete each one shown (`nspire-link rm /nds/NAME`), so that
+   what comes next is new.
+
+   ```
+   timeout 40 nspire-link ls /nds | grep _say_
+   ```
+
+3. Send `restart` and list the answers again. (`put` may say `size on the calculator doesn't match`: the server took the
+   file before the check, which is fine.)
+
+   ```
+   printf 'restart\n' > /tmp/cmd.txt; timeout 40 nspire-link put -f /tmp/cmd.txt /nds/ndspire_autotest_cmd.txt.tns
+   sleep 15; timeout 40 nspire-link ls /nds | grep _say_
+   ```
+
+   `ndspire_autotest_say_N_restart_now.tns` (N is a number): it restarts. `..._N_restart_needs_the_loop.tns`: the old
+   build is still running; quit it and start `_NDSpire_loop` on the calculator.
+
+4. Ask for the build. `CALC_NN=0 tools/calc_run.sh --ping` is not enough: the old server answers it too.
+
+   ```
+   printf 'build\n' > /tmp/cmd.txt; timeout 40 nspire-link put -f /tmp/cmd.txt /nds/ndspire_autotest_cmd.txt.tns
+   sleep 8; timeout 40 nspire-link ls /nds | grep _build_; cat build/tns/_NDSpire_autotest.build
+   ```
+
+   The update worked when the name's part after `_build_` (without `.tns`) is what the last line prints. With no
+   `_build_` name, send it once more: a server that is just starting deletes a command it finds.
 
 ## The memory's costs
 
