@@ -130,7 +130,7 @@ $(TNS_OBJ)/src/fe/autotest_rom.o: XFLAGS = $(APP_INCLUDES)
 AUTOTEST_ID_H := $(BUILD)/gen/autotest/build_id.h
 $(AUTOTEST_ID_H): FORCE
 	@mkdir -p $(dir $@)
-	@sh tools/build_id.sh autotest $(if $(filter 1,$(PGO)),,-nopgo) > $@.new
+	@sh tools/build_id.sh autotest $(if $(filter 1,$(PGO)),,-nopgo)$(if $(filter 0,$(SRAM_L3)),,-l3.$(SRAM_L3)) > $@.new
 	@cmp -s $@.new $@ || mv -f $@.new $@
 $(TNS_OBJ)/src/fe/tns_autotest.o: $(AUTOTEST_ID_H)
 $(TNS_OBJ)/src/fe/clock_switch_timing.o: src/app/dev/clock_switch_nspire.S
