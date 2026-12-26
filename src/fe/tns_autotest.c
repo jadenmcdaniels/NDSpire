@@ -1463,8 +1463,12 @@ static int job_is_probe(void)
 static int job_probe(void)
 {
     int cable = 0;
-    for (int i = 3; i < jargc; i++) cable |= !strcmp(jargv[i], "cable=1");
-    return sram3_probe_job(dir, !strcmp(jargv[2], "0"), cable);
+    long from = 0;
+    for (int i = 3; i < jargc; i++) {
+        cable |= !strcmp(jargv[i], "cable=1");
+        if (!strncmp(jargv[i], "from=", 5)) from = strtol(jargv[i] + 5, NULL, 10);
+    }
+    return sram3_probe_job(dir, !strcmp(jargv[2], "0"), cable, from);
 }
 #endif
 

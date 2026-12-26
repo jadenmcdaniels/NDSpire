@@ -30,11 +30,11 @@ uint32_t headless_switches(uint8_t *store, int save);
 int autotest_probe(void);
 
 /* ---- sram3probe: the hardware check of the on-chip SRAM's level 3 (tools/sram_probe/sram3_probe.c), instead of a game;
- * only in a server made with SRAM_PROBE=1. The job "sram3probe 1", with cable=1 the cable by hand; "sram3probe 0": the
- * log of the run before. What it asks of the server: one OS sleep with what the server does after each, 0 when refused;
+ * only in a server made with SRAM_PROBE=1. The job "sram3probe 1", with cable=1 the cable by hand; "sram3probe 0": 1000
+ * bytes of the log of the run before, from=N on. What it asks of the server: one OS sleep with what the server does after each, 0 when refused;
  * the watchdog fed; a line on the screen; the USB bus (1 on, 0 off; 0 when the controller is no device's); the OS's
  * events so far ---- */
-int sram3_probe_job(const char *folder, int show, int cable);
+int sram3_probe_job(const char *folder, int show, int cable, long from);
 int autotest_nap(void);
 void autotest_feed(void);
 void autotest_show(const char *text);

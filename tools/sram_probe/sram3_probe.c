@@ -4,7 +4,8 @@
  * blocks, power-on noise (other bytes after every reset) in the rest, so no CRC of a whole page can be compared as
  * level 2's are. Instead, in this order, each step logged and the log closed before it runs:
  *   R   the page table and the timer (reads only)
- *   K   the blocks both dumps have alike against their CRC-32 (reads only): a page with another byte there is excluded
+ *   K   the blocks both dumps have alike against their CRC-32 (reads only): a page with another byte there is excluded,
+ *       unless the block is text: the boot loader's console text is in 0xA4038000, and says how the calculator was woken
  *   H0  the pages copied into RAM, then the OS's own time in three parts, nothing written: its sleeps for 5 s, files
  *       written, read back and deleted, and the USB cable plugged in (the OS answers the PC); after each part every
  *       word compared with the copy: a page with one word changed is excluded
@@ -58,7 +59,7 @@ static const uint32_t pg3[NPAGES3] = { 0xA4023000u, 0xA4027000u, 0xA4028000u, 0x
 
 #ifdef SRAM_PROBE_HOST
 /* (host_checks3.sh, argv[3]: "sleep", "file", "usb": the stand-in's OS changes a word of 0xA4038000 in that part of H0;
- * "hold": a word of 0xA4036000 in H's time only; "known": 0xA4028000 has another byte in a known block; "nocable": the
+ * "hold": a word of 0xA4036000 in H's time only; "known": 0xA4028000 has another byte in a known block; "text": text in one; "nocable": the
  * cable never comes; "nousb": the controller does not read; "nowatch": no OS sleep; "watchfail": the file fails;
  * "stop": ESC held. argv[4]: a real dump to stand in for the SRAM, checked against the real table) */
 static const char *host_mode = "none";
@@ -112,6 +113,19 @@ static uint32_t crc64b(const volatile uint8_t *p)
         for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & -(c & 1));
     }
     return ~c;
+}
+
+/* all of it printable, or line ends: no noise and no data of 64 bytes is */
+static int block_text(const volatile uint8_t *p, char out[65])
+{
+    int text = 1;
+    for (int i = 0; i < 64; i++) {
+        int printable = p[i] >= 0x20 && p[i] < 0x7F;
+        out[i] = printable ? (char) p[i] : '.';
+        text &= printable || p[i] == '\r' || p[i] == '\n';
+    }
+    out[64] = 0;
+    return text;
 }
 
 /* ---- the OS's time in three parts; each returns what went wrong, 0 = nothing ---- */
@@ -360,16 +374,18 @@ static int part_m3(uint32_t mask)
 
 #ifdef SRAM_PROBE_JOB
 /* the log into the job's result; the job's exit: 0 when pages passed. show: only the log there is, from a run before */
-static int job_end(int rc)
+static int job_log(int rc, long from, long most)   /* the log's bytes from "from" on, most at the most (0: all) */
 {
     char t[256];
     FILE *f = fopen(log_path, "rb");
     if (!f) { printf("no log %s\n", log_path); return 2; }
-    while (fgets(t, sizeof t, f)) fputs(t, stdout);
+    if (fseek(f, from, SEEK_SET)) from = 0;
+    for (size_t n, k = 0; (n = most && most - (long) k < (long) sizeof t ? (size_t) (most - (long) k) : sizeof t) && (n = fread(t, 1, n, f)); k += n) fwrite(t, 1, n, stdout);
     fclose(f);
     return rc;
 }
-int sram3_probe_job(const char *folder, int show, int cable)
+static int job_end(int rc) { return job_log(rc, 0, 0); }
+int sram3_probe_job(const char *folder, int show, int cable, long from)
 #else
 int main(int argc, char **argv)
 #endif
@@ -397,6 +413,7 @@ int main(int argc, char **argv)
         }
     }
     if (host_is("known")) fake[0x28000 + 5] ^= 0x10;
+    if (host_is("text")) for (int b = 0, i = 0; b < 64 && !i; b++) if (known[8][b]) for (; i < 64; i++) fake[0x38000 + 64 * b + i] = (uint8_t) (i % 16 == 15 ? '\n' : 'A' + i % 16);
     if (host_is("watchfail")) hold_path = "/nonexistent-dir/nds4nspire_sram3_probe_hold.tmp.tns";
 #elif defined(SRAM_PROBE_JOB)
     static int ran;
@@ -404,7 +421,7 @@ int main(int argc, char **argv)
     snprintf(marker_buf, sizeof marker_buf, "%s%s", folder, MARKER);
     snprintf(hold_buf, sizeof hold_buf, "%s%s", folder, HOLD);
     log_path = log_buf; marker_path = marker_buf; hold_path = hold_buf;
-    if (show) return job_end(0);
+    if (show) { int rc = job_log(0, from, 1000); printf("\n"); return rc; }   /* (a piece that comes whole as file names) */
     if (ran++) { printf("one run for each start of the server\n"); return 2; }
     job_cable = cable;
 #else
@@ -503,7 +520,12 @@ int main(int argc, char **argv)
         int nk = 0, differ = 0, first = -1;
         flush_range((const void *) p, 4096);
         for (int b = 0; b < 64; b++)
-            if (known[n][b]) { nk++; if (crc64b(p + 64 * b) != known[n][b]) { if (!differ++) first = b; } }
+            if (known[n][b]) {
+                char t[65];
+                if (crc64b(p + 64 * b) == known[n][b]) nk++;
+                else if (block_text(p + 64 * b, t)) logf_("K %08x: +%03x is other text of the boot loader's: \"%s\"", (unsigned) pg3[n], b * 64, t);
+                else { nk++; if (!differ++) first = b; }
+            }
         if (nk < 62) noise |= 1u << n;
         if (differ) { good &= ~(1u << n); snprintf(why[n], sizeof why[n], "K: %d known blocks differ", differ); }
         logf_("K %08x: %d of %d known blocks as in the dumps", (unsigned) pg3[n], nk - differ, nk);

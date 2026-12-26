@@ -37,6 +37,7 @@ check() {   # NAME MODE DUMP MASK EXPECT...
 check none none "" 1fff "level3 ok: 13 of 13 pages passed; watch ok write ok hold ok" "H hold next: mask 170b, the OS's sleeps" \
       "H hold next: mask 1fff, the OS's sleeps, files and USB" "restore: the pages written hold their bytes"
 check known known "" 1ffb "K a4028000: the first other block at +000: EXCLUDED" "page a4028000 no (K: 1 known blocks differ)" "W a4028000 skipped"
+check text text "" 1fff "is other text of the boot loader's: \"ABCDEFGHIJKLMNO.ABC" "level3 ok: 13 of 13"
 check sleep sleep "" 1eff "H0 a4038000: 1 words CHANGED BY THE OS (the first at +120:" "page a4038000 no (H0: 1 words changed (sleeps))"
 check file file "" 1eff "page a4038000 no (H0: 1 words changed (files))"
 check usb usb "" 1eff "page a4038000 no (H0: 1 words changed (USB))"
