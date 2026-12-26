@@ -56,6 +56,7 @@
   *(.text.jit_drv_after_c)
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE_4_FUNES6_i)
   *(.text._ZN5Gpu3D15processVerticesEv)
+  *(.text.geom_clip_check)
   *(.text.jit_indirect)
   *(.text.geom_matmul43_in_arm)
   *(.text._ZN5Gpu3D8gxqCloseEv)
@@ -76,6 +77,7 @@
   *(.text._ZN5Gpu3D10readSettleEv)
   *(.text._ZN5Gpu3D7lazyRunEPKjS1_)
   *(.text._ZN5Gpu3D10addPolygonEv)
+  *(.text.geom_replay_hot)
   *(.text._ZN5Gpu3D11mtxScaleCmdEPKj)
   *(.text.__udivmoddi4)
   *(.text._ZN6Timers10readTmCntLEi)
@@ -99,6 +101,7 @@
   *(.text._ZN5Gpu3D11runCommandsEv)
   *(.text._Z14spu_defer_wakeP4Core)
   *(.text._ZN5Gpu3D10directFastEPKjS1_jRb)
+    . += 124;   /* W1.2: directFast as a kernel is smaller; keep the handlers after it where they were */
   *(.text.jit_io_hot)
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE6_4_FUNES6_i)
   *(.text._ZN7BlkGlue8memo_irqEP4Core)
@@ -115,6 +118,8 @@
   *(.text._ZN5Gpu3D13gxDrainIfNeedEv)
   *(.text._ZN5Gpu3D17writeGxFifo32WordEj)
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE3_4_FUNES6_i)
+  *(.text._ZN5Gpu3D11clipPolygonEP6VertexS1_Ph)
+  *(.text._ZN5Gpu3D11mtxTransCmdEPKj)
   KEEP(*(.text.nds_hot_end))
     /* Keep helpers with fewer misses per byte in the space before the page-aligned raster group. */
     *(.text.jit_c_hle_la)
@@ -215,7 +220,6 @@
     *(.text._ZN5Gpu3D8addEntryE5Entry.isra.0)
     *(.text._ZN5Gpu3D14skimTrailBeginEv)
     *(.text._ZN13Gpu3DRenderer7getLineEi)
-    *(.text._ZN5Gpu3D11mtxTransCmdEPKj)
     *(.text._ZN5Gpu3D12mtxMult33CmdEPKj)
     /* dec05 geom round 2: the lazy path's delivery and the build at the swap; writeGxStat left the stretch to make room */
     *(.text._ZN5Gpu3D15writeGxFifoLazyEj)
@@ -278,7 +282,9 @@
     *(.text.r3df_tex_frame_begin)
     *(.text.r3df_scan_quad)
     *(.text.r3df_scan_reduce_arm)
-    *(.text._ZN5Gpu3D11clipPolygonEP6VertexS1_Ph)
+    /* Keep r3df_side_make clear of r3df_sp_ilin/r3df_sp_vals/r3df_small_poly I-cache sets. */
+    *(.text._ZN5Gpu3D11replayQuadsEPNS_7DlChunkEPKhPKj)
+    . = ALIGN(0x400);
     *(.text.r3df_side_make)
     *(.text._ZNK6SndDrv4dbsqEj.isra.0)
     *(.text._ZL17intersectionPlanePK6VertexS1_iii)
@@ -682,7 +688,8 @@
 }
 .data : {
     EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.rodata*)
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.data*)
+    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o *geom_arm.o) *(.data*)
+    *geom_arm.o(.data*)
     nds_cold_ro_begin = .;
     *snd_drv.o(.rodata* .data*) *snd_hle.o(.rodata* .data*) *snd_shadow.o(.rodata* .data*)
     . = nds_cold_ro_begin + ((. - nds_cold_ro_begin + 0xFFF) & ~0xFFF);

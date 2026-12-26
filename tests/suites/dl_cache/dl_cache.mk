@@ -4,7 +4,7 @@
 # every swap's built lists compared polygon by polygon (fields and vertex contents). Lists culled whole, culled by
 # chunk, kept, crossing every plane, extreme matrices, VTX_DIFF walking out of the int16 range.
 SUITE_dl_cache_SRCS    := tests/suites/dl_cache/dl_cache.cpp src/noods/core/gpu/gpu_3d.cpp src/prof/prof.c \
-                          src/video/geom/geom_ref.cpp src/noods/core/gpu/exact_div.cpp src/video/geom/geom_core_arm.S
+                          src/video/geom/geom_ref.cpp src/noods/core/gpu/exact_div.cpp src/video/geom/geom_core_arm.S src/video/geom/geom_arm.cpp
 # (host and arm: the ARM leg failed until the standalone constructor made lazyTab, gpu_3d.h:204, tests/suites/geom_sa)
 SUITE_dl_cache_TARGET  := host arm
 # (the standalone engine has no Core: no view cache, whatever VIEWCACHE says)

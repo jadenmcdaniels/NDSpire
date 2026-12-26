@@ -110,7 +110,7 @@ flowchart TD
   re-measured. Cut 4 (CP15 A-bit) caps at `~0.02–0.04 ms` mean on `platinum` (`0.06–0.12 ms` MKDS). (The original estimate
   here was `0.6–1.3 ms` in every game.)
 
-#### W1.2 — 3D Geometry: Shared ARM Vertex/Polygon/DirectFast Kernels, Light-Frame Delivery Audit & Lazy Lighting *(Next Up)*
+#### W1.2 — 3D Geometry: Shared ARM Vertex/Polygon/DirectFast Kernels, Light-Frame Delivery Audit & Lazy Lighting *(Done)*
 - **Correction (2026-12-23):** [EXP-0067](experiments/EXP-0067-cached-display-list-runs.md)'s DMA display-list run cache and
   run bounding boxes are **already built and on by default since v1.0** in `gpu_3d.cpp` (`nds_dlcache`, `nds_dlcull`). The
   `3.48 ms` avg / `4.34 ms` light-frame geometry time already includes them, so `EXP-0067`'s `~1.9 ms` is not available.
@@ -170,6 +170,11 @@ flowchart TD
      requires (`games.txt`, `boot.txt`, `scenes.txt`, and `heldout.txt` at `LAYOUT_SEED=0` & `1`).
 - **Estimated upside:** **`~0.4–0.8 ms/frame`** on Platinum (`platinum` & `plat-walk-long`) and **`~2.5–4.5+ ms/frame`** on
   MKDS.
+- **Done ([EXP-0114](experiments/EXP-0114-geometry-kernels.md)):** `mkds` gains `4.61–4.94 ms`, `nsmb-intro` `6.23–6.72 ms`,
+  `zeldaph` `3.56–3.71 ms`, `nsmb` `0.72–0.73 ms`, `platinum` `0.45–0.47 ms` (`0.84 ms` on light frames), `plat-walk-long`
+  `0.20–0.24 ms`, and `minecraftds` `0.16–0.46 ms` (matching or beating both targets with no 3D/homebrew regressions). The
+  audit found no single hotspot in `lazyRun`, `tryDlRef` or `dlCloseOpen`; they are unchanged. Lazy lighting was sized at
+  `0.52 ms` at most on `mkds` and not built.
 
 #### W1.3 — Direct SRAM-to-Screen 3D Emit (Eliminate the 192 KB SDRAM Token Round-Trip)
 - **Reframes:** [EXP-0086](experiments/EXP-0086-band-pipe.md) + PR #40 Step 3.

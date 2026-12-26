@@ -17,7 +17,7 @@ $(BUILD)/r3dbench/r3dbench.elf: $(R3D_BENCH_SRCS) $(wildcard src/video/r3d/*.h) 
 	$(ARM_CC) $(ARM_CFLAGS) $(R3D_BENCH_DEFS) -g -std=gnu11 -Wall -Wno-unused-parameter -Isrc/video/r3d $(R3D_BENCH_SRCS) $(SHIMS) $(ARM_LDFLAGS) -o $@
 # tools/geombench: the geometry engine alone on dumped GX call streams (DEVNOTES "3D geometry speed")
 GEOM_BENCH_SRCS := tools/geombench/geombench.cpp src/noods/core/gpu/gpu_3d.cpp src/prof/prof.c src/video/geom/geom_ref.cpp \
-                   src/noods/core/gpu/exact_div.cpp
+                   src/noods/core/gpu/exact_div.cpp src/video/geom/geom_arm.cpp
 $(BUILD)/geombench/geombench.elf: $(GEOM_BENCH_SRCS) $(wildcard src/noods/core/gpu/gpu_3d.h src/video/geom/*.h src/video/geom/*.S) $(SHIMS)
 	@mkdir -p $(dir $@)
 	$(ARM_CXX) $(ARM_CXXFLAGS) -g -DGEOM_STANDALONE=1 -DLOG_LEVEL=0 -Isrc/noods $(GEOM_BENCH_SRCS) $(wildcard src/video/geom/*.S) \

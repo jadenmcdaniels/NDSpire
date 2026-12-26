@@ -57,7 +57,8 @@
 }
 .data : {
     EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.rodata*)
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.data*)
+    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o *geom_arm.o) *(.data*)
+    *geom_arm.o(.data*)
     nds_cold_ro_begin = .;
     *snd_drv.o(.rodata* .data*) *snd_hle.o(.rodata* .data*) *snd_shadow.o(.rodata* .data*)
     . = nds_cold_ro_begin + ((. - nds_cold_ro_begin + 0xFFF) & ~0xFFF);

@@ -31,7 +31,7 @@
 #include "../../../video/geom/geom_ref.h"
 #include "../../../video/geom/geom_check.h"
 #endif
-
+#include "../../../video/geom/geom_arm.h" // W1.2: the kernels that replace whole handlers
 // dec05-geom step 1 (tools/geom/geomprobe.cpp, the measurement build only): every executed command, every clip matrix a
 // vertex is transformed with, every polygon's outcome and every swap, handed to the probe tool; nothing otherwise
 #ifdef GEOM_PROBE
@@ -201,7 +201,7 @@ void Gpu3D::skimInit() {
     geomLazy = (uint8_t)nds_geom_lazy; // (round 2; the same: 0 off, 1 where it pays, 2 always)
 #endif
     lazyTabInit();
-    wsReset(); // (dec05-gasm: an engine freed without its destructor may have had these addresses)
+    GEOM_LIGHT_STALE(); GEOM_DIR_STALE(); GEOM_CLIP_STALE(); wsReset(); // (dec05-gasm: an engine freed without its destructor may have had these addresses)
     // a new engine starts its tries afresh (the counters are the program's, like the window: one engine skims at a time)
     if (!skimSt.owner) skimSt.backoff = 0;
 }
@@ -381,11 +381,11 @@ void Gpu3D::GX_BODY(loadState)(FILE *file) {
     fread(&projectionStack, sizeof(projectionStack), 1, file);
     fread(&coordinate, sizeof(coordinate), 1, file);
     fread(coordinateStack, sizeof(Matrix), sizeof(coordinateStack) / sizeof(Matrix), file);
-    fread(&direction, sizeof(direction), 1, file);
+    fread(&direction, sizeof(direction), 1, file); GEOM_DIR_STALE();
     fread(directionStack, sizeof(Matrix), sizeof(coordinateStack) / sizeof(Matrix), file);
     fread(&texture, sizeof(texture), 1, file);
     fread(&textureStack, sizeof(textureStack), 1, file);
-    fread(&clip, sizeof(clip), 1, file);
+    fread(&clip, sizeof(clip), 1, file); GEOM_CLIP_STALE();
     fread(vertices1, sizeof(Vertex), sizeof(vertices1) / sizeof(Vertex), file);
     fread(vertices2, sizeof(Vertex), sizeof(vertices2) / sizeof(Vertex), file);
     fread(&vertexCountIn, sizeof(vertexCountIn), 1, file);
@@ -414,7 +414,7 @@ void Gpu3D::GX_BODY(loadState)(FILE *file) {
     fread(&specularColor, sizeof(specularColor), 1, file);
     fread(&emissionColor, sizeof(emissionColor), 1, file);
     fread(&shininessEnabled, sizeof(shininessEnabled), 1, file);
-    fread(lightVector, sizeof(Vector), sizeof(lightVector) / sizeof(Vector), file);
+    fread(lightVector, sizeof(Vector), sizeof(lightVector) / sizeof(Vector), file); GEOM_LIGHT_STALE();
     fread(halfVector, sizeof(Vector), sizeof(halfVector) / sizeof(Vector), file);
     fread(lightColor, 4, sizeof(lightColor) / 4, file);
     fread(shininess, 1, sizeof(shininess), file);
@@ -591,7 +591,7 @@ static inline int clipPlane(const Vertex *src, int oldSize, Vertex *dst, bool *c
     return n;
 }
 
-bool Gpu3D::clipPolygon(Vertex *unclipped, Vertex *clipped, uint8_t *size) {
+GEOM_REPLACED_WEAK bool Gpu3D::clipPolygon(Vertex *unclipped, Vertex *clipped, uint8_t *size) {
     // NooDS's clipper (Sutherland-Hodgman against -w <= x, y, z <= w): 6-bit outcodes for fast trivial accept/reject
     // and plane skipping, templated per-plane passes with clip-plane coord identity, ping-pong directly with clipped.
     int n = *size;
@@ -1793,7 +1793,7 @@ static __attribute__((noinline)) void processVertexSlow(Vertex *v, uint16_t x, u
     v->z = (((r.div(((int64_t)v->z << 14) * 2)) + 0x3FFF) << 9);
 }
 
-void Gpu3D::processVertices() {
+GEOM_REPLACED_WEAK void Gpu3D::processVertices() {
     if (__builtin_expect(geomFlags & GF_SKIP, 0)) { // geom2 skip mode: no list; the viewport moves on as below
         processCount = vertexCountIn;
         for (int i = 0; i < 4; i++) viewport[i] = viewportNext[i];
@@ -1877,7 +1877,7 @@ void Gpu3D::processVertices() {
 // from their first index). loadState and an engine that starts or ends empty its slots. Not state, and nothing
 // else reads it: finishList's loop computes what is not recorded, as before. The vertex and polygon buffers are
 // swapped together, so a polygon buffer always pairs with the same vertex buffer
-static struct WsSide {
+GEOM_ARM_STATIC struct WsSide {
     const _Polygon *buf[2];
     uint32_t n[2];
     int8_t ws[2][2048];
@@ -2178,7 +2178,7 @@ void Gpu3D::GX_BODY(swapBuffers)() {
 
 // Keep the transform shared. With compact matrix products GCC also inlines it
 // in vtxDiffCmd, growing that hot handler from 60 to 672 ARM bytes.
-__attribute__((noinline)) void Gpu3D::addVertex() {
+GEOM_REPLACED_WEAK __attribute__((noinline)) void Gpu3D::addVertex() {
 #ifdef GEOM_CHECK
     geomCheckStats.submitted++;
 #endif
@@ -2191,7 +2191,7 @@ __attribute__((noinline)) void Gpu3D::addVertex() {
     if (__builtin_expect(clipDirty, 0)) {
         S0P(S0Probe::clipRebuild(this, 0));
         geomMatMul(clip.data, coordinate.data, projection.data);
-        clipDirty = false;
+        clipDirty = false; GEOM_CLIP_STALE();
     }
     GEOM_PROBE_CLIP(clip.data);
 
@@ -2222,7 +2222,7 @@ __attribute__((noinline)) void Gpu3D::addVertex() {
     }
 }
 
-void Gpu3D::addPolygon() {
+GEOM_REPLACED_WEAK void Gpu3D::addPolygon() {
     // Set the polygon vertex information
     if (__builtin_expect(polygonCountIn >= 2048, 0)) { GEOM_PROBE_EV(0x200, 6, 0); return; }
     int size = 3 + (polygonType & 1);
@@ -2415,7 +2415,7 @@ void Gpu3D::mtxPopCmd(uint32_t param) {
         if (pointer < 31) {
             gxStat = (gxStat & ~0x1F00) | (pointer << 8);
             coordinate = coordinateStack[pointer];
-            direction = directionStack[pointer];
+            direction = directionStack[pointer]; GEOM_DIR_STALE();
             clipDirty = true;
         }
         break;
@@ -2480,7 +2480,7 @@ void Gpu3D::mtxRestoreCmd(uint32_t param) {
 
         // Restore from the current coordinate and directional stack slots
         coordinate = coordinateStack[address];
-        direction = directionStack[address];
+        direction = directionStack[address]; GEOM_DIR_STALE();
         clipDirty = true;
         break;
    }
@@ -2507,7 +2507,7 @@ void Gpu3D::mtxIdentityCmd() {
 
     case 2: // Coordinate and directional stacks
         coordinate = Matrix();
-        direction = Matrix();
+        direction = Matrix(); GEOM_DIR_STALE();
         clipDirty = true;
         break;
 
@@ -2534,7 +2534,7 @@ void Gpu3D::mtxLoad44Cmd(const uint32_t *params) {
     default: return;
     }
     memcpy(dst, params, sizeof(Matrix));
-    if (matrixMode == 2) memcpy(direction.data, params, sizeof(Matrix));
+    if (matrixMode == 2) { memcpy(direction.data, params, sizeof(Matrix)); GEOM_DIR_STALE(); }
 }
 
 void Gpu3D::mtxLoad43Cmd(const uint32_t *params) {
@@ -2547,7 +2547,7 @@ void Gpu3D::mtxLoad43Cmd(const uint32_t *params) {
     default: return;
     }
     storeMtx43(dst, params);
-    if (matrixMode == 2) memcpy(direction.data, dst, sizeof(Matrix));
+    if (matrixMode == 2) { memcpy(direction.data, dst, sizeof(Matrix)); GEOM_DIR_STALE(); }
 }
 
 void Gpu3D::mtxMult44Cmd(const uint32_t *params) {
@@ -2561,7 +2561,7 @@ void Gpu3D::mtxMult44Cmd(const uint32_t *params) {
     default: return;
     }
     geomMatMulIn(dst, a);
-    if (matrixMode == 2) geomMatMulIn(direction.data, a);
+    if (matrixMode == 2) { geomMatMulIn(direction.data, a); GEOM_DIR_STALE(); }
 }
 
 void Gpu3D::mtxMult43Cmd(const uint32_t *params) {
@@ -2574,7 +2574,7 @@ void Gpu3D::mtxMult43Cmd(const uint32_t *params) {
     default: return;
     }
     geomMatMul43In(dst, params);
-    if (matrixMode == 2) geomMatMul43In(direction.data, params);
+    if (matrixMode == 2) { geomMatMul43In(direction.data, params); GEOM_DIR_STALE(); }
 }
 
 void Gpu3D::mtxMult33Cmd(const uint32_t *params) {
@@ -2587,7 +2587,7 @@ void Gpu3D::mtxMult33Cmd(const uint32_t *params) {
     default: return;
     }
     geomMatMul33In(dst, params);
-    if (matrixMode == 2) geomMatMul33In(direction.data, params);
+    if (matrixMode == 2) { geomMatMul33In(direction.data, params); GEOM_DIR_STALE(); }
 }
 
 void Gpu3D::mtxScaleCmd(const uint32_t *params) {
@@ -2609,7 +2609,7 @@ void Gpu3D::mtxScaleCmd(const uint32_t *params) {
     }
 }
 
-void Gpu3D::mtxTransCmd(const uint32_t *params) {
+GEOM_REPLACED_WEAK void Gpu3D::mtxTransCmd(const uint32_t *params) {
     // Multiply a matrix by the translation matrix (identity, row 3 = (params[0..2], 1); geom2: as its last row,
     // geomTransRow)
     switch (matrixMode) {
@@ -2749,8 +2749,8 @@ void Gpu3D::normalTexCoord(int32_t nx, int32_t ny, int32_t nz) {
 // and the command walk on culled lists. No player setting.
 extern "C" { int nds_geomfold = 1; }
 
-void Gpu3D::normalCmd(uint32_t param) {
-    uint32_t lights = enabledLights & 0xFu;
+GEOM_REPLACED void Gpu3D::normalCmd(uint32_t param) {
+    GEOM_OPAQUE(param); uint32_t lights = enabledLights & 0xFu;
     if (__builtin_expect(textureCoordMode != 2 && !lights, 0)) {
         savedVertex.color = emissionColor;
         return;
@@ -2870,7 +2870,7 @@ void Gpu3D::plttBaseCmd(uint32_t param) {
 }
 
 void Gpu3D::difAmbCmd(uint32_t param) {
-    // Set the diffuse and ambient reflection colors
+    GEOM_LIGHT_STALE(); // Set the diffuse and ambient reflection colors
     uint32_t diffuse = rgb5ToRgb6(param), ambient = rgb5ToRgb6(param >> 16);
     if (diffuse != diffuseColor || ambient != ambientColor) {
         diffuseColor = diffuse;
@@ -2885,7 +2885,7 @@ void Gpu3D::difAmbCmd(uint32_t param) {
 }
 
 void Gpu3D::speEmiCmd(uint32_t param) {
-    // Set the specular reflection and emission colors
+    GEOM_LIGHT_STALE(); // Set the specular reflection and emission colors
     uint32_t specular = rgb5ToRgb6(param);
     if (specular != specularColor) {
         specularColor = specular;
@@ -2899,7 +2899,7 @@ void Gpu3D::speEmiCmd(uint32_t param) {
 }
 
 void Gpu3D::lightVectorCmd(uint32_t param) {
-    // Set one of the light vectors
+    GEOM_LIGHT_STALE(); // Set one of the light vectors
     lightVector[param >> 30].x = ((int16_t)((param & 0x000003FF) << 6)) >> 3;
     lightVector[param >> 30].y = ((int16_t)((param & 0x000FFC00) >> 4)) >> 3;
     lightVector[param >> 30].z = ((int16_t)((param & 0x3FF00000) >> 14)) >> 3;
@@ -2914,7 +2914,7 @@ void Gpu3D::lightVectorCmd(uint32_t param) {
 }
 
 void Gpu3D::lightColorCmd(uint32_t param) {
-    // Set one of the light colors
+    GEOM_LIGHT_STALE(); // Set one of the light colors
     uint32_t color = rgb5ToRgb6(param);
     if (lightColor[param >> 30] != color) {
         lightColor[param >> 30] = color;
@@ -3006,7 +3006,7 @@ void Gpu3D::boxTestCmd(const uint32_t *params) {
     if (clipDirty) {
         S0P(S0Probe::clipRebuild(this, 1));
         geomMatMul(clip.data, coordinate.data, projection.data);
-        clipDirty = false;
+        clipDirty = false; GEOM_CLIP_STALE();
     }
 
     // Clear the busy bit if no more test commands are queued
@@ -3077,7 +3077,7 @@ void Gpu3D::posTestCmd(const uint32_t *params) {
     if (clipDirty) {
         S0P(S0Probe::clipRebuild(this, 2));
         geomMatMul(clip.data, coordinate.data, projection.data);
-        clipDirty = false;
+        clipDirty = false; GEOM_CLIP_STALE();
     }
 
     // Multiply the vertex with the clip matrix and set the result
@@ -3885,8 +3885,8 @@ out:
 // word before them); left = elim - the count (at least -3: a word pushes at most 4 entries). The lazy policy's
 // command count (stretchCmds) is the entries pushed, less the extra entries of the commands of several parameters
 // (counted off where they run)
-const uint32_t *Gpu3D::directFast(const uint32_t *p, const uint32_t *const end, uint32_t elim, bool &live) {
-    uint32_t packed = gxFifo, c, w, cnt = 0;
+GEOM_REPLACED const uint32_t *Gpu3D::directFast(const uint32_t *p, const uint32_t *const end, uint32_t elim, bool &live) {
+    GEOM_OPAQUE(p); uint32_t packed = gxFifo, c, w, cnt = 0;
     int32_t left = (int32_t)(elim - fifo.count);
     if (__builtin_expect(gxFifoCount, 0)) {
         // the rest of a command an earlier pass left in the ring (its cnt entries at the ring's end)
@@ -4331,7 +4331,7 @@ uint32_t Gpu3D::GX_BODY(readClipMtxResult)(int index) {
     if (clipDirty) {
         S0P(S0Probe::clipRebuild(this, 3));
         geomMatMul(clip.data, coordinate.data, projection.data);
-        clipDirty = false;
+        clipDirty = false; GEOM_CLIP_STALE();
     }
 
     // Read from one of the CLIPMTX_RESULT registers
@@ -4506,7 +4506,7 @@ void Gpu3D::updateLightTerms() {
         if (dsum) dm |= BIT(i);
     }
     lightSpecMask = sm;
-    lightDiffMask = dm;
+    lightDiffMask = dm; GEOM_LIGHT_STALE();
 }
 
 
@@ -4545,7 +4545,7 @@ void Gpu3D::snapTake(Snap &sn) {
 
 void Gpu3D::snapRestore(const Snap &sn) {
 #define GEOM_SNAP_PUT(f) memcpy(&f, &sn.f, sizeof(f));
-    GEOM_SNAP_FIELDS(GEOM_SNAP_PUT)
+    GEOM_SNAP_FIELDS(GEOM_SNAP_PUT) GEOM_LIGHT_STALE(); GEOM_DIR_STALE(); GEOM_CLIP_STALE();
 #undef GEOM_SNAP_PUT
 }
 
@@ -4682,7 +4682,7 @@ void Gpu3D::runCommandsSkip() {
     batchEnd<true>(fifo.head, size, pipe, 2 * done);
 }
 
-void Gpu3D::skipCommand(uint32_t command, uint32_t kind, uint32_t at) {
+GEOM_NOINLINE void Gpu3D::skipCommand(uint32_t command, uint32_t kind, uint32_t at) {
     // geom3: one command of runCommandsSkip beyond the FIFO: its kind as skipEnt has it (at: its first word)
     uint32_t *pw = recWord[recIn] + at, param = *pw;
     if (kind == 2) skipMatrix(command, param, at);
@@ -4752,7 +4752,7 @@ void Gpu3D::mtxApply(uint32_t op, const uint32_t *params) {
         case 0x12: case 0x14: // MTX_POP, MTX_RESTORE
             if (slot == 63) break;
             if (mode == 0) { projection = projectionStack; clipDirty = true; }
-            else if (mode < 3) { coordinate = coordinateStack[slot]; direction = directionStack[slot]; clipDirty = true; }
+            else if (mode < 3) { coordinate = coordinateStack[slot]; direction = directionStack[slot]; GEOM_DIR_STALE(); clipDirty = true; }
             else texture = textureStack;
             break;
         default: {
@@ -5049,7 +5049,7 @@ void Gpu3D::replay(int slot, int how) {
         const uint32_t i = (uint32_t)(cp - c);
         while (__builtin_expect(i == next, 0)) { gxStat &= ~0xA000; next = ++sc < scN ? statClr[slot][sc] : 0xFFFFFFFFu; }
         while (__builtin_expect(i == nextCr, 0)) {
-            if (clipDirty) { S0P(S0Probe::clipRebuild(this, 4)); geomMatMul(clip.data, coordinate.data, projection.data); clipDirty = false; }
+            if (clipDirty) { S0P(S0Probe::clipRebuild(this, 4)); geomMatMul(clip.data, coordinate.data, projection.data); clipDirty = false; GEOM_CLIP_STALE(); }
             nextCr = ++cr < crN ? clipRd[cr] : 0xFFFFFFFFu;
         }
         if (i >= n) break;
@@ -5071,7 +5071,7 @@ void Gpu3D::replay(int slot, int how) {
         const uint8_t *const seg = c + (lim < n ? lim : n);
         do {
             G3P(G3Probe::replayCmd(this, (uint32_t)(cp - c), w));
-            uint32_t cmd = *cp++, pc = paramCounts[cmd];
+            uint32_t cmd = GEOM_REPLAY_NEXT(this, cp, w, seg), pc = paramCounts[cmd];
             if (__builtin_expect(cmd == REC_CMD_DL_REF && recHasDlRef[slot], 0) && (*w & DL_REF_TAG)) { // (review F2)
                 uint32_t id = *w++ & ~DL_REF_TAG;
                 replayDlRef(id, how, cp, c + n, w);
@@ -5136,7 +5136,7 @@ __attribute__((noinline, cold)) void Gpu3D::replayPrefix35(const void *vp, uint8
     memcpy(&initSnap.gxStat, live35::mem->initial[v.input] + 388, 476);
 #define INIT35(f)                                                                                                      \
     if (offsetof(Snap, f) < 388 || offsetof(Snap, f) >= 4548) memcpy(&f, &initSnap.f, sizeof(f));
-    GEOM_SNAP_FIELDS(INIT35)
+    GEOM_SNAP_FIELDS(INIT35) GEOM_LIGHT_STALE(); GEOM_DIR_STALE(); GEOM_CLIP_STALE();
 #undef INIT35
     gxStat = v.stat;
     geomFlags = 0;
@@ -6937,7 +6937,7 @@ __attribute__((noinline)) bool Gpu3D::compileQuads(DlChunk *ch, const uint8_t *c
 // and two (Y,Z,W) transforms. Leave room even for maximal clip expansion.
 // Mode zero lets us replay NORMAL with the live lights and apply the last
 // TEXCOORD to the registers once, independently of those normal writes.
-__attribute__((noinline)) bool Gpu3D::replayQuads(DlChunk *ch, const uint8_t *cmd, const uint32_t *word) {
+GEOM_REPLACED_WEAK __attribute__((noinline)) bool Gpu3D::replayQuads(DlChunk *ch, const uint8_t *cmd, const uint32_t *word) {
     const int32_t *m = clip.data;
     if (textureCoordMode || geomFlags || skimPlane || !(ch->exit.flags & DLE_VALID) ||
         (ch->nVtx & 3) || ((ch->exit.flags & DLE_BEGIN) ? ch->exit.begin != 1 :
@@ -7010,7 +7010,7 @@ void Gpu3D::replayDlRange(const uint8_t *dc0, uint32_t cStart, uint32_t cEnd, co
     const uint8_t *dc = dc0 + cStart;
     const uint8_t *const dend = dc0 + cEnd;
     while (dc != dend) {
-        uint32_t cmd = *dc++, pc = paramCounts[cmd];
+        uint32_t cmd = GEOM_REPLAY_NEXT(this, dc, dw, dend), pc = paramCounts[cmd];
         execCommand(cmd, *dw, dw);
         dw += pc > 1 ? pc : 1;
         if (__builtin_expect(skimPlane, 0))
@@ -7032,7 +7032,7 @@ void Gpu3D::replayDlRef(uint32_t dlId, int how, const uint8_t *nextCp, const uin
         if (clipDirty) {
             S0P(S0Probe::clipRebuild(this, 0));
             geomMatMul(clip.data, coordinate.data, projection.data);
-            clipDirty = false;
+            clipDirty = false; GEOM_CLIP_STALE();
         }
         DlFrustum fr;
         dlBuildFrustum(fr);
@@ -7109,4 +7109,27 @@ void Gpu3D::replayDlRef(uint32_t dlId, int how, const uint8_t *nextCp, const uin
 
 #ifdef V35_LIVE
 #include "v35_same.inc"
+#endif
+
+#ifdef GEOM_ARM
+// W1.2 (geom_arm.cpp): the bodies the kernels replace, and the names the kernels call them by
+#pragma GCC diagnostic ignored "-Wattribute-alias"
+__asm__(".weak _ZN5Gpu3D9normalCmdEj\n\t.weak _ZN5Gpu3D10directFastEPKjS1_jRb");
+static_assert(offsetof(WsSide, n) == 8 && offsetof(WsSide, ws) == 16 && sizeof(wsSide.ws[0]) == 2048, "geom_poly");
+extern "C" {
+void geom_c_normalCmd(Gpu3D *, uint32_t) __attribute__((alias("_ZN5Gpu3D9normalCmdEj")));
+void geom_c_addVertex(Gpu3D *) __attribute__((alias("_ZN5Gpu3D9addVertexEv")));
+void geom_c_processVertices(Gpu3D *) __attribute__((alias("_ZN5Gpu3D15processVerticesEv")));
+void geom_c_vertexSlow(Vertex *, uint16_t, uint16_t, uint16_t, uint16_t, uint16_t, uint16_t)
+    __attribute__((alias("_ZL17processVertexSlowP6Vertextttttt")));
+void geom_c_addPolygon(Gpu3D *) __attribute__((alias("_ZN5Gpu3D10addPolygonEv")));
+bool geom_c_clipPolygon(Vertex *, Vertex *, uint8_t *)
+    __attribute__((alias("_ZN5Gpu3D11clipPolygonEP6VertexS1_Ph")));
+bool geom_c_replayQuads(Gpu3D *, void *, const uint8_t *, const uint32_t *)
+    __attribute__((alias("_ZN5Gpu3D11replayQuadsEPNS_7DlChunkEPKhPKj")));
+void geom_c_mtxTransCmd(Gpu3D *, const uint32_t *)
+    __attribute__((alias("_ZN5Gpu3D11mtxTransCmdEPKj")));
+const uint32_t *geom_c_directFast(Gpu3D *, const uint32_t *, const uint32_t *, uint32_t, bool &)
+    __attribute__((alias("_ZN5Gpu3D10directFastEPKjS1_jRb")));
+}
 #endif
