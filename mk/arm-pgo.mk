@@ -18,6 +18,8 @@ $(shell mkdir -p $(BUILD)/gen; \
           sed 's|^    nds_small_end = .;$$|&\n    *(.jitcold)|' src/core/sram/cold_tail_arm.ld; } > $(HOT_LD_ARMP).new; \
         for f in $(ARMP_MK) $(HOT_LD_ARMP); do cmp -s $$f.new $$f || cp $$f.new $$f; rm -f $$f.new; done)
 include $(ARMP_MK)
+$(ARMP_OBJ)/src/video/r3d/r3df_raster.o: ARM_CFLAGS += -DNDS_TNS_PARITY
+$(ARMP_OBJ)/src/core/cpu/interp_glue.o: ARM_CXXFLAGS += -DNDS_TNS_PARITY
 $(ARMP_PGO_OBJS): $(ARMP_MK)   # (as mk/pgo.mk: a flag changed in profile.mk compiles them again)
 $(ARMP_PGO_OBJS): private PGO_CC = tools/pgo_cc.sh lenient $(if $(filter %.cpp,$<),-w) --
 $(ARMP_OBJ)/%.o: %.c

@@ -37,10 +37,9 @@
     /* perf/small-poly: the small-polygon path (r3df_raster.c, section .r3dsmall: NSMB's frames only) after every other
        function, inside the fixed block, so that nothing of the base moves (DEVNOTES "A direct path for polygons of a
        few lines"); .r3dsmall.test and .r3dsmall.tro: its tests' code and message (dropped: nothing refers to them).
-       (sound/r4 4) at the offset in its 4 KB page it had at master 40aca64 (0x020), whatever the sound code before it
-       weighs: the sound code grew 8,808 B and moved it with it, and NSMB with the key on lost 0.187 ms at equal
-       instructions in the model (r3df_small_poly 1.55 -> 1.62 cycles an instruction; DEVNOTES "sound/r4 4") */
-    . = ALIGN(0x1000) - 0x1000 + 0x020 >= . ? ALIGN(0x1000) - 0x1000 + 0x020 : ALIGN(0x1000) + 0x020;
+       (sound/r4 4) at 0x9dc in its 4 KB page (as cold_tail_arm.ld: r3df_sp_vals sits at 0xd7c..0xfec, clear of
+       r3df_side_make at 0x400..0x737 in the 4-way I-cache, instead of overlapping it at 0x3c0). */
+    . = ALIGN(0x1000) - 0x1000 + 0x9dc >= . ? ALIGN(0x1000) - 0x1000 + 0x9dc : ALIGN(0x1000) + 0x9dc;
     nds_small_begin = .;
     *(.r3dsmall) *(.r3dsmall.test) *(.r3dsmall.tro)
     /* (integ/r2 review 12) the one size this block keeps: this code past it moves everything after the block */

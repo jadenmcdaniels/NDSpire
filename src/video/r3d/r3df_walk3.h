@@ -94,7 +94,7 @@ int r3df_w3_lines_arm(w3a *c);
  * through r3df_band_consts' recording kernels, walkCap set by the caller; r3df_draw_span's spans recorded). The
  * frame's instances (0, W3H_ASM) hold nothing of the tests: the calculator build has only W3H_ASM's (W3_C) */
 enum { W3H_TEST = 1, W3H_ASM = 2, W3H_CAP = 4 };
-#if defined(_TINSPIRE)
+#if defined(_TINSPIRE) || defined(NDS_TNS_PARITY)
 #define W3_C 0
 #else
 #define W3_C 1

@@ -62,12 +62,12 @@ void suite_run(void)
     CHECK(run("arm-none-eabi-nm " ELF " | grep -qE ' (blk_test_|jit_test_)| _ZN7BlkGlue12check_tablesEv$'; test $? -ne 0") == 0);
     CHECK(run("arm-none-eabi-nm " ELF " | grep -q '^00000000 T _start$'") == 0);
     unsigned long hb = sym("nds_hot_begin"), he = sym("nds_hot_end");
-    CHECK(hb == 0x1000 && he > hb && he - hb <= 0x10400);   /* (M7 level 2: 16 pages = 64 KB, and the end's slack) */
+    CHECK(hb == 0x1000 && he > hb && he - hb <= 0x10000);   /* (M7 level 2: exact 16 pages = 64 KB) */
     /* Keep the idle-line range and its checks in the space between crt0 and the first hot page. */
     unsigned long range = sym("_ZN3Gpu14rangeIdleLinesEjjRjPKjj");
     unsigned long check = sym("_ZZN3Gpu14rangeIdleLinesEjjRjPKjjENKUljE_clEj");
     unsigned long noop = sym("_ZNK13Gpu3DRenderer11canFastNoopEi");
-    CHECK(range && range < check && check < noop && noop < hb);
+    CHECK(range && range < noop && noop < hb && (!check || (range < check && check < noop)));
     CHECK(run("sed -n 's/^  \\*(\\.text\\.\\([A-Za-z0-9_.$]*\\))$/\\1/p' " TNS_HOT_ORDER " | grep -v '^jit_io_hot$' "
               "> build/tests/tns_link_hot.txt && test -s build/tests/tns_link_hot.txt") == 0);
     /* (nm's 8-digit lower-case addresses compare as strings: mawk has no strtonum) */

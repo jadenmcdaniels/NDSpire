@@ -40,9 +40,9 @@ class Layout(unittest.TestCase):
 
 class Paired(unittest.TestCase):
     def test_pair(self):
-        out = Path('build/paired').resolve()
+        out = Path('build') / os.readlink('build/paired')
         commands, link = pgo.recipes(out, paired=True)
-        self.assertEqual(commands.keys(), pgo.MODULES - {'jit', 'jit_emit', 'r3df_raster'})
+        self.assertEqual(commands.keys(), pgo.PAIRED)
         self.assertEqual({f.stem for f in out.glob('*.gcda')}, commands.keys())
         pgo.check(out / 'nds4nspire.elf', link)
         pgo.verify_calculator(out)
@@ -73,7 +73,7 @@ class Paired(unittest.TestCase):
         subprocess.check_call(['./tns_link'], cwd=root)
 
     def test_drift(self):
-        out = Path('build/paired').resolve()
+        out = Path('build') / os.readlink('build/paired')
         log = (out / 'tns.log').read_text()
         for flag in ('-Werror=coverage-mismatch', '-Werror=missing-profile', '-fprofile-use'):
             with self.subTest(flag=flag):

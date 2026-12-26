@@ -104,7 +104,6 @@
   *(.text._ZN5Gpu3D13mtxRestoreCmdEj)
   *(.text.interp_set_cpsr)
   *(.text._ZL8g2dGet3dPvi)
-  *(.text.jit_c_fallback)
   *(.text._ZN5Gpu3D14geomNormalSlowEj)
   *(.text._ZN5Gpu3D11skipCommandEjjj)
   *(.text.r3df_kspan_poly)
@@ -120,7 +119,10 @@
   *(.text._ZN6SndDrv3iowEjij)
   *(.text.g2d_pages_ensure)
   KEEP(*(.text.nds_hot_end))
-    /* Keep helpers with fewer misses per byte in the space before the page-aligned raster group. */
+    /* Keep helpers with fewer misses per byte in the space before the page-aligned raster group.
+       jit_c_fallback (2,420 B) stays here in PGO=0 so the unprofiled stretch fits within 64 KB (0x10000);
+       pgo.py restores it inside the stretch when PGO shrinks Dma::transfer / lazyEnd / interp_glue. */
+    *(.text.jit_c_fallback)
     *(.text._ZN7BlkGlue8memo_irqEP4Core)
     *(.text.geom_replay_hot)
     *(.text._ZN3Spu12windowSampleEv)

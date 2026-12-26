@@ -297,13 +297,18 @@ flowchart TD
 - **Opt-in 7b-NearExact** incremental scrolling 3D (Wave 3.1).
 
 #### Repo & Build Hygiene
-- **Clean PGO retrain and SRAM re-rank: done ([EXP-0115](experiments/EXP-0115-pgo-retrain-sram-rerank.md)).** At layouts 0 / 1:
-  `platinum` `-0.15 / -0.07 ms`, `plat-walk-long` `-0.15 / -0.11`, `mkds` `-0.32 / -0.32` (inside its band), `nsmb-map`
-  `-0.38 / -0.41`, `nsmb-intro` `-1.10 / -1.51`, `nsmb` unchanged; none of the 26 scenes is slower beyond its band.
+- **Clean PGO retrain and SRAM re-rank: done ([EXP-0115](experiments/EXP-0115-pgo-retrain-sram-rerank.md)).** Paired PGO
+  expanded from 21 to 31 modules (adding `r3df_raster`, `interp_glue`, `v35_codec`, `r3df_lcd`, `g2d_lcd`, `geom_arm`,
+  `hle_arm7`, `cartridge`, `scan_join`) and trained on both `turn=0` and `turn=1` plus `plat-walk-long`. At layouts 0 / 1:
+  `platinum` `-0.34 / -0.37 ms` (`turn=1` `-0.29 / -0.32`), `plat-walk-long` `-0.32 / -0.36` (`turn=1` `-0.26 / -0.30`),
+  `mkds` `-0.85 / -1.05`, `nsmb` `-0.17 / -0.19`, `nsmb-map` `-0.84 / -0.99`, `nsmb-intro` `-2.13 / -2.33`; none of the 28
+  scenes is slower beyond its band.
   - The byte pads are gone. Fixed page offsets in `src/core/sram/hot_sections.ld` replace them, so `tools/calib/pgo.py --export`
     now reproduces `pgo/hot_tns.ld` whole: edit `hot_sections.ld`, never the exported file.
-  - `.palext` (24 KB) did not fit in the calculator's 60 KB cold block and now follows it; the block's size check holds again.
-  - The stretch holds `0xfe1c` of `0x10000` bytes. A function promoted still evicts another.
+  - `.palext` (24 KB) did not fit in the calculator's 60 KB cold block and now follows it; `nds_small_begin` is aligned to
+    `0x9dc` on TNS too so `r3df_sp_vals` clears `r3df_side_make`, and the block's size check holds again.
+  - Both stretches stay strictly within `0x10000` (`tns_link` enforces `<= 0x10000`): `PGO=0` holds `0xf98c`, `PGO=1` holds
+    `0xffd0`. A function promoted still evicts another.
 - **Populate `docs/bench/scoreboard.csv`:** run `tools/speed/scoreboard.sh` on a clean `main` checkout with the bench ROMs
   and commit the initial `calc-4` rows.
 

@@ -2757,6 +2757,7 @@ geom_replay_quads_arm:
     add     sp, sp, #84
     ldmia   sp!, {r4-r11, pc}
     .ltorg
+    .size   geom_replay_quads_arm, . - geom_replay_quads_arm
 
     @ ================ Gpu3D::mtxTransCmd(params): ARMv5TE translation with identity/diagonal fast paths and unstalled 9/12-mul path.
     fn      _ZN5Gpu3D11mtxTransCmdEPKj

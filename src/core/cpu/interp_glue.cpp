@@ -411,7 +411,7 @@ struct BlkGlue {
     /* ---- M3b TLB ---------------------------------------------------------------------------------------- */
     /* the pointer Memory::read/write use for the 4 KB block holding a (ARM9: with TCM), null = the fallback; above
      * 0x10000000 the ARM9 follows readHigh9/writeHigh9 (memory.cpp), the ARM7 always falls back */
-    static uint8_t *page_ptr(Core &core, int arm7, uint32_t a, int write)
+    static inline __attribute__((always_inline)) uint8_t *page_ptr(Core &core, int arm7, uint32_t a, int write)
     {
         Memory &m = core.memory;
         if (a < Memory::MAP_BYTES)
@@ -427,7 +427,7 @@ struct BlkGlue {
     }
     /* the host arrays whose decoded code is tracked (codepages): a write-fast entry maps only these, so a code page
      * appearing (interp_link_page) finds every entry that maps it in the guest ranges of code_page below */
-    static int tracked(Memory &m, const uint8_t *h, size_t n)
+    static inline __attribute__((always_inline)) int tracked(Memory &m, const uint8_t *h, size_t n)
     {
 #define TR(a) if (h >= (a) && h + n <= (a) + sizeof(a)) return 1;
         TR(m.ram) TR(m.wram) TR(m.instrTcm) TR(m.dataTcm) TR(m.wram7)
@@ -1327,7 +1327,7 @@ void blk_jit_summary(Core *core)
     jit_stats_print(BlkGlue::ctx(core));
     if (g_memo.core == core) memo_stats_print();   /* dec05 memo */
 }
-#ifndef _TINSPIRE   /* unit-test hooks: not in the calculator build (hardware review E, N1: with what only they reach, 120 KB of text and 10 KB of data; suite tns_link checks it) */
+#if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)   /* unit-test hooks: not in the calculator build (hardware review E, N1: with what only they reach, 120 KB of text and 10 KB of data; suite tns_link checks it) */
 extern "C" void blk_test_jit_summary(void *p) { blk_jit_summary((Core *) p); }
 extern "C" void blk_test_g2d_due(void *p, int on) { Core *c = (Core *) p; c->memory.g2dDue = (uint8_t) on; blk_vram_guard(c); }
 extern "C" int blk_test_g2d_due_get(void *p) { return ((Core *) p)->memory.g2dDue; }
@@ -1361,7 +1361,7 @@ int blk_jit_info(Core *core, nds_jit_info_t *out)   /* noods_core.cpp nds_jit_in
     snprintf(out->fatal, sizeof out->fatal, "%s", jit_fatal_msg());
     return w[0] ? 0 : -1;
 }
-#ifndef _TINSPIRE   /* unit-test hooks: not in the calculator build (hardware review E, N1: with what only they reach, 120 KB of text and 10 KB of data; suite tns_link checks it) */
+#if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)   /* unit-test hooks: not in the calculator build (hardware review E, N1: with what only they reach, 120 KB of text and 10 KB of data; suite tns_link checks it) */
 extern "C" void blk_test_jit_dump(void *p, int cpu, uint32_t pc_t) { Core *c = (Core *) p; if (c->blk) jit_test_dump(&BlkGlue::ctx(c)->cpu[cpu], pc_t); }
 extern "C" uint32_t blk_test_jit_code(void *p, int cpu, uint32_t pc_t, uint32_t *out, uint32_t max)
 {
@@ -1756,7 +1756,7 @@ extern "C" void jit_g_gxfifo_run(interp_cpu_t *st, const uint32_t *words, uint32
     CPT('w', st->arm7 << 7 | (st->cpsr & 0x1F), 0x4000400, words[0], 1, n);
     ((Core *) st->core)->gpu3D.writeGxFifoRun(words, n);
 }
-#ifndef _TINSPIRE   /* unit-test hooks: not in the calculator build (hardware review E, N1: with what only they reach, 120 KB of text and 10 KB of data; suite tns_link checks it) */
+#if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)   /* unit-test hooks: not in the calculator build (hardware review E, N1: with what only they reach, 120 KB of text and 10 KB of data; suite tns_link checks it) */
 /* jit_mem's comparison of the two ways (the test core p): direct 1 = jit_g_read/write, 0 = interp_g_*; *served bit 0
  * = the direct path served it, bit 1 = the access ended the slice (st->shorten). A read returns the value. */
 extern "C" uint32_t blk_test_io(void *p, int cpu, uint32_t a, int size, uint32_t v, int write, int direct, int *served)
@@ -2312,7 +2312,7 @@ extern "C" int jit_io_thunk_ok(interp_cpu_t *st, uint32_t a)
     Core &core = BlkGlue::C(st);
     return jit_io_direct(st, core, st->arm7, a);
 }
-#ifndef _TINSPIRE   /* unit-test hooks: not in the calculator build (hardware review E, N1: with what only they reach, 120 KB of text and 10 KB of data; suite tns_link checks it) */
+#if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)   /* unit-test hooks: not in the calculator build (hardware review E, N1: with what only they reach, 120 KB of text and 10 KB of data; suite tns_link checks it) */
 /* stage 5 (jit_mem irq_hle): the store log of a test core off (0) or on, Memory's and the interpreter's (lockstep_log)
  * together, so that the IRQ frame's words take the TLB's fast paths as in a game; HleBios::waitFlags of a CPU (an
  * IntrWait pending; 0 also clears the halt bits a test's IntrWait left); the halt bits; the fast paths' counts */
@@ -2651,7 +2651,7 @@ extern "C" void nds_cpu_counters(nds_cpu_counters_t *out)
     out->lockstep_divergences = g_ls_divergences;
 }
 
-#ifndef _TINSPIRE   /* unit-test hooks: not in the calculator build (hardware review E, N1: with what only they reach, 120 KB of text and 10 KB of data; suite tns_link checks it) */
+#if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)   /* unit-test hooks: not in the calculator build (hardware review E, N1: with what only they reach, 120 KB of text and 10 KB of data; suite tns_link checks it) */
 /* ---- unit-test API (block_interp, code_invalidate): cores opened on the ROM rom_read() serves, a CPU state set
  * on both the NooDS and the block side, single instructions, the store log ------------------------------------ */
 extern "C" {
