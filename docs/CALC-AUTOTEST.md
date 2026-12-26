@@ -129,9 +129,14 @@ them after `--quit`.
 ```
 tools/calc_run.sh JOB [GOLDEN]     one job
 tools/calc_run.sh --ping           exit 0 if the server answers
+tools/calc_run.sh --update         send the build here and restart the server (needs _NDSpire_loop and data channel)
 tools/calc_run.sh --quit           ask the server to quit
-tools/calc_run.sh --cmd TEXT...    a command for the server, its answer printed
+tools/calc_run.sh --cmd TEXT...    a command for the server, its answer printed (needs data channel)
 ```
+
+When `build/pc/calc_nn` is present, `--ping`, `--update` and `--cmd` use the data channel only. If the channel does not
+answer (even though the server is up), `--ping` prints `no server` and `--update` says to start `_NDSpire_loop`. Use
+`CALC_NN=0 tools/calc_run.sh --ping` to check over files; see [When something goes wrong](#when-something-goes-wrong).
 
 | Exit | Meaning |
 |---|---|
@@ -152,6 +157,44 @@ once), `BATT_EVERY` (240 s between two sendings).
 Start `_NDSpire_loop` (from the same folder) instead of `_NDSpire_autotest`: it starts the server, and starts it again when
 the PC says so. `tools/calc_run.sh --update` then sends the program built here and has the server start again as it. Esc,
 `--quit` and being left alone (`--cmd idle SECONDS`) end both.
+
+When the data channel is not answering, `--update` cannot send `restart` over it. Update by files instead, one
+`nspire-link` at a time. This too needs a server that `_NDSpire_loop` started.
+
+1. Send the program. **Go on only if this prints `sent`**: after an upload that failed or hung, the file there may be
+   incomplete, and a `restart` would end the working server with nothing to start in its place. Try again instead.
+
+   ```
+   timeout 90 nspire-link put -f build/tns/_NDSpire_autotest.tns /nds/_NDSpire_autotest.tns && echo sent
+   ```
+
+2. List the answers. An earlier server's stay in the folder: delete each one shown (`nspire-link rm /nds/NAME`), so that
+   what comes next is new.
+
+   ```
+   timeout 40 nspire-link ls /nds | grep _say_
+   ```
+
+3. Send `restart` and list the answers again. (`put` may say `size on the calculator doesn't match`: the server took the
+   file before the check, which is fine.)
+
+   ```
+   printf 'restart\n' > /tmp/cmd.txt; timeout 40 nspire-link put -f /tmp/cmd.txt /nds/ndspire_autotest_cmd.txt.tns
+   sleep 15; timeout 40 nspire-link ls /nds | grep _say_
+   ```
+
+   `ndspire_autotest_say_N_restart_now.tns` (N is a number): it restarts. `..._N_restart_needs_the_loop.tns`: the old
+   build is still running; quit it and start `_NDSpire_loop` on the calculator.
+
+4. Ask for the build. `CALC_NN=0 tools/calc_run.sh --ping` is not enough: the old server answers it too.
+
+   ```
+   printf 'build\n' > /tmp/cmd.txt; timeout 40 nspire-link put -f /tmp/cmd.txt /nds/ndspire_autotest_cmd.txt.tns
+   sleep 8; timeout 40 nspire-link ls /nds | grep _build_; cat build/tns/_NDSpire_autotest.build
+   ```
+
+   The update worked when the name's part after `_build_` (without `.tns`) is what the last line prints. With no
+   `_build_` name, send it once more: a server that is just starting deletes a command it finds.
 
 ## The memory's costs
 
@@ -180,7 +223,7 @@ not. So a cabled job is good for comparing two builds, and a frame rate comes fr
 ```
 platinum.ndz.tns 19360 measure=19060 loadstate=platinum.state.tns args=platinum.keys.tns
 rom=stream r3d=fast shown=top render=1 slices=1 jit=1 geomskip=1 audio=1 sndhle=3 out565=1 sram=2
-cache=3M clock=396 profruns=0,1,0 timeout=600
+cache=2M clock=396 profruns=0,1,0 timeout=600
 ```
 
 These jobs fail by themselves (a `status` line, exit 4) when the clock changed on the way or cannot be measured. Any job
@@ -217,7 +260,8 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `clock_changed` | a timed job: the CPU's clock was not the same all the way. The times are no good |
 | `no_clock` | a timed job: the clock is neither 288 nor 396 MHz, or there is no timer to read |
 | `sram_off`, `sram_level2_refused`, `sram_level2_partial` | the job asked for on-chip memory (`sram=`) and did not get it, or not all of it (the `note sram` line says how much was left out: the heap put a page in a megabyte the OS keeps; its times are not those of the full mapping). After a job with it that did not end, the server refuses it until it is started again (`note sram refused`) |
-| `no_memory_dlcache`, `no_memory_geomskip` | timed jobs: the heap had no room for the 3D engine's display-list cache (443 KB) or the geometry skip's recordings (456 KB). The pictures are the same and the frames slower. The script starts the server again and sends the job once more (`MEM_AGAIN=0`: it does not); when that fails too, give the ROM cache less (`cache=3M`; the default is 4 MB) |
+| `core_open_failed` | `nds_core_open` could not allocate `Core` (about 9.3 MB in one contiguous block on 32-bit ARM, beside the ROM `cache=`). The status line prints the largest free block beside the ROM cache. Over the data channel (`by_nn=1`), `calc_run.sh` restarts the server once and retries (`MEM_AGAIN=0` disables it); under `CALC_NN=0` it does not auto-restart. If `mem` still reports `largest` below ~9,500 KB right after a restart even with `own` tiny and plenty of total `free` KB, the OS heap itself is fragmented: close open OS documents or reboot the calculator |
+| `no_memory_dlcache`, `no_memory_geomskip` | timed jobs: the heap had no room for the 3D engine's display-list cache (443 KB) or the geometry skip's recordings (456 KB). The pictures are the same and the frames slower. Over the data channel (`by_nn=1`), the script starts the server again and sends the job once more (`MEM_AGAIN=0`: it does not); when that fails too, give the ROM cache less (`cache=2M`; the default is 4 MB) |
 | `link_busy` | data channel only: a connection to the server's service did not end in time, so the job was not run. Send it again (the same `job_id` is taken) |
 | `no_result_file` | the result file could not be written on the calculator |
 | `previous_run_did_not_end` | said at the server's start: the job before hung or crashed and the calculator restarted |
@@ -234,8 +278,9 @@ When the server does not run a job it answers with a `status` line, and the scri
 | `the calculator answers but the server is gone` | the job hung and the watchdog restarted the calculator. Start the server again; its first result names the job |
 | `no result after ..., but the server is up` | the job's result did not reach the PC. `--quit`, then fetch `ndspire_autotest_result.txt.tns` |
 | `no result after ...; the calculator does not answer` | hung without a restart. Press the reset button on the back, start the server again |
-| `no server` from `--ping` right after a run | it quit, left alone, with the battery low, or falling with the charger off (it leaves `ndspire_autotest_say_idle_quit.tns`) |
-| the USB link stops answering after about 60 runs of `nspire-link` (or `calc_nn`) | the server is not taking the OS's events: an old build, or an OS it does not know (the command `drain` answers `drain_refused_...`; [CALC-CHANNEL.md](CALC-CHANNEL.md#the-links-limit)). Esc on the calculator (`--quit` cannot arrive), or wait for its idle quit (5 minutes, 30 while it charges), then start the server again |
+| `no server` from `--ping` right after a run | either it quit (idle with battery low/falling, leaving `ndspire_autotest_say_idle_quit.tns`), or the data channel is not answering while the server is still up. Check `lsusb -d 0451:e022`, then `CALC_NN=0 tools/calc_run.sh --ping`. If file mode says `server up`, trace the channel with `CALC_NN_TRACE=1 build/pc/calc_nn ping` ([below](#whole-results-the-data-channel)) |
+| the USB link stops answering after about 60 runs of `nspire-link` (or `calc_nn`) | the server is not taking the OS's events: an old build, or an OS it does not know (the command `drain` answers `drain_refused_...`, or `settings` shows `d0`; [CALC-CHANNEL.md](CALC-CHANNEL.md#the-links-limit)). Esc on the calculator (`--quit` cannot arrive), or wait for its idle quit (5 minutes, 30 while it charges), then start the server again |
+| `CALC_NN_TRACE=1 build/pc/calc_nn ping` passes `[init done 0][write done 0]` and times out in `[read]` | the OS link and `drain` are alive (`CALC_NN=0` and `nspire-link` still work), but the OS did not route service `0x4E44` to the callback (`nncount` shows `nn_on1_c0`). Use `CALC_NN=0` (keeping output under 1536 bytes) or reboot the calculator to reset NavNet service state |
 | `FAIL: the result is too long to come whole` | the job's output is over 1536 bytes: build `calc_nn` (below), or shorten it |
 
 ## Rules for agents
@@ -273,9 +318,12 @@ it restarts the server for its memory, `--update` does not), `count` (how many),
 `src/fe/tns_autotest.c`. `detach` over the channel answers `N_detach_starts` before it leaves the bus (the connection
 ends with it); how it went is on the calculator's screen.
 
-Memory: `mem` answers the KB free on the calculator (the largest block, all) and what the server itself holds. The OS keeps
-what a program does not free until the calculator is restarted, so the server notes its blocks and frees what is left at its
-end (`src/fe/heap_track.c`).
+Memory: `mem` answers `N_mem_largestA_freeB_ownC_inD` — the largest contiguous free block in KB (`A`), total free memory
+in 64 KB pieces (`B`), and what the server itself holds (`C` KB in `D` blocks). The OS keeps what a program does not free
+until the calculator is restarted, so the server notes its blocks and frees what is left at its end (`src/fe/heap_track.c`).
+Opening a game requires `Core` (~9.3 MB contiguous on 32-bit ARM) plus the ROM `cache=`: if `largest` stays below ~9.5 MB
+right after a `restart` while `own` is a few KB, the OS heap itself is fragmented and needs a calculator reboot (or open OS
+documents closed).
 
 The battery and the charger (seen on one CX II, OS 6.4.0.74): `batt` answers the level, `charging` or `not`, and the eight
 channels of the calculator's ADC, raw, in hex. Channel 1 follows the battery. The level is "about": its scale is two looks
@@ -283,7 +331,9 @@ at the OS's own percentage. `charge` answers the charger's bits as the OS has th
 put them back; `batlog N` eight of channel 1's last 256 readings, one a second, from the Nth on (`1` in front: off the bus).
 
 Without `calc_nn` a command is a file `ndspire_autotest_cmd.txt.tns` with one line ending in a newline, and its answer an
-empty file `ndspire_autotest_say_N_....tns`, seen in a listing.
+empty file `ndspire_autotest_say_N_....tns`, seen in a listing. While the data channel service is enabled (`nn_on=1`), the
+server checks files only every **4 seconds**, and each new command deletes the previous `say_` answer file — so when sending
+multiple file commands, wait at least 5 seconds and list `/nds` after each one before sending the next.
 
 ## Whole results: the data channel
 
@@ -291,7 +341,9 @@ With `build/pc/calc_nn` built, a result comes whole up to 64 KB, not 1536 bytes,
 It has run on a CX II with OS 6.4.0.74 only.
 
 1. Build the PC tool once. It needs libnspire's source (https://github.com/Vogtinator/libnspire; no `./configure`) and
-   libusb-1.0's headers (`LIBUSB_CFLAGS` and `LIBUSB_LIBS` when pkg-config does not find it):
+   libusb-1.0's headers (`LIBUSB_CFLAGS` and `LIBUSB_LIBS` when pkg-config does not find it; if a static `libusb-1.0.a`
+   reports undefined `udev_*` symbols, link against the shared library e.g. `LIBUSB_LIBS=/lib/x86_64-linux-gnu/libusb-1.0.so.0`
+   or add `-ludev`):
 
    ```
    make calc-nn LIBNSPIRE=/path/to/libnspire
