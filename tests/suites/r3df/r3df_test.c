@@ -843,7 +843,7 @@ static void texgen_tests(void) {
     if (opened) r3df_close();
 }
 
-/* EXP-0118: colour tables modulated by a polygon's colour: r3df_mod_lut_scan (r3df_mod_lut_arm on ARM) against the
+/* EXP-0118: colour tables modulated by a polygon's colour: r3df_mod_lut (r3df_mod_lut_arm on ARM) against the
  * formula, every length from 1 to 256, alphas that come to 0 and polygon alpha 31 among them, nothing after the last word */
 static void modlut_tests(void) {
     static uint32_t src[260];
@@ -853,7 +853,7 @@ static void modlut_tests(void) {
         const int few = rnd() & 1;
         for (uint32_t i = 0; i < 260; i++) src[i] = (rnd() & 0xFFFFFF) & ~(few && rnd() % 3 == 0 ? 0xFC0000u : 0);
         for (uint32_t i = 0; i < 256; i++) r3df_ml.w[i] = 0xDEAD0000u + i;
-        r3df_mod_lut_scan(src, c, n);
+        r3df_mod_lut(src, c, n);
         for (uint32_t i = 0; i < 256; i++) {
             uint32_t want = 0xDEAD0000u + i;
             if (i < n) {

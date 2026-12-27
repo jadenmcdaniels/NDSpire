@@ -138,15 +138,9 @@ void r3df_fog_row(const r3d_ctx *c, int line, int x0, int x1); /* r3df_bands.c: 
 #define LN_ROW(v) (LN_MIN0(LN_MAX191((int32_t)(v))) >> 3)
 #define FOG_ROWS(P, p) (((2u << LN_ROW((P)->bot - 1)) - (1u << LN_ROW((P)->top))) & (0u - (uint32_t)(p)->fog))
 void r3df_frame_open(const r3d_ctx *c);
-/* a colour table modulated by a flat polygon's colour (r3df_modlut.c): w made from src with col this frame (n words); lut
- * and lutCol what r3df_mod_lut decided for the polygon it was asked for: w and white, or its own; ask*: the polygons that
- * asked last without getting one */
-extern struct r3df_modlut { const uint32_t *src; uint32_t col, frame; const uint32_t *lut; uint32_t lutCol; const uint32_t *askSrc;
-    uint32_t askCol, askFrame, askArea; uint16_t n; uint32_t w[256]; } r3df_ml;
-void r3df_mod_lut(const struct r3df_poly *P, uint32_t n);
-void r3df_mod_lut_scan(const uint32_t *src, uint32_t c, uint32_t n);
-/* v when hit, else o (no branch: r3df_kspan_poly's profile) */
-#define IF_HIT(hit, v, o) (((uintptr_t)(v) & (0u - (uintptr_t)(hit))) | ((uintptr_t)(o) & ((uintptr_t)(hit) - 1u)))
+/* a colour table modulated by a flat polygon's colour (r3df_modlut.c): w made from src with col this frame (n words) */
+extern struct r3df_modlut { const uint32_t *src; uint32_t col, frame; uint16_t n; uint32_t w[256]; } r3df_ml;
+void r3df_mod_lut(const uint32_t *src, uint32_t c, uint32_t n);
 /* line l's colour row: the ring's or, in a direct frame, fb[0]'s (r3df_raster.c) */
 #define COLP(l) ((uint32_t *)((uintptr_t)DEPR(l) + (uintptr_t)coLine[l]))
 /* the two-pass kernels' list: a pixel that passed the depth test, u the factor or the index, then its texel (r3df_span.c) */

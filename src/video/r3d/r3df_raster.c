@@ -1577,9 +1577,9 @@ static void r3df_kspan_poly(const r3df_poly *P, r3df_kspan *k) {
                 !(P->kflags & (R3DF_KF_DECAL | R3DF_KF_TOON | R3DF_KF_HIGHL | R3DF_KF_UNCACHED | R3DF_KF_MASK | R3DF_KF_SHADOW))) {
                 const int hit = (modLutSrc == P->tex->lut && modLutCol == P->color && modLutFrame == r3df_st.frames && modLutN >= ln);
                 if (hit || ln <= 64 || (P->bot - P->top) >= 4) {
-                    if (!hit) r3df_mod_lut(P, ln);
-                    k->lut = (const uint32_t *)IF_HIT(hit, modLut, r3df_ml.lut);
-                    k->color = (uint32_t)IF_HIT(hit, 0xFFFFFFu, r3df_ml.lutCol);
+                    if (!hit) r3df_mod_lut(P->tex->lut, P->color, ln);
+                    k->lut = modLut;
+                    k->color = 0xFFFFFFu;
                 }
             }
         }
