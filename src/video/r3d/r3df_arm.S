@@ -63,6 +63,9 @@
 @ q steps by m, corrected by one where the increment is another. The increments go between two neighbouring numbers, so
 @ m follows them only when the next pixel (or this one still) would need the same correction again (EXP-0118): one
 @ correction for each of the rarer of the two, not one at every change from one to the other.
+@ A span of 8 pixels or more whose first or last pixel is hidden by something nearer than the whole span: the hidden
+@ runs at its ends are taken off first (r3df_p1_trim_arm, EXP-0118; in nsmb-map 64% of these kernels' pixels are hidden,
+@ and all but 0.2% of them by something nearer than the whole span).
     .macro P1W name, ws
     .section .text.\name,"ax",%progbits
     .global \name
@@ -71,16 +74,36 @@
 \name:
     push    {r4-r11, lr}
     ldr     lr, [r0, #K_DD]         @ dW
-    push    {r0, lr}                @ [sp, #0] = k, [sp, #4] = dW
     mov     r11, r1                 @ out
     ldr     r3, [r0, #K_D]          @ D0
+    push    {r0, lr}                @ [sp, #0] = k, [sp, #4] = dW
+    ldr     r1, [r0, #K_N]          @ n
+    ldr     r2, [r0, #K_DP]         @ dp
+    cmp     r1, #8
+    blo     3f
+    cmp     lr, #0                  @ the span's nearest depth: at one of its ends (0 <= q <= 256)
+    mov     r12, r3
+    addlt   r12, r3, lr, lsl #8
+    .if \ws == 8
+    bic     r12, r12, #0xFF
+    .else
+    mov     r12, r12, asr #8
+    .if \ws
+    mov     r12, r12, lsl #\ws
+    .endif
+    .endif
+    add     r5, r2, r1, lsl #2
+    ldr     r4, [r2]
+    ldr     r5, [r5, #-4]
+    cmp     r4, r12
+    cmpgt   r5, r12
+    ble     7f
+3:
     ldr     r4, [r0, #K_R]          @ rem
     ldr     r5, [r0, #K_DEN]        @ den
     ldr     r6, [r0, #K_C]          @ c
     ldr     r7, [r0, #K_M]          @ m
     ldr     r8, [r0, #K_DDEN]       @ dden
-    ldr     r1, [r0, #K_N]          @ n
-    ldr     r2, [r0, #K_DP]         @ dp
     ldr     r0, [r0, #K_Q]          @ q
     mul     r9, r8, r7              @ m_dden = dden * m
     mul     r12, lr, r7             @ m_dW = dW * m
@@ -157,8 +180,91 @@
     cmp     r4, #0
     blt     61b
     b       1b
+7:  bl      r3df_p1_trim_arm
+    cmp     r1, #0
+    ldmne   sp, {r0, lr}
+    ldrne   r3, [r0, #K_D]
+    bne     3b
+    add     sp, sp, #8              @ all of it hidden
+    mov     r0, r11
+    pop     {r4-r11, pc}
     .size \name, . - \name
     .endm
+
+@ For P1W: r0 k, r1 n, r2 dp, r5 the old depth of the last pixel, r12 the span's nearest depth. Takes the pixels with an
+@ old depth of at most r12 off both ends: returns r1 the pixels left (0: none) and r2 the first one's depth word, with
+@ k's q, r, den and c that pixel's (m, a guess, stays). Only where nobody reads the span's end state (R3DF_KF_NOEND).
+@ The factor of pixel k0 of a span is 256 w0 k0 / den, so both numerators here are multiples of 256, and w0 k0 <= den.
+    .section .palext,"ax",%progbits
+    .type r3df_p1_trim_arm, %function
+    .balign 32
+r3df_p1_trim_arm:
+    ldr     r3, [r0, #K_FLAGS]
+    tst     r3, #0x200000           @ R3DF_KF_NOEND
+    bxeq    lr
+    add     r9, r2, r1, lsl #2      @ the end
+    cmp     r5, r12
+    bgt     3f
+1:  sub     r3, r9, r2
+    cmp     r3, #16
+    blo     2f
+    ldmdb   r9!, {r3-r6}
+    cmp     r3, r12
+    cmple   r4, r12
+    cmple   r5, r12
+    cmple   r6, r12
+    ble     1b
+    add     r9, r9, #16
+2:  cmp     r9, r2
+    moveq   r1, #0
+    bxeq    lr
+    ldr     r3, [r9, #-4]!
+    cmp     r3, r12
+    ble     2b
+    add     r9, r9, #4
+3:  mov     r8, r2                  @ the first pixel; the last one left is not hidden, which ends the loops
+4:  sub     r3, r9, r8
+    cmp     r3, #16
+    blo     5f
+    ldmia   r8!, {r3-r6}
+    cmp     r3, r12
+    cmple   r4, r12
+    cmple   r5, r12
+    cmple   r6, r12
+    ble     4b
+    sub     r8, r8, #16
+5:  ldr     r3, [r8], #4
+    cmp     r3, r12
+    ble     5b
+    sub     r8, r8, #4
+    subs    r7, r8, r2
+    sub     r1, r9, r8
+    mov     r1, r1, lsr #2
+    bxeq    lr                      @ the first pixel is still that one
+    mov     r2, r8
+    mov     r7, r7, lsr #2          @ the pixels taken off in front
+    add     r9, r0, #K_Q
+    ldmia   r9, {r3-r6, r10}        @ q r den c dden
+    mla     r6, r3, r10, r6         @ 256 w0 = c + q dden
+    mla     r4, r3, r5, r4          @ the numerator, q den + r
+    mla     r4, r7, r6, r4          @ at the new first pixel
+    mla     r5, r7, r10, r5         @ and the denominator
+    mov     r4, r4, lsr #8
+    rsb     r8, r5, #0
+    mov     r3, #0
+    .rept   8
+    adds    r4, r8, r4, lsl #1
+    subcc   r4, r4, r8
+    adc     r3, r3, r3
+    .endr
+    adds    r7, r4, r8              @ (w1 0: the factor is 256)
+    movcs   r4, r7
+    adc     r3, r3, #0
+    mul     r7, r3, r10
+    sub     r6, r6, r7              @ c = 256 w0 - q dden
+    stmia   r9, {r3-r6}
+    bx      lr
+    .size r3df_p1_trim_arm, . - r3df_p1_trim_arm
 
     P1W r3df_p1_w0_arm, 0
     P1W r3df_p1_w4_arm, 4

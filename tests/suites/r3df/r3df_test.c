@@ -405,6 +405,44 @@ static void spw_tests(void) {
     CHECK(offTwoPass == offRuns);
 }
 
+/* EXP-0118: the first pass's hidden ends (r3df_p1_trim_arm): two-pass W spans as the walkers call them (R3DF_KF_NOEND)
+ * over runs of nearer pixels at both ends and in the middle, of every length from none to the whole span, against the
+ * C reference */
+static void trim_tests(void) {
+    int bad = 0, runs = 0, ends[4] = { 0, 0, 0, 0 };
+    for (int rep = 0; rep < 12000; rep++) {
+        const int kb = rnd() % 2 ? R3DF_KB_TRANS : R3DF_KB_GOUR, w16 = rnd() & 1;
+        for (int i = 0; i < 1024; i++) if (!rep || rnd() % 16 == 0) lutk[i] = rnd() & 0x3FFFF;
+        for (int i = 0; i < 1024; i++) { lutk[i] &= 0x3FFFF; lutk[i] |= (i % 5 ? 0x3Fu : kb == R3DF_KB_TRANS ? (uint32_t)(i * 7) & 0x3F : 0) << 18; }
+        r3df_kspan ka, kc;
+        rand_span(&ka, 2, r3df_ktab_flags[kb]);
+        if (kb == R3DF_KB_GOUR) ka.color |= 0x3Fu << 18;
+        ka.flags |= R3DF_KF_NOEND; ka.onlyTrans = 0;
+        const int n = (int)ka.n, x0 = rr(0, 256 - n), w0 = (int)(ka.D >> 8), w1 = w0 + (int)ka.dD;
+        const int32_t near = (w0 < w1 ? w0 : w1) << ka.dlsh, far = ((w0 > w1 ? w0 : w1) + 1) << ka.dlsh;
+        for (int i = 0; i < 256; i++) lb_a[i] = rnd() & 0xFFFFFF;
+        for (int i = 512; i < 768; i++) lb_a[i] = rnd() & 0x7FFF;
+        const int a = rnd() & 1 ? rr(0, n) : rr(0, 9), b = rnd() & 1 ? rr(0, n) : rr(0, 9);
+        for (int i = 0; i < 256; i++) {
+            const int x = i - x0;
+            const int hid = x < a || x >= n - b || rnd() % 16 == 0;
+            lb_a[256 + i] = (uint32_t)(hid ? near - (rnd() & 1 ? rr(0, near) : 0) : rnd() % 8 ? far : rr(near, far));
+        }
+        ends[(a > 0) + 2 * (b > 0)]++;
+        memcpy(lb_b, lb_a, sizeof lb_a);
+        kc = ka;
+        ka.dp = (int32_t *)lb_a + 256 + x0; ka.st = st_a + x0;
+        kc.dp = (int32_t *)lb_b + 256 + x0; kc.st = st_b + x0;
+        pick_co(&ka, &kc, x0);
+        r3df_ktab[kb][w16][2][0](&ka);
+        r3df_ktab_ref[kb][w16][2][0](&kc);
+        if ((memcmp(lb_a, lb_b, sizeof lb_a) || !CB_SAME) && bad++ < 4) printf("  r3df trim: class %d n %d hidden %d and %d: differs\n", kb, n, a, b);
+        runs++;
+    }
+    printf("  r3df trim: %d two-pass W spans with hidden ends (none %d, left %d, right %d, both %d), %d differ\n", runs, ends[0], ends[1], ends[2], ends[3], bad);
+    CHECK(bad == 0);
+}
+
 static void kernels(void) {
     for (int i = 0; i < 64 * 64; i++) { t8[i] = (uint8_t)rnd(); t16[i] = (uint16_t)(rnd() & 1023); }
     int runs = 0;
@@ -2759,6 +2797,7 @@ void suite_run(void) {
     r3df_cuts &= ~R3DF_CUT_SOLID; /* (the last frame's: the walkers' own tests compare the line ranges alone) */
     if (parts_on(8)) {
         kernels();
+        trim_tests();
         spw_tests();
     }
     if (parts_on(16)) {
