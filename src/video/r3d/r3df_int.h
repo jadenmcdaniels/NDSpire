@@ -112,6 +112,13 @@ typedef struct lnrange { uint8_t b1, a, lo, hi1; } lnrange;
 #define LN_NONE (lnrange){ 255, 0, 255, 0 }
 #define lnR r3df_lnR
 extern lnrange lnR[];
+/* a polygon-band in the frames without a stepping walker (r3df_small.c, EXP-0118; r3df_small_poly elsewhere) */
+#if defined(__arm__)
+void r3df_small_poly_fast(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
+#define SMALL_POLY r3df_small_poly_fast
+#else
+#define SMALL_POLY r3df_small_poly
+#endif
 /* for r3df_cov_arm, a direct frame's lines without r3df_dcov: ln the lines whose a and b are made (or 0), newd not 0
  * when a translucent polygon of the frame writes its depth, fb the output's first row, clear0 the clear alpha is 0 */
 extern struct r3df_solid { const lnrange *ln; uint32_t newd; const uint32_t *fb; uint32_t clear0; } r3df_solid;

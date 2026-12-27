@@ -3032,7 +3032,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
             ww_count(P, la, lb, d3);
 #endif
             R3DF_CNT(r3df_st.w2Back[0] += (uint32_t)(lb - la));
-            r3df_small_poly(P, la, lb, d3, &ks); /* (perf/small-poly: the band walker for every band it does not take) */
+            SMALL_POLY(P, la, lb, d3, &ks); /* (perf/small-poly: the band walker for every band it does not take) */
         }
         /* the general walker's frames (wwalk2): its polygons whole (it gives a band back only for a vertex outside
          * 0..511 or a switched-off class) */
@@ -3522,4 +3522,11 @@ int r3df_scan_edge_ref(scan_edge *e, const r3d_poly *a, int n) __attribute__((al
 int r3df_scan_sides_ref(scan_span *sp, const r3df_poly *p, int single) __attribute__((alias("r3df_scan_sides")));
 const scan_curve *r3df_scan_profile_ref(scan_mem *m, uint32_t **cursor, uint32_t *end, const r3d_vertex *l,
     const r3d_vertex *b, int w0, int w1, int h, int isolated) __attribute__((alias("r3df_scan_profile")));
+/* the small polygons' lines and the tables they write to, for r3df_small.c and r3df_small_arm.S */
+void r3df_small_poly_ref(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k) __attribute__((alias("r3df_small_poly")));
+extern lblk r3df_ring_ref[RING] __attribute__((alias("ringB")));
+extern uint8_t r3df_st_ref[RING][256] __attribute__((alias("stR")));
+extern uint8_t r3df_stclear_ref[192] __attribute__((alias("stClear")));
+extern intptr_t r3df_coline_ref[193] __attribute__((alias("coLine")));
+extern uint32_t r3df_rcp32_ref[513] __attribute__((alias("rcp32")));
 #endif

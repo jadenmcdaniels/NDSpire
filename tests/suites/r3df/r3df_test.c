@@ -1312,6 +1312,118 @@ static void walk3_tests(void) {
  * horizontal sides, one-line polygons, sides past the right edge and past 511, W from 1 to 0xFFFF with every shift),
  * edge marking on and off; two of three batches polygons of a few lines (bands of at most 8 lines compared), the
  * third any height (every band compared: the path is exact at any height) */
+#if defined(__arm__)
+/* a flat-on polygon's lines in assembler (r3df_small_arm.S) against r3df_small_poly: every kernel call recorded */
+typedef struct { uint32_t w[32]; } small_call;
+static small_call smallRec[2][400];
+static int smallN, smallOn;
+static void small_rec(r3df_kspan *k) {
+    if (smallN >= 400) { smallN++; return; }
+    uint32_t *o = smallRec[smallOn][smallN++].w;
+    memset(o, 0, sizeof(small_call));
+    const int one = k->n == 1; /* (one pixel's steps are never read) */
+    o[0] = (uint32_t)k->S; o[1] = (uint32_t)k->T; o[2] = k->D; o[3] = (uint32_t)k->R; o[4] = (uint32_t)k->G; o[5] = (uint32_t)k->B;
+    if (!one) {
+        o[6] = (uint32_t)k->dS; o[7] = (uint32_t)k->dT; o[8] = k->dD; o[9] = (uint32_t)k->dR; o[10] = (uint32_t)k->dG; o[11] = (uint32_t)k->dB;
+    }
+    o[12] = k->n; o[13] = (uint32_t)(uintptr_t)k->dp; o[14] = (uint32_t)(uintptr_t)k->st; o[15] = k->attr; o[16] = k->attrI;
+    /* the interior: none, or [e0, e1) inside the span (all pixels alike: whatever it is) */
+    if (k->attr != k->attrI) { o[17] = (uint32_t)k->e0; o[18] = (uint32_t)k->e1; }
+    o[19] = k->flags; o[20] = k->onlyTrans; o[21] = (uint32_t)k->co; o[22] = k->color; o[23] = k->fbS; o[24] = (uint32_t)(uintptr_t)k->poly;
+    /* (a kernel may leave its stepped values behind) */
+    k->S = k->T = (int32_t)0x55555555; k->D = 0x55555555;
+}
+static void small_arm_tests(void) {
+    extern void r3df_small_poly_ref(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
+    extern int r3df_small_lines_arm(const r3df_poly *P, int la, int lb, uint32_t features, r3df_kspan *k, r3df_kernel_fn kernL,
+        uint32_t flagsL);
+    extern uint8_t r3df_stclear_ref[192];
+    extern intptr_t r3df_coline_ref[193];
+    r3d_vertex v[10];
+    r3d_poly p;
+    r3d_ctx c;
+    r3df_poly P;
+    memset(&c, 0, sizeof c);
+    c.verts = v;
+    for (int l = 0; l < 192; l++) r3df_coline_ref[l] = -1024 - 4096 * (intptr_t)l;
+    int bad = 0, taken = 0, refused = 0, wrong = 0;
+    long calls = 0, ones = 0, parts = 0, crossed = 0, lines = 0;
+    for (int rep = 0; rep < 24000; rep++) {
+        memset(&p, 0, sizeof p); memset(&P, 0, sizeof P);
+        const int kind = rnd() % 8, sz = rnd() % 4 ? rr(3, 4) : rr(3, 10), box = kind < 4 ? rr(0, 6) : kind < 7 ? 40 : 256;
+        const int bx = rr(0, 256), by = rr(0, 192), ws = rr(-3, 6);
+        const uint32_t w = rnd() % 16 ? 0x1000u : (uint32_t)rr(0, 40) << 8, col = rnd() & 0x3FFFF;
+        const int flatw = rnd() % 32 != 0, gour = rnd() & 1, zflat = rnd() & 1, big = rnd() % 8 == 0;
+        p.size = (uint8_t)sz; p.wShift = (int8_t)ws;
+        const int32_t zz = (int32_t)(rnd() & 0xFFFFFF);
+        for (int i = 0; i < sz; i++) {
+            int x = bx + rr(-box, box), y = by + rr(-box, box);
+            if (kind == 1) { x = bx + (i == 1 || i == 2 ? box : 0); y = by + (i >= 2 ? box : 0); }
+            if (kind == 2 && i) y = v[0].y;
+            v[i].x = x < 0 ? 0 : x > 256 ? 256 : x; v[i].y = y < 0 ? 0 : y > 192 ? 192 : y;
+            v[i].z = zflat ? zz : (int32_t)(rnd() & 0xFFFFFF);
+            v[i].w = (int32_t)(ws >= 0 ? w << ws : w >> -ws << 0);
+            if (ws < 0) v[i].w = (int32_t)(w);
+            if (!flatw && i == sz - 1) v[i].w += rr(1, 900);
+            v[i].s = big ? (int16_t)rnd() : (int16_t)rr(-2048, 2048); v[i].t = big ? (int16_t)rnd() : (int16_t)rr(-2048, 2048);
+            v[i].color = gour ? rnd() & 0x3FFFF : col;
+        }
+        int top = 1000, bot = -1000, flat = 1;
+        for (int i = 0; i < sz; i++) { if (v[i].y < top) top = v[i].y; if (v[i].y > bot) bot = v[i].y; flat &= v[i].color == v[0].color; }
+        if (top == bot) bot++;
+        p.crossed = rnd() % 4 == 0; p.clockwise = rnd() & 1; p.id = rnd() & 63; p.fog = rnd() & 1;
+        p.alpha = rnd() % 3 ? 31 : (uint8_t)rr(0, 63); p.sizeS = p.sizeT = 64;
+        P.p = &p; P.ctx = &c; P.top = (int16_t)top; P.bot = (int16_t)bot; P.flat = (uint8_t)flat; P.trans = rnd() & 1;
+        P.kflags = (rnd() % 4 ? R3DF_KF_TEX8 : 0) | (flat ? 0 : R3DF_KF_GOUR) | (P.trans ? R3DF_KF_TRANS : 0);
+        P.color = 0xFFFFFF; P.kern = P.kernP = small_rec;
+        const uint32_t d3 = (uint32_t)(((rnd() & 1) ? 0x20 : 0) | ((rnd() & 1) ? 8 : 0));
+        const int la = rnd() % 4 ? top : rr(top, bot - 1);
+        int lb = rnd() % 4 ? bot : rr(la + 1, bot);
+        if (lb > 192) lb = 192;
+        if (lb > (la | 31) + 1) lb = (la | 31) + 1; /* (inside a band, as r3df_frame's) */
+        if (la >= lb) continue;
+        r3df_kspan k;
+        lnrange rg[2][192];
+        uint8_t sc[2][192];
+        int n[2];
+        const uint32_t ww = ws >= 0 ? (uint32_t)v[0].w >> ws : (uint32_t)v[0].w << -ws;
+        int want = !(ww & 255);
+        for (int i = 1; i < sz; i++) want &= v[i].w == v[0].w;
+        n[0] = n[1] = 0;
+        /* (a refused one is not drawn: its perspective spans would read a texture) */
+        for (int s = 0; s < 2 && want; s++) {
+            for (int l = 0; l < 192; l++) { lnR[l].lo = 255; lnR[l].hi1 = 0; r3df_stclear_ref[l] = 1; }
+            memset(&k, 0, sizeof k);
+            k.color = 0xFFFFFF; k.poly = &P;
+            smallOn = s; smallN = 0;
+            if (s) r3df_small_poly_fast(&P, la, lb, d3, &k); else r3df_small_poly_ref(&P, la, lb, d3, &k);
+            n[s] = smallN;
+            memcpy(rg[s], lnR, sizeof rg[s]); memcpy(sc[s], r3df_stclear_ref, sizeof sc[s]);
+        }
+        int d = want && (n[0] != n[1] || n[0] > 400 || memcmp(rg[0], rg[1], sizeof rg[0]) || memcmp(sc[0], sc[1], sizeof sc[0]));
+        for (int i = 0; !d && i < n[0]; i++) d = memcmp(&smallRec[0][i], &smallRec[1][i], sizeof(small_call)) ? i + 1 : 0;
+        if (d && bad++ < 3) {
+            printf("  small: rep %d kind %d size %d top %d bot %d la %d lb %d d3 %x trans %d alpha %d crossed %d cw %d: %d / %d calls, call %d\n",
+                rep, kind, sz, top, bot, la, lb, d3, P.trans, p.alpha, p.crossed, p.clockwise, n[0], n[1], d - 1);
+            for (int i = 0; i < 32 && d < 401; i++)
+                if (smallRec[0][d - 1].w[i] != smallRec[1][d - 1].w[i]) printf("    word %d: %x / %x\n", i, smallRec[0][d - 1].w[i], smallRec[1][d - 1].w[i]);
+            for (int i = 0; i < sz; i++) printf("    v %d %d z %x s %d t %d c %x\n", v[i].x, v[i].y, (unsigned)v[i].z, v[i].s, v[i].t, v[i].color);
+        }
+        for (int i = 0; i < n[0] && i < 400; i++) { ones += smallRec[0][i].w[12] == 1; parts += smallRec[0][i].w[20]; }
+        calls += n[0]; crossed += p.crossed; lines += lb - la;
+        /* which ones the assembler takes: exactly the flat-on ones */
+        smallN = 0;
+        const int got = r3df_small_lines_arm(&P, la, lb, 0, &k, small_rec, 0);
+        if (got != want || (!got && smallN)) wrong++;
+        if (got) taken++; else refused++;
+    }
+    printf("  r3df small arm: %d flat-on polygons (%d others refused), %ld lines, %ld kernel calls (%ld of one pixel, %ld hidden"
+        " parts); %d differ, %d wrongly taken or refused\n", taken, refused, lines, calls, ones, parts, bad, wrong);
+    CHECK(bad == 0 && wrong == 0);
+    CHECK(taken > 20000 && refused > 200 && ones > 2000 && parts > 1000);
+}
+#endif
+
 static void small_tests(void) {
     static r3d_poly wp[2048];
     static r3d_vertex wv[2048 * 8];
@@ -3007,6 +3119,9 @@ void suite_run(void) {
     if (parts_on(32)) walk3_tests();
     if (parts_on(64)) {
         small_tests();
+#if defined(__arm__)
+        small_arm_tests();
+#endif
         w2class_tests();
     }
 }
