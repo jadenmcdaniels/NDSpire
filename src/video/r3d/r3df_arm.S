@@ -1556,9 +1556,12 @@ r3df_p2b_gour_arm:
 @ skipped, 63 written opaque (attrI; the edge bit afterwards), else drawn unless the old pixel is translucent with
 @ the same polygon ID: blended with icolor63 when the old pixel's alpha is not 0, attribute (a & (0x403F | fog)) |
 @ 0x1000 | id << 6, the depth only with nd (transNewDepth)
-@ [sp]: 0 cr+1, 4 cr, 8 cg+1, 12 cg<<6, 16 cb+1, 20 cb<<12, 24 ca+1, 28 ca, 32 attrI, 36 keep mask, 40 id<<6|0x1000,
-@ 44 id << 6 (the compare value), 48 end, 52 the loop's address, 56 co (the colour's offset from the depth, rfin)
-@ r0 item, r1..r11 scratch, r12 p, lr d
+@ The blend (icolor63) per channel is v1 + (v2 - v1) a / 63 or v2 + (v1 - v2) (63 - a) / 63, rounded down: both are
+@ N / 63 with N = v1 (63 - a) + v2 a <= 3969, and N / 63 = (N + (N >> 6) + 1) >> 6 for these N (checked for every v1, v2
+@ and a, EXP-0118). A field needs 12 bits, so red and blue go through one MUL and one MLA in their places in the word;
+@ alpha max(old, a). A polygon colour that is not white (rare: r3df_build_mod_lut) is taken into the texels first.
+@ r0 item, r1 end, r2 co (the colour's offset from the depth, rfin), r3 0x3F03F, r4 the new colour, r5 a, r6 / r7 / r10 /
+@ r11 scratch, r8 the old colour, r9 the old attributes, r12 p, lr d; [sp]: 0 keep mask, 4 id << 6 | 0x1000, 8 attrI
     .macro P2BTRANS name, nd
     .section .text.\name,"ax",%progbits
     .global \name
@@ -1568,201 +1571,126 @@ r3df_p2b_gour_arm:
     cmp     r2, #0
     bxle    lr
     push    {r4-r11, lr}
-    sub     sp, sp, #64
-    add     r12, r1, r2, lsl #3
-    add     r12, r12, r2, lsl #2
-    str     r12, [sp, #48]
-    ldr     r2, [r0, #K_ATTRI]
-    str     r2, [sp, #32]
-    ldr     r2, [r0, #K_CO]
-    str     r2, [sp, #56]
-    ldr     r2, [r0, #K_FOGBIT]
-    ldr     r3, =0x403F
-    orr     r2, r2, r3
-    str     r2, [sp, #36]
-    ldr     r2, [r0, #K_POLYID]
-    mov     r2, r2, lsl #6
-    str     r2, [sp, #44]
-    orr     r2, r2, #0x1000
-    str     r2, [sp, #40]
-    ldr     r6, [r0, #K_COLOR]
+    sub     sp, sp, #12
+    ldr     r4, [r0, #K_FOGBIT]
+    ldr     r5, [r0, #K_POLYID]
+    ldr     r6, [r0, #K_ATTRI]
+    orr     r4, r4, #0x4000
+    orr     r4, r4, #0x3F
+    mov     r5, r5, lsl #6
+    orr     r5, r5, #0x1000
+    stmia   sp, {r4, r5, r6}
+    ldr     r5, [r0, #K_COLOR]
+    ldr     r7, [r0, #K_CO]
     mov     r0, r1
-    mov     r1, r12
-    ldr     r2, =0xFFFFFF
-    cmp     r6, r2
-    bne     15f
-    adr     r2, 10f
-    str     r2, [sp, #52]
-10: ldmia   r0!, {r4, r12, lr}      @ fast path: white RGB + polygon alpha 63
+    add     r1, r1, r2, lsl #3
+    add     r1, r1, r2, lsl #2      @ the end
+    mvn     r6, #0xFF000000
+    cmp     r5, r6
+    bne     10f
+9:  mov     r2, r7
+    mov     r3, #0x3F
+    orr     r3, r3, #0x3F000
+1:  ldmia   r0!, {r4, r12, lr}
     ands    r5, r4, #0xFC0000
-    beq     101f
-    cmp     r5, #0xFC0000
-    bne     102f
-    ldr     r3, [sp, #56]
-    orr     r10, r4, #0x4000000
-    str     r10, [r12, r3]
-    str     lr, [r12]
-    ldr     r2, [sp, #32]
-    str     r2, [r12, #1024]
-101:
-    cmp     r0, r1
-    blo     10b
-    b       9f
-102:
-    mov     r5, r5, lsr #18
-    bic     r10, r4, #0xFC0000
-    b       3f
-15: mov     r3, r6, lsr #18
-    and     r3, r3, #0x3F
-    add     r2, r3, #1
-    str     r2, [sp, #24]
-    str     r3, [sp, #28]
-    ldr     r2, =0x3FFFF
-    and     r3, r6, r2
-    cmp     r3, r2
-    bne     16f
-    adr     r2, 11f
-    str     r2, [sp, #52]
-11: ldmia   r0!, {r4, r12, lr}      @ fast path: white RGB + polygon alpha < 63
-    and     r5, r4, #0xFC0000
-    mov     r5, r5, lsr #18
-    ldr     r6, [sp, #24]
-    ldr     r7, [sp, #28]
-    mla     r5, r6, r5, r7
-    movs    r5, r5, lsr #6
-    beq     111f
-    bic     r10, r4, #0xFC0000
-    cmp     r5, #0x3F
-    bne     3f
-    ldr     r3, [sp, #56]
-    orr     r10, r10, #0xFC0000
-    orr     r10, r10, #0x4000000
-    str     r10, [r12, r3]
-    str     lr, [r12]
-    ldr     r2, [sp, #32]
-    str     r2, [r12, #1024]
-111:
-    cmp     r0, r1
-    blo     11b
-    b       9f
-16: and     r3, r6, #0x3F
-    add     r2, r3, #1
-    str     r2, [sp, #0]
-    str     r3, [sp, #4]
-    and     r3, r6, #0xFC0
-    mov     r2, r3, lsr #6
-    add     r2, r2, #1
-    str     r2, [sp, #8]
-    str     r3, [sp, #12]
-    and     r3, r6, #0x3F000
-    mov     r2, r3, lsr #12
-    add     r2, r2, #1
-    str     r2, [sp, #16]
-    str     r3, [sp, #20]
-    adr     r2, 1f
-    str     r2, [sp, #52]
-1:  ldmia   r0!, {r4, r12, lr}      @ texel, p, d
-    and     r5, r4, #0xFC0000       @ alpha: (ta * (ca + 1) + ca) >> 6
-    mov     r5, r5, lsr #18
-    ldr     r6, [sp, #24]
-    ldr     r7, [sp, #28]
-    mla     r5, r6, r5, r7
-    movs    r5, r5, lsr #6
     beq     8f
-    ldmia   sp, {r2, r3, r6, r7, r8, r9}    @ cr+1, cr, cg+1, cg<<6, cb+1, cb<<12
-    and     r10, r4, #0x3F
-    mla     r10, r2, r10, r3
-    and     r11, r4, #0xFC0
-    mla     r11, r6, r11, r7
-    mov     r10, r10, lsr #6
-    mov     r11, r11, lsr #6
-    bic     r11, r11, #0x3F
-    orr     r10, r10, r11
-    and     r11, r4, #0x3F000
-    mla     r11, r8, r11, r9
-    mov     r11, r11, lsr #6
-    and     r11, r11, #0x3F000
-    orr     r10, r10, r11           @ r10 = modulated rgb, r5 = a6
-    cmp     r5, #0x3F
-    bne     3f
-    ldr     r3, [sp, #56]
-    orr     r10, r10, #0xFC0000     @ opaque texel: written as an opaque pixel
-    orr     r10, r10, #0x4000000
-    str     r10, [r12, r3]
-    str     lr, [r12]
-    ldr     r2, [sp, #32]
-    str     r2, [r12, #1024]
-    b       8f
-3:  ldr     r9, [r12, #1024]        @ old attributes
+    cmp     r5, #0xFC0000
+    beq     7f
+    ldr     r9, [r12, #1024]
+    mov     r5, r5, lsr #18
+    and     r6, r4, r3
     tst     r9, #0x1000
-    beq     4f
-    and     r2, r9, #0xFC0
-    ldr     r3, [sp, #44]
-    cmp     r2, r3
-    beq     8f                      @ translucent with the same polygon ID: not drawn
-4:  ldr     r8, [sp, #56]
-    ldr     r8, [r12, r8]           @ old colour
+    bne     6f
+2:  ldr     r8, [r12, r2]
+    mul     r6, r5, r6
+    rsb     r10, r5, #63
     tst     r8, #0xFC0000
     beq     5f
-    @ icolor63(old, col, a6): per channel v1 + (v2 - v1) * a / 63 (v1 <= v2) or v2 + (v1 - v2) * (63 - a) / 63,
-    @ / 63 as * 0x8209 >> 21; alpha max(old, a6)
-    ldr     r2, =0x8209
-    mul     r6, r5, r2              @ a * 0x8209
-    rsb     r7, r5, #0x3F
-    mul     r7, r2, r7              @ (63 - a) * 0x8209
-    and     r2, r8, #0x3F           @ red: v1
-    and     r3, r10, #0x3F          @ v2
-    subs    r4, r3, r2
-    mulge   r11, r4, r6
-    addge   r11, r2, r11, lsr #21
-    rsblt   r4, r4, #0
-    mullt   r1, r4, r7
-    addlt   r11, r3, r1, lsr #21
-    and     r2, r8, #0xFC0          @ green
-    mov     r2, r2, lsr #6
-    and     r3, r10, #0xFC0
-    mov     r3, r3, lsr #6
-    subs    r4, r3, r2
-    mulge   r1, r4, r6
-    addge   r1, r2, r1, lsr #21
-    rsblt   r4, r4, #0
-    mullt   r1, r4, r7
-    addlt   r1, r3, r1, lsr #21
-    orr     r11, r11, r1, lsl #6
-    and     r2, r8, #0x3F000        @ blue
-    mov     r2, r2, lsr #12
-    and     r3, r10, #0x3F000
-    mov     r3, r3, lsr #12
-    subs    r4, r3, r2
-    mulge   r1, r4, r6
-    addge   r1, r2, r1, lsr #21
-    rsblt   r4, r4, #0
-    mullt   r1, r4, r7
-    addlt   r1, r3, r1, lsr #21
-    orr     r11, r11, r1, lsl #12
-    and     r2, r8, #0xFC0000       @ alpha: max
-    cmp     r2, r5, lsl #18
-    movlo   r2, r5, lsl #18
-    orr     r10, r11, r2
-    ldr     r1, [sp, #48]
-    b       6f
-5:  orr     r10, r10, r5, lsl #18   @ over an empty pixel: the colour as it is
-6:  ldr     r2, [sp, #56]
-    orr     r10, r10, #0x4000000
-    str     r10, [r12, r2]
+    and     r7, r8, r3
+    mla     r6, r10, r7, r6         @ red and blue: N
+    and     r7, r4, #0xFC0
+    mul     r7, r5, r7
+    and     r11, r8, #0xFC0
+    mla     r7, r10, r11, r7        @ green: N << 6
+    and     r11, r3, r6, lsr #6
+    add     r6, r6, r11
+    add     r6, r6, #0x1000
+    add     r6, r6, #1
+    and     r6, r3, r6, lsr #6
+    and     r11, r7, #0x3F000
+    add     r7, r7, r11, lsr #6
+    add     r7, r7, #0x40
+    and     r7, r7, #0x3F000
+    orr     r6, r6, r7, lsr #6
+    and     r8, r8, #0xFC0000
+    cmp     r8, r5, lsl #18
+    movlo   r8, r5, lsl #18
+    orr     r6, r6, r8
+3:  ldmia   sp, {r10, r11}
+    orr     r6, r6, #0x4000000
+    str     r6, [r12, r2]
     .if \nd
     str     lr, [r12]
     .endif
-    ldr     r2, [sp, #36]
-    and     r9, r9, r2
-    ldr     r2, [sp, #40]
-    orr     r9, r9, r2
+    and     r9, r9, r10
+    orr     r9, r9, r11
     str     r9, [r12, #1024]
 8:  cmp     r0, r1
-    ldrlo   pc, [sp, #52]
-9:  add     sp, sp, #64
+    blo     1b
+    add     sp, sp, #12
     pop     {r4-r11, pc}
-    .ltorg
+5:  mov     r6, r4                  @ over an empty pixel: the colour as it is
+    b       3b
+6:  ldr     r11, [sp, #4]           @ translucent already: not drawn with the same polygon ID
+    eor     r7, r9, r11
+    tst     r7, #0xFC0
+    bne     2b
+    b       8b
+7:  ldr     r9, [sp, #8]            @ written opaque (attrI; the edge bit afterwards)
+    orr     r4, r4, #0x4000000
+    str     r4, [r12, r2]
+    str     lr, [r12]
+    str     r9, [r12, #1024]
+    b       8b
+    @ every texel modulated by the colour r5: (t (c + 1) + c) >> 6 per channel. r6 / r8 cr + 1, cr, r9 / r10 cg + 1,
+    @ cg << 6, r11 / r12 cb + 1, cb << 12, lr ca + 1
+10: push    {r0, r7}
+    and     r8, r5, #0x3F
+    add     r6, r8, #1
+    and     r10, r5, #0xFC0
+    mov     r9, r10, lsr #6
+    add     r9, r9, #1
+    and     r12, r5, #0x3F000
+    mov     r11, r12, lsr #12
+    add     r11, r11, #1
+    mov     lr, r5, lsr #18
+    and     lr, lr, #0x3F
+    add     lr, lr, #1
+11: ldr     r4, [r0]
+    and     r3, r4, #0x3F
+    mla     r2, r6, r3, r8
+    and     r3, r4, #0xFC0
+    mla     r5, r9, r3, r10
+    mov     r2, r2, lsr #6
+    and     r3, r4, #0x3F000
+    mov     r5, r5, lsr #6
+    bic     r5, r5, #0x3F
+    orr     r2, r2, r5
+    mla     r5, r11, r3, r12
+    and     r3, r4, #0xFC0000
+    mov     r3, r3, lsr #18
+    mov     r5, r5, lsr #6
+    and     r5, r5, #0x3F000
+    orr     r2, r2, r5
+    mla     r5, lr, r3, lr
+    sub     r5, r5, #1
+    mov     r5, r5, lsr #6
+    orr     r2, r2, r5, lsl #18
+    str     r2, [r0], #12
+    cmp     r0, r1
+    blo     11b
+    pop     {r0, r7}
+    b       9b
     .size \name, . - \name
     .endm
 
