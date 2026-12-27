@@ -31,6 +31,10 @@
     .equ K_FLAGS, 172               @ flags onlyTrans
     .equ K_CO, 188                  @ the colour word's offset from the depth word (rfin)
     .equ KF_OPAQUETEX, 0x100000
+    .equ KF_TRANS, 8
+    .equ KF_EQUAL, 0x400
+    .equ KF_TEXLO, 3                @ R3DF_KF_ANYTEX: TEX8 | TEX32, TEX16 | UNCACHED
+    .equ KF_TEXHI, 0x28000
 @ w3side
     .equ S_XP, 24
     .equ S_FL, 28
@@ -76,6 +80,7 @@
     .equ R_FLINE, 0x8000
     .equ PF_CLIP, 0x10000
     .equ PF_SPW, 0x20000
+    .equ PF_SOLID, 0x400000         @ record where the line is opaque (R3DF_CUT_SOLID)
 @ the frame: r3df_spw_arm.S's (0 .. 55), then this file's
     .equ F_CO, 12
     .equ F_ATTR, 16
@@ -93,7 +98,9 @@
     .equ F_X2, 84                   @ x2 x3 (edge marking)
     .equ F_X3, 88
     .equ F_MT, 92                   @ .Lmtab
-    .equ F_SIZE, 96
+    .equ F_COB, 96                  @ line l's colour offset (coLine): F_COB + l F_DCO, the band's rows being even
+    .equ F_DCO, 100
+    .equ F_SIZE, 104
 
 @ a stepped value at \base (v r R K d0 d1): r += R; a carry (r >= 0): r -= K, v += d1; else v += d0 (W2_STEP);
 @ \xmaj: an X-major side's value at the line is the last next-line value
@@ -217,6 +224,17 @@ r3df_w3_lines_arm:
     mov     r12, r1
     add     r2, r5, #K_ATTR
     stmia   r2, {r9-r12}            @ (without edge marking no pixel is an edge pixel; with it, below)
+    ldr     r12, [r4, #W3_COLINE]
+    add     r12, r12, r6, lsl #2
+    ldmia   r12, {r2, r3}           @ (the entry after the band's last line is read too, and not used)
+    sub     r3, r3, r2
+    mul     r1, r6, r3
+    str     r3, [sp, #F_DCO]
+    sub     r2, r2, r1
+    str     r2, [sp, #F_COB]
+    tst     r7, #PF_SOLID
+    bne     .Lsolpoly
+.Lpoly:
     tst     r7, #PF_SPW
     bne     .Lwpoly
 .Lw3line:
@@ -289,15 +307,19 @@ r3df_w3_lines_arm:
 .Lpixels:
     cmp     r0, #0
     ble     .Lw3next
-    @ the line's drawn range (lo | hi << 16)
+    @ the line's drawn range (lnrange: b1 | a << 8 | lo << 16 | hi1 << 24)
     ldr     r12, [r4, #W3_LNBASE]
     add     r5, r1, r0
+    sub     r5, r5, #1              @ the last pixel
     ldr     r11, [r12, r6, lsl #2]!
-    cmp     r5, r11, lsr #16
-    strhhi  r5, [r12, #2]
-    mov     r11, r11, lsl #16
-    cmp     r1, r11, lsr #16
-    strhlo  r1, [r12]
+    cmp     r5, r11, lsr #24
+    strbhi  r5, [r12, #3]
+    mov     r11, r11, lsl #8
+    cmp     r1, r11, lsr #24
+    strblo  r1, [r12, #2]
+    tst     r7, #PF_SOLID
+    bne     .Lsolid
+.Lspan2:
     tst     r7, #PF_SPW
     beq     .Lkspan
 
@@ -305,10 +327,11 @@ r3df_w3_lines_arm:
     @ r4 delta, r5 dW, r6 m dW, r7 Dacc, r8 Sacc, r9 m dS, r10 Tsc, r11 m dTsc
     str     r6, [sp, #F_L]
     str     r8, [sp, #F_DPR]
-    ldr     r11, [r4, #W3_COLINE]
+    ldr     r11, [sp, #F_COB]
+    ldr     r5, [sp, #F_DCO]
     ldr     r12, [sp, #F_MS]
     add     r8, r8, r1, lsl #2
-    ldr     r11, [r11, r6, lsl #2]
+    mla     r11, r6, r5, r11
     str     r8, [sp, #F_DP]
     tst     r7, #PF_EDGE
     sub     r11, r11, #4
@@ -396,11 +419,12 @@ r3df_w3_lines_arm:
 
     @ the span through c->kernP
 .Lkspan:
-    ldr     r5, [r4, #W3_K]
-    ldr     r11, [r4, #W3_COLINE]
+    ldr     r11, [sp, #F_COB]
+    ldr     r5, [sp, #F_DCO]
     add     r12, r8, r1, lsl #2
+    mla     r11, r6, r5, r11
+    ldr     r5, [r4, #W3_K]
     str     r0, [r5, #K_N]
-    ldr     r11, [r11, r6, lsl #2]
     str     r12, [r5, #K_DP]
     tst     r7, #(PF_EDGE | PF_ST)
     str     r11, [r5, #K_CO]
@@ -686,6 +710,43 @@ r3df_w3_lines_arm:
     str     r0, [sp, #F_NEXT]
     mov     r1, r12
     b       .Lwseg
+
+    @ the pixels r1 .. r5 are opaque from here on: the ends proved so far grow by a span that touches them (a at most 255
+    @ and b1 at least 0: the whole line is a 255, b1 0)
+.Lsolid:
+    mov     r11, r11, lsl #8
+    cmp     r1, r11, lsr #24        @ first <= a <= last: a = last + 1
+    bhi     1f
+    cmp     r5, r11, lsr #24
+    blo     1f
+    cmp     r5, #255
+    addlo   r5, r5, #1
+    strb    r5, [r12, #1]
+    sublo   r5, r5, #1
+1:  mov     r11, r11, lsl #8
+    cmp     r5, r11, lsr #24        @ first <= b1 <= last: b1 = first - 1
+    blo     .Lspan2
+    cmp     r1, r11, lsr #24
+    bhi     .Lspan2
+    subs    r5, r1, #1
+    movmi   r5, #0
+    strb    r5, [r12]
+    b       .Lspan2
+    @ such a polygon: opaque without a hole, no depth-equal test, a depth nearer than the clear plane's 0xFFFFFF
+.Lsolpoly:
+    tst     r0, #KF_OPAQUETEX
+    bne     1f
+    tst     r0, #KF_TEXLO
+    tsteq   r0, #KF_TEXHI
+    bne     2f
+1:  tst     r0, #KF_TRANS
+    tsteq   r0, #KF_EQUAL
+    ldreq   r3, [r5, #K_DLSH]
+    bne     2f
+    cmp     r3, #8
+    bls     .Lpoly
+2:  bic     r7, r7, #PF_SOLID
+    b       .Lpoly
 
     @ the polygon's kernel is the white single-pass one (R3DF_CUT_WPASS on: PF_SPW): its loop and constants
 .Lwpoly:

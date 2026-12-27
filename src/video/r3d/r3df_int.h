@@ -102,7 +102,18 @@ int r3df_setup_pass_end(int16_t r[194]);
 #define DF_SCAN (R3DF_CUT_SCAN | R3DF_CUT_FUSE) /* the packed path may take the frame */
 #define DF_EDGECOV R3DF_BIT(0)                /* a direct frame whose edge pass makes the lines' coverage */
 extern uint32_t r3df_dframe;
-extern uint32_t r3df_dcov; /* the coverage every line of a direct frame has whatever is drawn (r3df_out.cov's 3), or 0 */
+extern uint32_t r3df_dcov; /* a direct frame's lines' coverage (r3df_out.cov) where the row need not be read: 3 for the
+                            * whole frame, or the line's from its attribute words (r3df_fog_line); else 0 */
+/* a line's drawn range, pixels lo .. hi1 (none: lo 255, hi1 0), and, in the frames with R3DF_CUT_SOLID, what is proved
+ * to hold opaque pixels at its ends: 0 .. a - 1 and b1 + 1 .. 255 (none: a 0, b1 255; the whole line when a > b1).
+ * One word: a walker updates all of it with one load */
+typedef struct lnrange { uint8_t b1, a, lo, hi1; } lnrange;
+#define LN_NONE (lnrange){ 255, 0, 255, 0 }
+#define lnR r3df_lnR
+extern lnrange lnR[];
+/* for r3df_cov_arm, a direct frame's lines without r3df_dcov: ln the lines whose a and b are made (or 0), newd not 0
+ * when a translucent polygon of the frame writes its depth, fb the output's first row, clear0 the clear alpha is 0 */
+extern struct r3df_solid { const lnrange *ln; uint32_t newd; const uint32_t *fb; uint32_t clear0; } r3df_solid;
 void r3df_frame_open(const r3d_ctx *c);
 /* line l's colour row: the ring's or, in a direct frame, fb[0]'s (r3df_raster.c) */
 #define COLP(l) ((uint32_t *)((uintptr_t)DEPR(l) + (uintptr_t)coLine[l]))

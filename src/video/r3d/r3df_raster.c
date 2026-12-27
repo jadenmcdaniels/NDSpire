@@ -60,8 +60,8 @@ static int32_t ringDep;
 static int ringKeyOk;
 /* (one pair per line: a walker updates both with one cache line; word-aligned: r3df_prep_band empties a band's
  * ranges with one word store a line) */
-typedef struct lnrange { uint16_t lo, hi; } lnrange;
-static lnrange lnR[192 + BAND] __attribute__((aligned(4)));
+/* (the type: r3df_int.h) */
+lnrange lnR[192 + BAND] __attribute__((aligned(4)));
 static uint8_t lnHas[192 + BAND];
 static int sparse;          /* the frame's mode: r3df_sparse and an output state to keep */
 static uint32_t frameU;     /* the word of the frame's uniform lines */
@@ -72,9 +72,9 @@ static uint32_t frameU;     /* the word of the frame's uniform lines */
  * nothing is copied. The ring's colour words are then out of step with rgLo / rgHi: the next frame through the ring
  * clears every slot it uses */
 int r3df_direct = 1;
-int r3df_cuts = ~R3DF_CUT_ORDER; /* (r3df.h R3DF_CUT_*) */
+int r3df_cuts = ~(R3DF_CUT_ORDER | R3DF_CUT_SOLID); /* (r3df.h R3DF_CUT_*) */
 static int direct;              /* the frame's mode */
-static intptr_t coLine[192];    /* per line: the colour word's distance in bytes from the depth word (COLP, r3df_int.h) */
+static intptr_t coLine[193];    /* per line: the colour word's distance in bytes from the depth word (COLP, r3df_int.h) */
 static int coMode;              /* what coLine holds: 1 the ring's, 2 direct into coFb's rows, 0 nothing yet */
 static uint32_t *coFb;          /* (fb[0] of the frame when direct) */
 static r3df_out *frameOut;      /* the frame's output state (c->out) */
@@ -993,8 +993,8 @@ static __attribute__((noinline)) int r3df_shared_rows(const eside edges[2], side
         const uint32_t width = last - x + 1, w = (uint32_t)sides[0].w[i];
         if (!(w & 0x7f) || (uint64_t)w * width >= (1u << 23)) return i;
         stClear[line] = 0;
-        if (x < lnR[line].lo) lnR[line].lo = (uint16_t)x;
-        if (last + 1 > lnR[line].hi) lnR[line].hi = (uint16_t)(last + 1);
+        if (x < lnR[line].lo) lnR[line].lo = (uint8_t)x;
+        if (last > lnR[line].hi1) lnR[line].hi1 = (uint8_t)last;
         k->S = sides[0].s[i] * 4096;
         k->T = sides[0].t[i] * 4096;
         k->D = (uint32_t)sides[0].z[i] << 8;
@@ -1120,7 +1120,7 @@ _Static_assert(sizeof(w2side) == 116 && offsetof(w2side, z) == 24 && offsetof(w2
     offsetof(w2a, dprow) == 264 && offsetof(w2a, stbase) == 268 && offsetof(w2a, rcp) == 272 && offsetof(w2a, eqwq) == 276 &&
     offsetof(w2a, flags) == 280 && offsetof(w2a, flagsL) == 284 && offsetof(w2a, kernP) == 288 && offsetof(w2a, kernL) == 292 &&
     offsetof(w2a, direct) == 296 && offsetof(w2a, dsc) == 300 && offsetof(w2a, coline) == 304 && sizeof(lblk) == 3104 && sizeof(lnrange) == 4 &&
-    offsetof(lnrange, hi) == 2 && sizeof(stR[0]) == 256 && RING == 64 &&
+    offsetof(lnrange, lo) == 2 && offsetof(lnrange, hi1) == 3 && sizeof(stR[0]) == 256 && RING == 64 &&
     offsetof(r3df_kspan, onlyTrans) == 176 && offsetof(r3df_kspan, st) == 80 && offsetof(r3df_kspan, co) == 188,
     "r3df_w2_lines_arm's offsets (r3df_arm.S)");
 int r3df_w2_lines_arm(w2a *c);
@@ -1335,8 +1335,8 @@ R3DF_INLINE int w2_run(const r3df_poly *P, int la, const int lb, uint32_t d3, r3
                     R3DF_CNT(r3df_st.classSpans[P->cls]++);
                     R3DF_CNT(r3df_st.classPx[P->cls] += (uint32_t)(vb - va));
                     R3DF_CNT(cntDrawn |= 1u << (l % BAND));
-                    if (va < lnR[l].lo) lnR[l].lo = (uint16_t)va;
-                    if (vb > lnR[l].hi) lnR[l].hi = (uint16_t)vb;
+                    if (va < lnR[l].lo) lnR[l].lo = (uint8_t)va;
+                    if (vb - 1 > lnR[l].hi1) lnR[l].hi1 = (uint8_t)(vb - 1);
                     const uint32_t kn = (uint32_t)(vb - va);
                     const uint32_t kattr = attrI | R3DF_BIT(14);
                     uint32_t kattrI = attrI;
@@ -1703,8 +1703,8 @@ static __attribute__((noinline)) void r3df_draw_span(const r3df_poly *P, int lin
             if (vb <= va) return;
             R3DF_CNT(r3df_st.classPx[P->cls] += (uint32_t)(vb - va));
             R3DF_CNT(cntDrawn |= 1u << (line % BAND));
-            if (va < lnR[line].lo) lnR[line].lo = (uint16_t)va;
-            if (vb > lnR[line].hi) lnR[line].hi = (uint16_t)vb;
+            if (va < lnR[line].lo) lnR[line].lo = (uint8_t)va;
+            if (vb - 1 > lnR[line].hi1) lnR[line].hi1 = (uint8_t)(vb - 1);
             k->onlyTrans = 0;
             k->n = (uint32_t)(vb - va);
             if (e->horizontal || e->x3 <= e->x2 + 1) {
@@ -1764,8 +1764,8 @@ static __attribute__((noinline)) void r3df_draw_span(const r3df_poly *P, int lin
         k->attr = attrBase | ((uint32_t)se[i] << 14);
         R3DF_CNT(r3df_st.classPx[P->cls] += (uint32_t)(xb - xa));
         R3DF_CNT(cntDrawn |= 1u << (line % BAND));
-        if (xa < lnR[line].lo) lnR[line].lo = (uint16_t)xa;
-        if (xb > lnR[line].hi) lnR[line].hi = (uint16_t)xb;
+        if (xa < lnR[line].lo) lnR[line].lo = (uint8_t)xa;
+        if (xb - 1 > lnR[line].hi1) lnR[line].hi1 = (uint8_t)(xb - 1);
         k->n = (uint32_t)(xb - xa);
         k->dp = dp + xa; k->st = st + xa; k->co = coLine[line];
         r3df_span_state(k, xa, x1, x4, persp, wbuf, S0, T0, dS, dT, R0, G0, B0, dR, dG, dB, D0, dZ, w0s, w1s, rw, e);
@@ -1971,8 +1971,8 @@ R3DF_INLINE void small_run(const r3df_poly *P, int la, int lb, uint32_t d3, r3df
         if (vb <= va) continue;
         R3DF_CNT(r3df_st.classPx[P->cls] += (uint32_t)(vb - va));
         R3DF_CNT(cntDrawn |= 1u << (l % BAND));
-        if (va < lnR[l].lo) lnR[l].lo = (uint16_t)va;
-        if (vb > lnR[l].hi) lnR[l].hi = (uint16_t)vb;
+        if (va < lnR[l].lo) lnR[l].lo = (uint8_t)va;
+        if (vb - 1 > lnR[l].hi1) lnR[l].hi1 = (uint8_t)(vb - 1);
         const int32_t k0 = va - (int)x1;
         const uint32_t kn = (uint32_t)(vb - va);
         uint32_t kattr = attrI | R3DF_BIT(14), kattrI = kattr;
@@ -2228,11 +2228,11 @@ static __attribute__((noinline)) void r3df_fog_line(const r3d_ctx *c, int line, 
     fogp f;
     fog_params(c, &f);
     int32_t lastDepth = 0; int haveDepth = 0;
-    uint32_t density = 0, lastIn = 0xFFFFFFFFu, lastOut = 0, lastDen = 0xFFFFFFFFu;
+    uint32_t density = 0, lastIn = 0xFFFFFFFFu, lastOut = 0, lastDen = 0xFFFFFFFFu, acc = 0;
     for (int x4 = x0; x4 < x1; x4 += 4) {
-        if (!((at[x4] | at[x4 + 1] | at[x4 + 2] | at[x4 + 3]) & 0x2000)) continue;
-        for (int x = x4; x < x4 + 4; x++) {
-            if (!(at[x] & 0x2000)) continue;
+        const uint32_t g = at[x4] | at[x4 + 1] | at[x4 + 2] | at[x4 + 3]; acc |= g;
+        if (!(g & 0x2000)) continue;
+        for (int x = x4; x < x4 + 4; x++) { if (!(at[x] & 0x2000)) continue;
             R3DF_CNT(r3df_st.fogPx++);
             int32_t dv = dp[x];
             if (!haveDepth || dv != lastDepth) {
@@ -2242,10 +2242,10 @@ static __attribute__((noinline)) void r3df_fog_line(const r3d_ctx *c, int line, 
             uint32_t p = fb[x];
             if (p == lastIn && density == lastDen) { fb[x] = lastOut; continue; }
             lastIn = p; lastDen = density;
-            lastOut = fog_blend(&f, p, density);
-            fb[x] = lastOut;
+            lastOut = fog_blend(&f, p, density); fb[x] = lastOut;
         }
     }
+    r3df_dcov = 3 - (acc >> 17 & 1) - (acc >> 16 & 1); /* (a direct frame's line: ATT_N and ATT_Z, which has both) */
 }
 
 #if defined(__arm__) && !defined(__thumb__)
@@ -2309,13 +2309,13 @@ static __attribute__((noinline)) void r3df_finish_direct(const r3d_ctx *c, int l
     r3df_out *o = c->out;
     const int has = lnHas[line];
     if (sparse && !has) { r3df_out_uni(c, line); return; }
-    const int x0 = sparse ? lnR[line].lo & ~3 : 0, x1 = sparse ? (lnR[line].hi + 3) & ~3 : 256;
+    const int x0 = sparse ? lnR[line].lo & ~3 : 0, x1 = sparse ? (lnR[line].hi1 + 4) & ~3 : 256;
     uint32_t acc = r3df_edge_mark(c, line, haveUp, x0, x1);
     if (x0 > 0 || x1 < 256) acc |= ringAtt;
     o->uni[line] = 0;
     o->cov[line] = (acc & ATT_Z) ? 1 : (acc & ATT_N) ? 2 : 3;
     o->keyOk[line] = 1; o->key[line] = ringCol;
-    o->lo[line] = has ? lnR[line].lo : 0; o->hi[line] = has ? lnR[line].hi : 0;
+    o->lo[line] = has ? lnR[line].lo : 0; o->hi[line] = has ? lnR[line].hi1 + 1 : 0;
 }
 
 static void r3df_finish_line(const r3d_ctx *c, int line, int haveUp) {
@@ -2323,10 +2323,10 @@ static void r3df_finish_line(const r3d_ctx *c, int line, int haveUp) {
     if (direct & r3df_dframe) { r3df_finish_direct(c, line, haveUp); return; } /* (bit 0: coverage by the edge pass) */
     if (sparse) {
         if (!lnHas[line]) { r3df_out_uni(c, line); return; }
-        const int x0 = lnR[line].lo & ~3, x1 = (lnR[line].hi + 3) & ~3;
+        const int x0 = lnR[line].lo & ~3, x1 = (lnR[line].hi1 + 4) & ~3;
         if (d3 & R3DF_BIT(5)) r3df_edge_mark(c, line, haveUp, x0, x1);
         if (d3 & R3DF_BIT(7)) r3df_fog_line(c, line, x0, x1);
-        r3df_out_drawn(c, line, lnR[line].lo, lnR[line].hi);
+        r3df_out_drawn(c, line, lnR[line].lo, lnR[line].hi1 + 1);
         return;
     }
     if (d3 & R3DF_BIT(5)) r3df_edge_mark(c, line, haveUp, 0, 256);
@@ -2338,7 +2338,7 @@ static void r3df_copy_band(const r3d_ctx *c, int L0) {
     for (int l = L0; l < L0 + BAND; l++) {
         if (!sparse) r3df_out_line(c, l);
         else if (!lnHas[l]) r3df_out_uni(c, l);
-        else r3df_out_drawn(c, l, lnR[l].lo, lnR[l].hi);
+        else r3df_out_drawn(c, l, lnR[l].lo, lnR[l].hi1 + 1);
     }
 }
 
@@ -2420,7 +2420,7 @@ static void r3df_classify(r3df_poly *P, const r3d_ctx *c) {
         (P->color & 0x3FFFF) == 0x3FFFF)
         f |= R3DF_KF_WHITE;
     if (P->tex && P->tex->opaque) f |= R3DF_KF_OPAQUETEX;
-    P->kflags = f;
+    P->kflags = f; r3df_solid.newd |= f & f << 9 & R3DF_KF_NEWD; /* (translucent and writes its depth) */
 
     /* the kernel */
     const uint32_t special = R3DF_KF_EQUAL | R3DF_KF_WRAPX | R3DF_KF_UNCACHED | R3DF_KF_TEX32 | R3DF_KF_DECAL |
@@ -2695,7 +2695,7 @@ static __attribute__((noinline)) int r3df_frame_setup(const r3d_ctx *c, int coun
 static __attribute__((noinline)) void r3df_prep_band(int L0, uint32_t lm, uint32_t ccol, int32_t cdep, uint32_t cat) {
     lnrange *r = &lnR[L0];
 #pragma GCC unroll 32
-    for (int i = 0; i < BAND; i++) r[i] = (lnrange){ 256, 0 }; /* (one word store a line: aligned) */
+    for (int i = 0; i < BAND; i++) r[i] = LN_NONE; /* (one word store a line: aligned) */
     for (; lm; lm &= lm - 1) {
         const int l = L0 + __builtin_ctz(lm), s = (int)RSLOT(l);
         int a = rgLo[s], b = rgHi[s];
@@ -3092,9 +3092,9 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
          * it is not sparse) */
         for (uint32_t m = lm; m; m &= m - 1) {
             const int l = L0 + __builtin_ctz(m), s = (int)RSLOT(l);
-            lnHas[l] = lnR[l].lo < lnR[l].hi;
+            lnHas[l] = lnR[l].lo <= lnR[l].hi1;
             /* (the finish runs over the range rounded to 4 pixels: fog changes the clear pixels there too) */
-            if (sparse) { rgLo[s] = lnR[l].lo & ~3; rgHi[s] = (lnR[l].hi + 3) & ~3; }
+            if (sparse) { rgLo[s] = lnR[l].lo & ~3; rgHi[s] = (lnR[l].hi1 + 4) & ~3; }
             else { rgLo[s] = 0; rgHi[s] = 256; }
         }
         if (sparse) for (uint32_t m = ~lm; m; m &= m - 1) lnHas[L0 + __builtin_ctz(m)] = 0;
@@ -3257,7 +3257,7 @@ int r3df_test_walk2(const r3d_ctx *c, int count, int first, int mode, const uint
             int nA, lw = a;
             walkCap = 1; capMax = CAPMAX;
             for (int pass = 0; pass < 2; pass++) {
-                for (int l = a; l < b; l++) { lnR[l].lo = 256; lnR[l].hi = 0; stClear[l] = 1; }
+                for (int l = a; l < b; l++) { lnR[l].lo = 255; lnR[l].hi1 = 0; stClear[l] = 1; }
                 capBuf = pass ? capB : capA; capN = 0;
                 r3df_kspan_poly(&P, &ks);
                 if (pass && w2) {
@@ -3335,7 +3335,7 @@ R3DF_SMALL_TEST int r3df_test_small(const r3d_ctx *c, int count, int first, int 
             int nA = 0;
             walkCap = 1; capMax = CAPMAX;
             for (int pass = 0; pass < 2; pass++) {
-                for (int l = a; l < b; l++) { lnR[l].lo = 256; lnR[l].hi = 0; stClear[l] = (uint8_t)((l * 7 + i) & 1); }
+                for (int l = a; l < b; l++) { lnR[l].lo = 255; lnR[l].hi1 = 0; stClear[l] = (uint8_t)((l * 7 + i) & 1); }
                 capBuf = pass ? capB : capA; capN = 0;
                 r3df_kspan_poly(&P, &ks);
                 if (pass) r3df_small_poly_cap(&P, a, b, c->disp3DCnt, &ks);
@@ -3405,7 +3405,7 @@ int r3df_test_walk3(const r3d_ctx *c, int count, int first, int mode, const uint
             int nA, lw = a;
             walkCap = 1; capMax = CAPMAX; capEdge = c->disp3DCnt & 0x20 ? -1 : 0; capAttr = capEdge | ~0x4000; capSt = p->mode == 3 ? -1 : 0;
             for (int pass = 0; pass < 2; pass++) {
-                for (int l = a; l < b; l++) { lnR[l].lo = 256; lnR[l].hi = 0; stClear[l] = (uint8_t)((l * 7 + i) & 1); }
+                for (int l = a; l < b; l++) { lnR[l].lo = 255; lnR[l].hi1 = 0; stClear[l] = (uint8_t)((l * 7 + i) & 1); }
                 capBuf = pass ? capB : capA; capN = 0;
                 r3df_kspan_poly(&P, &ks);
                 if (pass) {
@@ -3483,7 +3483,7 @@ int r3df_test_walk3_white(const r3d_ctx *c, int count, const uint8_t *tex8, cons
                 r3df_cuts = pass ? cuts | R3DF_CUT_WPASS : cuts & ~R3DF_CUT_WPASS;
                 for (int l = a; l < b; l++) {
                     ringB[RSLOT(l)] = before[l - a];
-                    lnR[l].lo = 256; lnR[l].hi = 0; stClear[l] = (uint8_t)((l * 7 + i) & 1);
+                    lnR[l].lo = 255; lnR[l].hi1 = 0; stClear[l] = (uint8_t)((l * 7 + i) & 1);
                     memset(row[l - a], 0x5A, sizeof row[0]);
                     coLine[l] = own ? (intptr_t)(row[l - a] + 2) - (intptr_t)ringB[RSLOT(l)].dep : -1024;
                 }

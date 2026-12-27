@@ -1,6 +1,7 @@
 /* r3df_bands.c (EXP-0118): parts of the frame driver (r3df_raster.c r3df_frame, r3df_frame_setup) that are not in the
  * profiled module: a change of its control flow or of a function's line would cost the module its profile
  * (docs/ROADMAP.md). Once a frame or once a band, out of line in .palext. */
+#include <stddef.h>
 #include "r3df_int.h"
 
 #if defined(__arm__)
@@ -16,8 +17,18 @@
  *     then ends with alpha 63: the clear one, an opaque write's, max(63, new), an edge colour's, and the fog's
  *     (63 d + 63 (128 - d)) >> 7. The coverage is 3 without a look at the row, and nothing is copied (the copy of a
  *     whole screen: 0.94 M cycles a frame). Outside the drawn range the row holds the clear colour, which is the
- *     frame's uniform word as the clear plane has no fog bit. */
+ *     frame's uniform word as the clear plane has no fog bit;
+ *   - any other clear plane with such fog: the fog pass reads every attribute word (bits 16 and 17, as the edge pass;
+ *     fog can make a translucent pixel over nothing opaque, and the line is then called 2, not 3: only less is known);
+ *   - any other clear plane without fog: r3df_cov_arm. The coverage is 1 where the clear alpha is 0 and the drawn
+ *     range is not the whole line, and 3 where the walker has proved it: the spans of polygons without a hole cover
+ *     the line, all nearer than the clear plane. A pixel such a span does not write holds something nearer, opaque or
+ *     (never after a translucent polygon that writes its depth: newd) blended over it. Else the row is read. */
+_Static_assert(R3DF_KF_TRANS << 9 == R3DF_KF_NEWD, "r3df_classify's newd");
+_Static_assert(offsetof(struct r3df_solid, newd) == sizeof(void *) && (sizeof(void *) != 4 ||
+    (offsetof(struct r3df_solid, fb) == 8 && offsetof(struct r3df_solid, clear0) == 12)), "r3df_cov_arm's offsets");
 uint32_t r3df_dframe, r3df_dcov;
+struct r3df_solid r3df_solid;
 BD_FN void r3df_frame_open(const r3d_ctx *c) {
     r3df_lcd_end(0);
     const uint32_t d3 = c->disp3DCnt, cc = c->clearColor;
@@ -25,9 +36,16 @@ BD_FN void r3df_frame_open(const r3d_ctx *c) {
     const int opaque = (cc >> 16 & 31) == 31, fogKeeps = !fog || ((c->fogColor >> 16 & 31) == 31 && !(cc >> 15 & 1));
     uint32_t df = 0;
     if (blend && edge && !fog) df = DF_DIRECT | DF_SCAN | DF_EDGECOV;
-    else if (blend && opaque && fogKeeps) df = DF_DIRECT;
+    else if (blend && fogKeeps) df = DF_DIRECT;
     r3df_dframe = df;
     r3df_dcov = opaque ? 3 : 0;
+    /* (a W depth is at most 0xFFFF << 8: nearer than a clear plane at 0xFFFFFF) */
+    const int solid = df == DF_DIRECT && !opaque && !fog && r3df_direct && c->clearDepth == 0x7FFF;
+    r3df_cuts = solid ? r3df_cuts | R3DF_CUT_SOLID : r3df_cuts & ~R3DF_CUT_SOLID;
+    r3df_solid.ln = solid ? lnR : 0;
+    r3df_solid.newd = 0;
+    r3df_solid.fb = c->fb[0];
+    r3df_solid.clear0 = !(cc >> 16 & 31);
 }
 
 /* r3df_int.h. In place: range k ends at a line >= 2k - 1, so r[2k + 1] is written after r[0 .. 2k - 1] were read and,

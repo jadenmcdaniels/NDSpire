@@ -1004,7 +1004,8 @@ r3df_copy_cov_arm:
 
 @ ---------------------------------------------------------------------------------------------------------------
 @ uint32_t r3df_cov_arm(const uint32_t *, const uint32_t *row, int n): the coverage of n words (r3df_copy_cov_arm's
-@ answer) without a copy; r3df_dcov when it is known for the whole frame. Out of line: the copy's code stays put
+@ answer) without a copy: r3df_dcov when that is known; 1 for less than a line over a clear plane of alpha 0; 3 for a
+@ line the walker proved opaque (r3df_solid). Out of line: the copy's code stays put
     .section .palext,"ax",%progbits
     .global r3df_cov_arm
     .type r3df_cov_arm, %function
@@ -1013,8 +1014,28 @@ r3df_cov_arm:
     ldr     r3, 9f
     ldr     r0, [r3]
     cmp     r0, #0
-    bxne    lr                      @ known: 3
+    bxne    lr                      @ known
     push    {r4-r10, lr}
+    ldr     r3, 9f + 4
+    ldmia   r3, {r4-r7}             @ r3df_solid: ln newd fb clear0
+    cmp     r2, #256
+    bne     7f
+    cmp     r4, #0
+    beq     8f
+    cmp     r5, #0
+    bne     8f
+    sub     r6, r1, r6
+    ldr     r4, [r4, r6, lsr #8]    @ the line's b1 | a << 8 | ...: a word for 1,024 bytes
+    mov     r0, #3
+    and     r5, r4, #0xFF
+    and     r4, r4, #0xFF00
+    cmp     r5, r4, lsr #8
+    poplo   {r4-r10, pc}            @ a > b1
+    b       8f
+7:  cmp     r7, #0
+    movne   r0, #1
+    popne   {r4-r10, pc}
+8:
     mov     r12, #0xFC0000
     mov     r3, r12                 @ the AND of every alpha
     mov     r0, #3
@@ -1054,6 +1075,7 @@ r3df_cov_arm:
 5:  mov     r0, #1
     pop     {r4-r10, pc}
 9:  .word   r3df_dcov
+    .word   r3df_solid
     .size r3df_cov_arm, . - r3df_cov_arm
 
 @ ---------------------------------------------------------------------------------------------------------------
@@ -1827,13 +1849,14 @@ r3df_w2_lines_arm:
     cmp     r10, #256
     movhi   r10, #256                   @ vb
     ldr     r0, [r4, #W2_LNBASE]
-    add     r0, r0, r6, lsl #2
-    ldrh    r1, [r0]
-    ldrh    r2, [r0, #2]
+    add     r0, r0, r6, lsl #2          @ (lnrange)
+    ldrb    r1, [r0, #2]
+    ldrb    r2, [r0, #3]
     cmp     r9, r1
-    strhlo  r9, [r0]
-    cmp     r10, r2
-    strhhi  r10, [r0, #2]
+    strblo  r9, [r0, #2]
+    sub     r1, r10, #1
+    cmp     r1, r2
+    strbhi  r1, [r0, #3]
     @ n, dp; all edge (the polygon's first and last lines, spans of 1 or 2 pixels): e0 0, e1 n, the edge word inside
     @ too; else e0 1, e1 xr - xl
     add     r0, r4, #W2_ATTRI

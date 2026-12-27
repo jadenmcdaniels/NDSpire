@@ -153,8 +153,8 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                         if (vb <= va) { WK(6, 0); continue; }
                         R3DF_CNT(r3df_st.classPx[P->cls] += (uint32_t)(vb - va));
                         R3DF_CNT(cntDrawn |= 1u << (l % BAND));
-                        if (va < lnR[l].lo) lnR[l].lo = (uint16_t)va;
-                        if (vb > lnR[l].hi) lnR[l].hi = (uint16_t)vb;
+                        if (va < lnR[l].lo) lnR[l].lo = (uint8_t)va;
+                        if (vb - 1 > lnR[l].hi1) lnR[l].hi1 = (uint8_t)(vb - 1);
                         const int32_t k0 = va - (int)x1;
                         const uint32_t kn = (uint32_t)(vb - va);
                         uint32_t kattr, kattrI;
@@ -260,8 +260,8 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                         WK(3, vb - va);
                         R3DF_CNT(r3df_st.classPx[P->cls] += (uint32_t)(vb - va));
                         R3DF_CNT(cntDrawn |= 1u << (l % BAND));
-                        if (va < lnR[l].lo) lnR[l].lo = (uint16_t)va;
-                        if (vb > lnR[l].hi) lnR[l].hi = (uint16_t)vb;
+                        if (va < lnR[l].lo) lnR[l].lo = (uint8_t)va;
+                        if (vb - 1 > lnR[l].hi1) lnR[l].hi1 = (uint8_t)(vb - 1);
                         const int32_t k0 = va - (int)x1;
                         const uint32_t kn = (uint32_t)(vb - va);
                         uint32_t kattr, kattrI;

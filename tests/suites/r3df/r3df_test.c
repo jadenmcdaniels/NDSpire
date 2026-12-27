@@ -12,6 +12,7 @@
 static void run_fast(const char *name);
 #include "../r3d/r3d_test.c"
 #include "r3df.h"
+#include "r3df_int.h"
 
 int fe_vblank(const nds_frame_t *f) { (void)f; return 0; }
 
@@ -171,6 +172,7 @@ static void sparse_frame(const char *name, int wv, uint32_t wc) {
 static void *envD;
 static uint64_t dr_frames, dr_direct, dr_lines, dr_diff, dr_flag, dr_cov;
 static int dr_printed;
+static uint64_t dr_proved, dr_whole; /* lines the walker proved opaque; lines of coverage 3 over a clear plane that is not */
 static void direct_frame(const char *name, int wv, uint32_t wc, int sp) {
     r3d_test_scene(envD, polys, npoly, verts, tex, pal);
     r3d_test_regs(envD, R.d3, R.edge, R.clear, R.clearD, R.fogC, R.fogO, R.fogT, R.toon);
@@ -198,6 +200,10 @@ static void direct_frame(const char *name, int wv, uint32_t wc, int sp) {
                     name, V, ua, ub, oa ? oa->cov[V] : -1, ob ? ob->cov[V] : -1, x, a[x], b[x], sp);
             }
             dr_diff += d; dr_flag += f; dr_cov += cv; dr_lines++;
+            if (r3df_solid.ln && ob) {
+                dr_proved += r3df_solid.ln[V].a > r3df_solid.ln[V].b1 && !r3df_solid.newd && !ub;
+                dr_whole += ob->cov[V] == 3 && !ub;
+            }
         }
     }
     r3df_sparse = 1; r3df_direct = 1;
@@ -1207,6 +1213,56 @@ static void scenes_sparse(int frames, int dmode) {
             const uint32_t *la = r3d_test_layer(E, 0), *lb = r3d_test_layer(E, 1);
             CHECK_MEM(la, lb, 4 * 256 * 192);
         }
+        npoly = nvert = 0;
+    }
+}
+
+/* EXP-0118: the direct frames without edge marking (r3df_frame_open): clear planes with holes and fog that leaves
+ * them alone. Rows of tiles that share their edges cover some lines whole, so the walker proves them opaque
+ * (r3df_lnR's a and b, r3df_cov_arm); translucent, holed, depth-equal and shadow polygons before, between and behind
+ * them, W and Z buffers, a clear plane nearer than some tiles. direct_frame compares the words and every line's
+ * coverage with the ring's, which are read off the pixels */
+static void scenes_solid(int frames) {
+    for (int n = 0; n < frames; n++) {
+        static regs_t Rkeep;
+        if (n % 4 == 0) {
+            regs_default();
+            const int ca = n % 32 == 4 ? 31 : n % 32 == 12 ? rr(1, 30) : 0, fog = n % 12 == 8;
+            R.clear = (rnd() & 0x3F007FFF) | (uint32_t)ca << 16 | (fog || (rnd() & 1) ? 0 : 0x8000);
+            R.clearD = n % 40 == 16 ? (rnd() & 0x7FFF) : 0x7FFF;
+            R.d3 = (uint16_t)(0x0009 | (fog ? 0x0080 | rr(0, 15) << 8 | (rnd() & 0x0040) : 0));
+            R.fogC = (rnd() & 0x7FFF) | (n % 24 == 8 ? 0x1F0000 : 0); R.fogO = rnd() & 0x7FFF;
+            Rkeep = R;
+        }
+        else R = Rkeep;
+        const int wbuf = n % 8 != 7, cols = rr(1, 5), rows = rr(1, 4), kind = n % 5;
+        int gx[5][6], gy[5][6];
+        for (int j = 0; j <= rows; j++) for (int i = 0; i <= cols; i++) {
+            gx[j][i] = i == 0 ? (kind == 3 ? 1 : 0) : i == cols ? (kind == 4 ? 255 : 256) : i * 256 / cols + rr(-12, 12);
+            gy[j][i] = j == 0 ? 0 : j == rows ? 192 : j * 192 / rows + rr(-10, 10);
+        }
+        if (kind == 1) for (int k = 0; k < 3; k++) { convex(rr(0, 255), rr(0, 191), rr(10, 60), rr(3, 8)); rand_attrs(&polys[npoly - 1]); }
+        for (int j = 0; j < rows; j++) for (int i = 0; i < cols; i++) {
+            int Z[4], W[4], T[4], U[4];
+            const int wb = rr(0x100, 0xF000);
+            for (int k = 0; k < 4; k++) { Z[k] = rr(0, 0x7FFFFF); W[k] = wb + rr(-0x80, 0x80); T[k] = rr(-2048, 2048); U[k] = rr(-2048, 2048); }
+            r3d_poly *p = quad(0, 0, 1, 1, Z, W, T, U, rnd() & 1);
+            r3d_vertex *v = verts + p->vertices;
+            v[0].x = gx[j][i]; v[0].y = gy[j][i]; v[1].x = gx[j][i + 1]; v[1].y = gy[j][i + 1];
+            v[2].x = gx[j + 1][i + 1]; v[2].y = gy[j + 1][i + 1]; v[3].x = gx[j + 1][i]; v[3].y = gy[j + 1][i];
+            if (rnd() & 1) { rand_attrs(p); p->alpha = 0x3F; p->mode = rnd() % 3; p->depthTestEqual = 0; p->transparent0 = 0;
+                p->crossed = 0; p->transNewDepth = 0; if (p->textureFmt == 1 || p->textureFmt == 6) p->textureFmt = 3; }
+            if (kind == 2 && rnd() % 4 == 0) { rand_attrs(p); p->crossed = 0; p->transNewDepth = n % 10 == 2; }
+            if (n % 16 == 11) p->wShift += 4;
+        }
+        if (kind != 0) for (int k = rr(0, 4); k > 0; k--) {
+            r3d_poly *p = convex(rr(-20, 275), rr(-20, 211), rr(2, 60), rr(3, 8));
+            if (rnd() & 1) rand_attrs(p);
+            if (kind != 4) p->transNewDepth = 0;
+        }
+        for (int k = 0; k < npoly; k++) { polys[k].wBuffer = (uint8_t)wbuf; polys[k].fog = rnd() & 1; }
+        const int wv = n % 7 == 2 ? rr(0, 150) : -1;
+        direct_frame("solid", wv, R.clear ^ (n & 1 ? 0x1F0000 : 0x3), n % 3 != 1);
         npoly = nvert = 0;
     }
 }
@@ -2644,6 +2700,20 @@ static void suite_lines(void) {
     CHECK(dr_flag == 0);
     CHECK(dr_cov == 0);
     CHECK(dr_direct > 300);
+    dr_frames = dr_direct = dr_lines = dr_diff = dr_flag = dr_cov = 0;
+    scenes_solid(800);
+    printf("  r3df solid: %llu frames (%llu direct), %llu lines: %llu differ, %llu with another uniform flag, %llu with another"
+        " coverage; %llu lines opaque over a clear plane that is not, %llu of them proved by the walker\n",
+        (unsigned long long)dr_frames, (unsigned long long)dr_direct, (unsigned long long)dr_lines, (unsigned long long)dr_diff,
+        (unsigned long long)dr_flag, (unsigned long long)dr_cov, (unsigned long long)dr_whole, (unsigned long long)dr_proved);
+    CHECK(dr_diff == 0);
+    CHECK(dr_flag == 0);
+    CHECK(dr_cov == 0);
+    CHECK(dr_direct > 400);
+#if defined(__arm__)
+    CHECK(dr_proved > 10000);
+    CHECK(dr_proved <= dr_whole);
+#endif
 }
 
 static void suite_packed(void) {
@@ -2686,6 +2756,7 @@ void suite_run(void) {
     r3d_test_close(envS);
     r3d_test_close(envD);
     r3d_test_close(env);
+    r3df_cuts &= ~R3DF_CUT_SOLID; /* (the last frame's: the walkers' own tests compare the line ranges alone) */
     if (parts_on(8)) {
         kernels();
         spw_tests();
