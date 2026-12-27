@@ -62,6 +62,9 @@ static TPL_FN const jit_tpl_t *tpl_find(interp_cpu_t *st, const interp_blk_t *b,
         const jit_tpl_t *t = (const jit_tpl_t *) (const void *) (jit_tpl_index + (int32_t) x[1] / 4);
         uint32_t i = 1;
         if (!(nds_jit_sdk & t->bit) || 4u * t->nwatch > room || b->lit_off + b->lit_len > 4u * t->nwatch) continue;
+        if (t->nwatch > 1 && (interp_g_rhost(st, b->pc + 4u) != b->host + 4u ||
+                              interp_g_rhost(st, b->pc + 4u * t->nwatch - 4u) != b->host + 4u * t->nwatch - 4u))
+            continue;
         for (; i < t->nguest; i++) {
             uint32_t w = t->w[i];
             if (w == TG_ANY) continue;

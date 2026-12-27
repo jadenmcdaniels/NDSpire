@@ -19,6 +19,216 @@
     .section .coldend, "ax", %progbits
     .balign 4
 
+@ ---- fast ARM loop for MIi_CpuSend32 (jit_tpl_gxsend_arm) ----
+@ uint32_t jit_tpl_gxsend_arm(interp_cpu_t *st, const uint32_t *p, uint32_t bytes, uint32_t guest)
+@ Hot fast path is packed into ~12 contiguous 32-byte cache lines; cold gxPending and slow-word paths lie after .Lgx_ret.
+@ Offsets of interp_cpu_t::core, Gpu3D fields, and Entry are verified by static_assert in jit_tpl_dev.cpp.
+    .balign 32
+    .global jit_tpl_gxsend_arm
+    .type jit_tpl_gxsend_arm, %function
+jit_tpl_gxsend_arm:
+    push  {r4-r11, lr}
+    mov   r3, r3, lsl #18
+    mov   r3, r3, lsr #18          @ guest & 0x3FFF
+    rsb   r3, r3, #0x4000          @ 0x4000 - (guest & 0x3FFF)
+    add   r2, r2, #3
+    mov   r2, r2, lsr #2           @ n = (bytes + 3) >> 2
+    cmp   r2, r3, lsr #2           @ page = (0x4000 - (guest & 0x3FFF)) >> 2
+    movhi r2, r3, lsr #2
+    sub   sp, sp, #24
+    ldr   r3, [r0, #140]           @ st->core (verified by static_assert)
+    ldr   r9, .Lgx_gstate_off
+    add   r5, r1, r2, lsl #2       @ end = p + n
+    str   r0, [sp, #0]             @ st
+    add   r9, r3, r9               @ g_state = &core->gpu3D.state
+    str   r1, [sp, #4]             @ p
+    str   r9, [sp, #8]             @ g_state
+    mov   r4, r1                   @ q = p
+    ldr   r6, [r0, #JO_BUDGET]     @ bud
+.Lgx_top:
+    cmp   r6, #0
+    blt   .Lgx_slow
+    ldr   r9, [sp, #8]             @ g_state
+    ldrb  r0, [r9, #13]            @ geomFlags
+    ldrb  r1, [r9, #-134]          @ gxqOpen
+    tst   r0, #1
+    cmpeq r1, #0
+    bne   .Lgx_slow
+    ldr   r0, .Lgx_prof
+    ldr   r0, [r0]
+    cmp   r0, #0
+    bne   .Lgx_slow
+    ldr   r0, [r9, #0]             @ state
+    ldr   r7, [r9, #28]            @ fifo.count
+    ldr   r8, [r9, #32]            @ pipeSize
+    cmp   r0, #0
+    beq   .Lgx_slow
+    cmp   r7, r8
+    bls   .Lgx_slow                @ fifo.count <= pipeSize
+    ldrb  r0, [r9, #-135]          @ gxPending
+    mov   r1, #256                 @ qlim + 1 = 256
+    cmp   r0, #0
+    bne   .Lgx_pending
+.Lgx_setup:
+    add   r8, r8, r1               @ slim = pipeSize + qlim + 1
+    cmp   r8, #512
+    movhs r8, #512
+    ldr   r0, [r9, #24]            @ h = fifo.head
+    ldr   r10, [r9, #16]           @ buf = fifo.buf
+    ldr   r11, [r9, #20]           @ cap = fifo.cap
+    add   r7, r0, r7               @ idx = h + count
+    add   r8, r0, r8               @ ilim = h + slim
+    sub   r11, r11, #1             @ capm = cap - 1
+    str   r4, [sp, #12]            @ q0
+    str   r7, [sp, #16]            @ idx0
+    str   r0, [sp, #20]            @ h
+    ldrb  r0, [r9, #12]            @ cnt = gxFifoCount
+    ldr   r9, [r9, #4]             @ packed = gxFifo
+    ldr   r3, .Lgx_pcounts
+    and   r1, r9, #0xFF            @ cmd = packed & 0xFF
+    cmp   r1, #0x12
+    cmpne r1, #0x70
+    movhs ip, #0
+    ldrblo ip, [r3, r1]            @ pc = fastCounts[cmd]
+    subs  r2, ip, r0               @ rem = pc - cnt
+    movle r2, #0
+.Lgx_loop:
+    cmp   r4, r5                   @ q == end?
+    beq   .Lgx_flush
+    cmp   r6, #0                   @ bud < 0?
+    blt   .Lgx_flush
+    cmp   r7, r8                   @ idx >= ilim?
+    bhs   .Lgx_flush
+    ldr   r0, [r4]                 @ w = *q
+    subs  r2, r2, #1               @ rem--
+    ble   .Lgx_not_mid
+    and   lr, r7, r11              @ idx & capm
+    add   lr, r10, lr, lsl #3      @ &buf[idx & capm]
+    strb  r1, [lr]                 @ e.command = cmd
+    str   r0, [lr, #4]             @ e.param = w
+    add   r7, r7, #1               @ idx++
+    add   r4, r4, #4               @ q++
+    sub   r6, r6, #7               @ bud -= 7
+    b     .Lgx_loop
+.Lgx_not_mid:
+    bne   .Lgx_cmd                 @ rem was 0 (now -1)
+    movs  r2, r9, lsr #8           @ next = packed >> 8
+    beq   .Lgx_push_last
+    and   lr, r2, #0xFF
+    ldrb  lr, [r3, lr]             @ paramCounts[next & 0xFF]
+    cmp   lr, #0
+    moveq r2, #1                   @ restore rem = 1 before flush
+    beq   .Lgx_flush
+.Lgx_push_last:
+    and   lr, r7, r11
+    add   lr, r10, lr, lsl #3
+    strb  r1, [lr]
+    str   r0, [lr, #4]
+    add   r7, r7, #1
+    add   r4, r4, #4
+    sub   r6, r6, #7
+    mov   r9, r2                   @ packed = next
+    and   r1, r9, #0xFF
+    cmp   r1, #0x12
+    cmpne r1, #0x70
+    movhs r2, #0
+    ldrblo r2, [r3, r1]
+    mov   ip, r2                   @ pc = rem
+    b     .Lgx_loop
+.Lgx_cmd:
+    mov   r2, #0                   @ restore rem = 0
+    cmp   r9, #0                   @ packed == 0?
+    bne   .Lgx_flush
+    and   r1, r0, #0xFF            @ c0 = w & 0xFF
+    ldrb  lr, [r3, r1]             @ p0 = paramCounts[c0]
+    cmp   lr, #0
+    beq   .Lgx_flush
+    mov   r9, r0                   @ packed = w
+    cmp   r1, #0x12
+    cmpne r1, #0x70
+    movhs r2, #0
+    movlo r2, lr
+    mov   ip, r2                   @ pc = rem
+    add   r4, r4, #4
+    sub   r6, r6, #7
+    b     .Lgx_loop
+.Lgx_flush:
+    ldr   r0, [sp, #12]            @ q0
+    cmp   r4, r0
+    beq   .Lgx_slow
+    ldr   r3, [sp, #8]             @ g_state
+    sub   r0, ip, r2               @ gxFifoCount = pc - rem
+    str   r9, [r3, #4]             @ g.gxFifo = packed
+    strb  r0, [r3, #12]            @ g.gxFifoCount
+    ldr   r0, [sp, #16]            @ idx0
+    cmp   r7, r0
+    beq   .Lgx_chk_done
+    ldr   r0, [sp, #20]            @ h
+    ldr   r1, [r3, #32]            @ pipeSize
+    sub   r0, r7, r0               @ nsz = idx - h
+    str   r0, [r3, #28]            @ g.fifo.count
+    sub   r0, r0, r1               @ qd = nsz - pipeSize
+    ldr   r1, [r3, #8]             @ stat = g.gxStat
+    bic   r1, r1, #0x05F00000      @ clear bits 26, 24..20
+    bic   r1, r1, #0x000F0000      @ clear bits 19..16
+    orr   r1, r1, r0, lsl #16
+    cmp   r0, #128
+    bichs r1, r1, #0x02000000      @ clear BIT(25) if qd >= 128
+    str   r1, [r3, #8]             @ g.gxStat
+.Lgx_chk_done:
+    cmp   r4, r5
+    beq   .Lgx_fast_done
+    cmp   r6, #0
+    bge   .Lgx_slow
+.Lgx_fast_done:
+    ldr   r0, [sp, #0]             @ st
+    ldr   r1, [r0, #JO_LIM]
+    ldr   r2, [r0, #JO_GCYCLES]
+    sub   r1, r1, r6               @ lim - bud
+    sub   r1, r1, #5               @ lim - (bud + 7) + 3 - 1
+    str   r1, [r2]
+    str   r6, [r0, #JO_BUDGET]
+.Lgx_ret:
+    ldr   r1, [r4, #-4]            @ last word
+    ldr   r2, [sp, #4]             @ p
+    str   r1, [r0, #8]             @ st->r[2]
+    sub   r0, r4, r2
+    mov   r0, r0, lsr #2
+    add   sp, sp, #24
+    pop   {r4-r11, pc}
+@ cold paths (after .Lgx_ret so hot path stays contiguous)
+.Lgx_pending:
+    ldrb  r0, [r9, #-136]          @ gxFast
+    mov   r1, #191                 @ qlim + 1 = 191
+    cmp   r0, #1
+    beq   .Lgx_slow
+    ldr   r0, [r9, #8]             @ gxStat
+    tst   r0, #0xC0000000
+    beq   .Lgx_setup
+    ldr   r0, [sp, #0]             @ st
+    ldr   r0, [r0, #JO_IEP]
+    ldr   r0, [r0]                 @ readIe(0)
+    tst   r0, #0x00200000          @ BIT(21)
+    beq   .Lgx_setup
+.Lgx_slow:
+    ldr   r0, [sp, #0]             @ st
+    ldr   r1, [r4], #4             @ w = *q++
+    str   r6, [r0, #JO_BUDGET]
+    bl    jit_tpl_gxsend_slow
+    ldr   r0, [sp, #0]             @ st
+    ldr   r6, [r0, #JO_BUDGET]
+    cmp   r4, r5
+    beq   .Lgx_ret
+    cmp   r6, #0
+    bge   .Lgx_top
+    b     .Lgx_ret
+.Lgx_gstate_off:
+    .word 0x000F21A8
+.Lgx_prof:
+    .word prof_clock
+.Lgx_pcounts:
+    .word _ZN5Gpu3D11paramCountsE
+
 @ an entry: {guest words compared, words watched, host words, JSDK_* bit, TF_*, 0} as halfwords, the guest words, the host
 .macro TPL name, bit, flags, watch=0
     .global jit_tplw_\name
@@ -220,7 +430,7 @@ jit_tplw_\name:
     mov   r5, r4
     mov   r6, r1
     IMEA  r7
-    MASKRET or, 0, 6, 8, 13
+    MASKRET or, 0, 5, 8, 13
     ENDT  ie_or_a
     TPL   ie_andn_a, 1, TF_DEV
     .word 0xE59FC024, 0xE3A02000, 0xE1DC30B0, 0xE1E01000, 0xE1CC20B0, 0xE59C0008, 0xE0001001, 0xE58C1008
@@ -242,7 +452,7 @@ jit_tplw_\name:
     mov   r5, r4
     mov   r6, r1
     IMEA  r7
-    MASKRET set, 0, 5, 7, 12
+    MASKRET set, 0, 4, 7, 12
     ENDT  ie_set_a
     TPL   if_ack_a, 1, TF_DEV
     .word 0xE59F3020, 0xE3A01000, 0xE1D320B0, 0xE1C310B0, 0xE593100C, 0xE583000C, 0xE1D300B0, 0xE1A00001
@@ -252,7 +462,7 @@ jit_tplw_\name:
     mov   r5, r4
     mov   r6, r1
     IMEA  r7
-    MASKRET set, 8, 5, 7, 12
+    MASKRET set, 8, 4, 7, 12
     ENDT  if_ack_a
 @ layout B (New Super Mario Bros., Mario Kart DS and four more): REG's address in a second literal
     TPL   ie_or_b, 1, TF_DEV
@@ -265,7 +475,7 @@ jit_tplw_\name:
     mov   r5, r4
     str   r0, [r11, #48]
     add   r6, r0, #8
-    MASKRET or, 0, 7, 9, 14
+    MASKRET or, 0, 6, 9, 14
     ENDT  ie_or_b
     TPL   ie_set_b, 1, TF_DEV
     .word 0xE59FC024, 0xE3A01000, 0xE1DC30B0, 0xE59F201C, 0xE1CC10B0, 0xE5921000, 0xE5820000, 0xE1DC00B0
@@ -277,7 +487,7 @@ jit_tplw_\name:
     mov   r5, r4
     str   r0, [r11, #48]
     add   r6, r0, #8
-    MASKRET set, 0, 6, 8, 13
+    MASKRET set, 0, 5, 8, 13
     ENDT  ie_set_b
     TPL   if_ack_b, 1, TF_DEV
     .word 0xE59FC024, 0xE3A01000, 0xE1DC30B0, 0xE59F201C, 0xE1CC10B0, 0xE5921000, 0xE5820000, 0xE1DC00B0
@@ -289,7 +499,7 @@ jit_tplw_\name:
     mov   r5, r4
     str   r0, [r11, #48]
     add   r6, r0, #12
-    MASKRET set, 8, 6, 8, 13
+    MASKRET set, 8, 5, 8, 13
     ENDT  if_ack_b
 @ layout B's OS_DisableIrqMask saves lr, though it calls nothing: the word it pushes stays in memory below sp
     TPL   ie_andn_b, 1, TF_DEV
@@ -312,7 +522,7 @@ jit_tplw_\name:
     str   r10, [r1, r0]
     add   r6, r6, #8
     mov   r7, #0
-    MASKRET andn, 0, 11, 12, 20
+    MASKRET andn, 0, 10, 12, 20
     ENDT  ie_andn_b
 
 @ ---- OS_DisableInterrupts, OS_RestoreInterrupts (JSDK_CPSR) ----
@@ -566,12 +776,14 @@ jit_tplw_\name:
     addne ip, ip, #1
     subs  r1, r1, #2
     bne   4b
+    cmp   ip, #0
+    beq   5f
     ldr   r0, 3f                   @ the engine's count of changes (g2d's sprite lists)
     and   r2, r5, #0x400
     ldr   r1, [r0, r2, lsr #8]!
     add   r1, r1, ip
-    ldr   r12, [r11, #JO_BUDGET]
     str   r1, [r0]
+5:  ldr   r12, [r11, #JO_BUDGET]
     str   r6, [r11, #48]           @ ip = the size
     msr   cpsr_f, r3
     cmp   r6, r6                   @ (its last cmp ip, r2)
@@ -684,8 +896,11 @@ jit_tplw_\name:
     beq   9f
     tst   r2, #0x80
     cmpne r1, #0
-    ldr   r2, [r11, #JO_IEP]
     beq   9f
+    STACK 4
+    add   r2, r1, r0
+    str   r2, [r11, #JO_ARG]       @ host &(sp - 4)
+    ldr   r2, [r11, #JO_IEP]
     ldr   r0, [r2]
     ldr   r1, [r2, #8]
     ands  r0, r0, r1               @ the requests
@@ -693,22 +908,24 @@ jit_tplw_\name:
     beq   9f
     tst   r0, r1
     bne   20f                      @ more than one
-21: clz   r0, r0
+21: mov   lr, r0                   @ lowest set bit (1 << i)
+    clz   r0, r0
     ldr   r1, 3f
     rsb   r0, r0, #31
     add   r0, r1, r0, lsl #2       @ the handler's word
     WORDPAGE r0, 1, r2, r1
-    ldr   r2, [r1, r0]
-    str   r2, [r11, #JO_ARG]
-    STACK 4
-    str   r10, [r1, r0]
+    add   r0, r1, r0               @ host &table[i]
+    ldr   r1, [r11, #JO_ARG]       @ host &(sp - 4)
+    cmp   r0, r1
+    beq   9f                       @ (never: [sp - 4] aliases &table[i])
+    ldr   r4, [r0]                 @ r0 = the handler (all checks passed; r4-r7 free)
+    ldr   r0, [r11, #52]
+    sub   r0, r0, #4
+    str   r10, [r1]
     str   r0, [r11, #52]
     ldr   r2, [r11, #JO_IEP]
-    ldr   r0, [r2]
+    mov   r0, lr                   @ the lowest bit
     ldr   r6, [r2, #8]             @ r2 = IF as it was
-    and   r0, r0, r6
-    rsb   r1, r0, #0
-    and   r0, r0, r1               @ the lowest
     tst   r0, #0x200000
     bic   lr, r6, r0
     bne   8f
@@ -716,7 +933,6 @@ jit_tplw_\name:
     GTIME r1, r2, 23
 4:  clz   r5, r0
     mov   r1, #0x04000000
-    ldr   r4, [r11, #JO_ARG]       @ r0 = the handler
     orr   r1, r1, #0x210
     mov   r7, #0x80000000          @ r3
     str   r1, [r11, #48]           @ ip
@@ -731,14 +947,14 @@ jit_tplw_\name:
 5:  .word TH_ADDR | TK_GXPENDING
 6:  .word TH_ADDR | TK_GXQOPEN
 7:  .word TH_ADDR | TK_GXSTAT
-8:  GXWAIT r4, r5, b                @ GXFIFO's: as in MASKIF
-    ldreq r4, 7b
+8:  GXWAIT r5, r7, b                @ GXFIFO's: as in MASKIF
+    ldreq r5, 7b
     bne   10f
-    ldr   r4, [r4]
-    cmp   r4, #0xC0000000
-    and   r4, r4, r4, lsr #5
+    ldr   r5, [r5]
+    cmp   r5, #0xC0000000
+    and   r5, r5, r5, lsr #5
     bcs   10f
-    tst   r4, #0x06000000
+    tst   r5, #0x06000000
     orrne lr, lr, #0x200000
     b     2b
 10: mov   r7, r0
@@ -771,18 +987,34 @@ jit_tplw_\name:
     .word 0xE59FC118, 0xE1DC10B0, 0xE3510000, 0x0A000000, 0xEA000000, 0xE49DF004
     HOST  irqend_a
     mrs   r3, cpsr
+    ldr   lr, [r11, #JO_TLB]
     ldr   r0, 1f
-    WORDPAGE r0, 1, r2, r1
+    mov   r2, r0, lsr #14
+    ldr   r1, [lr, r2, lsl #2]
+    tst   r0, #3
+    tsteq r1, #1
+    bne   9f
+    bic   r1, r1, #7
     ldr   r0, [r1, r0]
     cmp   r0, #0
     ldr   r0, 2f
     bne   9f
-    WORDPAGE r0, 1, r2, r1
+    mov   r2, r0, lsr #14
+    ldr   r1, [lr, r2, lsl #2]
+    tst   r0, #3
+    tsteq r1, #1
+    bne   9f
+    bic   r1, r1, #7
     ldrh  r2, [r1, r0]
     ldr   r0, [r11, #52]
     cmp   r2, #0
     bne   9f
-    WORDPAGE r0, 1, r2, r1
+    mov   r2, r0, lsr #14
+    ldr   r1, [lr, r2, lsl #2]
+    tst   r0, #3
+    tsteq r1, #1
+    bne   9f
+    bic   r1, r1, #7
     ldr   r1, [r1, r0]             @ the return address
     ldr   r2, 2f
     add   r0, r0, #4
@@ -804,8 +1036,8 @@ jit_tplw_\name:
 @ ---- MIi_CpuSend32's loop with the word stage closed (JSDK_GXSEND) ----
 @     while (r0 < ip) { r2 = *r0++; *GXFIFO = r2; }
 @ jit_emit.c jit_send_emit does it where the engine records (the stage: Platinum); a game that draws every frame has none
-@ (Mario Kart DS, New Super Mario Bros.). jit_tpl_gxsend gives the engine the words, in one run when nothing can come of
-@ any of them before the run ends, else one by one at their own times. The block is the loop's head: with the budget used
+@ (Mario Kart DS, New Super Mario Bros.). jit_tpl_gxsend_arm handles common ring pushes and command words in a
+@ register-resident ARM loop and falls back to jit_tpl_gxsend_slow on slow/draining/skipping words. The block is the loop's head: with the budget used
 @ up the slice ends there, as at the loop's blt.
     TPL   gxsend, 128, TF_DEV
     .word 0xE150000C, 0xB8B00004, 0xB5812000, 0xBAFFFFFB, 0xE12FFF1E

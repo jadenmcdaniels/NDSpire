@@ -236,12 +236,11 @@ flowchart TD
   NDSpire 1.0. It gives `0.30 ms` on Platinum, `0.17` on the walk, `0.29` on NSMB and `1.7` on MKDS, and is in every baseline.
 
 #### W2.2 — Remaining Native SDK Routines (Done: [EXP-0117](experiments/EXP-0117-native-sdk-routines.md))
-- **Estimated `0.4–0.8 ms/frame` on Platinum, measured `-0.59 ms`.** Whole NitroSDK routines as templates in the translated code
+- **Estimated `0.4–0.8 ms/frame` on Platinum, measured `-0.61 / -0.58 ms`.** Whole NitroSDK routines as templates in the translated code
   (`src/core/jit/jit_tpl_arm.S`, `sdkleaf=` bits 8 to 256): `OS_DisableInterrupts` / `OS_RestoreInterrupts`, `MI_DmaSetParams`,
-  `MIi_CpuCopy16` to OAM, `OS_SetIrqFunction` / `OS_GetIrqFunction`, the interrupt handler and its return, and the GXFIFO send
-  loop without a stage.
-- **Measured, model, layouts 0 / 1:** `platinum` `-0.59 / -0.57`, `plat-walk-long` `-0.61 / -0.59`, `plat-door` `-0.59 / -0.57`, `mkds` `-0.83 / -0.76`, `nsmb-intro`
-  `-1.07 / -1.08`, `nsmb` `-0.08 / -0.07` (inside its band); none of 28 scenes slower past its band; pictures, sound and save states exact.
+  `MIi_CpuCopy16` to OAM, `OS_SetIrqFunction` / `OS_GetIrqFunction`, the interrupt handler and its return, and a compact ARM fast loop (`jit_tpl_gxsend_arm`) for the GXFIFO send loop without a stage.
+- **Measured, model, layouts 0 / 1:** `platinum` `-0.61 / -0.58`, `plat-walk-long` `-0.63 / -0.60`, `plat-door` `-0.56 / -0.56`, `mkds` `-1.34 / -1.39`, `nsmb` `-0.17 / -0.18`, `nsmb-intro`
+  `-1.07 / -1.08`; 13 of 28 scenes faster past their band at both layouts, none slower past its band; pictures, sound and save states exact.
 - **No routine alone gives more than `0.15 ms` on Platinum.** Sized one by one they look too small; built together they are the estimate.
 - **The OAM store thunk was already shipped** (`jit_tk_w_oam16`, since NDSpire 1.0): no OAM access reaches the C path.
 - **What limits it is the instruction cache:** larger templates with fewer instructions were slower. `NNS_G3dGeBufferOP_N3`, and the handler and
@@ -345,7 +344,7 @@ Done: **W1.2** ([EXP-0114](experiments/EXP-0114-geometry-kernels.md)), then the 
 | [EXP-0086](experiments/EXP-0086-band-pipe.md) | r3d/g2d | Direct SRAM→screen emit: **shipped** in `EXP-0113` (`-0.62..-0.67 ms` Platinum at `turn=0`, `-0.18..-0.25` at `turn=1`) | Old full-band pipe failed; reframed | Done |
 | [EXP-0088](experiments/EXP-0088-core-stack-in-sram.md) | sram | Core stack's top page in SRAM: **already shipped** since NDSpire 1.0 (`core_stack.h`) | Listed in error; already in `main` | Done |
 | [EXP-0094](experiments/EXP-0094-tile-depth-groups.md) / [0095](experiments/EXP-0095-indexed-texture-rows.md) | r3d | Tile depth groups / indexed texture rows (`~0.12 ms` each) | Link-shift guard before `.palext` | W2.3 |
-| [EXP-0102](experiments/EXP-0102-sdk-routines-first-count.md) | jit | Unbuilt SDK routines: **shipped** in `EXP-0117` (`-0.59 ms` Platinum, `-0.83` MKDS) | `2.0 ms` bar | Done |
+| [EXP-0102](experiments/EXP-0102-sdk-routines-first-count.md) | jit | Unbuilt SDK routines: **shipped** in `EXP-0117` (`-0.61 ms` Platinum, `-1.34` MKDS, `-0.17` NSMB) | `2.0 ms` bar | Done |
 | [EXP-0103](experiments/EXP-0103-guest-mmu-count.md) | jit | Guest MMU `0.59–0.74 ms` Plat, **`1.30` NSMB, `1.87` MKDS** | `1.5 ms` bar + freeze risk | W3.2 |
 | [EXP-0105](experiments/EXP-0105-view-store-cost.md) / [0106](experiments/EXP-0106-view-picture-match.md) | r3d | **`-1.44 ms`** walk polygon match + `~30–34%` cheaper encode | `2.0 ms` bar + 5 ms raw rebuild | W1.4 |
 | [EXP-0107](experiments/EXP-0107-twinleaf-missing-ms.md) | r3d | Shifted-frame 3D (`Idea 7b`, `~3–5+ ms` ceiling scrolling) | `3.0 ms` bar + broken `dz == 0` check | W3.1 |

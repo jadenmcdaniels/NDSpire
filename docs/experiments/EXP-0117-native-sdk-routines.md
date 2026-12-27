@@ -7,7 +7,7 @@ date: 2026-12-26
 branch: sdk-w22
 bar: "past the scene's noise band at two layouts, no scene slower past its band, pictures, sound and save states exact"
 predicted: "0.4 to 0.8 ms a frame on Platinum (ROADMAP W2.2)"
-result: "layouts 0 / 1: platinum -0.59 / -0.57 ms (turn=1 -0.60 / -0.57), plat-walk-long -0.61 / -0.59 (turn=1 -0.61 / -0.59), plat-door -0.59 / -0.57, plat-bag -0.13 / -0.12, mkds -0.83 / -0.76, nsmb-intro -1.07 / -1.08, nsmb-intro2 -0.33 / -0.33, nsmb-boot -0.15 / -0.13, nsmb -0.08 / -0.07 inside its band; none of 28 scenes slower past its band; pictures, sound and save states exact. OAM thunk already shipped; GeBufferOP and the other layouts of the handler and the DMA set-up built and dropped"
+result: "layouts 0 / 1: platinum -0.61 / -0.58 ms (turn=1 -0.61 / -0.58), plat-walk-long -0.63 / -0.60 (turn=1 -0.63 / -0.60), plat-door -0.56 / -0.56, plat-bag -0.13 / -0.12, mkds -1.34 / -1.39, nsmb -0.17 / -0.18, nsmb-intro -1.07 / -1.08, nsmb-intro2 -0.33 / -0.33, nsmb-boot -0.15 / -0.13; 13 of 28 scenes faster past their band at both layouts, none slower past its band; pictures, sound and save states exact. OAM thunk already shipped; GeBufferOP and the other layouts of the handler and the DMA set-up built and dropped"
 ---
 
 Roadmap step W2.2: the SDK routines that [EXP-0102](EXP-0102-sdk-routines-first-count.md) had counted and not built, and the
@@ -21,19 +21,19 @@ Model ms a frame, shipped settings, `PGO=1`, `main` at `aa54757`, `LAYOUT_SEED` 
 
 | Scene | main | new | layout 0 | layout 1 | band |
 |---|---:|---:|---:|---:|---:|
-| mkds | 94.757 / 95.080 | 93.926 / 94.318 | **-0.831** | **-0.762** | 0.363 |
-| nsmb | 24.759 / 24.830 | 24.675 / 24.757 | -0.084 | -0.073 | 0.156 |
-| platinum | 23.405 / 23.374 | 22.811 / 22.801 | **-0.594** | **-0.573** | 0.086 |
-| plat-walk-long | 17.383 / 17.382 | 16.773 / 16.787 | **-0.610** | **-0.595** | 0.077 |
-| nsmb-map | 92.574 / 92.588 | 92.261 / 92.304 | **-0.313** | -0.284 | 0.301 |
+| mkds | 94.757 / 95.080 | 93.415 / 93.687 | **-1.342** | **-1.393** | 0.363 |
+| nsmb | 24.759 / 24.830 | 24.586 / 24.655 | **-0.173** | **-0.175** | 0.156 |
+| platinum | 23.405 / 23.374 | 22.792 / 22.795 | **-0.613** | **-0.579** | 0.086 |
+| plat-walk-long | 17.383 / 17.382 | 16.756 / 16.778 | **-0.627** | **-0.604** | 0.077 |
+| nsmb-map | 92.574 / 92.588 | 92.266 / 92.301 | **-0.308** | -0.287 | 0.301 |
 | mkds-menu-L3 | 11.395 / 11.411 | 11.341 / 11.360 | **-0.054** | **-0.051** | 0.050 |
-| plat-bag | 8.201 / 8.185 | 8.071 / 8.060 | **-0.130** | **-0.125** | 0.030 |
-| plat-door | 14.574 / 14.592 | 13.988 / 14.022 | **-0.586** | **-0.570** | 0.074 |
-| nsmb-intro | 98.091 / 98.076 | 97.023 / 96.994 | **-1.068** | **-1.082** | 0.512 |
-| nsmb-intro2 | 50.602 / 50.755 | 50.273 / 50.427 | **-0.329** | **-0.328** | 0.190 |
-| mkds-boot | 16.840 / 16.820 | 16.649 / 16.724 | -0.191 | -0.096 | 0.309 |
-| nsmb-boot | 31.416 / 31.483 | 31.263 / 31.350 | **-0.153** | **-0.133** | 0.079 |
-| platinum-boot | 13.045 / 13.122 | 12.905 / 13.022 | -0.140 | -0.100 | 0.428 |
+| plat-bag | 8.201 / 8.185 | 8.071 / 8.064 | **-0.130** | **-0.121** | 0.030 |
+| plat-door | 14.574 / 14.592 | 14.011 / 14.035 | **-0.563** | **-0.557** | 0.074 |
+| nsmb-intro | 98.091 / 98.076 | 97.024 / 96.994 | **-1.067** | **-1.082** | 0.512 |
+| nsmb-intro2 | 50.602 / 50.755 | 50.273 / 50.430 | **-0.329** | **-0.325** | 0.190 |
+| mkds-boot | 16.840 / 16.820 | 16.652 / 16.723 | -0.188 | -0.097 | 0.309 |
+| nsmb-boot | 31.416 / 31.483 | 31.262 / 31.351 | **-0.154** | **-0.132** | 0.079 |
+| platinum-boot | 13.045 / 13.122 | 12.909 / 13.030 | -0.136 | -0.092 | 0.428 |
 | rockwrestler | 127.284 / 124.575 | 127.010 / 123.970 | -0.274 | -0.605 | 15.180 |
 | jamclown | 107.412 / 106.567 | 107.398 / 106.560 | -0.014 | -0.007 | 0.431 |
 | delve | 88.905 / 89.004 | 88.799 / 88.868 | -0.106 | -0.136 | 0.367 |
@@ -42,15 +42,15 @@ Model ms a frame, shipped settings, `PGO=1`, `main` at `aa54757`, `LAYOUT_SEED` 
 | nmap | 16.550 / 16.497 | 16.543 / 16.441 | -0.007 | -0.056 | 0.602 |
 | minecraftds | 35.929 / 35.743 | 36.029 / 35.829 | +0.100 | +0.086 | 0.109 |
 | traffic_escape | 14.490 / 14.505 | 14.446 / 14.459 | -0.044 | -0.046 | 0.053 |
-| cvdos | 37.483 / 37.665 | 37.374 / 37.391 | -0.109 | **-0.274** | 0.209 |
-| zeldaph | 136.041 / 136.622 | 135.782 / 136.384 | -0.259 | -0.238 | 0.742 |
-| mph | 47.886 / 48.226 | 47.795 / 48.099 | -0.091 | -0.127 | 0.272 |
-| sm64ds | 89.286 / 92.222 | 89.209 / 92.197 | -0.077 | -0.025 | 2.943 |
-| acww | 67.536 / 67.511 | 66.702 / 66.736 | **-0.834** | **-0.775** | 0.359 |
-| platinum-t1 | 24.820 / 24.789 | 24.222 / 24.214 | **-0.598** | **-0.575** | 0.086 |
-| plat-walk-long-t1 | 18.873 / 18.871 | 18.264 / 18.276 | **-0.609** | **-0.595** | 0.077 |
+| cvdos | 37.483 / 37.665 | 37.375 / 37.390 | -0.108 | **-0.275** | 0.209 |
+| zeldaph | 136.041 / 136.622 | 135.779 / 136.382 | -0.262 | -0.240 | 0.742 |
+| mph | 47.886 / 48.226 | 47.799 / 48.098 | -0.087 | -0.128 | 0.272 |
+| sm64ds | 89.286 / 92.222 | 89.210 / 92.198 | -0.076 | -0.024 | 2.943 |
+| acww | 67.536 / 67.511 | 66.700 / 66.736 | **-0.836** | **-0.775** | 0.359 |
+| platinum-t1 | 24.820 / 24.789 | 24.207 / 24.210 | **-0.613** | **-0.579** | 0.086 |
+| plat-walk-long-t1 | 18.873 / 18.871 | 18.248 / 18.269 | **-0.625** | **-0.602** | 0.077 |
 
-12 of the 28 scenes are faster past their band at both layouts, and every scene of a commercial game is faster at both. None is slower past its band.
+13 of the 28 scenes are faster past their band at both layouts, and every scene of a commercial game is faster at both. None is slower past its band.
 The most any scene lost is 0.10 ms (`minecraftds`, band 0.109; see below).
 
 ### What each routine gives
@@ -64,9 +64,9 @@ library has another form of it, or none, and the bit does nothing there.
 | 16 `JSDK_DMA` | -0.07 | -0.08 | -0.11 | - | - |
 | 32 `JSDK_COPY` | -0.14 | -0.15 | -0.14 | - | - |
 | 64 `JSDK_IRQFN` | -0.05 | -0.06 | -0.07 | - | - |
-| 128 `JSDK_GXSEND` | - | - | - | -0.04 | -0.25 |
+| 128 `JSDK_GXSEND` | - | - | - | -0.13 | -0.76 |
 | 256 `JSDK_IRQH` | -0.10 | -0.12 | -0.12 | - | - |
-| all of them | -0.49 | -0.53 | -0.47 | -0.04 | -0.51 |
+| all of them | -0.49 | -0.53 | -0.47 | -0.12 | -1.03 |
 
 The parts do not add up to the whole: they share the I-cache. The rest of the difference to `main` is the routines of bit 1, templates
 as well now, and addresses (an argument more on the command line moves the heap: up to 0.05 ms).
@@ -108,7 +108,7 @@ nothing. Anything else goes on into the translation, so a template needs no slow
 | 16 `JSDK_DMA` | `MI_DmaSetParams` up to its call of `OS_RestoreInterrupts` | the leaf inlined, three register stores in one |
 | 32 `JSDK_COPY` | `MIi_CpuCopy16` to OAM | the loop, a thunk call a halfword |
 | 64 `JSDK_IRQFN` | `OS_SetIrqFunction`, `OS_GetIrqFunction` of the GXFIFO interrupt | the bit scan, 22 passes a call |
-| 128 `JSDK_GXSEND` | `MIi_CpuSend32` where no stage is open | the per-word address, page and block checks |
+| 128 `JSDK_GXSEND` | `MIi_CpuSend32` where no stage is open | the per-word checks and common ring/command pushes (`jit_tpl_gxsend_arm`) |
 | 256 `JSDK_IRQH` | `OS_IrqHandler` and its return | the bit loop, the table jump, the thread check |
 
 - **Time.** The cycles are constants of the routine, NooDS's own. `Core::globalCycles` gets the time of the last I/O access, and a slice
@@ -120,8 +120,7 @@ nothing. Anything else goes on into the translation, so a template needs no slow
   its words again whenever ARM9 code was dropped or the map changed.
 - **When it steps aside:** ARM7, Thumb, GBA mode, the store log of lockstep, a map over the I/O registers or OAM, code in WRAM that
   the ARM7 can have.
-- **The word sends.** Each word still goes to the engine by itself and at its own time. What is saved is all between two words: the page
-  lookup, the address check, the block and its check point.
+- **The word sends.** `jit_tpl_gxsend_arm` (`.coldend`, ~12 hot cache lines) handles common ring pushes and non-draining command words in a register-resident ARM loop, deferring `gxStat`/`fifo.count`/`globalCycles` writes to loop exit while keeping per-word `jit_budget` accounting exact, and falls back to `jit_tpl_gxsend_slow` (calling `Gpu3D::writeGxFifo`) for draining, skipping, zero-parameter, `MTX_POP`, test, or near-full words. That triples the `JSDK_GXSEND` win over word-by-word `writeGxFifo` calls (`-0.25` to `-0.76 ms` on `mkds`, `-0.04` to `-0.13 ms` on `nsmb`, pushing `nsmb` past its noise band at both layouts).
 - **Place.** All of it is in `.coldend`, behind the cold code. Every other symbol has `main`'s address in both links, or lies whole pages
   further on (but for five of the translator's own cold emitters and three small tables). `.bss` is unchanged, `.text` is 8 KB larger on the calculator and 12 KB in the model's link.
 - **Record addresses from r11.** The call of the C path held a record's address as a constant. It now adds to r11: mostly two words instead of
@@ -135,8 +134,9 @@ nothing. Anything else goes on into the translation, so a template needs no slow
 - **`NNS_G3dGeBufferOP_N3`, in all three layouts.** Platinum's cost 0.06 to 0.14 ms on its scenes, where the engine is often skipping or the stage
   full, so the template is paid for and declines; New Super Mario Bros.' cost 0.12. Mario Kart's gave 0.4 ms at first, but cost `acww` 0.45, and nothing
   was left of the gain once the sends went word by word.
-- **Sends as one run** (`writeGxFifoRun`), where nothing can come of any word before the run ends: 3 KB of code that is not in the cache. It cost `nsmb` 0.15 ms
-  and gave Mario Kart 0.1 to 0.2, and it needed a proof that a single store at its own time does not.
+- **Sends as one run** (`writeGxFifoRun` in C++): 3 KB of code that is not in the cache. It cost `nsmb` 0.15 ms and gave Mario Kart 0.1 to 0.2. Packing only the common ring-push and command-word path into a ~12-cache-line ARM loop (`jit_tpl_gxsend_arm`) avoids the I-cache blow-up and gives `-0.76 ms` on `mkds` and `-0.13 ms` on `nsmb`.
+- **Inlining `MI_DmaSetParams`'s epilogue** (`OS_RestoreInterrupts` + `ldmfd`): ~85% of Platinum's `MI_DmaSetParams` calls trigger immediate/GXFIFO DMA at `startDelay = 1` (`r12 < 42`), so the extra ~150 B in SRAM evicted hot blocks and cost +0.04..0.05 ms on Platinum. Dropped.
+- **Making `ie_*`/`if_*`/`cpsr_res` fallback-free (`TF_ALL`) or shrinking `ie_andn_b`:** shifted promoted SRAM blocks and direct-mapped `scache` slots, costing +0.23 to +0.52 ms on `cvdos`, `acww`, and `nsmb-intro`. Dropped.
 - **Larger templates that decline less** (while the engine skips, across a page, on a short budget): fewer host instructions and more time. See below.
 - **The bit scans alone** (the first pass): an exact skip over the clear bits gave 0.02-0.03 ms. As a template of the whole routine it gives 0.06.
 - **The GXFIFO callback and the GX send start** (0.06 and 0.13 ms on `platinum`) are register work with little to remove.

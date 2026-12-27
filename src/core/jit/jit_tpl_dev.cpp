@@ -10,6 +10,8 @@ extern "C" {
 uint32_t jit_tpl_addr(interp_cpu_t *st, uint32_t k);
 int jit_tpl_guard(interp_cpu_t *st, uint32_t *v);
 uint32_t jit_tpl_gxsend(interp_cpu_t *st, const uint32_t *p, uint32_t bytes, uint32_t guest);
+uint32_t jit_tpl_gxsend_arm(interp_cpu_t *st, const uint32_t *p, uint32_t bytes, uint32_t guest);
+void jit_tpl_gxsend_slow(interp_cpu_t *st, uint32_t w);
 }
 #ifdef __arm__
 #define TPL_FN __attribute__((noinline, section(".coldend")))
@@ -23,8 +25,46 @@ struct JitTplDev {
     }
     static uint32_t *stat(Gpu3D &g) { return &g.gxStat; }
     static bool partial(Gpu3D &g) { return g.gxFifo || g.gxFifoCount; }   // (tests: a command has words to come)
+    static constexpr uint32_t gstate_off()
+    {
+#if !defined(GEOM_CHECK) && !defined(G3PROBE)
+        static_assert(offsetof(interp_cpu_t, core) == 140, "gxsend_arm st->core");
+        static_assert(offsetof(Gpu3D, gxFifo) == offsetof(Gpu3D, state) + 4, "gxsend_arm gxFifo");
+        static_assert(offsetof(Gpu3D, gxStat) == offsetof(Gpu3D, state) + 8, "gxsend_arm gxStat");
+        static_assert(offsetof(Gpu3D, gxFifoCount) == offsetof(Gpu3D, state) + 12, "gxsend_arm gxFifoCount");
+        static_assert(offsetof(Gpu3D, geomFlags) == offsetof(Gpu3D, state) + 13, "gxsend_arm geomFlags");
+        static_assert(offsetof(Gpu3D, fifo) + offsetof(GxRing, buf) == offsetof(Gpu3D, state) + 16, "gxsend_arm fifo.buf");
+        static_assert(offsetof(Gpu3D, fifo) + offsetof(GxRing, cap) == offsetof(Gpu3D, state) + 20, "gxsend_arm fifo.cap");
+        static_assert(offsetof(Gpu3D, fifo) + offsetof(GxRing, head) == offsetof(Gpu3D, state) + 24, "gxsend_arm fifo.head");
+        static_assert(offsetof(Gpu3D, fifo) + offsetof(GxRing, count) == offsetof(Gpu3D, state) + 28, "gxsend_arm fifo.count");
+        static_assert(offsetof(Gpu3D, pipeSize) == offsetof(Gpu3D, state) + 32, "gxsend_arm pipeSize");
+        static_assert(offsetof(Gpu3D, gxFast) == offsetof(Gpu3D, state) - 136, "gxsend_arm gxFast");
+        static_assert(offsetof(Gpu3D, gxPending) == offsetof(Gpu3D, state) - 135, "gxsend_arm gxPending");
+        static_assert(offsetof(Gpu3D, gxqOpen) == offsetof(Gpu3D, state) - 134, "gxsend_arm gxqOpen");
+        static_assert(sizeof(Entry) == 8 && offsetof(Entry, command) == 0 && offsetof(Entry, param) == 4, "gxsend_arm Entry");
+        static_assert(offsetof(Core, gpu3D) + offsetof(Gpu3D, state) == 0x000F21A8u, "gxsend_arm Core::gpu3D.state");
+#endif
+        return 0;
+    }
 };
 extern "C" const uint32_t jit_tpl_zero[];
+extern "C" TPL_FN void jit_tpl_gxsend_slow(interp_cpu_t *st, uint32_t w)
+{
+    enum { PASS = 7, STORE = 3 };
+    Core &c = *(Core *) st->core;
+    Gpu3D &g = c.gpu3D;
+    uint32_t lim = st->jit_lim;
+    int32_t bud = (int32_t) st->jit_budget;
+    c.globalCycles = lim - (uint32_t) bud + STORE - 1u;
+#ifdef GEOM_CHECK
+    g.writeGxFifo(0xFFFFFFFFu, w);
+#else
+    if (g.skipping()) g.writeGxFifo32(w); else g.writeGxFifo(0xFFFFFFFFu, w);
+#endif
+    uint32_t nlim = *st->ev < st->dl ? *st->ev : st->dl;
+    st->jit_budget = bud + (int32_t) (nlim - lim) - PASS;
+    st->jit_lim = nlim;
+}
 extern "C" TPL_FN uint32_t jit_tpl_addr(interp_cpu_t *st, uint32_t k)
 {
     Core &c = *(Core *) st->core;
@@ -41,7 +81,11 @@ extern "C" TPL_FN uint32_t jit_tpl_addr(interp_cpu_t *st, uint32_t k)
     case TK_OAM: p = c.memory.oam; break;
     case TK_OAMGEN: p = c.memory.oamGen; break;
     case TK_G2DDUE: p = &c.memory.g2dDue; break;
+#if !defined(GEOM_CHECK) && !defined(G3PROBE)
+    case TK_GXSEND: (void) JitTplDev::gstate_off(); p = (const void *) jit_tpl_gxsend_arm; break;
+#else
     case TK_GXSEND: p = (const void *) jit_tpl_gxsend; break;
+#endif
     case TK_IRQ_CHECK: p = (const void *) interp_g_irq_check; break;
     case TK_W_IME: case TK_W_IE: case TK_W_IF: {
         uint32_t f[3];
@@ -52,31 +96,21 @@ extern "C" TPL_FN uint32_t jit_tpl_addr(interp_cpu_t *st, uint32_t k)
     return (uint32_t) (uintptr_t) p;
 }
 
-// MIi_CpuSend32's loop at its head: up to `bytes` from the host address p (guest address `guest`: no further than its
-// 16 KB page), 7 cycles a word, each stored 3 cycles into its pass. Goes on while the budget is not negative (the blt of
-// each pass is a check point). Returns the words taken; the budget in st->jit_budget, the last word in st->r[2].
-// (Not in one run of writeGxFifoRun: most sends are under 16 words, and its 3 KB are not in the cache: EXP-0117)
+#if defined(GEOM_CHECK) || defined(G3PROBE)
 extern "C" TPL_FN uint32_t jit_tpl_gxsend(interp_cpu_t *st, const uint32_t *p, uint32_t bytes, uint32_t guest)
 {
-    enum { PASS = 7, STORE = 3 };
-    Core &c = *(Core *) st->core;
-    Gpu3D &g = c.gpu3D;
-    int32_t bud = (int32_t) st->jit_budget;
-    uint32_t n = (bytes + 3) >> 2, page = (0x4000 - (guest & 0x3FFF)) >> 2, w;
+    uint32_t n = (bytes + 3u) >> 2, page = (0x4000u - (guest & 0x3FFFu)) >> 2;
     if (n > page) n = page;
     const uint32_t *q = p, *end = p + n;
+    uint32_t w;
     do {
         w = *q++;
-        c.globalCycles = st->jit_lim - (uint32_t) bud + STORE - 1;
-        if (g.skipping()) g.writeGxFifo32(w); else g.writeGxFifo(0xFFFFFFFFu, w);   // (jit_tk_w_gxfifo's)
-        uint32_t lim = *st->ev < st->dl ? *st->ev : st->dl;   // (the word may have scheduled)
-        bud += (int32_t) (lim - st->jit_lim) - PASS;
-        st->jit_lim = lim;
-    } while (q != end && bud >= 0);
-    st->jit_budget = bud;
+        jit_tpl_gxsend_slow(st, w);
+    } while (q != end && (int32_t) st->jit_budget >= 0);
     st->r[2] = w;
     return (uint32_t) (q - p);
 }
+#endif
 
 #if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)
 // tests (suite jit_tpl): OAM's change counts, whether a 2D line is due, the FIFO's batch and stage, the events (a hash of
