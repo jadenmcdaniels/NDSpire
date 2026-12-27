@@ -231,31 +231,45 @@
     str     r12, [sp, #36]
     b       4b
 99: ldr     pc, [sp, #52]
-    @ corrections of q by one: the increment was larger (rem >= den) or smaller (rem < 0)
+    @ corrections of q by one: the increment was larger (rem >= den) or smaller (rem < 0). m itself changes only when
+    @ this pixel or the next one would need another (r3df_arm.S P1W: half as many corrections, EXP-0118)
 5:  ldr     r12, [sp, #20]          @ dS
     ldr     lr, [sp, #24]           @ dTsc
     cmp     r2, #0
     blt     6f
 51: sub     r2, r2, r3              @ rem -= den
-    sub     r4, r4, r3              @ delta -= den + 2 dden
-    add     r4, r4, r5, lsl #1
+    add     r4, r4, r5              @ delta -= dden
     add     r7, r7, r5
-    add     r6, r6, r5
     add     r8, r8, r12
-    add     r9, r9, r12
     add     r10, r10, lr
+    cmp     r2, r3
+    bge     52f
+    add     lr, r2, r4
+    add     lr, lr, r5
+    cmp     lr, r3                  @ rem + delta >= den + dden: the next pixel's, too
+    blt     1b
+    ldr     lr, [sp, #24]
+52: sub     r4, r4, r3              @ m + 1: delta -= den + dden
+    add     r4, r4, r5
+    add     r6, r6, r5
+    add     r9, r9, r12
     add     r11, r11, lr
     cmp     r2, r3
     bge     51b
     b       1b
-6:  add     r2, r2, r3              @ rem += den
-    add     r4, r4, r3              @ delta += den + 2 dden
-    sub     r4, r4, r5, lsl #1
+6:  adds    r2, r2, r3              @ rem += den
+    sub     r4, r4, r5              @ delta += dden
     sub     r7, r7, r5
-    sub     r6, r6, r5
     sub     r8, r8, r12
-    sub     r9, r9, r12
     sub     r10, r10, lr
+    bmi     62f
+    adds    lr, r2, r4              @ rem + delta < 0: the next pixel's, too
+    bpl     1b
+    ldr     lr, [sp, #24]
+62: add     r4, r4, r3              @ m - 1: delta += den + dden
+    sub     r4, r4, r5
+    sub     r6, r6, r5
+    sub     r9, r9, r12
     sub     r11, r11, lr
     cmp     r2, #0
     blt     6b

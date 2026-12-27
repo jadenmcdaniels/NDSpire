@@ -60,6 +60,9 @@
 @   m_dden = m * dden, delta = c - m * den - m_dden, Dacc = D0 + dW * q, m_dW = m * dW.
 @ r0 q, r1 n, r2 dp, r3 old_depth / scratch, r4 rem, r5 den, r6 delta, r7 m, r8 dden,
 @ r9 m_dden, r10 Dacc, r11 out, r12 m_dW, lr depth; [sp, #0] k, [sp, #4] dW
+@ q steps by m, corrected by one where the increment is another. The increments go between two neighbouring numbers, so
+@ m follows them only when the next pixel (or this one still) would need the same correction again (EXP-0118): one
+@ correction for each of the rarer of the two, not one at every change from one to the other.
     .macro P1W name, ws
     .section .text.\name,"ax",%progbits
     .global \name
@@ -120,25 +123,36 @@
 5:  cmp     r4, #0
     blt     6f
     ldr     r3, [sp, #4]            @ dW
-51: add     r0, r0, #1              @ the increment was larger: q++, m++
-    add     r7, r7, #1
+51: add     r0, r0, #1              @ the increment was larger: q++
     sub     r4, r4, r5
-    add     r9, r9, r8              @ m_dden += dden
-    sub     r6, r6, r5              @ delta -= den + 2 * dden
-    sub     r6, r6, r8, lsl #1
+    sub     r6, r6, r8              @ delta -= dden
     add     r10, r10, r3            @ Dacc += dW
+    cmp     r4, r5
+    bge     52f
+    add     lr, r4, r6              @ the next pixel's: rem + delta >= den + dden
+    sub     lr, lr, r8
+    cmp     lr, r5
+    blt     1b
+52: add     r7, r7, #1              @ m++
+    sub     r6, r6, r5              @ delta -= den + dden
+    sub     r6, r6, r8
+    add     r9, r9, r8              @ m_dden += dden
     add     r12, r12, r3            @ m_dW += dW
     cmp     r4, r5
     bge     51b
     b       1b
 6:  ldr     r3, [sp, #4]            @ dW
-61: sub     r0, r0, #1              @ smaller: q--, m--
-    sub     r7, r7, #1
-    add     r4, r4, r5
-    sub     r9, r9, r8              @ m_dden -= dden
-    add     r6, r6, r5              @ delta += den + 2 * dden
-    add     r6, r6, r8, lsl #1
+61: adds    r4, r4, r5
+    sub     r0, r0, #1              @ smaller: q--
+    add     r6, r6, r8              @ delta += dden
     sub     r10, r10, r3            @ Dacc -= dW
+    bmi     62f
+    adds    lr, r4, r6              @ the next pixel's: rem + delta < 0
+    bpl     1b
+62: sub     r7, r7, #1              @ m--
+    add     r6, r6, r5              @ delta += den + dden
+    add     r6, r6, r8
+    sub     r9, r9, r8              @ m_dden -= dden
     sub     r12, r12, r3            @ m_dW -= dW
     cmp     r4, #0
     blt     61b
@@ -203,21 +217,32 @@ r3df_p1_z_arm:
     pop     {r4-r11, pc}
 5:  cmp     r4, #0
     blt     6f
-51: add     r0, r0, #1
-    add     r7, r7, #1
+51: add     r0, r0, #1              @ (as in P1W)
     sub     r4, r4, r5
-    add     r12, r12, r8
+    sub     r6, r6, r8
+    cmp     r4, r5
+    bge     52f
+    add     lr, r4, r6
+    sub     lr, lr, r8
+    cmp     lr, r5
+    blt     1b
+52: add     r7, r7, #1
     sub     r6, r6, r5
-    sub     r6, r6, r8, lsl #1
+    sub     r6, r6, r8
+    add     r12, r12, r8
     cmp     r4, r5
     bge     51b
     b       1b
-6:  sub     r0, r0, #1
-    sub     r7, r7, #1
-    add     r4, r4, r5
-    sub     r12, r12, r8
+6:  adds    r4, r4, r5
+    sub     r0, r0, #1
+    add     r6, r6, r8
+    bmi     62f
+    adds    lr, r4, r6
+    bpl     1b
+62: sub     r7, r7, #1
     add     r6, r6, r5
-    add     r6, r6, r8, lsl #1
+    add     r6, r6, r8
+    sub     r12, r12, r8
     cmp     r4, #0
     blt     6b
     b       1b

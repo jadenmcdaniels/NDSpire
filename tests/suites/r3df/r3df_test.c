@@ -431,8 +431,9 @@ static void kernels(void) {
                         pick_co(&ka, &kc, x0);
                         r3df_ktab[kb][w16][kind][fl](&ka);
                         r3df_ktab_ref[kb][w16][kind][fl](&kc);
+                        /* (not m, here and below: a guess of the next increment, corrected at every pixel) */
                         int same = !memcmp(lb_a, lb_b, sizeof(lb_a)) && CB_SAME && ka.q == kc.q && ka.r == kc.r && ka.den == kc.den &&
-                            ka.c == kc.c && ka.m == kc.m && ka.D == kc.D && (kind || (ka.S == kc.S && ka.T == kc.T));
+                            ka.c == kc.c && ka.D == kc.D && (kind || (ka.S == kc.S && ka.T == kc.T));
                         if (!same && runs < 4) printf("  r3df kernel class %d w16 %d kind %d flip %d: differs\n", kb, w16, kind, fl);
                         CHECK(same);
                         runs++;
@@ -460,7 +461,7 @@ static void kernels(void) {
             r3df_use_asm = 0; (which ? r3df_k_shadow_pw : r3df_k_mask_pw)(&kc);
             r3df_use_asm = 1;
             int same = !memcmp(lb_a, lb_b, sizeof(lb_a)) && CB_SAME && !memcmp(st_a, st_b, sizeof(st_a)) && ka.q == kc.q && ka.r == kc.r &&
-                ka.den == kc.den && ka.c == kc.c && ka.m == kc.m;
+                ka.den == kc.den && ka.c == kc.c;
             if (!same && runs < 1000000) printf("  r3df %s kernel differs (n %u)\n", which ? "shadow" : "mask", ka.n);
             CHECK(same);
             runs++;
@@ -512,7 +513,7 @@ static void kernels(void) {
                 r3df_ktab[kb][w16][1][fl](&ka);
                 r3df_ktab_ref[kb][w16][1][fl](&kc);
                 int same = !memcmp(lb_a, lb_b, sizeof(lb_a)) && CB_SAME && ka.q == kc.q && ka.r == kc.r && ka.den == kc.den &&
-                    ka.c == kc.c && ka.m == kc.m && ka.D == kc.D;
+                    ka.c == kc.c && ka.D == kc.D;
                 if (!same && cutRuns < 1000000) printf("  r3df cut bias %d: eqw span differs (n %u den %d)\n", cut, ka.n, (int)k0s.den);
                 CHECK(same);
                 cutRuns++;
@@ -605,7 +606,7 @@ static void kernels(void) {
                             r3df_ktab[kb][ci & 1][kind][fl](&ta);
                             r3df_ktab_ref[kb][ci & 1][kind][fl](&tc);
                             int same = !memcmp(lb_a, lb_b, sizeof(lb_a)) && CB_SAME && ta.q == tc.q && ta.r == tc.r && ta.den == tc.den &&
-                                ta.c == tc.c && ta.m == tc.m && ta.D == tc.D && (kind || (ta.S == tc.S && ta.T == tc.T));
+                                ta.c == tc.c && ta.D == tc.D && (kind || (ta.S == tc.S && ta.T == tc.T));
                             if (!same) printf("  r3df extreme ci %d kind %d dlsh %d kb %d fl %d differs\n", ci, kind, dlsh, kb, fl);
                             CHECK(same);
                             runs++;
@@ -625,7 +626,7 @@ static void kernels(void) {
                         r3df_use_asm = 0; r3df_k_mask_pw(&kc);
                         r3df_use_asm = 1;
                         int same = !memcmp(lb_a, lb_b, sizeof(lb_a)) && CB_SAME && !memcmp(st_a, st_b, sizeof(st_a)) && ka.q == kc.q &&
-                            ka.r == kc.r && ka.den == kc.den && ka.c == kc.c && ka.m == kc.m;
+                            ka.r == kc.r && ka.den == kc.den && ka.c == kc.c;
                         CHECK(same);
                         runs++;
                     }
@@ -684,7 +685,7 @@ static void kernels(void) {
                     r3df_ktab[kb][0][1][0](&ka);
                     r3df_ktab_ref[kb][0][1][0](&kc);
                     int same = !memcmp(lb_a, lb_b, sizeof(lb_a)) && CB_SAME &&
-                        ((ka.flags & R3DF_KF_NOEND) || (ka.q == kc.q && ka.r == kc.r && ka.den == kc.den && ka.c == kc.c && ka.m == kc.m));
+                        ((ka.flags & R3DF_KF_NOEND) || (ka.q == kc.q && ka.r == kc.r && ka.den == kc.den && ka.c == kc.c));
                     if (!same) printf("  r3df eqw_flatzt W %d mode %d rep %d differs\n", W, mode, rep);
                     CHECK(same);
                     runs++;
@@ -2573,8 +2574,8 @@ static void scan_finish_arm_test(void) {
 #endif
 
 /* the first argument: the sum of the parts to run (all without it), so that they can run at once: 1 the scenes against
- * the reference, 2 the lines as gpu.cpp reads them, 4 the packed path, 8 the kernels, 16 the walkers. (Each part's
- * random numbers go on from the parts before it.) */
+ * the reference, 2 the lines as gpu.cpp reads them, 4 the packed path, 8 the kernels, 16 / 32 the walkers, 64 the
+ * small polygons. (Each part's random numbers go on from the parts before it.) */
 static int parts_on(int part) { return check_argc < 2 || (atoi(check_argv[1]) & part); }
 
 static void suite_scenes(void) {
@@ -2692,7 +2693,9 @@ void suite_run(void) {
     if (parts_on(16)) {
         walk_tests();
         walk2_tests();
-        walk3_tests();
+    }
+    if (parts_on(32)) walk3_tests();
+    if (parts_on(64)) {
         small_tests();
         w2class_tests();
     }
