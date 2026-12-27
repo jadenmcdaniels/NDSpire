@@ -15,7 +15,7 @@
 #include <string.h>
 
 #define R3DF_TEX_HASH 1024
-#define R3DF_TEX_MAX (256 * 256)
+
 
 static uint8_t *arena;
 static uint32_t arenaSize, arenaUsed;
@@ -287,25 +287,25 @@ static int r3df_decode(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e) {
          * when there are at most 64 sets, else 16-bit, and the table holds every set's four RGBA6 colours */
         const uint8_t *wd = r3df_tex_ptr(c, r3df_tex4x4_index_addr(p->textureAddr));
         uint32_t nb = (W / 4) * (H / 4), bw = W / 4;
-        static uint16_t hkey[2048]; static int16_t hval[2048];
-        static uint16_t setOf[16384 + 1];  /* per block (up to 512x512 texels) */
-        static uint16_t setWord[16384];
-        if (nb > 16384) return 0;
+        static int16_t hval[R3DF_TEX_SETS * 2]; /* a slot's set (its key: the set's word); sizes: r3df_int.h */
+        static uint16_t setOf[R3DF_TEX_SETS];  /* per block */
+        static uint16_t setWord[R3DF_TEX_SETS];
+        if (nb > R3DF_TEX_SETS) return 0;
         memset(hval, 0xFF, sizeof(hval));
         int nsets = 0;
         uint32_t lo = 0xFFFFFFFFu, hi = 0;
         for (uint32_t b = 0; b < nb; b++) {
             uint32_t pw = wd ? U16AT(wd, b * 2) : 0;
-            uint32_t h = ((pw * 0x9E37u) >> 5) & 2047;
-            while (hval[h] >= 0 && hkey[h] != pw) h = (h + 1) & 2047;
+            uint32_t h = ((pw * 0x9E37u) >> 5) & (R3DF_TEX_SETS * 2 - 1);
+            while (hval[h] >= 0 && setWord[hval[h]] != pw) h = (h + 1) & (R3DF_TEX_SETS * 2 - 1);
             if (hval[h] < 0) {
-                if (nsets == 2048 * 3 / 4) return 0;
-                hkey[h] = (uint16_t)pw; hval[h] = (int16_t)nsets; setWord[nsets++] = (uint16_t)pw;
+                if (nsets == R3DF_TEX_SETS) return 0; /* (cannot happen: nb sets at most) */
+                hval[h] = (int16_t)nsets; setWord[nsets++] = (uint16_t)pw;
             }
             setOf[b] = (uint16_t)hval[h];
         }
         /* the sets' colours (into a scratch table first: their count decides the storage) */
-        static uint32_t setCol[2048 * 3 / 4 * 4];
+        static uint32_t setCol[R3DF_TEX_SETS * 4];
         for (int k = 0; k < nsets; k++) {
             uint32_t pw = setWord[k], off = (pw & 0x3FFF) * 4;
             const uint8_t *pal = wd ? r3df_pal_ptr(c, p->paletteAddr + off) : 0;
@@ -313,14 +313,14 @@ static int r3df_decode(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e) {
             if (pal) { if (off < lo) lo = off; if (off + 8 > hi) hi = off + 8; }
         }
         /* more than 64 sets: at most 256 distinct colours still fit 8-bit indices (texel = remap[set * 4 + i]) */
-        static uint8_t remap[2048 * 3 / 4 * 4];
-        static uint32_t ckey[1024]; static int16_t cval[1024];
+        uint8_t *remap = (uint8_t *)hval; /* (the sets' hash is done with, and as large: R3DF_TEX_SETS * 4) */
+        static uint32_t ckey[2048]; static int16_t cval[2048];
         int wide = 0, ncol = 0;
         if (nsets > 64) {
             memset(cval, 0xFF, sizeof(cval));
             for (int k = 0; k < nsets * 4 && !wide; k++) {
-                uint32_t v = setCol[k], h = ((v * 0x9E3779B1u) >> 22) & 1023;
-                while (cval[h] >= 0 && ckey[h] != v) h = (h + 1) & 1023;
+                uint32_t v = setCol[k], h = ((v * 0x9E3779B1u) >> 21) & 2047;
+                while (cval[h] >= 0 && ckey[h] != v) h = (h + 1) & 2047;
                 if (cval[h] < 0) {
                     if (ncol == 256) { wide = 1; break; }
                     ckey[h] = v; cval[h] = (int16_t)ncol++;

@@ -31,6 +31,12 @@ typedef struct r3df_tex {
 } r3df_tex;
 
 #define R3DF_TEX_ENTRIES 512
+#define R3DF_TEX_MAX (256 * 256) /* texels; a larger texture is read from VRAM */
+/* The palette sets a 4x4 texture may have: one per block, in the largest one. r3df_decode must not give up on a
+ * texture for any reason but a full arena: r3df_tex_get takes a failure for one and empties the whole cache, on every
+ * frame that uses the texture (EXP-0118: a limit of 1,536 sets cost sm64ds 42 ms a frame). r3df_tex.c is profiled and
+ * GCC checks the profile by line: keep the functions there on their lines. */
+#define R3DF_TEX_SETS (R3DF_TEX_MAX / 16)
 #ifdef V35_LIVE
 extern const r3df_tex *const strip_tex_entries;
 extern uint16_t strip_tex_ids[R3DF_TEX_ENTRIES];
