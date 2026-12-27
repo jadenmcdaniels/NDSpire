@@ -84,7 +84,7 @@ static int ringColStale;        /* a direct frame left the ring's colour words a
 
 static _Alignas(32) r3df_poly pf[2048]; int r3df_pf_onchip;   /* (EXP-0116: 1 while its first pages are: sram.c; r3df_scan.h) */
 _Static_assert(sizeof(void *) != 4 || sizeof(r3df_poly) == 40, "r3df_poly: 40 bytes on the calculator (w2 in padding)");
-static uint16_t byBand[2048], active[2048];
+static uint16_t byBand[2048], active[2048]; static int16_t lineRun[194]; /* (EXP-0118: r3df_int.h PIDX, r3df_setup_pass_end) */
 /* Packed draws and conversion never run inside the ordinary band merge.
  * The ordinary walker writes merged[0..m) before its only read. */
 static union {
@@ -1433,7 +1433,7 @@ static __attribute__((noinline)) int r3df_w2_band_arm(const r3df_poly *P, int la
 #endif
 /* the polygon-lines (heights on the screen) of the frame's assembler polygons (counted by w2_asm_flags: the
  * wireframes and crossed triangles it also counts only move the frame's choice, never a picture) */
-static int32_t w2Share;
+static int32_t w2Share; /* (every sorted polygon's: r3df_polylines, EXP-0118) */
 /* the stepping walker's polygons: bit 0 the C body's (flat-shaded, not a wireframe, not a shadow or its mask;
  * crossed ones only as quads: its vertex order), bit 1 the assembler's (those textured and Z-buffered) */
 R3DF_INLINE int w2_bits(const r3d_poly *p, int flat, int tex) {
@@ -1451,17 +1451,17 @@ R3DF_INLINE int w2_asm_rest(const r3d_poly *p) { return p->alpha != 0 && (!p->cr
 /* which polygons the frame's walker takes: 1 the C body's (w2_bits bit 0), 2 the assembler's (P->w2), 0 none. The
  * assembler's only in a frame where they hold at least half of the polygon-lines: where they are few (NSMB: the
  * frame is Gouraud polygons and a few flat ones) two walkers taking turns cost more instruction fetches than the
- * stepping saves (NSMB World 1-1 measured: the rasteriser +13% cycles, 2,455 more fetch misses a frame). rfin: every
- * sorted polygon has at least one line, so the frame's polygon-lines are at least nSorted: they are summed, and the
- * polygons marked, only when w2Share could be half of them, in one pass over the sorted polygons */
+ * stepping saves (NSMB World 1-1 measured: the rasteriser +13% cycles, 2,455 more fetch misses a frame). EXP-0118:
+ * the set-up has the frame's polygon-lines (r3df_polylines) from its line ranges; the polygons are read here, to mark
+ * them, only in a frame the walker runs in */
 static int r3df_w2_mask(int nSorted) {
     if (!(W2_ASM && r3df_use_asm)) return 1;
-    if (r3df_walk2 != 2 && w2Share * 2 < nSorted) return 0;
+    if (r3df_walk2 != 2 && w2Share * 2 < r3df_polylines) return 0;
     /* the frame's polygon-lines, and its assembler polygons marked for the band loop (P->w2, read only in a frame
      * this returns 2 for) */
     int32_t all = 0;
     for (int i = 0; i < nSorted; i++) {
-        r3df_poly *P = &pf[byBand[i]];
+        r3df_poly *P = &pf[PIDX(byBand[i])];
         all += (P->bot < 192 ? P->bot : 192) - (P->top < 0 ? 0 : P->top);
         P->w2 = (uint8_t)(w2_asm_flags(P->kflags) && w2_asm_rest(P->p));
     }
@@ -2646,7 +2646,7 @@ static __attribute__((noinline)) int r3df_frame_setup(const r3d_ctx *c, int coun
         uses = 0;
         memset(bandCount, 0, sizeof(bandCount));
         memcpy(r3df_st.specialWhy, why0, sizeof why0);
-        share = 0;
+        share = 0; memset(lineRun, 0, sizeof lineRun);
         for (int i = 0; i < n; i++) {
             r3df_poly *P = &pf[i];
             const r3d_poly *p = P->p;
@@ -2657,16 +2657,16 @@ static __attribute__((noinline)) int r3df_frame_setup(const r3d_ctx *c, int coun
             }
             r3df_classify(P, c);
             if (p->mode == 2) uses |= R3DF_USES_TOON;
-            const int t = P->top < 0 ? 0 : P->top;
+            const int t = P->top < 0 ? 0 : P->top; active[i] = PL_NONE; /* (active: the third pass's, till the bands) */
             if (t >= 192 || P->bot <= 0 || P->bot <= t) P->top = 192;
             else {
-                bandCount[t / BAND + 1]++;
+                bandCount[t / BAND + 1]++; { const int b = P->bot < 192 ? P->bot : 192; active[i] = PL_OF(t, P->bot); lineRun[t]++; lineRun[b]--; }
                 if (w2_asm_flags(P->kflags)) share += (P->bot < 192 ? P->bot : 192) - t;
             }
         }
         /* the arena was emptied while resolving: every entry handed out before it is gone; resolve again (the
          * entries decoded after the reset are found again; a second overflow reads from VRAM) */
-        if (!r3df_tex_reset_happened()) break;
+        if (!r3df_setup_pass_end(lineRun)) break; /* (the frame's line ranges too) */
     }
     frameUses = uses;
     w2Share = share;
@@ -2680,9 +2680,9 @@ static __attribute__((noinline)) int r3df_frame_setup(const r3d_ctx *c, int coun
         static uint16_t pos[49];
         memcpy(pos, bandCount, sizeof(pos));
         for (int i = 0; i < n; i++) {
-            if (pf[i].top >= 192) continue;
-            int t = pf[i].top < 0 ? 0 : pf[i].top;
-            byBand[pos[t / BAND]++] = (uint16_t)i;
+            if (active[i] == PL_NONE) continue; /* (no polygon read again: they miss the data cache, EXP-0118) */
+            const int last = PL_LAST(active[i]) > 5 ? 5 : PL_LAST(active[i]);
+            byBand[pos[PL_FIRST(active[i])]++] = (uint16_t)(i << 3 | last);
             nSorted++;
         }
     }
@@ -2919,7 +2919,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
     scan_census(c, nSorted, firstLine, d3);
 #endif
     if (direct && firstLine == 0 && (r3df_cuts & R3DF_CUT_SCAN) && nSorted >= 48 && nSorted <= 512 &&
-        !pf[byBand[0]].p->wBuffer && r3df_scan_frame(c, ccol, cdep, cat, 0)) {
+        !pf[PIDX(byBand[0])].p->wBuffer && r3df_scan_frame(c, ccol, cdep, cat, 0)) {
         r3df_lcd_end(c->out->palette);
         return uses;
     }
@@ -2929,7 +2929,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
      * which r3d6's assembler does not run (one walker a frame on the calculator: two taking turns cost instruction
      * fetches, r3d6); on the PC beside r3d6's C body. Only W-buffered polygons are its */
     const int w3on = (r3df_walk2 & 3) && !(r3df_walk2 & R3DF_W3_OFF) && w2on != 2 && nSorted &&
-        pf[byBand[0]].p->wBuffer;
+        pf[PIDX(byBand[0])].p->wBuffer;
 
     if (direct) {
         if (coMode != 2 || coFb != c->fb[0]) {
@@ -2969,10 +2969,10 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
     int nActive = 0, next = 0;
     /* polygons that start above firstBand and reach it */
     while (next < nSorted) {
-        r3df_poly *P = &pf[byBand[next]];
-        int t = P->top < 0 ? 0 : P->top;
-        if (t / BAND >= firstBand) break;
-        if (P->bot > firstBand * BAND) active[nActive++] = byBand[next];
+        const int v = byBand[next];
+        /* (the counting sort left the polygons of band b at bandCount[b] .. bandCount[b + 1] - 1) */
+        if (next >= bandCount[firstBand]) break;
+        if ((v & 7) >= firstBand) active[nActive++] = (uint16_t)v;
         next++;
     }
     /* keep them in drawing order (pf index order) */
@@ -2984,9 +2984,9 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
         /* merge the polygons starting in this band (already in drawing order) into the active list */
         int a = 0, m = 0, start = next;
         while (next < nSorted) {
-            r3df_poly *P = &pf[byBand[next]];
-            int t = P->top < 0 ? 0 : P->top;
-            if (t / BAND != band) break;
+            /* (the band's starting polygons end where the counting sort put the next band's: no polygon read here nor in
+             * the merge, whose test is the entry's last band, EXP-0118) */
+            if (next >= bandCount[band + 1]) break;
             next++;
         }
         int b = start;
@@ -2994,7 +2994,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
             uint16_t va = a < nActive ? active[a] : 0xFFFF, vb = b < next ? byBand[b] : 0xFFFF;
             uint16_t v;
             if (va < vb) { v = va; a++; } else { v = vb; b++; }
-            if (pf[v].bot > L0) scanWork.merged[m++] = v;
+            if ((v & 7) >= band) scanWork.merged[m++] = v;
         }
         memcpy(active, scanWork.merged, (size_t)m * sizeof(uint16_t));
         nActive = m;
@@ -3002,10 +3002,10 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
         /* the band's lines inside some polygon's line range (sparse); every line otherwise */
         uint32_t lm = 0xFFFFFFFFu;
         if (sparse) {
-            lm = 0;
-            for (int k = 0; k < nActive; k++) {
-                const int la = pf[active[k]].top > L0 ? pf[active[k]].top - L0 : 0;
-                const int lb = pf[active[k]].bot < L0 + BAND ? pf[active[k]].bot - L0 : BAND;
+            lm = 0; /* (from the frame's line ranges merged, r3df_setup_pass_end: one to three as a rule, not every polygon) */
+            for (int k = 1; k <= lineRun[0]; k++) {
+                const int la = lineRun[2 * k] > L0 ? lineRun[2 * k] - L0 : 0;
+                const int lb = lineRun[2 * k + 1] < L0 + BAND ? lineRun[2 * k + 1] - L0 : BAND;
                 if (la < lb) lm |= (lb - la == 32 ? 0xFFFFFFFFu : ((1u << (lb - la)) - 1)) << la;
             }
         }
@@ -3013,7 +3013,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
         {
             uint32_t lmc = 0;
             for (int k = 0; k < nActive; k++) {
-                int la = pf[active[k]].top > L0 ? pf[active[k]].top : L0, lb = pf[active[k]].bot < L0 + BAND ? pf[active[k]].bot : L0 + BAND;
+                const r3df_poly *P = &pf[PIDX(active[k])]; int la = P->top > L0 ? P->top : L0, lb = P->bot < L0 + BAND ? P->bot : L0 + BAND;
                 for (int l = la; l < lb && l < 192; l++) lmc |= 1u << (l - L0);
             }
             r3df_st.linesPoly += (uint32_t)__builtin_popcount(lmc);
@@ -3023,7 +3023,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
         r3df_prep_band(L0, lm, ccol, cdep, cat);
         /* (a frame without a stepping walker has its own loop: no test per polygon-band, rfin) */
         if (!(w2on | w3on)) for (int k = 0; k < nActive; k++) {
-            r3df_poly *P = &pf[active[k]];
+            r3df_poly *P = &pf[PIDX(active[k])];
             int la = P->top > L0 ? P->top : L0, lb = P->bot < L0 + BAND ? P->bot : L0 + BAND;
             if (la >= lb) continue;
             r3df_kspan ks;
@@ -3037,7 +3037,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
         /* the general walker's frames (wwalk2): its polygons whole (it gives a band back only for a vertex outside
          * 0..511 or a switched-off class) */
         else if (w3on) for (int k = 0; k < nActive; k++) {
-            r3df_poly *P = &pf[active[k]];
+            r3df_poly *P = &pf[PIDX(active[k])];
             int la = P->top > L0 ? P->top : L0, lb = P->bot < L0 + BAND ? P->bot : L0 + BAND;
             if (la >= lb) continue;
             r3df_kspan ks;
@@ -3064,7 +3064,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
             if (lw < lb) r3df_band_poly(P, lw, lb, d3, &ks);
         }
         else for (int k = 0; k < nActive; k++) {
-            r3df_poly *P = &pf[active[k]];
+            r3df_poly *P = &pf[PIDX(active[k])];
             int la = P->top > L0 ? P->top : L0, lb = P->bot < L0 + BAND ? P->bot : L0 + BAND;
             if (la >= lb) continue;
             r3df_kspan ks;

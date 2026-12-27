@@ -79,6 +79,23 @@ int32_t r3df_white8_eqw_flatzt_arm(const r3df_kspan *k, int32_t stepQ, int32_t s
 int32_t r3df_trans8_eqw_flatzt_arm(const r3df_kspan *k, int32_t stepQ, int32_t stepR);
 #endif
 
+/* the frame's polygon lists (r3df_raster.c, EXP-0118). An entry of byBand / active is the polygon's index << 3 | the
+ * last band it reaches: the order of the entries is the drawing order, and the bands' merge reads no polygon. In the
+ * set-up, active[i] holds polygon i's first band and its last one, unclipped (PL_OF), or PL_NONE. A polygon is two
+ * data-cache lines that miss each time (its line range was read in four passes a band: 0.5 M cycles a frame on mkds,
+ * 1.2 M on nsmb-intro) */
+#define PIDX(v) ((v) >> 3)
+#define PL_NONE 0xFFFFu
+#define PL_OF(t, bot) (uint16_t)((uint32_t)((t) >> 5) << 12 | (uint32_t)((bot) - 1) >> 5) /* 0 <= t < 192, t < bot < 2^15 */
+#define PL_FIRST(e) ((e) >> 12)
+#define PL_LAST(e) ((e) & 0xFFF)
+/* the end of a pass of the set-up over the polygons (r3df_bands.c): r3df_tex_reset_happened's answer, and the frame's
+ * line ranges from r[l], the polygons that start at line l less those that end there (l <= 192): r[0] the number of
+ * ranges, r[2k] and r[2k + 1] range k's first line and the line after its last (k from 1), in line order;
+ * r3df_polylines the sum of the polygons' heights. (One call in place of another: GCC counts the calls of a profiled
+ * function in its control flow) */
+extern int32_t r3df_polylines;
+int r3df_setup_pass_end(int16_t r[194]);
 /* the kernels by name (r3df_span.c KT): r3df_unflip.c picks between a class's plain and mirrored / clamped ones, and
  * its own (r3df_u_*) are r3df_ktab's flip column for perspective spans */
 #define R3DF_KNAMES1(c) void r3df_k_##c##_8l(r3df_kspan *), r3df_k_##c##_8l_f(r3df_kspan *), \
