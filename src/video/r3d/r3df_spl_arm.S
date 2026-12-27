@@ -308,4 +308,70 @@
     SPLLOOP .Lspl01_8, 0, 8, 1
     SPLLOOP .Lspl01_12, 0, -4, 1
 
+    @ void r3df_mod_lut_arm(uint32_t *dst, const uint32_t *src, uint32_t colour, uint32_t n): RGBA6 words (a colour table)
+    @ modulated by a colour, ((t + 1) (c + 1) - 1) >> 6 = (t (c + 1) + c) >> 6 per channel, alpha too; 0 where the alpha
+    @ comes to 0. n >= 1. The channels stay at their places (r3df_p2b_gour_arm): red and blue
+    @ in one sum. r0 dst, r1 src, r2 t, r3 n, r4 / r5 / r6 cr + 1, cg + 1, cb + 1, r7 cr | cb << 12, r8 cg << 6,
+    @ r9 0x3F03F, r10 / r12 scratch, r11 ca + 1, lr sum
+    .macro MODLUT alpha
+    .balign 32
+1:  .if \alpha
+    mov     r12, r2, lsr #18
+    mul     r12, r11, r12
+    and     r10, r2, #0x3F
+    add     r12, r12, r11
+    sub     r12, r12, #1            @ ta (ca + 1) + ca
+    movs    r12, r12, lsr #6
+    beq     2f
+    .else
+    ands    r12, r2, #0xFC0000
+    and     r10, r2, #0x3F
+    beq     2f
+    .endif
+    mla     lr, r4, r10, r7
+    and     r10, r2, #0x3F000
+    mla     lr, r6, r10, lr
+    and     r10, r2, #0xFC0
+    mla     r10, r5, r10, r8
+    .if \alpha
+    mov     r12, r12, lsl #18
+    .endif
+    and     lr, r9, lr, lsr #6
+    and     r10, r10, #0x3F000
+    orr     lr, lr, r10, lsr #6
+    orr     r12, lr, r12
+2:  subs    r3, r3, #1
+    ldrne   r2, [r1], #4            @ (after the last: not read)
+    str     r12, [r0], #4
+    bne     1b
+    pop     {r4-r11, pc}
+    .endm
+
+    .global r3df_mod_lut_arm
+    .type r3df_mod_lut_arm, %function
+    .balign 32
+r3df_mod_lut_arm:
+    push    {r4-r11, lr}
+    mov     r9, #0x3F
+    orr     r9, r9, #0x3F000
+    and     r7, r9, r2
+    and     r8, r2, #0xFC0
+    and     r4, r2, #0x3F
+    mov     r5, r8, lsr #6
+    and     r6, r2, #0x3F000
+    mov     r11, r2, lsr #18
+    mov     r6, r6, lsr #12
+    and     r11, r11, #0x3F
+    add     r4, r4, #1
+    add     r5, r5, #1
+    add     r6, r6, #1
+    cmp     r11, #0x3F
+    ldr     r2, [r1], #4
+    beq     .Lmodlut0
+    add     r11, r11, #1
+    MODLUT 1
+.Lmodlut0:
+    MODLUT 0
+    .size r3df_mod_lut_arm, . - r3df_mod_lut_arm
+
     .section .note.GNU-stack,"",%progbits

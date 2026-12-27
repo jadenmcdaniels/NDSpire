@@ -843,6 +843,33 @@ static void texgen_tests(void) {
     if (opened) r3df_close();
 }
 
+/* EXP-0118: colour tables modulated by a polygon's colour: r3df_mod_lut_scan (r3df_mod_lut_arm on ARM) against the
+ * formula, every length from 1 to 256, alphas that come to 0 and polygon alpha 31 among them, nothing after the last word */
+static void modlut_tests(void) {
+    static uint32_t src[260];
+    long bad = 0, words = 0, zero = 0;
+    for (int rep = 0; rep < 4000; rep++) {
+        const uint32_t n = rep < 256 ? (uint32_t)rep + 1 : (uint32_t)rr(1, 256), c = (rnd() & 0x3FFFF) | (rnd() & 1 ? 0x3Fu : rnd() & 0x3F) << 18;
+        const int few = rnd() & 1;
+        for (uint32_t i = 0; i < 260; i++) src[i] = (rnd() & 0xFFFFFF) & ~(few && rnd() % 3 == 0 ? 0xFC0000u : 0);
+        for (uint32_t i = 0; i < 256; i++) r3df_ml.w[i] = 0xDEAD0000u + i;
+        r3df_mod_lut_scan(src, c, n);
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t want = 0xDEAD0000u + i;
+            if (i < n) {
+                uint32_t o = 0;
+                for (int f = 0; f < 24; f += 6) o |= ((((src[i] >> f & 63) + 1) * ((c >> f & 63) + 1) - 1) >> 6) << f;
+                want = o & 0xFC0000 ? o : 0;
+                words++; zero += !want;
+            }
+            if (r3df_ml.w[i] != want && bad++ < 4) printf("  r3df modlut: n %u colour %06X word %u: %08X, not %08X\n", n, c, i, r3df_ml.w[i], want);
+        }
+        CHECK(r3df_ml.src == src && r3df_ml.col == c && r3df_ml.n == n);
+    }
+    printf("  r3df modlut: 4000 tables, %ld words (%ld of them 0), %ld differ\n", words, zero, bad);
+    CHECK(bad == 0);
+}
+
 static void kernels(void) {
     for (int i = 0; i < 64 * 64; i++) { t8[i] = (uint8_t)rnd(); t16[i] = (uint16_t)(rnd() & 1023); }
     int runs = 0;
@@ -3416,6 +3443,7 @@ void suite_run(void) {
         vcol_tests();
         spl_tests();
         texgen_tests();
+        modlut_tests();
 #if defined(__arm__)
         pal_q_tests();
         sides_tests();

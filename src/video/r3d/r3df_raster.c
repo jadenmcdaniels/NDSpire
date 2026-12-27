@@ -1528,39 +1528,39 @@ R3DF_INLINE int w3_takes(const r3df_poly *P) {
 /* Pre-modulated 8-bit LUT cache: folds flat RGB/alpha modulation into the LUT once per (tex, color) so
  * KB_MOD polygons run on the zero-modulation KB_WHITE path and colored/alpha<63 KB_TRANS polygons run on
  * the color==0xFFFFFF fast path (including single-pass r3df_trans8_eqw_flatzt_arm). Exact: modulate(x, 63) == x. */
-static uint32_t modLut[256];
-static const uint32_t *modLutSrc;
-static uint32_t modLutCol, modLutFrame;
-static uint16_t modLutN;
+#define modLut r3df_ml.w /* (r3df_modlut.c makes the tables, EXP-0118) */
+#define modLutSrc r3df_ml.src
+#define modLutCol r3df_ml.col
+#define modLutFrame r3df_ml.frame
+#define modLutN r3df_ml.n
+/* (Blank lines in the place of the C version, r3df_mod_lut_c now: the functions below stay on their lines, which their
+ * profiles are kept by.) */
 
-static __attribute__((noinline)) void r3df_build_mod_lut(const uint32_t *src, uint32_t c, uint16_t ln) {
-    const uint32_t cr = c & 0x3Fu, cr1 = cr + 1u;
-    const uint32_t cg = (c >> 6) & 0x3Fu, cg1 = cg + 1u;
-    const uint32_t cb = (c >> 12) & 0x3Fu, cb1 = cb + 1u;
-    const uint32_t ca = (c >> 18) & 0x3Fu, ca1 = ca + 1u;
-    if (ca == 0x3Fu) {
-        for (uint32_t j = 0; j < ln; j++) {
-            const uint32_t t = src[j];
-            const uint32_t ta = t & 0xFC0000u;
-            if (!ta) { modLut[j] = 0; continue; }
-            const uint32_t r = ((t & 0x3Fu) * cr1 + cr) >> 6;
-            const uint32_t g = (((t >> 6) & 0x3Fu) * cg1 + cg) >> 6;
-            const uint32_t b = (((t >> 12) & 0x3Fu) * cb1 + cb) >> 6;
-            modLut[j] = ta | (b << 12) | (g << 6) | r;
-        }
-    } else {
-        for (uint32_t j = 0; j < ln; j++) {
-            const uint32_t t = src[j];
-            const uint32_t a = ((((t >> 18) & 0x3Fu) * ca1) + ca) >> 6;
-            if (!a) { modLut[j] = 0; continue; }
-            const uint32_t r = ((t & 0x3Fu) * cr1 + cr) >> 6;
-            const uint32_t g = (((t >> 6) & 0x3Fu) * cg1 + cg) >> 6;
-            const uint32_t b = (((t >> 12) & 0x3Fu) * cb1 + cb) >> 6;
-            modLut[j] = (a << 18) | (b << 12) | (g << 6) | r;
-        }
-    }
-    modLutSrc = src; modLutCol = c; modLutFrame = r3df_st.frames; modLutN = ln;
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 /* per polygon and band: the kernel's constant fields */
 static void r3df_kspan_poly(const r3df_poly *P, r3df_kspan *k) {
@@ -1577,9 +1577,9 @@ static void r3df_kspan_poly(const r3df_poly *P, r3df_kspan *k) {
                 !(P->kflags & (R3DF_KF_DECAL | R3DF_KF_TOON | R3DF_KF_HIGHL | R3DF_KF_UNCACHED | R3DF_KF_MASK | R3DF_KF_SHADOW))) {
                 const int hit = (modLutSrc == P->tex->lut && modLutCol == P->color && modLutFrame == r3df_st.frames && modLutN >= ln);
                 if (hit || ln <= 64 || (P->bot - P->top) >= 4) {
-                    if (!hit) r3df_build_mod_lut(P->tex->lut, P->color, ln);
-                    k->lut = modLut;
-                    k->color = 0xFFFFFFu;
+                    if (!hit) r3df_mod_lut(P, ln);
+                    k->lut = (const uint32_t *)IF_HIT(hit, modLut, r3df_ml.lut);
+                    k->color = (uint32_t)IF_HIT(hit, 0xFFFFFFu, r3df_ml.lutCol);
                 }
             }
         }
