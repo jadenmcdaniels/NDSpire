@@ -1,4 +1,4 @@
-/* jit_sdk: the JIT's NitroSDK leaf intrinsics (sdk-leaf; src/core/jit/jit_emit.c jit_sdk_sigs, jit_sdk_emit).
+/* jit_sdk: the JIT's NitroSDK leaf intrinsics (sdk-leaf; src/core/jit/jit_tpl_arm.S).
  * Every interrupt-mask leaf of the table (layouts A and B) is written into main RAM and run as one block from its entry
  * on three cores: NooDS's interpreter (A, one instruction a step), the JIT with the intrinsics (B) and the JIT without
  * them (C, sdkleaf=0: today's translation). For IME / IE / IF / mask / CPSR I combinations (an interrupt made pending
@@ -66,9 +66,9 @@ static const wrec_t *reg_store(uint32_t k)
     for (uint32_t i = 0; i < wn[k] && i < 8; i++) if (wlog[k][i].fn != 3) return &wlog[k][i];
     return 0;
 }
-static uint32_t treg_bad, treg_seen, treg_c;   /* (run3's REG store times: wrong, checked, also checked against C) */
+static uint32_t treg_bad, treg_seen, treg_b, treg_c;   /* (run3's REG store times: wrong, checked, B's calls, also checked against C) */
 
-typedef struct { const char *name; uint32_t ncode, nlit, w[16]; } sig_t;
+typedef struct { const char *name; uint32_t ncode, nlit, w[18]; } sig_t;
 static const sig_t sigs[] = {
     { "A OS_EnableIrqMask", 11, 1, { 0xE59F3024u, 0xE3A01000u, 0xE1D320B0u, 0xE1C310B0u, 0xE5931008u, 0xE1810000u,
       0xE5830008u, 0xE1D300B0u, 0xE1A00001u, 0xE1C320B0u, 0xE12FFF1Eu, 0x04000208u } },
@@ -84,6 +84,9 @@ static const sig_t sigs[] = {
       0xE5820000u, 0xE1DC00B0u, 0xE1A00001u, 0xE1CC30B0u, 0xE12FFF1Eu, 0x04000208u, 0x04000210u } },
     { "B OS_ResetRequestIrqMask", 11, 2, { 0xE59FC024u, 0xE3A01000u, 0xE1DC30B0u, 0xE59F201Cu, 0xE1CC10B0u,
       0xE5921000u, 0xE5820000u, 0xE1DC00B0u, 0xE1A00001u, 0xE1CC30B0u, 0xE12FFF1Eu, 0x04000208u, 0x04000214u } },
+    { "B OS_DisableIrqMask", 16, 2, { 0xE92D4000u, 0xE24DD004u, 0xE59FE030u, 0xE3A03000u, 0xE1DEC0B0u, 0xE59F2028u,
+      0xE1E01000u, 0xE1CE30B0u, 0xE5920000u, 0xE0001001u, 0xE5821000u, 0xE1DE10B0u, 0xE1CEC0B0u, 0xE28DD004u,
+      0xE8BD4000u, 0xE12FFF1Eu, 0x04000208u, 0x04000210u } },
 };
 #define NSIGS (sizeof sigs / sizeof sigs[0])
 
@@ -159,7 +162,9 @@ static int run3(uint32_t x, uint32_t n, const irqc_t *q, int *sdk_b, int *sdk_c,
         const wrec_t *ra_ = reg_store(0), *rb_ = reg_store(1), *rc_ = reg_store(2);
         if (ra_ && ra_->step < 16) {
             treg_seen++;
-            if (!rb_ || rb_->fn != ra_->fn || rb_->value != ra_->value || rb_->g - g0b != pre[ra_->step]) {
+            /* B stores into the field itself, but for GXFIFO's bit while commands wait (then at NooDS's time) */
+            if (rb_) treg_b++;
+            if (rb_ && (rb_->fn != ra_->fn || rb_->value != ra_->value || rb_->g - g0b != pre[ra_->step])) {
                 treg_bad++;
                 printf("    REG store: A step %u (+%u) fn %u; B %s at +%d\n", ra_->step, pre[ra_->step], ra_->fn,
                        rb_ ? "call" : "no call", rb_ ? (int) (rb_->g - g0b) : -1);
@@ -179,6 +184,8 @@ static int run3(uint32_t x, uint32_t n, const irqc_t *q, int *sdk_b, int *sdk_c,
     *sdk_c = blk_test_jit_sdk(C, 0, x, &made, &dropped);
     uint32_t eb = blk_test_next_event(B, &gb), ec = blk_test_next_event(C, &gc);
     int ok = same_cpu(&ra, &rb) && ca == cb && blk_test_irq_get(A, 0) == blk_test_irq_get(B, 0);
+    uint32_t sp = s.r[13] - 4;                                     /* (the word layout B's OS_DisableIrqMask pushes) */
+    ok &= blk_test_read(A, 0, sp, 4) == blk_test_read(B, 0, sp, 4) && blk_test_read(B, 0, sp, 4) == blk_test_read(C, 0, sp, 4);
     ok &= same_cpu(&rb, &rc) && cb == cc && blk_test_irq_get(B, 0) == blk_test_irq_get(C, 0);
     ok &= blk_test_events(B) == blk_test_events(C) && eb == ec && gb == gc;
     if (!ok)
@@ -195,7 +202,7 @@ static int run3(uint32_t x, uint32_t n, const irqc_t *q, int *sdk_b, int *sdk_c,
 
 static void sig_cases(void)
 {
-    treg_bad = treg_seen = treg_c = 0;
+    treg_bad = treg_seen = treg_b = treg_c = 0;
     for (uint32_t k = 0; k < NSIGS; k++) {
         const sig_t *g = &sigs[k];
         uint32_t x = X0 + 0x100u * k, bad = 0, notsdk = 0, sched = 0, cyc = 0;
@@ -215,9 +222,9 @@ static void sig_cases(void)
                notsdk, cyc);
     }
     CHECK_EQ_U32(treg_bad, 0);
-    CHECK_EQ_U32(treg_seen, 2u * NCASES * NSIGS);   /* (every run made its REG store through the function in B) */
+    CHECK_EQ_U32(treg_seen, 2u * NCASES * NSIGS);
     CHECK_EQ_U32(treg_c, 2u * NCASES * NSIGS);       /* (C too: the C path cold, its thunk warm) */
-    printf("  REG store times: %u runs, %u also against C, wrong %u\n", treg_seen, treg_c, treg_bad);
+    printf("  REG store times: %u runs, %u of B's through the function, %u of C's, wrong %u\n", treg_seen, treg_b, treg_c, treg_bad);
 }
 
 /* the interrupt made pending by the last IME store: B and C end the block at the same time with the same event */
@@ -254,7 +261,7 @@ static void near_miss(void)
         uint32_t x = X0 + 0x1000u + 0x100u * k;
         for (uint32_t i = 0; i < g->ncode + g->nlit; i++) {
             put_sig(x, g);
-            wr(x + 4 * i, 4, i < g->ncode ? (i == g->ncode - 1 ? MOVPC : NOPR9) : 0x027FF500u);
+            wr(x + 4 * i, 4, i < g->ncode ? (g->w[i] == 0xE12FFF1Eu ? MOVPC : NOPR9) : 0x027FF500u);
             int sb, sc;
             bad += !run3(x, g->ncode, &q, &sb, &sc, 0);
             sdk += sb != 0;
@@ -279,7 +286,7 @@ static void smc(void)
             int sb, sc;
             bad += !run3(x, g->ncode, &q, &sb, &sc, 0);
             back += sb != 1;
-            wr(x + 4 * i, 4, i < g->ncode ? (i == g->ncode - 1 ? MOVPC : NOPR9) : 0x027FF500u);
+            wr(x + 4 * i, 4, i < g->ncode ? (g->w[i] == 0xE12FFF1Eu ? MOVPC : NOPR9) : 0x027FF500u);
             bad += !run3(x, g->ncode, &q, &sb, &sc, 0);
             kept += sb != 0;
             wr(x + 4 * i, 4, g->w[i]);

@@ -840,11 +840,17 @@ xfer_done:
 }
 
 /* ---------------------------------------------------------------- the block --------------------------------- */
+/* r0 = record x, from r11 (both on the heap): mostly two words where the address itself took three, and the same code wherever
+ * the program ends (EXP-0117: 12 KB more of it cost minecraftds 0.2 ms through a third word in 12 blocks) */
+static __attribute__((noinline, section(".coldend"))) void emit_rec(E *e, const interp_rec_t *x)
+{
+    emit_addi(e, AL, 0, 11, (uint32_t) (uintptr_t) x - (uint32_t) (uintptr_t) e->st);
+}
 static void emit_fallback(E *e, const interp_rec_t *x)
 {
     if (e->pend) emit_sub12(e, AL, e->pend);
     e->pend = 0;
-    emit_const(e, AL, 0, (uint32_t) (uintptr_t) x);
+    emit_rec(e, x);
     emit_bl(e, JS_FALLBACK);
 }
 
@@ -928,216 +934,18 @@ static void emit_halt(E *e, const interp_rec_t *x, uint32_t kind, uint32_t cy)
 _Static_assert(offsetof(interp_cpu_t, jit_hflags) < 4096 && offsetof(interp_cpu_t, dl) < 4096 &&
                offsetof(interp_cpu_t, jit_lim) < 4096 && offsetof(interp_cpu_t, noods) < 4096, "emit_halt's ldr / str");
 
-/* ---------------------------------------------------------------- NitroSDK leaves (sdk-leaf) ----------------- */
-/* A block that starts at a known NitroSDK leaf routine, recognised by every one of its guest words (code and folded
- * literals, no masks), is translated as a call to a helper that does the routine's accesses in the same order through
- * the same functions, then the routine's return; the routine's own translation follows it in the block and runs
- * instead when the helper declines. Anything else, including a routine one word away from a table entry, is
- * translated as before. The interrupt-mask leaves (OS_EnableIrqMask, OS_DisableIrqMask, OS_SetIrqMask,
- * OS_ResetRequestIrqMask; two SDK layouts: A with IE / IF at [IME + 8] / [IME + 12], B with a second literal):
- *     old = IME; IME = 0; x = REG; REG = x | m, x & ~m or m; (IME read); IME = old; return x
- * with REG = IE or IF and m = r0. The intrinsic (jit_sdk_emit, in the block) does it as the routine's translation does it with the
- * direct I/O path (jit_emit_thunk's inline IME / IE / IF code and the register functions of jit_io_thunk): the IME and
- * IE / IF reads and the IME stores from the Interpreter's fields (st->jit_imep, st->jit_iep), the REG store always
- * through its function (jit_tk_w_ie / jit_tk_w_if: writeIe / writeIrf with gxfast's drain and IRQ level), the last IME
- * store through writeIme when it schedules the interrupt it enables (old & 1, NooDS's CPSR without I, ie & irf),
- * Core::globalCycles = each called function's access time (L - budget + pend - 1, pend = the static cycles of the
- * records before the access, as stub_io), and the last store's time at the end; then the budget re-derived as
- * stub_io_x does. The block charges the same cycles as the translation (the return: emit_bx with pend = the static
- * cycles of every record before it), so the slice ends, and an interrupt the last store made pending is taken, at the
- * same guest PC and time. It declines (the routine's translation) when st->jit_iod is off (the store log of lockstep,
- * GBA mode). Only matched in slice mode with literal folding (the literals are records whose bytes the block watches:
- * a change of any word of the routine invalidates it), on the ARM9, in ARM state, without a store log; the block must
- * be the routine exactly (its records end at its bx lr). The map over the I/O page that would stop the direct path is
- * checked at the match and at every epoch (jit.c jit_epoch kills the listed blocks). Block layout after P + 8:
- *     b 1f; .word fn_reg; .word fn_ime; 1: <test st->jit_iod>; b body (off); <IME, REG, IME: stub_io_x for the
- *     functions>; <results>; <return>
- *     body: the routine's translation */
-enum { SR_KEEP, SR_X, SR_OLD, SR_DUMMY, SR_NEW, SR_ZERO, SR_IMEA, SR_REGA };
-#define JSK_OR 0u
-#define JSK_ANDN 1u
-#define JSK_SET 2u
-#define JSK_IF 4u
-typedef struct {
-    uint8_t ncode, nlit, kind, t_reg, t_ime;   /* records; literal words; JSK_*; the REG store's and the last IME store's record */
-    uint8_t res[13];                           /* r0-r12 after the routine (SR_*) */
-    uint32_t w[16];                            /* the code words, then the literals */
-} jit_sdk_sig_t;
-#define R4(a, b, c, d) { a, b, c, d, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
-#define R12(a, b, c, d, ip) { a, b, c, d, 0, 0, 0, 0, 0, 0, 0, 0, ip }
-static const jit_sdk_sig_t jit_sdk_sigs[] = {
-    /* layout A (Pokemon Platinum's SDK): ldr r3 / ip, =IME; IE at +8, IF at +12 */
-    { 11, 1, JSK_OR, 6, 9, R4(SR_X, SR_X, SR_OLD, SR_IMEA),                      /* OS_EnableIrqMask */
-      { 0xE59F3024u, 0xE3A01000u, 0xE1D320B0u, 0xE1C310B0u, 0xE5931008u, 0xE1810000u, 0xE5830008u, 0xE1D300B0u,
-        0xE1A00001u, 0xE1C320B0u, 0xE12FFF1Eu, 0x04000208u } },
-    { 11, 1, JSK_ANDN, 7, 9, R12(SR_X, SR_DUMMY, SR_ZERO, SR_OLD, SR_IMEA),     /* OS_DisableIrqMask */
-      { 0xE59FC024u, 0xE3A02000u, 0xE1DC30B0u, 0xE1E01000u, 0xE1CC20B0u, 0xE59C0008u, 0xE0001001u, 0xE58C1008u,
-        0xE1DC10B0u, 0xE1CC30B0u, 0xE12FFF1Eu, 0x04000208u } },
-    { 10, 1, JSK_SET, 5, 8, R4(SR_X, SR_X, SR_OLD, SR_IMEA),                     /* OS_SetIrqMask */
-      { 0xE59F3020u, 0xE3A01000u, 0xE1D320B0u, 0xE1C310B0u, 0xE5931008u, 0xE5830008u, 0xE1D300B0u, 0xE1A00001u,
-        0xE1C320B0u, 0xE12FFF1Eu, 0x04000208u } },
-    { 10, 1, JSK_SET | JSK_IF, 5, 8, R4(SR_X, SR_X, SR_OLD, SR_IMEA),            /* OS_ResetRequestIrqMask */
-      { 0xE59F3020u, 0xE3A01000u, 0xE1D320B0u, 0xE1C310B0u, 0xE593100Cu, 0xE583000Cu, 0xE1D300B0u, 0xE1A00001u,
-        0xE1C320B0u, 0xE12FFF1Eu, 0x04000208u } },
-    /* layout B (NSMB's, MKDS's SDK): ldr ip, =IME; ldr r2, =IE / IF (OS_DisableIrqMask there saves lr on the stack:
-     * not in the table) */
-    { 12, 2, JSK_OR, 7, 10, R12(SR_X, SR_X, SR_REGA, SR_OLD, SR_IMEA),          /* OS_EnableIrqMask */
-      { 0xE59FC028u, 0xE3A01000u, 0xE1DC30B0u, 0xE59F2020u, 0xE1CC10B0u, 0xE5921000u, 0xE1810000u, 0xE5820000u,
-        0xE1DC00B0u, 0xE1A00001u, 0xE1CC30B0u, 0xE12FFF1Eu, 0x04000208u, 0x04000210u } },
-    { 11, 2, JSK_SET, 6, 9, R12(SR_X, SR_X, SR_REGA, SR_OLD, SR_IMEA),          /* OS_SetIrqMask */
-      { 0xE59FC024u, 0xE3A01000u, 0xE1DC30B0u, 0xE59F201Cu, 0xE1CC10B0u, 0xE5921000u, 0xE5820000u, 0xE1DC00B0u,
-        0xE1A00001u, 0xE1CC30B0u, 0xE12FFF1Eu, 0x04000208u, 0x04000210u } },
-    { 11, 2, JSK_SET | JSK_IF, 6, 9, R12(SR_X, SR_X, SR_REGA, SR_OLD, SR_IMEA), /* OS_ResetRequestIrqMask */
-      { 0xE59FC024u, 0xE3A01000u, 0xE1DC30B0u, 0xE59F201Cu, 0xE1CC10B0u, 0xE5921000u, 0xE5820000u, 0xE1DC00B0u,
-        0xE1A00001u, 0xE1CC30B0u, 0xE12FFF1Eu, 0x04000208u, 0x04000214u } },
-};
-#undef R4
-#undef R12
-#define JIT_SDK_NSIGS (sizeof jit_sdk_sigs / sizeof jit_sdk_sigs[0])
-
-/* the table entry block b is, or 0 (see above for the conditions) */
-static __attribute__((noinline)) const jit_sdk_sig_t *jit_sdk_find(interp_cpu_t *st, const interp_blk_t *b, uint32_t count)
-{
-    if (!(nds_jit_sdk & JSDK_IRQ) || st->arm7 || b->thumb || jit_log_stores || !st->jit || !st->ctx || !st->ctx->slices)
-        return 0;
-    if (count != b->count || count < 10 || count > 12) return 0;
-    const jit_sdk_sig_t *g = 0;
-    for (uint32_t k = 0; k < JIT_SDK_NSIGS && !g; k++)
-        if (jit_sdk_sigs[k].ncode == count && jit_sdk_sigs[k].w[0] == b->rec[0].word) g = &jit_sdk_sigs[k];
-    for (uint32_t k = 0; g && k < JIT_SDK_NSIGS; k++) {   /* (layouts share first words: the whole entry decides) */
-        const jit_sdk_sig_t *t = &jit_sdk_sigs[k];
-        if (t->ncode != count) continue;
-        uint32_t i = 0;
-        for (; i < count; i++) {
-            const interp_rec_t *x = &b->rec[i];
-            if (x->word != t->w[i] || x->pc != b->pc + 4 * i || x->cond != AL || classify(st, b, i) == JC_FALL) break;
-            if ((t->w[i] & 0x0FFF0000u) == 0x059F0000u) {   /* ldr rd, [pc, #imm]: folded, its literal the entry's */
-                uint32_t li = (8u + (t->w[i] & 0xFFFu)) / 4u + i - count;
-                if (!(x->flags & IPF_LIT) || li >= t->nlit || x->imm != t->w[count + li]) break;
-            } else if (x->flags & IPF_LIT) break;
-        }
-        if (i == count) {
-            uint32_t cy = 0;
-            for (uint32_t r = 0; r < count; r++) cy += jit_static_cycles(st, &b->rec[r], 1);
-            if (cy > 255u || t->res[0] != SR_X || (t->res[1] != SR_X && t->res[1] != SR_DUMMY) ||
-                (t->res[2] != SR_OLD && t->res[3] != SR_OLD)) return 0;
-            if (jit_sdk_slot(st->jit, (uint32_t) (b - st->blocks)) < 0 || !jit_io_thunk_ok(st, 0x04000208u)) return 0;
-            return t;
-        }
-    }
-    return 0;
-}
-int jit_sdk_match(interp_cpu_t *st, const interp_blk_t *b, uint32_t count) { return jit_sdk_find(st, b, count) != 0; }
-
-/* the intrinsic at P + 8 (e->pend 0); the routine's translation follows, entered by the decline branch */
-/* the intrinsic at P + 8 (e->pend 0) up to its return, which jit_emit_block emits as the routine's last record with
- * e->pend = the static cycles of the records before it (as the translation charges it); returns the index of the
- * decline branch (`b body`), which jit_emit_block points at the routine's translation after the return. In the block
- * itself (no stub of its own: the stubs' copy keeps its size), the two register functions through stub_io_x as a
- * thunk calls them (r0 = the function, r1 = the value, r2 = pend - 1, r3 = the flags; it restores them and re-derives
- * the budget). Raw words, no emit helper but the stub call (GCC's clones of the emitter stay as they were). Host
- * registers: r4 = guest r0 = the mask until the REG store, then x; r5 (guest r1) = x, then the IME read after the
- * store where the routine keeps it in r1; OLD = the guest register the routine leaves the old IME in (r2 or r3: host
- * r6 or r7); the rest of the results (0, IME's and REG's addresses) at the end; r0-r3 scratch, r3 the flags */
-/* one word (out of line: the intrinsic's ~70 words would otherwise be ~70 inlined W) */
-static __attribute__((noinline)) void SW(E *e, uint32_t w) { W(e, w); }
-static __attribute__((noinline)) uint32_t jit_sdk_emit(E *e, const jit_sdk_sig_t *g)
-{
-    const interp_blk_t *b = e->b;
-    interp_cpu_t *st = e->st;
-    uint32_t pend = 0, treg = 0, time = 0, fime, fie, fif, n = g->ncode, oldh = 0, dummy = 0;
-    for (uint32_t i = 0; i < n - 1; i++) {
-        if (i == g->t_reg) treg = pend - 1u;
-        if (i == g->t_ime) time = pend - 1u;
-        pend += jit_static_cycles(st, &b->rec[i], 1);
-    }
-    for (uint32_t r = 0; r < 6; r++) {
-        if (g->res[r] == SR_OLD) oldh = 4 + r;
-        if (g->res[r] == SR_DUMMY) dummy = 1;   /* (the table has it in r1 only) */
-    }
-    jit_sdk_fns(&fime, &fie, &fif);
-    jit_out_t *o = e->o;
-    uint32_t at = o->n;
-    SW(e, jit_enc_b(AL, 0, HERE(e), HERE(e) + 12));                              /* b over the two words */
-    SW(e, (g->kind & JSK_IF) ? fif : fie);                                     /* at + 1: the REG store's function */
-    SW(e, fime);                                                               /* at + 2: writeIme's */
-#define SDK_LIT(rd, k) SW(e, 0xE51F0000u | (rd) << 12 | (HERE(e) + 8u - (o->addr + 4u * (at + (k)))))   /* ldr rd, [pc, #-] */
-    SW(e, 0xE10F3000u);                                                        /* mrs r3, cpsr */
-    SW(e, 0xE5DB0000u | R11_OFF(jit_iod));                                     /* ldrb r0, [r11, #jit_iod] */
-    SW(e, 0xE3500000u);                                                        /* cmp r0, #0 */
-    SW(e, 0x1A000001u);                                                        /* bne +2 (the direct path is on) */
-    SW(e, 0xE128F003u);                                                        /* msr cpsr_f, r3 */
-    uint32_t decline = o->n;
-    SW(e, 0);                                                                  /* b body: the routine's translation */
-    SW(e, 0xE59B0000u | R11_OFF(jit_imep));                                    /* ldr r0, [r11, #jit_imep] */
-    SW(e, 0xE5D00000u | oldh << 12);                                           /* ldrb OLD, [r0]: readIme */
-    SW(e, 0xE3A01000u);                                                        /* mov r1, #0 */
-    SW(e, 0xE5C01000u);                                                        /* strb r1, [r0]: IME = 0 (schedules nothing) */
-    SW(e, 0xE59B0000u | R11_OFF(jit_iep));                                     /* ldr r0, [r11, #jit_iep] */
-    SW(e, 0xE5905000u | ((g->kind & JSK_IF) ? 8u : 0u));                       /* ldr r5, [r0, #0 / #8]: x = IE / IF */
-    static const uint32_t newv[3] = { 0xE1851004u, 0xE1C51004u, 0xE1A01004u };   /* orr r1, r5, r4 / bic / mov r1, r4 */
-    SW(e, newv[g->kind & 3]);
-    SW(e, 0xE3A02000u | treg);                                                 /* mov r2, #treg (pend - 1) */
-    SDK_LIT(0, 1);                                                            /* r0 = jit_tk_w_ie / jit_tk_w_if */
-    emit_bl(e, JS_IO_X);                                                      /* (flags back, budget re-derived) */
-    SW(e, 0xE10F3000u);                                                        /* mrs r3, cpsr */
-    SW(e, 0xE1A04005u);                                                        /* mov r4, r5: guest r0 = x */
-    if (dummy) {
-        SW(e, 0xE59B0000u | R11_OFF(jit_imep));                                /* ldr r0, [r11, #jit_imep] */
-        SW(e, 0xE5D05000u);                                                    /* ldrb r5, [r0]: the IME read */
-    }
-    /* IME = OLD: writeIme through stub_io_x when it schedules (old & 1, I clear in NooDS's CPSR, ie & irf), else the
-     * field and Core::globalCycles = the store's time (jit_emit_thunk's JIO_W_IME) */
-    SW(e, 0xE3100001u | oldh << 16);                                           /* tst OLD, #1 */
-    uint32_t b1 = o->n; SW(e, 0);                                              /* beq store */
-    SW(e, 0xE59B0000u | R11_OFF(noods_cpsr));                                  /* ldr r0, [r11, #noods_cpsr] */
-    SW(e, 0xE5900000u);                                                        /* ldr r0, [r0] */
-    SW(e, 0xE3100080u);                                                        /* tst r0, #0x80 */
-    uint32_t b2 = o->n; SW(e, 0);                                              /* bne store */
-    SW(e, 0xE59B0000u | R11_OFF(jit_iep));                                     /* ldr r0, [r11, #jit_iep] */
-    SW(e, 0xE5901000u);                                                        /* ldr r1, [r0]: ie lo */
-    SW(e, 0xE5902008u);                                                        /* ldr r2, [r0, #8]: irf lo */
-    SW(e, 0xE0011002u);                                                        /* and r1, r1, r2 */
-    SW(e, 0xE5902004u);                                                        /* ldr r2, [r0, #4]: ie hi */
-    SW(e, 0xE590000Cu);                                                        /* ldr r0, [r0, #12]: irf hi */
-    SW(e, 0xE0000002u);                                                        /* and r0, r0, r2 */
-    SW(e, 0xE1900001u);                                                        /* orrs r0, r0, r1 */
-    uint32_t b3 = o->n; SW(e, 0);                                              /* beq store */
-    SW(e, 0xE1A01000u | oldh);                                                 /* mov r1, OLD */
-    SW(e, 0xE3A02000u | time);                                                 /* mov r2, #time */
-    SDK_LIT(0, 2);                                                            /* r0 = jit_tk_w_ime */
-    emit_bl(e, JS_IO_X);
-    uint32_t bd = o->n; SW(e, 0);                                              /* b done */
-    uint32_t store = o->n;
-    SW(e, 0xE59B0000u | R11_OFF(jit_lim));                                     /* ldr r0, [r11, #jit_lim] */
-    SW(e, 0xE040000Cu);                                                        /* sub r0, r0, r12 */
-    SW(e, 0xE2800000u | time);                                                 /* add r0, r0, #time */
-    SW(e, 0xE59B1000u | R11_OFF(gcycles));                                     /* ldr r1, [r11, #gcycles] */
-    SW(e, 0xE5810000u);                                                        /* str r0, [r1]: the store's time */
-    SW(e, 0xE59B0000u | R11_OFF(jit_imep));                                    /* ldr r0, [r11, #jit_imep] */
-    SW(e, 0xE2001001u | oldh << 16);                                           /* and r1, OLD, #1 */
-    SW(e, 0xE5C01000u);                                                        /* strb r1, [r0] */
-    SW(e, 0xE128F003u);                                                        /* msr cpsr_f, r3 */
-#undef SDK_LIT
-    uint32_t done = o->n;
-    if (bd < o->max) {
-        o->w[b1] = jit_enc_b(0, 0, o->addr + 4 * b1, o->addr + 4 * store);    /* EQ */
-        o->w[b2] = jit_enc_b(1, 0, o->addr + 4 * b2, o->addr + 4 * store);    /* NE */
-        o->w[b3] = jit_enc_b(0, 0, o->addr + 4 * b3, o->addr + 4 * store);    /* EQ */
-        o->w[bd] = jit_enc_b(AL, 0, o->addr + 4 * bd, o->addr + 4 * done);
-    }
-    for (uint32_t r = 0; r < 13; r++) {   /* the constants (r0 = x, r1 = x or the IME read, OLD are in place) */
-        uint32_t k = g->res[r];
-        if (k < SR_ZERO) continue;
-        SW(e, k == SR_ZERO ? 0xE3A00000u : 0xE3A00301u);                       /* mov r0, #0 / #0x04000000 */
-        if (k == SR_IMEA) SW(e, 0xE3800F82u);                                   /* orr r0, r0, #0x208 */
-        if (k == SR_REGA) SW(e, (g->kind & JSK_IF) ? 0xE3800F85u : 0xE3800F84u);   /* #0x214 / #0x210 */
-        if (r < 6) SW(e, 0xE1A00000u | (4 + r) << 12);                          /* mov r(4 + r), r0 */
-        else SW(e, 0xE58B0030u);                                                 /* str r0, [r11, #48]: r12 */
-    }
-    e->pend = pend;
-    return decline;
-}
+/* ---------------------------------------------------------------- NitroSDK routines (sdk-leaf) ----------------- */
+/* A block that starts at a known NitroSDK routine, recognised by every one of its guest words, starts with that routine
+ * done whole: a template of jit_tpl_arm.S (jit_tpl.c), or the send loop's runs below (jit_send_emit). The routine's own
+ * translation follows in the block and runs whenever the template finds anything but the ordinary case. */
+#if defined(__arm__)
+/* The room of the emitter that the templates replaced, so that the code and tables after it, in no ordering file, keep
+ * their places: added to the sections of what stood next to it (a section of its own would be dropped by the linker) */
+#define JIT_ROOM(name, sect, n) static __attribute__((naked, noinline, used, section(sect))) void name(void) { __asm__(".space " #n); }
+JIT_ROOM(jit_sdk_room0, ".text.emit_gcycles", 0x28)
+JIT_ROOM(jit_sdk_room1, ".text.emit_io_return", 0x8a0)
+static const uint8_t jit_sdk_room2[0x258] __attribute__((used, aligned(4), section(".rodata.jit_pin"))) = { 0 };
+#endif
 
 /* join (cpu/scan_join.h): records i, i + 1, i + 2 are `Bcc +0; B +0; X`, X's class one that is emitted under a
  * condition. Then *x = X with the condition cc, and the triple is 3 static cycles (cc: the taken Bcc; not cc: 1 + 3 for the
@@ -1156,13 +964,16 @@ static NDS_COLD_FN int jit_join_at(const interp_cpu_t *st, const interp_blk_t *b
     return cls;
 }
 
+/* The matchers and emitters of whole routines, for size: they run once for a block, and the cold block's spare room is
+ * about 0.5 KB in the calculator's link (past it, everything after the block moves by a page) */
+#define JIT_COLD_FN NDS_COLD_FN __attribute__((cold))
 /* ---- a word-send loop to the GXFIFO, in runs (JSDK_SEND) ----
  * The block is the whole loop of MIi_CpuSend32, from its head:
  *     cmp r0, ip;  ldmia r0!, {r2} LT;  str r2, [r1] LT;  blt head
  * with each LT instruction as it is or as a joined triple (jit_join_at: Platinum's SDK). Returns the cycles of an iteration
  * that goes on to the next one, 0 = another block. (MIi_CpuCopy16 to OAM is not worth a run: Platinum copies 2 halfwords a
  * call, EXP-0102) */
-static NDS_COLD_FN uint32_t jit_send_match(interp_cpu_t *st, const interp_blk_t *b, uint32_t count)
+static JIT_COLD_FN uint32_t jit_send_match(interp_cpu_t *st, const interp_blk_t *b, uint32_t count)
 {
     uint32_t i = 1, cy;
     if (!(nds_jit_sdk & JSDK_SEND) || st->arm7 || b->thumb || jit_log_stores || !st->jit || !st->ctx || !st->ctx->slices ||
@@ -1185,7 +996,7 @@ static NDS_COLD_FN uint32_t jit_send_match(interp_cpu_t *st, const interp_blk_t 
     return cy;   /* (0x04000208: GXFIFO's page, which jit_epoch checks for every listed block) */
 }
 /* one word of the run (a call each: the cold block it lies in is small) */
-static NDS_COLD_FN void jit_sw(E *e, uint32_t w) { SW(e, w); }
+static JIT_COLD_FN void jit_sw(E *e, uint32_t w) { W(e, w); }
 /* At P + 8, before the loop's translation: n whole iterations at once, then on into the translation at the loop's head,
  * where they would have led. n is the least of the words left, the words to the end of the source's 16 KB page, the
  * stage's room and the iterations after which the budget is still not negative (each one's blt is a check point), 0 when
@@ -1198,7 +1009,7 @@ static NDS_COLD_FN void jit_sw(E *e, uint32_t w) { SW(e, w); }
  *     slice can see that time) and the thunk's words do not.
  * After them r0, r2, the stage's pointer and the budget are as the translation leaves them. The flags are dead at the
  * head (its cmp writes NZCV; nothing here writes Q). r0-r3, lr scratch; r4, r5, r6 = guest r0, r1, r2 */
-static NDS_COLD_FN void jit_send_emit(E *e, uint32_t cy)
+static JIT_COLD_FN void jit_send_emit(E *e, uint32_t cy)
 {
     jit_out_t *o = e->o;
     uint32_t out[10], nout = 0, sh = cy <= 16 ? 4 : 5;                     /* (budget / 16 or / 32: never too many) */
@@ -1270,20 +1081,32 @@ static NDS_COLD_FN void jit_send_emit(E *e, uint32_t cy)
 
 /* jit_emit_block's hooks. One word is tested first, and only the pattern goes on into the cold block (a call there for
  * each block and branch cost 0.3% where many blocks are translated, plat-bag; EXP-0102) */
-static NDS_COLD_FN void jit_send(E *e, uint32_t count)
+static JIT_COLD_FN void jit_send(E *e, uint32_t count)
 {
     uint32_t cy = jit_send_match(e->st, e->b, count);
     if (cy) jit_send_emit(e, cy);
 }
-/* A known routine at the block's head: returns the first record left to translate. Not inlined: jit_emit_block must not
- * grow, the hand-ordered code lies after it (this one is in the room before the next boundary, pgo/hot_tns.ld) */
-static __attribute__((noinline)) uint32_t jit_head(E *e, uint32_t count, uint32_t *decline)
+/* jit_emit_block's hook for a first word that may start a known routine: the first record left to translate */
+static JIT_COLD_FN uint32_t jit_lead(E *e, uint32_t count)
 {
-    if (e->o->nosdk) return 0;
-    const jit_sdk_sig_t *g = jit_sdk_find(e->st, e->b, count);   /* sdk-leaf: the intrinsic, then its return */
-    if (g) { *decline = jit_sdk_emit(e, g); return count - 1; }
+    interp_cpu_t *st = e->st;
+    if (st->arm7 || e->b->thumb || jit_log_stores || !st->jit || !st->ctx || !st->ctx->slices) return 0;
     if (e->b->rec[0].word == JSDK_SEND_HEAD) jit_send(e, count);
-    return 0;
+    if (e->o->sdk || nds_jit_max_recs || nds_jit_native != -1 || !(nds_jit_fmt & JF_ICHK)) return 0;   /* (the shipped translation only) */
+    if (jit_tpl_emit(st, &st->blocks[e->b - st->blocks], count, e->o) != 2) return 0;
+    e->fallthrough = 0;
+    return count;
+}
+/* A known routine at the block's head: returns the first record left to translate. Not inlined: jit_emit_block must not
+ * grow, the hand-ordered code lies after it (this one is in the room before the next boundary, pgo/hot_tns.ld). Its size,
+ * and so the addresses of the hot code after it, is EXP-0102's: 0x88 */
+static __attribute__((noinline)) uint32_t jit_head(E *e, uint32_t count)
+{
+    if (e->o->nosdk || !(JIT_TPL_HASH >> (e->b->rec[0].word * JIT_TPL_MUL >> 27) & 1u)) return 0;
+#if defined(__arm__)
+    __asm__ volatile("b 1f\n .space 56\n1:");   /* (the rest of the 0x88) */
+#endif
+    return jit_lead(e, count);
 }
 /* Record i, a branch: 0, or it starts a joined triple: its X in *xj, the class of X returned, the branches' cycles added */
 static NDS_COLD_FN int jit_join(E *e, uint32_t i, uint32_t count, interp_rec_t *xj)
@@ -1312,7 +1135,7 @@ uint32_t jit_emit_block(interp_cpu_t *st, const interp_blk_t *b, uint32_t count,
     if (jit_prof_cnt[st->arm7]) emit_prof_inc(e, 0, 1, (uint32_t) (uintptr_t) &jit_prof_cnt[st->arm7][b - st->blocks]);
 #endif
     e->fallthrough = 1;
-    uint32_t sdk_decl = 0, i = jit_head(e, count, &sdk_decl);
+    uint32_t i = jit_head(e, count);
     /* r0 never survives a call. The only exceptions below seed it
      * afresh after a completed load. All state writes are retained. */
     e->temp = -1;
@@ -1484,13 +1307,6 @@ uint32_t jit_emit_block(interp_cpu_t *st, const interp_blk_t *b, uint32_t count,
         jit_prof_words[st->arm7][cls][0]++;
         jit_prof_words[st->arm7][cls][1] += o->n - n0;
 #endif
-        if (sdk_decl) {   /* sdk-leaf: the intrinsic's return is out; the routine's translation follows, from record 0 */
-            if (sdk_decl < o->max) o->w[sdk_decl] = jit_enc_b(AL, 0, o->addr + 4 * sdk_decl, HERE(e));
-            sdk_decl = 0;
-            e->pend = 0;
-            o->sdk = 1;
-            i = ~0u;
-        }
     }
     /* the block's end: the next instruction, unchecked (interp_run.h op_END) */
 #if JIT_PROF

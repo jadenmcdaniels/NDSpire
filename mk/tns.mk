@@ -59,7 +59,7 @@ $(TNS_OBJ)/%.o: %.S
 	$(TNS_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -c $< -o $@
 $(TNS_OBJ)/src/app/proflog.o: $(BUILD_ID_H)
 $(TNS_OBJ)/src/app/proflog.o: XFLAGS = -I$(BUILD)/gen
-$(TNS_OBJ)/src/core/jit/jit_stubs.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h
+$(TNS_OBJ)/src/core/jit/jit_stubs.o $(TNS_OBJ)/src/core/jit/jit_tpl_arm.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h src/core/jit/jit_tpl.h
 $(TNS_OBJ)/%.o: %.cpp
 	@mkdir -p $(dir $@)
 	$(PGO_CC) $(TNS_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@

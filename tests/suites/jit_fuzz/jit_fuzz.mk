@@ -16,7 +16,7 @@ $(JF_OBJ)/%.o: %.cpp
 $(JF_OBJ)/%.o: %.S
 	@mkdir -p $(dir $@)
 	$(ARM_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -c $< -o $@
-$(JF_OBJ)/src/core/jit/jit_stubs.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h
+$(JF_OBJ)/src/core/jit/jit_stubs.o $(JF_OBJ)/src/core/jit/jit_tpl_arm.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h src/core/jit/jit_tpl.h
 -include $(JF_OBJS:.o=.d)
 endif
 SUITE_jit_fuzz_SRCS     := tests/suites/block_interp/block_interp.c src/fe/rom_flat.c

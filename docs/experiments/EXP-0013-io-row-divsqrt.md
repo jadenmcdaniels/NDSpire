@@ -5,7 +5,7 @@ status: partial
 area: jit
 date: 2026-11-30
 branch: m4/cpu4-io
-result: "Platinum 103.7 -> 96.6 model ms a frame (I-misses 169.5K -> 146.5K); others unchanged. OAM family thunk estimated ~1 ms on Platinum only, not built"
+result: "Platinum 103.7 -> 96.6 model ms a frame (I-misses 169.5K -> 146.5K); others unchanged. OAM family thunk estimated ~1 ms on Platinum only, not built here (shipped since: jit_tk_w_oam16, in NDSpire 1.0)"
 source: DEVNOTES "The io row"
 ---
 
@@ -66,7 +66,10 @@ mutations caught (store without due flag 76 checks fail; run one word late 117).
 
 - Platinum's 496 OAM stores through the C path: ~1.4 ms. A family thunk for 0x07000000 needs a parameterized base and a
   class proof for g2dFlushAll under a store; estimated ~1 ms on Platinum, nothing elsewhere: not built.
+  **Shipped since** ([EXP-0117](EXP-0117-native-sdk-routines.md) checked it): `jit_tk_w_oam16` (`interp_glue.cpp`) has been in
+  since NDSpire 1.0. In five scenes 0.00 OAM accesses a frame reach the C path, and the thunk costs 0.058 ms on Platinum.
 - Memory::updateVramMaps 0.38 ms on Platinum (every VRAMCNT store rebuilds every map): not looked into.
+  **Gone since** (EXP-0117): it is part of `Memory::writeVramCnt` now, 0.008-0.009 ms a frame in Platinum's three scenes.
 - GXFIFO stores (1,808-2,053 a frame) are geometry input, not this row's.
 
 ## Pitfall

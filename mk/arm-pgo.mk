@@ -28,7 +28,7 @@ $(ARMP_OBJ)/%.o: %.c
 $(ARMP_OBJ)/%.o: %.cpp
 	@mkdir -p $(dir $@)
 	$(PGO_CC) $(ARM_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
-$(ARMP_OBJ)/src/core/jit/jit_stubs.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h
+$(ARMP_OBJ)/src/core/jit/jit_stubs.o $(ARMP_OBJ)/src/core/jit/jit_tpl_arm.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h src/core/jit/jit_tpl.h
 $(ARMP_OBJ)/%.o: %.S
 	@mkdir -p $(dir $@)
 	$(ARM_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -c $< -o $@

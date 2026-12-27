@@ -59,7 +59,7 @@ flowchart TD
     W1C["W1.3: Direct SRAM-to-screen 3D emit (done, EXP-0113)"]
     W1D["W1.4: View-cache fast polygon digest & cheaper store (1.0-2.0 ms walks)"]
     W2A["W2.1: Level-3 SRAM 13 unused pages for hot data (built, EXP-0116; passed on a CX II, -0.9 ms there)"]
-    W2B["W2.2: Remaining SDK routines + OAM thunk + 3D inner-loop polish (0.5-1.1 ms)"]
+    W2B["W2.2: Remaining SDK routines (done, EXP-0117, -0.6 ms) + W2.3: 3D inner-loop polish (0.2-0.5 ms)"]
     W3A["W3.1: Shifted-frame incremental 3D - Idea 7b (2.5-5.0+ ms heavy scrolling)"]
     W3B["W3.2: Guest MMU fastmem (0.6-0.7 ms Plat; 1.3 ms NSMB; 1.9 ms MKDS)"]
 
@@ -235,13 +235,16 @@ flowchart TD
 - **The core stack's top page was already on-chip:** [EXP-0088](experiments/EXP-0088-core-stack-in-sram.md) came back before
   NDSpire 1.0. It gives `0.30 ms` on Platinum, `0.17` on the walk, `0.29` on NSMB and `1.7` on MKDS, and is in every baseline.
 
-#### W2.2 — Remaining Native SDK Routines & OAM Family Thunk
-- **Revives:** [EXP-0102](experiments/EXP-0102-sdk-routines-first-count.md) (stopped after `MIi_CpuSend32` won `-0.50 ms` on
-  real CX II due to the old `2 ms` bar) + [EXP-0013](experiments/EXP-0013-io-row-divsqrt.md) (OAM family thunk estimated
-  `~1 ms` on Platinum under older timings for 496 16-bit OAM C-path stores/frame).
-- **Targets:** `MI_SendGXCommandAsync` setup (`~0.3 ms`), interrupt-mask glue (`~0.1 ms`), `NNS_G3dGeBufferOP_N3` (`~0.2 ms`),
-  and re-sizing `EXP-0013`'s 16-bit OAM store thunk on today's calibrated build.
-- **Estimated upside:** **`0.4–0.8 ms/frame`** on Platinum.
+#### W2.2 — Remaining Native SDK Routines (Done: [EXP-0117](experiments/EXP-0117-native-sdk-routines.md))
+- **Estimated `0.4–0.8 ms/frame` on Platinum, measured `-0.61 / -0.58 ms`.** Whole NitroSDK routines as templates in the translated code
+  (`src/core/jit/jit_tpl_arm.S`, `sdkleaf=` bits 8 to 256): `OS_DisableInterrupts` / `OS_RestoreInterrupts`, `MI_DmaSetParams`,
+  `MIi_CpuCopy16` to OAM, `OS_SetIrqFunction` / `OS_GetIrqFunction`, the interrupt handler and its return, and a compact ARM fast loop (`jit_tpl_gxsend_arm`) for the GXFIFO send loop without a stage.
+- **Measured, model, layouts 0 / 1:** `platinum` `-0.61 / -0.58`, `plat-walk-long` `-0.63 / -0.60`, `plat-door` `-0.56 / -0.56`, `mkds` `-1.34 / -1.39`, `nsmb` `-0.17 / -0.18`, `nsmb-intro`
+  `-1.07 / -1.08`; 13 of 28 scenes faster past their band at both layouts, none slower past its band; pictures, sound and save states exact.
+- **No routine alone gives more than `0.15 ms` on Platinum.** Sized one by one they look too small; built together they are the estimate.
+- **The OAM store thunk was already shipped** (`jit_tk_w_oam16`, since NDSpire 1.0): no OAM access reaches the C path.
+- **What limits it is the instruction cache:** larger templates with fewer instructions were slower. `NNS_G3dGeBufferOP_N3`, and the handler and
+  DMA set-up as other games have them, were built and taken out for that reason.
 
 #### W2.3 — 3D Rasterizer Inner-Loop Polish
 - **Follow-up to:** [EXP-0110](experiments/EXP-0110-palette-trans-and-flip-arm.md), [EXP-0094](experiments/EXP-0094-tile-depth-groups.md),
@@ -318,13 +321,12 @@ flowchart TD
 1. **W2.1, what is left** — the pages passed on one CX II and Platinum is `0.93 ms` faster there
    ([EXP-0116](experiments/EXP-0116-sram-level3-hot-data.md)). Open: the program itself at level 3 in a long session, the cable pulled by
    hand, NSMB and MKDS on the calculator, and then whether `SRAM_L3=1fff` becomes the default.
-2. **W2.2 & W2.3** — Remaining native SDK routines + OAM store thunk (`0.4–0.8 ms`), then 3D rasterizer inner-loop polish
-   (`0.2–0.5 ms`).
+2. **W2.3** — 3D rasterizer inner-loop polish (`0.2–0.5 ms`).
 3. **Wave 0** *(parallel, anytime on CX II)* — 3–5 min continuous Platinum hardware run to check steady-state ROM read ms and
    real 396 MHz frame times.
 
 Done: **W1.2** ([EXP-0114](experiments/EXP-0114-geometry-kernels.md)), then the **clean PGO retrain and SRAM re-rank**
-([EXP-0115](experiments/EXP-0115-pgo-retrain-sram-rerank.md)).
+([EXP-0115](experiments/EXP-0115-pgo-retrain-sram-rerank.md)), and **W2.2** ([EXP-0117](experiments/EXP-0117-native-sdk-routines.md)).
 
 ---
 
@@ -332,7 +334,7 @@ Done: **W1.2** ([EXP-0114](experiments/EXP-0114-geometry-kernels.md)), then the 
 
 | Experiment | Area | Measured / Sized Upside | Old Reason Stopped | Wave |
 |---|---|---|---|---|
-| [EXP-0013](experiments/EXP-0013-io-row-divsqrt.md) | jit/io | OAM family thunk `~1 ms` (older timings; re-size) | Skipped as Platinum-only | W2.2 |
+| [EXP-0013](experiments/EXP-0013-io-row-divsqrt.md) | jit/io | OAM family thunk: **already shipped** since NDSpire 1.0 (`jit_tk_w_oam16`) | Listed in error; already in `main` | Done |
 | [EXP-0055](experiments/EXP-0055-sram-not-built-stack-zone-level3.md) | sram | 13 unused Level-3 SRAM pages: **built** in `EXP-0116`, off by default | Masked hardware probe passed all 13 pages on one CX II | W2.1 |
 | [EXP-0062](experiments/EXP-0062-direct-memory-block-guards.md) | jit | Software per-block base guards: re-sized in `EXP-0111` to `0.09–0.20 ms` Plat mean, `0.31–0.68` NSMB, `0.61–1.16` MKDS (old unit costs) | `1.5 ms` bar | W1.1 (MKDS/NSMB) |
 | [EXP-0067](experiments/EXP-0067-cached-display-list-runs.md) | geom | Cached DMA display-list runs + boxes — **already shipped** (`nds_dlcache`/`nds_dlcull` in `gpu_3d.cpp`, on since v1.0) | Listed in error; already in `main` | Done |
@@ -342,7 +344,7 @@ Done: **W1.2** ([EXP-0114](experiments/EXP-0114-geometry-kernels.md)), then the 
 | [EXP-0086](experiments/EXP-0086-band-pipe.md) | r3d/g2d | Direct SRAM→screen emit: **shipped** in `EXP-0113` (`-0.62..-0.67 ms` Platinum at `turn=0`, `-0.18..-0.25` at `turn=1`) | Old full-band pipe failed; reframed | Done |
 | [EXP-0088](experiments/EXP-0088-core-stack-in-sram.md) | sram | Core stack's top page in SRAM: **already shipped** since NDSpire 1.0 (`core_stack.h`) | Listed in error; already in `main` | Done |
 | [EXP-0094](experiments/EXP-0094-tile-depth-groups.md) / [0095](experiments/EXP-0095-indexed-texture-rows.md) | r3d | Tile depth groups / indexed texture rows (`~0.12 ms` each) | Link-shift guard before `.palext` | W2.3 |
-| [EXP-0102](experiments/EXP-0102-sdk-routines-first-count.md) | jit | Unbuilt SDK routines (`MI_SendGXCommandAsync`, etc. `~0.4–0.6 ms`) | `2.0 ms` bar | W2.2 |
+| [EXP-0102](experiments/EXP-0102-sdk-routines-first-count.md) | jit | Unbuilt SDK routines: **shipped** in `EXP-0117` (`-0.61 ms` Platinum, `-1.34` MKDS, `-0.17` NSMB) | `2.0 ms` bar | Done |
 | [EXP-0103](experiments/EXP-0103-guest-mmu-count.md) | jit | Guest MMU `0.59–0.74 ms` Plat, **`1.30` NSMB, `1.87` MKDS** | `1.5 ms` bar + freeze risk | W3.2 |
 | [EXP-0105](experiments/EXP-0105-view-store-cost.md) / [0106](experiments/EXP-0106-view-picture-match.md) | r3d | **`-1.44 ms`** walk polygon match + `~30–34%` cheaper encode | `2.0 ms` bar + 5 ms raw rebuild | W1.4 |
 | [EXP-0107](experiments/EXP-0107-twinleaf-missing-ms.md) | r3d | Shifted-frame 3D (`Idea 7b`, `~3–5+ ms` ceiling scrolling) | `3.0 ms` bar + broken `dz == 0` check | W3.1 |

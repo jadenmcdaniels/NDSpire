@@ -195,7 +195,7 @@ class Gpu3D {
 #ifdef GEOM_S0PROBE
     friend struct S0Probe;
 #endif
-public:
+public: friend struct JitTplDev; // (EXP-0117: src/core/jit/jit_tpl_dev.cpp)
     _Polygon *polygonsOut = polygons2;
     Vertex *verticesOut = vertices2;
     uint16_t polygonCountOut = 0;

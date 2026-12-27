@@ -436,6 +436,7 @@
     *(.text._ZN3Rtc8writeRtcEh)
     *_udivsi3.o(.text)
     *(.text.jit_emit_block)
+    . = . + 0xa8;   /* EXP-0117: what it lost: the code after it keeps its place */
     *(.text.jit_site_fill)
     *(.text.jit_rec_cycles)
     *(.text._Z15interp_run_noneR4Core)
@@ -546,7 +547,7 @@
     *(.text.layout_places)
     *(.text._ZN5Gpu3D16writeSwapBuffersEjj)
     *(.text.layout_hud_rect)
-    *(.text.jit_sdk_find)
+    . = . + 0x52c;   /* EXP-0117: jit_sdk_find was here (jit_tpl.c now): what follows keeps its place */
     *(.text._ZN7HleArm715fastArm7IrqTaskEPvi)
     *(.text.interp_hle_irq)
     *(.text.interp_g_hle_irq_vector)

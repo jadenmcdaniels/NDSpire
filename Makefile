@@ -172,7 +172,10 @@ CPU_SRCS   := src/core/cpu/interp.c src/core/cpu/analyze.c src/core/cpu/scan_joi
 # M4: the JIT (src/core/jit): C on every build (the PC build emits and links but never runs the code), the stubs and
 # the arenas only on the ARM builds; LOCKSTEP=1 (arm-qemu) adds the store log for jitlock=1 (own objects)
 CPU_SRCS   += src/core/jit/jit.c src/core/jit/jit_emit.c
-JIT_ARM_ASM := src/core/jit/jit_stubs.S
+JIT_ARM_ASM := src/core/jit/jit_stubs.S src/core/jit/jit_tpl_arm.S
+# EXP-0117: the NitroSDK templates' code, all in section .coldend (the cold tail's last pages): last in the object lists
+# and outside LAYOUT_SEED's shuffle, so that every other object keeps its place in both
+JIT_TPL_SRCS := src/core/jit/jit_tpl.c src/core/jit/jit_tpl_dev.cpp
 CPU_DEFS   := -DNDS_CPU_BLOCK
 OBJ_SUFFIX := -block$(if $(LOCKSTEP),-ls)
 else ifneq ($(CPU),noods)
@@ -201,6 +204,7 @@ NOODS_SRCS += $(GEOM_SRCS)
 # fe/prof1: the time buckets (src/prof; off unless the frontend sets a clock)
 NOODS_SRCS += src/prof/prof.c src/prof/prof_core.cpp
 NOODS_SRCS += $(SND_COLD_SRCS)   # (last: see SND_COLD_SRCS)
+NOODS_SRCS += $(JIT_TPL_SRCS)
 NOODS_PC_OBJS  := $(patsubst %,$(PC_OBJ)/%.o,$(basename $(NOODS_SRCS)))
 NOODS_ARM_OBJS := $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(patsubst %.S,$(ARM_OBJ)/%.o,$(G2D_ARM_ASM) $(JIT_ARM_ASM))
 $(shell mkdir -p $(BUILD)/pc $(BUILD)/arm-qemu $(BUILD)/tns; echo $(PC_VARIANT) | cmp -s - $(BUILD)/pc/cpu.txt || echo $(PC_VARIANT) > $(BUILD)/pc/cpu.txt; \
@@ -243,6 +247,13 @@ $(addprefix $(ARM_OBJ)/,$(SND_OS_SRCS:.cpp=.o)) $(if $(ARMP_OBJ),$(addprefix $(A
 # W1.4 view-match fast prefix replay: cold .palext code compiled at -Os without unwind tables so nothing else moves.
 V35_FAST_SRC := src/video/geom/geom_v35_fast.cpp
 $(addprefix $(ARM_OBJ)/,$(V35_FAST_SRC:.cpp=.o)) $(if $(ARMP_OBJ),$(addprefix $(ARMP_OBJ)/,$(V35_FAST_SRC:.cpp=.o))) $(addprefix $(TNS_OBJ)/,$(V35_FAST_SRC:.cpp=.o)): ARM_CXXFLAGS += $(SND_COLD_FLAGS) -Os -fno-jump-tables
+# EXP-0117: the templates' C++ side, the same (no .ARM.exidx entries)
+TPL_CXX_OBJ := src/core/jit/jit_tpl_dev.o
+$(ARM_OBJ)/$(TPL_CXX_OBJ) $(if $(ARMP_OBJ),$(ARMP_OBJ)/$(TPL_CXX_OBJ)) $(TNS_OBJ)/$(TPL_CXX_OBJ): ARM_CXXFLAGS += $(SND_COLD_FLAGS) -Os -fno-jump-tables -fno-tree-switch-conversion
+# and their C side (no tables in .rodata: what follows there keeps its cache lines)
+TPL_C_OBJ := src/core/jit/jit_tpl.o
+$(ARM_OBJ)/$(TPL_C_OBJ) $(if $(ARMP_OBJ),$(ARMP_OBJ)/$(TPL_C_OBJ)): ARM_CFLAGS += -Os -fno-jump-tables -fno-tree-switch-conversion
+$(TNS_OBJ)/$(TPL_C_OBJ): TNS_CFLAGS += -Os -fno-jump-tables -fno-tree-switch-conversion
 # (sound/r4) the same flags for the lockstep objects jit_fuzz and jit_mem link (tests/suites/jit_fuzz/jit_fuzz.mk has
 # its own rules for them): at -O3 with unwind tables their cold code took 60,888 of the cold tail's fixed 61,440 bytes
 # at master cf022e0, and the snd-games merge passed it (cold_tail_arm.ld's ASSERT stopped both links)
