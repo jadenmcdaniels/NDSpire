@@ -35,7 +35,7 @@ jit_tpl_gxsend_arm:
     mov   r2, r2, lsr #2           @ n = (bytes + 3) >> 2
     cmp   r2, r3, lsr #2           @ page = (0x4000 - (guest & 0x3FFF)) >> 2
     movhi r2, r3, lsr #2
-    sub   sp, sp, #24
+    sub   sp, sp, #28              @ 36 (push) + 28 = 64 bytes (8-byte AAPCS aligned)
     ldr   r3, [r0, #140]           @ st->core (verified by static_assert)
     ldr   r9, .Lgx_gstate_off
     add   r5, r1, r2, lsl #2       @ end = p + n
@@ -194,7 +194,7 @@ jit_tpl_gxsend_arm:
     str   r1, [r0, #8]             @ st->r[2]
     sub   r0, r4, r2
     mov   r0, r0, lsr #2
-    add   sp, sp, #24
+    add   sp, sp, #28
     pop   {r4-r11, pc}
 @ cold paths (after .Lgx_ret so hot path stays contiguous)
 .Lgx_pending:
