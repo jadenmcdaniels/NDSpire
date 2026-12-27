@@ -127,6 +127,7 @@ extern int r3df_cuts;
 #define R3DF_CUT_SCAN 0x4  /* dense indexed Z scenes, r3df_scan.h, r3dcuts=3 to compare */
 #define R3DF_CUT_BIAS 0x1  /* item 2: r3df_p1_z_eqw_arm's remainder kept biased (rem - den) */
 #define R3DF_CUT_SOLID 0x40 /* not a switch: r3df_frame_open's, the frames in which lines are proved opaque (EXP-0118) */
+#define R3DF_CUT_FOG 0x80   /* the fog pass only on the lines of polygons with fog (r3df_bands.c, EXP-0118) */
 #define R3DF_CUT_WPASS 0x2 /* dec11 wpass: the white W-buffered textured spans (8/16-bit indices, no flip) in one pass
                             * (r3df_span.c spw_white, r3df_spw_arm.S) instead of k2_body's two; r3dcuts=1 turns it off */
 /* raster-mem: where the packed scan path (r3df_scan.h) keeps its depth ring and translucent ID rows (scan_rows):
@@ -142,6 +143,9 @@ void *r3df_rows(void);
  * Gpu3DRenderer::framebuffer[0] holds them) from band (firstLine / 4) down to line 191, finish passes included */
 int r3df_frame(const r3d_ctx *c, int polyCount, int firstLine); /* returns R3DF_USES_* */
 int r3df_same_textures(const r3d_ctx *c); int r3df_same_textures_now(const r3d_ctx *c); /* (_now: r3df_texgen.c) */
+/* Memory's VRAM banks (vramA on) and their mapping changes by bank (nds_vram_gen), or 0: r3df_texgen.c. Not in r3d_ctx: that
+ * is a member of Core, and every member behind it would move (its code, too) */
+extern struct r3df_vram { const uint8_t *banks; const uint32_t *gen; } r3df_vram;
 #define R3DF_USES_UNCACHED 2
 #define R3DF_USES_TOON 1 /* a toon/highlight polygon was drawn: the toon table matters */
 /* nds_r3d_watch: called at the frame's last 3D line; compares the frame's texture sources with the batch's */

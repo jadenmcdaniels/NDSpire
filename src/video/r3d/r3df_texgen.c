@@ -18,6 +18,7 @@
 
 uint32_t r3df_source_hash_ref(const r3d_ctx *c, const r3d_poly *p, const r3df_tex *e); /* r3df_tex.c r3df_source_hash */
 
+struct r3df_vram r3df_vram;
 static struct { const uint8_t *p; uint32_t gen, epoch; } slots[10]; /* texture 0-3, palette 0-5 */
 static uint32_t epoch, lastChange;
 
@@ -28,9 +29,9 @@ TG_FN static void slots_now(const r3d_ctx *c) {
         const uint8_t *const p = s < 4 ? c->tex3D[s] : c->pal3D[s - 4];
         uint32_t gen = 0;
         if (p) {
-            const uintptr_t at = (uintptr_t)p - (uintptr_t)c->vram;
-            if (!c->vramGen || at >= 0x98000) { slots[s].p = 0; slots[s].epoch = epoch = lastChange = e; slots[s].gen = 1; continue; }
-            gen = c->vramGen[at < 0x80000 ? at >> 17 : at < 0x90000 ? 4 : at < 0x94000 ? 5 : 6];
+            const uintptr_t at = (uintptr_t)p - (uintptr_t)r3df_vram.banks;
+            if (!r3df_vram.gen || at >= 0x98000) { slots[s].p = 0; slots[s].epoch = epoch = lastChange = e; slots[s].gen = 1; continue; }
+            gen = r3df_vram.gen[at < 0x80000 ? at >> 17 : at < 0x90000 ? 4 : at < 0x94000 ? 5 : 6];
         }
         if (slots[s].p == p && slots[s].gen == gen) continue;
         slots[s].p = p; slots[s].gen = gen; slots[s].epoch = epoch = lastChange = e;

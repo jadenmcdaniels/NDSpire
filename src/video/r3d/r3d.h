@@ -66,10 +66,6 @@ typedef struct r3d_ctx {
     /* statistics (R3D_STATS) */
     uint32_t pix[R3D_K_COUNT];
     uint32_t spans[R3D_K_COUNT];
-
-    /* Memory's VRAM banks (vramA on) and their mapping changes by bank (nds_vram_gen), or 0 (r3df_texgen.c) */
-    const uint8_t *vram;
-    const uint32_t *vramGen;
 } r3d_ctx;
 
 void r3d_init(void);

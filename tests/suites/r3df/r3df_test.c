@@ -737,7 +737,7 @@ static void texgen_tests(void) {
     r3d_poly p[24];
     long lookups = 0, wrong = 0, stale = 0, changes = 0, sames = 0, notSames = 0;
     memset(&c, 0, sizeof c); memset(p, 0, sizeof p);
-    c.tex3D = tex; c.pal3D = pal; c.out = &out; c.vram = bank; c.vramGen = gen;
+    c.tex3D = tex; c.pal3D = pal; c.out = &out; r3df_vram.banks = bank; r3df_vram.gen = gen;
     for (uint32_t i = 0; i < sizeof bank; i += 4) *(uint32_t *)(bank + i) = rnd();
     for (int i = 0; i < 4; i++) tex[i] = bank + at[i];
     for (int i = 0; i < 4; i++) pal[i] = bank + at[4] + i * 0x4000;
@@ -757,7 +757,7 @@ static void texgen_tests(void) {
     for (int f = 0; f < 3000; f++) {
         const int what = rnd() % 8, b = rnd() % 7;
         if (f == 2000) knownIn = r3df_st.texKnown - known0;
-        if (f >= 2000) c.vramGen = 0; /* (no counts from here on; the bytes change without a word) */
+        if (f >= 2000) r3df_vram.gen = 0; /* (no counts from here on; the bytes change without a word) */
         if (what == 0 || f >= 2000) { /* a bank written: only possible while it is mapped elsewhere */
             for (int i = 0; i < 64; i++) *(uint32_t *)(bank + at[b] + (rnd() % ((b < 4 ? 0x20000u : b < 5 ? 0x10000u : 0x4000u) >> 2)) * 4) = rnd();
             if (rnd() & 1) memset(bank + at[b], (int)rnd(), 0x4000);
@@ -791,9 +791,10 @@ static void texgen_tests(void) {
             }
             if (same && !is) stale++;
             if (rnd() & 1) { /* the same question with every texture hashed (this makes every slot new for the next frame) */
-                r3d_ctx d = c;
-                d.vramGen = 0;
-                if (r3df_same_textures_now(&d) != same) stale++;
+                const uint32_t *g = r3df_vram.gen;
+                r3df_vram.gen = 0;
+                if (r3df_same_textures_now(&c) != same) stale++;
+                r3df_vram.gen = g;
             }
             sames += same; notSames += !same;
         }
