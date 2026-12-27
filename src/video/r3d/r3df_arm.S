@@ -43,6 +43,7 @@
     .equ K_E1, 152
     .equ K_POLYID, 156
     .equ K_FOGBIT, 160
+    .equ K_DLSH, 168
     .equ K_FLAGS, 172
     .equ K_ROWFLAGS, 184
     .equ K_CO, 188                  @ the colour word: K_CO bytes from the depth word (r3df.h, rfin)
@@ -63,7 +64,7 @@
 @ q steps by m, corrected by one where the increment is another. The increments go between two neighbouring numbers, so
 @ m follows them only when the next pixel (or this one still) would need the same correction again (EXP-0118): one
 @ correction for each of the rarer of the two, not one at every change from one to the other.
-@ A span of 8 pixels or more whose first or last pixel is hidden by something nearer than the whole span: the hidden
+@ A span of 16 pixels or more whose first or last pixel is hidden by something nearer than the whole span: the hidden
 @ runs at its ends are taken off first (r3df_p1_trim_arm, EXP-0118; in nsmb-map 64% of these kernels' pixels are hidden,
 @ and all but 0.2% of them by something nearer than the whole span).
     .macro P1W name, ws
@@ -75,30 +76,13 @@
     push    {r4-r11, lr}
     ldr     lr, [r0, #K_DD]         @ dW
     mov     r11, r1                 @ out
-    ldr     r3, [r0, #K_D]          @ D0
-    push    {r0, lr}                @ [sp, #0] = k, [sp, #4] = dW
     ldr     r1, [r0, #K_N]          @ n
+    push    {r0, lr}                @ [sp, #0] = k, [sp, #4] = dW
     ldr     r2, [r0, #K_DP]         @ dp
-    cmp     r1, #8
-    blo     3f
-    cmp     lr, #0                  @ the span's nearest depth: at one of its ends (0 <= q <= 256)
-    mov     r12, r3
-    addlt   r12, r3, lr, lsl #8
-    .if \ws == 8
-    bic     r12, r12, #0xFF
-    .else
-    mov     r12, r12, asr #8
-    .if \ws
-    mov     r12, r12, lsl #\ws
-    .endif
-    .endif
-    add     r5, r2, r1, lsl #2
-    ldr     r4, [r2]
-    ldr     r5, [r5, #-4]
-    cmp     r4, r12
-    cmpgt   r5, r12
-    ble     7f
-3:
+    cmp     r1, #16
+    blhs    r3df_p1_trim_arm        @ (r1, r2 and k's factor changed; or it returns for this kernel)
+    ldr     lr, [sp, #4]
+    ldr     r3, [r0, #K_D]          @ D0
     ldr     r4, [r0, #K_R]          @ rem
     ldr     r5, [r0, #K_DEN]        @ den
     ldr     r6, [r0, #K_C]          @ c
@@ -180,29 +164,34 @@
     cmp     r4, #0
     blt     61b
     b       1b
-7:  bl      r3df_p1_trim_arm
-    cmp     r1, #0
-    ldmne   sp, {r0, lr}
-    ldrne   r3, [r0, #K_D]
-    bne     3b
-    add     sp, sp, #8              @ all of it hidden
-    mov     r0, r11
-    pop     {r4-r11, pc}
     .size \name, . - \name
     .endm
 
-@ For P1W: r0 k, r1 n, r2 dp, r5 the old depth of the last pixel, r12 the span's nearest depth. Takes the pixels with an
-@ old depth of at most r12 off both ends: returns r1 the pixels left (0: none) and r2 the first one's depth word, with
-@ k's q, r, den and c that pixel's (m, a guess, stays). Only where nobody reads the span's end state (R3DF_KF_NOEND).
+@ For P1W, in its frame: r0 k, r1 n, r2 dp, r11 out. Takes the pixels hidden by something nearer than the whole span off
+@ both ends: r1 the pixels left and r2 the first one's depth word, with k's q, r, den and c that pixel's (m, a guess,
+@ stays); with none left, P1W's return. Only where nobody reads the span's end state (R3DF_KF_NOEND). The span's nearest
+@ depth (r12) is at one of its ends, as 0 <= q <= 256.
 @ The factor of pixel k0 of a span is 256 w0 k0 / den, so both numerators here are multiples of 256, and w0 k0 <= den.
     .section .palext,"ax",%progbits
     .type r3df_p1_trim_arm, %function
     .balign 32
 r3df_p1_trim_arm:
+    ldr     r5, [sp, #4]            @ dW
+    ldr     r12, [r0, #K_D]
+    ldr     r6, [r0, #K_DLSH]
+    cmp     r5, #0
+    addlt   r12, r12, r5, lsl #8
+    add     r9, r2, r1, lsl #2      @ the end
+    ldr     r4, [r2]
+    ldr     r5, [r9, #-4]
+    mov     r12, r12, asr #8
+    mov     r12, r12, lsl r6
+    cmp     r4, r12
+    cmpgt   r5, r12
+    bxgt    lr
     ldr     r3, [r0, #K_FLAGS]
     tst     r3, #0x200000           @ R3DF_KF_NOEND
     bxeq    lr
-    add     r9, r2, r1, lsl #2      @ the end
     cmp     r5, r12
     bgt     3f
 1:  sub     r3, r9, r2
@@ -216,8 +205,7 @@ r3df_p1_trim_arm:
     ble     1b
     add     r9, r9, #16
 2:  cmp     r9, r2
-    moveq   r1, #0
-    bxeq    lr
+    beq     6f
     ldr     r3, [r9, #-4]!
     cmp     r3, r12
     ble     2b
@@ -264,6 +252,9 @@ r3df_p1_trim_arm:
     sub     r6, r6, r7              @ c = 256 w0 - q dden
     stmia   r9, {r3-r6}
     bx      lr
+6:  add     sp, sp, #8              @ all of it hidden: no items
+    mov     r0, r11
+    pop     {r4-r11, pc}
     .size r3df_p1_trim_arm, . - r3df_p1_trim_arm
 
     P1W r3df_p1_w0_arm, 0
