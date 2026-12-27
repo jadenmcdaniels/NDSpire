@@ -337,6 +337,11 @@ static void rand_span(r3df_kspan *k, int kind, uint32_t flags) {
     k->onlyTrans = (rnd() % 8) == 0;
 }
 
+/* EXP-0118: half of the W spans without a depth shift as a polygon's with wShift -4 (W up to 4,095: r3df_p1_w0_arm's other
+ * loop); drawn from the span itself, the tests' random numbers stay as they were */
+static int shift12Spans;
+static void shift12(r3df_kspan *k) { if (!k->dlsh && ((k->n ^ k->polyId) & 1)) { k->dsh = 12; shift12Spans++; } }
+
 /* dec11 wpass (R3DF_CUT_WPASS): the white class's one-pass W kernels. Random perspective W spans as the walkers make
  * them (dden = -dD, R3DF_KF_NOEND), the ring's colour plane or a row of its own (a direct frame), 8/16-bit indices, depth shift 0/4/8, textures with and
  * without alpha-0 texels (R3DF_KF_OPAQUETEX), edge ranges, onlyTrans: the table's kernel (r3df_spw_arm.S on ARM,
@@ -418,8 +423,9 @@ static void trim_tests(void) {
         rand_span(&ka, 2, r3df_ktab_flags[kb]);
         if (kb == R3DF_KB_GOUR) ka.color |= 0x3Fu << 18;
         ka.flags |= R3DF_KF_NOEND; ka.onlyTrans = 0;
-        const int n = (int)ka.n, x0 = rr(0, 256 - n), w0 = (int)(ka.D >> 8), w1 = w0 + (int)ka.dD;
-        const int32_t near = (w0 < w1 ? w0 : w1) << ka.dlsh, far = ((w0 > w1 ? w0 : w1) + 1) << ka.dlsh;
+        shift12(&ka);
+        const int n = (int)ka.n, x0 = rr(0, 256 - n), w0 = (int)(ka.D >> 8), w1 = w0 + (int)ka.dD, sr = (int)ka.dsh - 8;
+        const int32_t near = (w0 < w1 ? w0 : w1) >> sr << ka.dlsh, far = (((w0 > w1 ? w0 : w1) >> sr) + 1) << ka.dlsh;
         for (int i = 0; i < 256; i++) lb_a[i] = rnd() & 0xFFFFFF;
         for (int i = 512; i < 768; i++) lb_a[i] = rnd() & 0x7FFF;
         const int a = rnd() & 1 ? rr(0, n) : rr(0, 9), b = rnd() & 1 ? rr(0, n) : rr(0, 9);
@@ -440,6 +446,8 @@ static void trim_tests(void) {
         runs++;
     }
     printf("  r3df trim: %d two-pass W spans with hidden ends (none %d, left %d, right %d, both %d), %d differ\n", runs, ends[0], ends[1], ends[2], ends[3], bad);
+    printf("  r3df shift 12: %d spans so far\n", shift12Spans);
+    CHECK(shift12Spans > 1000);
     CHECK(bad == 0);
 }
 
@@ -590,7 +598,7 @@ static void pal_q_tests(void) {
 /* EXP-0118: Gouraud-translucent and toon spans (r3df_vcol.c) against the generic kernel, bit for bit: both index widths,
  * mirrored and clamped spans, translucent and opaque polygons, the depth written or not, the polygon's alpha, edge
  * segments, over opaque, translucent (the same polygon ID among them) and empty pixels, 1 to 255 pixels wide; and spans
- * that are not theirs (no blending, translucent pixels only, a depth shift of 12) */
+ * that are not theirs (no blending, translucent pixels only, a depth shift left of 12) */
 extern uint32_t r3df_toon6[32];
 static void vcol_tests(void) {
     uint32_t keep[32];
@@ -609,6 +617,7 @@ static void vcol_tests(void) {
         if (rnd() % 3 == 0 && ka.n > 4) { ka.n = (uint32_t)rr(1, 4); ka.e0 = rr(0, (int)ka.n); ka.e1 = rr(ka.e0, (int)ka.n); }
         ka.flags = F;
         if (!trans) ka.color |= 0x3Fu << 18;
+        shift12(&ka);
         if (rnd() % 32 == 0) ka.dlsh = 12;
         if (rnd() & 1) ka.attr = ka.attrI;
         const int n = (int)ka.n, x0 = rr(0, 256 - n), far = rnd() & 1;
@@ -656,6 +665,7 @@ static void kernels(void) {
                         uint32_t flags = r3df_ktab_flags[kb] | (fl ? R3DF_KF_FLIP : 0);
                         r3df_kspan ka, kc;
                         rand_span(&ka, kind, flags);
+                        if (kind == 2) shift12(&ka);
                         if (kb == R3DF_KB_WHITE) ka.color = 0xFFFFFF;
                         if (kb < R3DF_KB_TRANS) ka.color |= 0x3Fu << 18; /* opaque classes: polygon alpha 31 (r3df_classify), what the asm pass 2 relies on */
                         for (int i = 0; i < 768; i++) lb_a[i] = rnd();
@@ -685,6 +695,7 @@ static void kernels(void) {
         for (int rep = 0; rep < 300; rep++) {
             r3df_kspan ka, kc;
             rand_span(&ka, 2, 0);
+            shift12(&ka);
             if (which && (rnd() & 1)) ka.color |= 0x3Fu << 18; /* opaque shadows too */
             for (int i = 0; i < 768; i++) lb_a[i] = rnd();
             for (int i = 256; i < 512; i++) lb_a[i] = (uint32_t)rr(0, 0xFFFFFF) << (rnd() & 4);

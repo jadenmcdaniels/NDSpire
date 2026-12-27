@@ -43,6 +43,7 @@
     .equ K_E1, 152
     .equ K_POLYID, 156
     .equ K_FOGBIT, 160
+    .equ K_DSH, 164
     .equ K_DLSH, 168
     .equ K_FLAGS, 172
     .equ K_ROWFLAGS, 184
@@ -68,11 +69,16 @@
 @ runs at its ends are taken off first (r3df_p1_trim_arm, EXP-0118; in nsmb-map 64% of these kernels' pixels are hidden,
 @ and all but 0.2% of them by something nearer than the whole span).
     .macro P1W name, ws
+    .if \ws >= 0
     .section .text.\name,"ax",%progbits
     .global \name
+    .else
+    .section .palext,"ax",%progbits
+    .endif
     .type \name, %function
     .balign 32
 \name:
+    .if \ws >= 0
     push    {r4-r11, lr}
     ldr     lr, [r0, #K_DD]         @ dW
     mov     r11, r1                 @ out
@@ -81,6 +87,12 @@
     ldr     r2, [r0, #K_DP]         @ dp
     cmp     r1, #16
     blhs    r3df_p1_trim_arm        @ (r1, r2 and k's factor changed; or it returns for this kernel)
+    .endif
+    .if \ws == 0
+    ldr     r3, [r0, #K_DSH]
+    cmp     r3, #8
+    bne     r3df_p1_wm4             @ dsh 12
+    .endif
     ldr     lr, [sp, #4]
     ldr     r3, [r0, #K_D]          @ D0
     ldr     r4, [r0, #K_R]          @ rem
@@ -106,6 +118,8 @@
 1:  ldr     r3, [r2]                @ old depth
     .if \ws == 8
     bic     lr, r10, #0xFF          @ ((Dacc >> 8) << 8) == Dacc & ~0xFF
+    .elseif \ws < 0
+    mov     lr, r10, asr #(8 - (\ws))
     .else
     mov     lr, r10, asr #8
     .if \ws
@@ -182,9 +196,10 @@ r3df_p1_trim_arm:
     cmp     r5, #0
     addlt   r12, r12, r5, lsl #8
     add     r9, r2, r1, lsl #2      @ the end
+    ldr     r3, [r0, #K_DSH]
     ldr     r4, [r2]
     ldr     r5, [r9, #-4]
-    mov     r12, r12, asr #8
+    mov     r12, r12, asr r3
     mov     r12, r12, lsl r6
     cmp     r4, r12
     cmpgt   r5, r12
@@ -258,6 +273,7 @@ r3df_p1_trim_arm:
     .size r3df_p1_trim_arm, . - r3df_p1_trim_arm
 
     P1W r3df_p1_w0_arm, 0
+    P1W r3df_p1_wm4, -4
     P1W r3df_p1_w4_arm, 4
     P1W r3df_p1_w8_arm, 8
 

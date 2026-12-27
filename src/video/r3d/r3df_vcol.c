@@ -19,7 +19,7 @@ void r3df_vc_gour_arm(const r3df_kspan *, item *, int, const int32_t *);
 void r3df_vc_toon_arm(const r3df_kspan *, item *, int, const int32_t *);
 _Static_assert(offsetof(r3df_kspan, R) == 24 && offsetof(r3df_kspan, G) == 28 && offsetof(r3df_kspan, B) == 32 &&
     offsetof(r3df_kspan, dR) == 36 && offsetof(r3df_kspan, dG) == 40 && offsetof(r3df_kspan, dB) == 44 &&
-    offsetof(r3df_kspan, color) == 136 && offsetof(r3df_kspan, polyId) == 156 && offsetof(r3df_kspan, fogBit) == 160 &&
+    offsetof(r3df_kspan, color) == 136 && offsetof(r3df_kspan, dsh) == 164 && offsetof(r3df_kspan, polyId) == 156 && offsetof(r3df_kspan, fogBit) == 160 &&
     sizeof(item) == 12, "r3df_vc_*_arm's and r3df_p2b_trans_arm's offsets (r3df_arm.S)");
 
 static int32_t vcU[257];
@@ -41,7 +41,7 @@ __attribute__((noinline, section(".palext"))) void r3df_k_vcol_w(r3df_kspan *k) 
     const uint32_t not = R3DF_KF_EQUAL | R3DF_KF_WRAPX | R3DF_KF_UNCACHED | R3DF_KF_TEX32 | R3DF_KF_DECAL | R3DF_KF_HIGHL |
         R3DF_KF_MASK | R3DF_KF_SHADOW | R3DF_KF_DIV | R3DF_KF_WHITE;
     if ((F & (must | not)) != must || !(F & (R3DF_KF_TEX8 | R3DF_KF_TEX16)) || !(F & (R3DF_KF_TOON | R3DF_KF_GOUR)) ||
-        (F & (R3DF_KF_TRANS | R3DF_KF_BLEND)) == R3DF_KF_TRANS || k->onlyTrans || k->dsh != 8 || k->dlsh > 8 || (k->dlsh & 3) ||
+        (F & (R3DF_KF_TRANS | R3DF_KF_BLEND)) == R3DF_KF_TRANS || k->onlyTrans || (k->dsh | 4) != 12 || k->dlsh > 8 || (k->dlsh & 3) ||
         !r3df_use_asm) { r3df_k_generic(k); return; }
     int flip = (F & R3DF_KF_FLIP) != 0;
     if (flip && k->n >= 4) flip = !r3df_unflip(k, k->c + (k->q - 256) * k->dden > 0 ? 255 : 256);
