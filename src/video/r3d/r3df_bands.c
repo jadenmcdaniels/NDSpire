@@ -9,6 +9,27 @@
 #define BD_FN __attribute__((noinline))
 #endif
 
+/* Which frames draw their colour straight into the output (rfin's direct frames; r3df_direct 0 turns them all off).
+ * All need blending: a translucent write's alpha is then max(old, new), or new over alpha 0.
+ *   - edge marking, no fog: the edge pass reads every attribute word and makes the coverage (rfin);
+ *   - EXP-0118: a clear plane of alpha 31, and no fog or fog of alpha 31 that leaves the clear plane alone. Every pixel
+ *     then ends with alpha 63: the clear one, an opaque write's, max(63, new), an edge colour's, and the fog's
+ *     (63 d + 63 (128 - d)) >> 7. The coverage is 3 without a look at the row, and nothing is copied (the copy of a
+ *     whole screen: 0.94 M cycles a frame). Outside the drawn range the row holds the clear colour, which is the
+ *     frame's uniform word as the clear plane has no fog bit. */
+uint32_t r3df_dframe, r3df_dcov;
+BD_FN void r3df_frame_open(const r3d_ctx *c) {
+    r3df_lcd_end(0);
+    const uint32_t d3 = c->disp3DCnt, cc = c->clearColor;
+    const int edge = d3 >> 5 & 1, blend = d3 >> 3 & 1, fog = d3 >> 7 & 1;
+    const int opaque = (cc >> 16 & 31) == 31, fogKeeps = !fog || ((c->fogColor >> 16 & 31) == 31 && !(cc >> 15 & 1));
+    uint32_t df = 0;
+    if (blend && edge && !fog) df = DF_DIRECT | DF_SCAN | DF_EDGECOV;
+    else if (blend && opaque && fogKeeps) df = DF_DIRECT;
+    r3df_dframe = df;
+    r3df_dcov = opaque ? 3 : 0;
+}
+
 /* r3df_int.h. In place: range k ends at a line >= 2k - 1, so r[2k + 1] is written after r[0 .. 2k - 1] were read and,
  * with the counts one entry behind (c), never before r[2k] and r[2k + 1] were */
 int32_t r3df_polylines;

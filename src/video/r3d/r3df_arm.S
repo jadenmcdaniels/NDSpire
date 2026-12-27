@@ -921,11 +921,14 @@ r3df_fill_words_arm:
 @ uint32_t r3df_copy_cov_arm(uint32_t *dst, const uint32_t *src, int n)
 @ 4-byte aligned copy of n RGBA6 words, returning coverage:
 @   3 = all words have alpha == 63 (0xFC0000), 2 = all have alpha != 0 (some < 63), 1 = some has alpha == 0.
+@ dst == src: a direct frame's row (EXP-0118), its coverage alone (r3df_cov_arm).
     .section .text.r3df_copy_cov_arm,"ax",%progbits
     .global r3df_copy_cov_arm
     .type r3df_copy_cov_arm, %function
     .balign 32
 r3df_copy_cov_arm:
+    cmp     r0, r1
+    beq     r3df_cov_arm
     push    {r4-r11, lr}
     mov     r3, #3
     mov     r12, #0xFC0000
@@ -973,6 +976,60 @@ r3df_copy_cov_arm:
 9:  mov     r0, r3
     pop     {r4-r11, pc}
     .size r3df_copy_cov_arm, . - r3df_copy_cov_arm
+
+@ ---------------------------------------------------------------------------------------------------------------
+@ uint32_t r3df_cov_arm(const uint32_t *, const uint32_t *row, int n): the coverage of n words (r3df_copy_cov_arm's
+@ answer) without a copy; r3df_dcov when it is known for the whole frame. Out of line: the copy's code stays put
+    .section .palext,"ax",%progbits
+    .global r3df_cov_arm
+    .type r3df_cov_arm, %function
+    .balign 32
+r3df_cov_arm:
+    ldr     r3, 9f
+    ldr     r0, [r3]
+    cmp     r0, #0
+    bxne    lr                      @ known: 3
+    push    {r4-r10, lr}
+    mov     r12, #0xFC0000
+    mov     r3, r12                 @ the AND of every alpha
+    mov     r0, #3
+    subs    r2, r2, #8
+    blt     2f
+1:  ldmia   r1!, {r4-r10, lr}
+    tst     r4, r12
+    tstne   r5, r12
+    tstne   r6, r12
+    tstne   r7, r12
+    tstne   r8, r12
+    tstne   r9, r12
+    tstne   r10, r12
+    tstne   lr, r12
+    beq     5f                      @ an alpha of 0: 1, whatever follows
+    and     r3, r3, r4
+    and     r3, r3, r5
+    and     r3, r3, r6
+    and     r3, r3, r7
+    and     r3, r3, r8
+    and     r3, r3, r9
+    and     r3, r3, r10
+    and     r3, r3, lr
+    subs    r2, r2, #8
+    bge     1b
+2:  adds    r2, r2, #8
+    beq     4f
+3:  ldr     r4, [r1], #4
+    tst     r4, r12
+    beq     5f
+    and     r3, r3, r4
+    subs    r2, r2, #1
+    bne     3b
+4:  cmp     r3, r12
+    movne   r0, #2
+    pop     {r4-r10, pc}
+5:  mov     r0, #1
+    pop     {r4-r10, pc}
+9:  .word   r3df_dcov
+    .size r3df_cov_arm, . - r3df_cov_arm
 
 @ ---------------------------------------------------------------------------------------------------------------
 @ void r3df_p2_white<8|16>_arm(const r3df_kspan *k, k2item *it, int count): the white class (modulation by

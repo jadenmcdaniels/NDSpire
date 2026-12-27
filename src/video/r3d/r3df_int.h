@@ -96,6 +96,16 @@ int32_t r3df_trans8_eqw_flatzt_arm(const r3df_kspan *k, int32_t stepQ, int32_t s
  * function in its control flow) */
 extern int32_t r3df_polylines;
 int r3df_setup_pass_end(int16_t r[194]);
+/* how the frame is drawn (r3df_bands.c r3df_frame_open, once a frame): the DF_* bits. r3df_frame's tests are its
+ * profile's, so a bit sits where the DISP3DCNT or r3df_cuts bit it stands for did */
+#define DF_DIRECT (R3DF_BIT(5) | R3DF_BIT(3)) /* the colour straight into fb[0]'s rows */
+#define DF_SCAN (R3DF_CUT_SCAN | R3DF_CUT_FUSE) /* the packed path may take the frame */
+#define DF_EDGECOV R3DF_BIT(0)                /* a direct frame whose edge pass makes the lines' coverage */
+extern uint32_t r3df_dframe;
+extern uint32_t r3df_dcov; /* the coverage every line of a direct frame has whatever is drawn (r3df_out.cov's 3), or 0 */
+void r3df_frame_open(const r3d_ctx *c);
+/* line l's colour row: the ring's or, in a direct frame, fb[0]'s (r3df_raster.c) */
+#define COLP(l) ((uint32_t *)((uintptr_t)DEPR(l) + (uintptr_t)coLine[l]))
 /* the kernels by name (r3df_span.c KT): r3df_unflip.c picks between a class's plain and mirrored / clamped ones, and
  * its own (r3df_u_*) are r3df_ktab's flip column for perspective spans */
 #define R3DF_KNAMES1(c) void r3df_k_##c##_8l(r3df_kspan *), r3df_k_##c##_8l_f(r3df_kspan *), \

@@ -74,7 +74,7 @@ static uint32_t frameU;     /* the word of the frame's uniform lines */
 int r3df_direct = 1;
 int r3df_cuts = ~R3DF_CUT_ORDER; /* (r3df.h R3DF_CUT_*) */
 static int direct;              /* the frame's mode */
-static intptr_t coLine[192];    /* per line: the colour word's distance in bytes from the depth word */
+static intptr_t coLine[192];    /* per line: the colour word's distance in bytes from the depth word (COLP, r3df_int.h) */
 static int coMode;              /* what coLine holds: 1 the ring's, 2 direct into coFb's rows, 0 nothing yet */
 static uint32_t *coFb;          /* (fb[0] of the frame when direct) */
 static r3df_out *frameOut;      /* the frame's output state (c->out) */
@@ -2224,7 +2224,7 @@ R3DF_INLINE uint32_t fog_blend(const fogp *f, uint32_t p, uint32_t density) {
 static __attribute__((noinline)) void r3df_fog_line(const r3d_ctx *c, int line, int x0, int x1) {
     const uint32_t *at = ATTR(line);
     const int32_t *dp = DEPR(line);
-    uint32_t *fb = COLR(line);
+    uint32_t *fb = COLP(line);
     fogp f;
     fog_params(c, &f);
     int32_t lastDepth = 0; int haveDepth = 0;
@@ -2257,7 +2257,7 @@ R3DF_INLINE uint8_t copy_words_cov(uint32_t *restrict d, const uint32_t *restric
 }
 #else
 R3DF_INLINE void fill_words(uint32_t *d, uint32_t v, int n) { for (int i = 0; i < n; i++) d[i] = v; }
-R3DF_INLINE uint8_t copy_words_cov(uint32_t *restrict d, const uint32_t *restrict s, int n) {
+R3DF_INLINE uint8_t copy_words_cov(uint32_t *d, const uint32_t *s, int n) { /* (d == s: a direct frame's row, looked at) */
     uint32_t allOp = 0xFC0000u;
     int hasZero = 0;
     for (int i = 0; i < n; i++) {
@@ -2273,7 +2273,7 @@ R3DF_INLINE void copy_words(uint32_t *restrict d, const uint32_t *restrict s, in
 
 /* the finished ring line to the output */
 static __attribute__((noinline)) void r3df_out_line(const r3d_ctx *c, int line) {
-    const uint8_t cov = copy_words_cov(c->fb[0] + line * 256, COLR(line), 256);
+    const uint8_t cov = copy_words_cov(c->fb[0] + line * 256, COLP(line), 256);
     r3df_out *o = c->out;
     if (o) { o->uni[line] = 0; o->cov[line] = cov; o->keyOk[line] = 0; }
 }
@@ -2291,7 +2291,7 @@ static __attribute__((noinline)) void r3df_out_drawn(const r3d_ctx *c, int line,
         if (hi > b) { int s0 = lo > b ? lo : b; fill_words(d + s0, U, hi - s0); }
     }
     else { fill_words(d, U, a); fill_words(d + b, U, 256 - b); }
-    uint8_t cov = copy_words_cov(d + a, COLR(line) + a, b - a);
+    uint8_t cov = copy_words_cov(d + a, COLP(line) + a, b - a);
     if ((a > 0 || b < 256) && ucov < cov) cov = ucov;
     o->uni[line] = 0; o->cov[line] = cov; o->keyOk[line] = 1; o->key[line] = U; o->lo[line] = (uint16_t)a; o->hi[line] = (uint16_t)b;
 }
@@ -2320,7 +2320,7 @@ static __attribute__((noinline)) void r3df_finish_direct(const r3d_ctx *c, int l
 
 static void r3df_finish_line(const r3d_ctx *c, int line, int haveUp) {
     uint32_t d3 = c->disp3DCnt;
-    if (direct) { r3df_finish_direct(c, line, haveUp); return; }
+    if (direct & r3df_dframe) { r3df_finish_direct(c, line, haveUp); return; } /* (bit 0: coverage by the edge pass) */
     if (sparse) {
         if (!lnHas[line]) { r3df_out_uni(c, line); return; }
         const int x0 = lnR[line].lo & ~3, x1 = (lnR[line].hi + 3) & ~3;
@@ -2859,7 +2859,7 @@ static void scan_census_print(void) {
 int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
     r3df_init_tables();
     r3df_st.frames++;
-    r3df_lcd_end(0);
+    r3df_frame_open(c); /* (r3df_lcd_end(0), and r3df_dframe: how the frame is drawn, EXP-0118) */
     uint32_t d3 = c->disp3DCnt;
     /* the clear values */
     uint32_t cc = c->clearColor;
@@ -2878,10 +2878,10 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
         else o->palette = 0;
     }
     sparse = r3df_sparse && o;
-    /* (rfin) the colour straight into fb[0]: edge marking (its pass makes the coverage), blending (a translucent
-     * write's alpha is then max(old, new) or new over alpha 0: bit 17 kept), no fog (it changes the alpha after the
-     * edge pass) */
-    direct = r3df_direct && o && (d3 & R3DF_BIT(5)) && (d3 & R3DF_BIT(3)) && !(d3 & R3DF_BIT(7));
+    /* (rfin) the colour straight into fb[0]: which frames, r3df_bands.c r3df_frame_open. DF_*'s bits stand where
+     * DISP3DCNT's and r3df_cuts' did (the control flow here is the profile's) */
+    const uint32_t df = r3df_dframe;
+    direct = r3df_direct && o && (df & R3DF_BIT(5)) && (df & R3DF_BIT(3)) && !(df & R3DF_BIT(7));
     frameOut = o;
     if (d3 & R3DF_BIT(5)) {
         for (int i = 0; i < 8; i++) edge6[i] = R3DF_BIT(26) | rgba5to6((0x1Fu << 15) | c->edgeColor[i]);
@@ -2889,7 +2889,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
     r3df_tex_frame_begin(c->out);
     int resetAt = -1;
     const int fuse = R3DF_CUT_SCAN | R3DF_CUT_FUSE;
-    if (direct && !firstLine && !nds_r3d_watch && (r3df_cuts & fuse) == fuse &&
+    if (direct && !firstLine && !nds_r3d_watch && (r3df_cuts & fuse & df) == fuse &&
         count >= 48 && count <= SCAN_LIMIT && !c->polys->wBuffer) {
 #ifdef V35_LIVE
         int result = v35_try(c, ccol, cdep, cat, count);
@@ -2918,7 +2918,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
 #if R3DF_COUNTING
     scan_census(c, nSorted, firstLine, d3);
 #endif
-    if (direct && firstLine == 0 && (r3df_cuts & R3DF_CUT_SCAN) && nSorted >= 48 && nSorted <= 512 &&
+    if (direct && firstLine == 0 && (r3df_cuts & df & R3DF_CUT_SCAN) && nSorted >= 48 && nSorted <= 512 &&
         !pf[PIDX(byBand[0])].p->wBuffer && r3df_scan_frame(c, ccol, cdep, cat, 0)) {
         r3df_lcd_end(c->out->palette);
         return uses;

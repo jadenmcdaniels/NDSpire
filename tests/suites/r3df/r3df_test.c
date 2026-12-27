@@ -332,7 +332,7 @@ static void rand_span(r3df_kspan *k, int kind, uint32_t flags) {
 }
 
 /* dec11 wpass (R3DF_CUT_WPASS): the white class's one-pass W kernels. Random perspective W spans as the walkers make
- * them (dden = -dD, R3DF_KF_NOEND, the ring's colour plane), 8/16-bit indices, depth shift 0/4/8, textures with and
+ * them (dden = -dD, R3DF_KF_NOEND), the ring's colour plane or a row of its own (a direct frame), 8/16-bit indices, depth shift 0/4/8, textures with and
  * without alpha-0 texels (R3DF_KF_OPAQUETEX), edge ranges, onlyTrans: the table's kernel (r3df_spw_arm.S on ARM,
  * r3df_spw_white_c on the PC) and r3df_spw_white_c against kern_body (r3df_ktab_ref), colour, depth and attribute
  * rows bit for bit; the table's kernel took the one-pass path (it writes no end state: the factor's fields of the
@@ -341,7 +341,7 @@ void r3df_spw_white_c(r3df_kspan *k, int w16);
 static void spw_tests(void) {
     extern int r3df_cuts;
     const int saveCuts = r3df_cuts;
-    static uint32_t lb_c[768];
+    static uint32_t lb_c[768], cb_c[256];
     long runs = 0, bad = 0, onePass = 0, eligible = 0, offTwoPass = 0, offRuns = 0;
     for (int i = 0; i < 64 * 64; i++) { t8[i] = (uint8_t)rnd(); t16[i] = (uint16_t)(rnd() & 1023); }
     for (int rep = 0; rep < 6000; rep++) {
@@ -372,12 +372,14 @@ static void spw_tests(void) {
         r3df_kspan ka = k0s, kb = k0s, kc = k0s;
         ka.dp = (int32_t *)lb_a + 256 + x0; kb.dp = (int32_t *)lb_b + 256 + x0; kc.dp = (int32_t *)lb_c + 256 + x0;
         ka.st = kb.st = kc.st = st_a + x0;
-        ka.co = kb.co = kc.co = -1024;
+        pick_co(&ka, &kb, x0); /* (the ring's row, or one of its own: cb_a, cb_b, cb_c) */
+        memcpy(cb_c, cb_a, sizeof cb_c);
+        kc.co = ka.co == -1024 ? -1024 : (intptr_t)(cb_c + x0) - (intptr_t)kc.dp;
         r3df_cuts = cutOff ? (saveCuts & ~R3DF_CUT_WPASS) : saveCuts;
         r3df_ktab[R3DF_KB_WHITE][w16][2][0](&ka);
         r3df_spw_white_c(&kb, w16);
         r3df_ktab_ref[R3DF_KB_WHITE][w16][2][0](&kc);
-        const int same = !memcmp(lb_a, lb_c, sizeof lb_a) && !memcmp(lb_b, lb_c, sizeof lb_b);
+        const int same = !memcmp(lb_a, lb_c, sizeof lb_a) && !memcmp(lb_b, lb_c, sizeof lb_b) && CB_SAME && !memcmp(cb_a, cb_c, sizeof cb_a);
         if (!same && bad++ < 4)
             printf("  r3df wpass: span differs (w16 %d opq %d n %u dlsh %u e0 %d e1 %d onlyTrans %u cut %d)\n", w16, opq, ka.n,
                 ka.dlsh, ka.e0, ka.e1, ka.onlyTrans, !cutOff);

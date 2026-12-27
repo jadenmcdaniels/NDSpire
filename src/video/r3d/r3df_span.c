@@ -540,12 +540,12 @@ R3DF_INLINE void k2_body(r3df_kspan *k, const uint32_t F) {
  * - the factor's second difference uses m dden = -m dW: every W span the walkers make has dden = -dD (den = wr (W - k)
  *   + wl k, D = wl << 8, dD = wr - wl), checked per call;
  * - the edge attribute by segments of the span ([0, e0), [e0, e1), [e1, n)) instead of a pass over the items.
- * Conditions (else the two-pass kernel): R3DF_KF_NOEND (no end state is written), co == -1024 (the ring's colour
- * plane: MKDS's frames; direct frames keep the two-pass kernel), dsh 8 and dlsh 0/4/8, dden == -dD, e0 <= e1. With
+ * Conditions (else the two-pass kernel): R3DF_KF_NOEND (no end state is written), dsh 8 and dlsh 0/4/8, dden == -dD,
+ * e0 <= e1; the colour row is the ring's or a direct frame's (k->co, EXP-0118). With
  * onlyTrans nothing is drawn (a white pixel is opaque). The C body below is the reference of r3df_spw_arm.S (the PC
  * runs it); tests/suites/r3df checks both against kern_body on random spans. */
 R3DF_INLINE int spw_ok(const r3df_kspan *k) {
-    return (r3df_cuts & R3DF_CUT_WPASS) && (k->flags & R3DF_KF_NOEND) && k->co == -1024 && k->dsh == 8 &&
+    return (r3df_cuts & R3DF_CUT_WPASS) && (k->flags & R3DF_KF_NOEND) && k->dsh == 8 &&
         (k->dlsh == 0 || k->dlsh == 4 || k->dlsh == 8) && k->dden == -(int32_t)k->dD && k->e0 <= k->e1;
 }
 void r3df_spw_white_c(r3df_kspan *k, int w16) {
@@ -585,7 +585,7 @@ void r3df_spw_white_c(r3df_kspan *k, int w16) {
         const uint32_t texel = lut[w16 ? tex16[o] : tex8[o]];
         if (!opq && !(texel & 0xFC0000)) continue;
         dp[i] = d;
-        dp[i - 256] = (int32_t)(texel | R3DF_BIT(26)); /* co == -1024 */
+        *(uint32_t *)((uintptr_t)(dp + i) + (uintptr_t)k->co) = texel | R3DF_BIT(26);
         dp[i + 256] = (int32_t)((i >= e0c && i < e1c) ? k->attrI : k->attr);
     }
 }

@@ -7,11 +7,17 @@
 @ r3df_use_asm) and tail-calls the two-pass kernel r3df_k_white_<8|16>w otherwise; then picks the loop by depth shift
 @ (dlsh 0/4/8) and R3DF_KF_OPAQUETEX (no alpha-0 texel: the depth is written at the test).
 @
-@ Loop registers: r0 dp (post-incremented by the depth load), r1 pixels left in the segment, r2 rem, r3 den, r4 delta,
-@ r5 dW (= -dden), r6 m dW, r7 Dacc, r8 Sacc, r9 m dS, r10 Tsc, r11 m dTsc, r12 / lr scratch.
-@ Frame (48 bytes): 0 maskS, 4 maskT << shT (both << 1 for 16-bit indices), 8 tex, 12 lut, 16 the segment's attribute,
-@ 20 dS, 24 dTsc, 28 the next segment's count, 32 its attribute, 36 the third segment's count, 40 its attribute,
-@ 44 the first segment's count.
+@ Loop registers: r0 dp (post-incremented by the depth load), r1 the pixels left in the segment less one << 17 | maskS
+@ (<< 1 for 16-bit indices: at most 11 bits; a coordinate shifted down has 17 bits at most, so the AND with r1 is the
+@ AND with maskS), r2 rem, r3 den, r4 delta, r5 dW (= -dden), r6 m dW, r7 Dacc, r8 Sacc, r9 m dS, r10 Tsc, r11 m dTsc,
+@ r12 / lr scratch.
+@ Frame (48 bytes): 0 maskT << shT (<< 1 for 16-bit indices), 4 tex, 8 lut, 12 co - 4 (the colour word from the
+@ post-incremented depth pointer: the ring's or, in a direct frame, fb[0]'s, EXP-0118), 16 the segment's attribute,
+@ 20 dS, 24 dTsc, 28 the next segment's r1 (negative: none), 32 its attribute, 36 the third segment's r1, 40 its
+@ attribute, 44 the first segment's r1, 48 the loop.
+@
+@ r3df_spw<0|1>_go(k, loop), loop a word of r3df_spw<0|1>_loops (1: 16-bit indices): the span without the checks, for
+@ a caller that knows they hold (r3df_w3_lines_arm: they are the polygon's).
 
     .syntax unified
     .arm
@@ -48,6 +54,7 @@
     .equ KF_NOEND, 0x200000
     .equ KF_OPAQUETEX, 0x100000
     .equ CUT_WPASS, 2
+    .equ ONE, 1 << 17               @ one pixel in r1
 
 @ the W depth ((Dacc >> 8) << ws) into \rd
     .macro SPWDEPTH rd, ws
@@ -61,34 +68,56 @@
     .endif
     .endm
 
-@ the loop for one (index width, depth shift, opaque-texture) case; r0 = k
-    .macro SPWLOOP w16, ws, opq
+@ a span's set-up (one for the six loops of an index width); r0 = k, r1 = the loop (SPWLOOP's first pixel)
+    .macro SPWSETUP w16
     push    {r4-r11, lr}
-    sub     sp, sp, #48
+    sub     sp, sp, #52
+    str     r1, [sp, #48]
+    @ the texture
+    ldr     r1, [r0, #K_SHT]
+    ldr     r12, [r0, #K_MASKS]
+    ldr     r2, [r0, #K_MASKT]
+    .if \w16
+    ldr     r3, [r0, #K_TEX16]
+    .else
+    ldr     r3, [r0, #K_TEX8]
+    .endif
+    ldr     r4, [r0, #K_LUT]
+    ldr     r5, [r0, #K_CO]
+    mov     r2, r2, lsl r1
+    .if \w16
+    mov     r12, r12, lsl #1
+    mov     r2, r2, lsl #1
+    .endif
+    sub     r5, r5, #4
+    stmia   sp, {r2-r5}
+    sub     r12, r12, #ONE          @ maskS and a count of -1
     @ the edge segments: [0, e0) attr, [e0, e1) attrI, [e1, n) attr (e0 <= e1, clamped to [0, n]); empty ones dropped
-    ldr     r1, [r0, #K_N]
+    ldr     lr, [r0, #K_N]
     ldr     r4, [r0, #K_ATTR]
     ldr     r5, [r0, #K_ATTRI]
-    mov     r6, #0
-    str     r6, [sp, #28]
-    str     r6, [sp, #36]
+    str     r12, [sp, #28]
+    str     r12, [sp, #36]
     cmp     r4, r5
     beq     22f                     @ one attribute: one segment
     ldr     r2, [r0, #K_E0]
     ldr     r3, [r0, #K_E1]
     cmp     r2, #0
     movlt   r2, #0
-    cmp     r2, r1
-    movgt   r2, r1                  @ e0c
+    cmp     r2, lr
+    movgt   r2, lr                  @ e0c
     cmp     r3, #0
     movlt   r3, #0
-    cmp     r3, r1
-    movgt   r3, r1                  @ e1c >= e0c
+    cmp     r3, lr
+    movgt   r3, lr                  @ e1c >= e0c
     subs    r6, r3, r2              @ interior pixels
     beq     21f                     @ none: every pixel an edge pixel
-    sub     r7, r1, r3              @ pixels after e1c
+    sub     r7, lr, r3              @ pixels after e1c
+    add     r6, r12, r6, lsl #17
+    add     r7, r12, r7, lsl #17    @ (none: negative)
     cmp     r2, #0
     beq     20f
+    add     r2, r12, r2, lsl #17
     str     r2, [sp, #44]           @ (e0c, attr), (interior, attrI), (rest, attr)
     str     r4, [sp, #16]
     str     r6, [sp, #28]
@@ -102,22 +131,10 @@
     str     r4, [sp, #32]
     b       23f
 21: mov     r5, r4
-22: str     r1, [sp, #44]           @ (n, r5)
+22: add     lr, r12, lr, lsl #17
+    str     lr, [sp, #44]           @ (n, r5)
     str     r5, [sp, #16]
-23: @ the texture
-    ldr     r1, [r0, #K_SHT]
-    ldr     r2, [r0, #K_MASKS]
-    ldr     r3, [r0, #K_MASKT]
-    mov     r3, r3, lsl r1
-    .if \w16
-    mov     r2, r2, lsl #1
-    mov     r3, r3, lsl #1
-    ldr     r4, [r0, #K_TEX16]
-    .else
-    ldr     r4, [r0, #K_TEX8]
-    .endif
-    ldr     r5, [r0, #K_LUT]
-    stmia   sp, {r2-r5}
+23:
     @ the accumulators: Sacc = S + dS q, m dS; Tsc = (T + dT q) << shT, m dTsc; Dacc = D + dW q, m dW
     ldmia   r0, {r8-r11}            @ S T dS dT
     mov     r9, r9, lsl r1
@@ -144,7 +161,11 @@
     add     r4, r4, r6              @ delta = c - m den - m dden (dden = -dW)
     ldr     r1, [sp, #44]
     ldr     r0, [r0, #K_DP]
-    b       1f
+    ldr     pc, [sp, #48]
+    .endm
+
+@ the loop for one (index width, depth shift, opaque-texture) case, entered at \name
+    .macro SPWLOOP name, w16, ws, opq
     @ the next pixel: the factor by the last increment, then corrected (r3df_arm.S P1W)
 4:  sub     r3, r3, r5              @ den += dden
     add     r2, r2, r4              @ rem += delta
@@ -154,6 +175,7 @@
     add     r10, r10, r11           @ Tsc += m dTsc
     cmp     r2, r3                  @ unsigned: rem >= den, or rem < 0
     bhs     5f
+\name:
 1:  ldr     r12, [r0], #4           @ the old depth
     SPWDEPTH lr, \ws
     cmp     r12, lr
@@ -161,52 +183,52 @@
     .if \opq
     str     lr, [r0, #-4]
     .endif
-    ldmia   sp, {r12, lr}           @ maskS, maskTsh
-    and     r12, r12, r8, lsr #(16 - \w16)
-    and     lr, lr, r10, lsr #(16 - \w16)
-    add     r12, r12, lr
-    ldr     lr, [sp, #8]            @ tex
-    .if \opq
-    subs    r1, r1, #1              @ (in the load's delay)
-    .endif
+    ldmia   sp, {r12, lr}           @ maskTsh, tex
+    and     r12, r12, r10, lsr #(16 - \w16)
+    add     lr, lr, r12
+    and     r12, r1, r8, lsr #(16 - \w16) @ (r1's low bits: maskS)
     .if \w16
     ldrh    r12, [lr, r12]
     .else
     ldrb    r12, [lr, r12]
     .endif
-    ldr     lr, [sp, #12]           @ lut
+    ldr     lr, [sp, #8]            @ lut
+    .if \opq
+    subs    r1, r1, #ONE            @ (in the loads' delay)
+    .endif
     ldr     r12, [lr, r12, lsl #2]
     .if !\opq
+    SPWDEPTH lr, \ws
     tst     r12, #0xFC0000
     beq     3f                      @ alpha 0: not drawn
-    SPWDEPTH lr, \ws
     str     lr, [r0, #-4]
     .endif
-    ldr     lr, [sp, #16]           @ the segment's attribute
+    ldr     lr, [sp, #12]           @ co - 4
     .if !\opq
-    subs    r1, r1, #1
+    subs    r1, r1, #ONE
     .endif
     orr     r12, r12, #0x4000000
-    str     r12, [r0, #-1028]       @ the colour (co = -1024)
+    str     r12, [r0, lr]           @ the colour
+    ldr     lr, [sp, #16]           @ the segment's attribute
     str     lr, [r0, #1020]
-    bne     4b
+    bpl     4b
     b       9f
-3:  subs    r1, r1, #1
-    bne     4b
+3:  subs    r1, r1, #ONE
+    bpl     4b
     @ the segment's end: the next one, or the span's end
 9:  ldr     r1, [sp, #28]
     cmp     r1, #0
-    beq     99f
+    blt     99f
     ldr     r12, [sp, #32]
     str     r12, [sp, #16]
     ldr     r12, [sp, #36]
     str     r12, [sp, #28]
     ldr     r12, [sp, #40]
     str     r12, [sp, #32]
-    mov     r12, #0
+    mvn     r12, #0
     str     r12, [sp, #36]
     b       4b
-99: add     sp, sp, #48
+99: add     sp, sp, #52
     pop     {r4-r11, pc}
     @ corrections of q by one: the increment was larger (rem >= den) or smaller (rem < 0)
 5:  ldr     r12, [sp, #20]          @ dS
@@ -247,13 +269,11 @@
     .balign 32
 \name:
     ldr     r12, [r0, #K_FLAGS]
-    ldr     r1, [r0, #K_CO]
     ldr     r2, [r0, #K_DD]
     ldr     r3, [r0, #K_DDEN]
     tst     r12, #KF_NOEND
     beq     90f
-    cmn     r1, #1024
-    cmneq   r2, r3                  @ dden == -dD
+    cmn     r2, r3                  @ dden == -dD
     bne     90f
     ldr     r1, [r0, #K_DSH]
     ldr     r2, [r0, #K_E0]
@@ -270,34 +290,35 @@
     beq     90f
     cmp     r3, #0
     beq     90f
-    ldr     r1, [r0, #K_ONLYTRANS]
+    ldr     r3, [r0, #K_ONLYTRANS]
     ldr     r2, [r0, #K_DLSH]
-    cmp     r1, #0
+    cmp     r3, #0
     bxne    lr                      @ a white pixel is opaque: nothing to draw (no end state with NOEND)
+    tst     r2, #3
+    bne     90f
+    cmp     r2, #8
+    bhi     90f
+    adr     r3, 93f
     tst     r12, #KF_OPAQUETEX
-    bne     80f
-    cmp     r2, #4
-    beq     14f
-    cmp     r2, #8
-    beq     18f
-    cmp     r2, #0
-    beq     10f
+    addne   r3, r3, #12
+    ldr     r1, [r3, r2]            @ (dlsh 0/4/8: a word each)
+    .global r3df_spw\w16\()_go
+r3df_spw\w16\()_go:                  @ (k, the loop): the checks hold (r3df_w3_lines_arm)
+    SPWSETUP \w16
 90: b       \fallback
-80: cmp     r2, #4
-    beq     34f
-    cmp     r2, #8
-    beq     38f
-    cmp     r2, #0
-    bne     90b
-30: SPWLOOP \w16, 0, 1
-34: SPWLOOP \w16, 4, 1
-38: SPWLOOP \w16, 8, 1
-10: SPWLOOP \w16, 0, 0
-14: SPWLOOP \w16, 4, 0
-18: SPWLOOP \w16, 8, 0
     .balign 4
 91: .word   r3df_cuts
 92: .word   r3df_use_asm
+    .global r3df_spw\w16\()_loops
+r3df_spw\w16\()_loops:               @ [opaque texture][dlsh / 4]
+93: .word   .Lspw\w16\()_0_0, .Lspw\w16\()_0_4, .Lspw\w16\()_0_8
+    .word   .Lspw\w16\()_1_0, .Lspw\w16\()_1_4, .Lspw\w16\()_1_8
+    SPWLOOP .Lspw\w16\()_1_0, \w16, 0, 1
+    SPWLOOP .Lspw\w16\()_1_4, \w16, 4, 1
+    SPWLOOP .Lspw\w16\()_1_8, \w16, 8, 1
+    SPWLOOP .Lspw\w16\()_0_0, \w16, 0, 0
+    SPWLOOP .Lspw\w16\()_0_4, \w16, 4, 0
+    SPWLOOP .Lspw\w16\()_0_8, \w16, 8, 0
     .size \name, . - \name
     .endm
 
