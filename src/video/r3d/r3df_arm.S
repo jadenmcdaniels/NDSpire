@@ -1495,66 +1495,64 @@ r3df_p2b_mod_arm:
 9:  pop     {r4-r11, pc}
     .size r3df_p2b_mod_arm, . - r3df_p2b_mod_arm
 
-@ void r3df_p2b_gour_arm(const r3df_kspan *k, const k2item *it, int count): items {u, p, texel}; the Gouraud colour
+@ void r3df_p2b_gour_arm(const r3df_kspan *k, k2item *it, int count): items {u, p, texel}; the Gouraud colour
 @ c = (C + dC * u) >> 15 per channel, modulated: ((t + 1) * (c + 1) - 1) >> 6 = (t * c + t + c) >> 6; alpha 63
-@ r0 item, r1 end, r2 R, r3 dR, r4 texel, r5 u, r6/r7/lr scratch, r8 G, r9 dG, r10 B, r11 dB, r12 p; [sp] attrI,
-@ [sp, #4] co (the colour's offset from the depth, rfin)
+@ The three channels stay at their places in the texel (12-bit products at bits 0, 6 and 12) and are shifted down together,
+@ no result is used by the next instruction, and a transparent item behind the last one ends the loop (the list has room
+@ for one more than a line), so the pixels drawn have no test for the end (EXP-0118).
+@ r0 item, r1 attrI, r2 R, r3 G, r8 B, r9 dR, r10 dG, r11 dB, r4 u / green / scratch, r5 p, r6 texel, r7 red / blue,
+@ r12 blue / green, lr red; [sp] the end, [sp, #4] co (the colour's offset from the depth, rfin)
     .section .text.r3df_p2b_gour_arm,"ax",%progbits
     .global r3df_p2b_gour_arm
     .type r3df_p2b_gour_arm, %function
     .balign 32
 r3df_p2b_gour_arm:
     push    {r4-r11, lr}
-    ldr     r12, [r0, #K_ATTRI]
-    ldr     lr, [r0, #K_CO]
-    push    {r12, lr}
     add     r12, r1, r2, lsl #3
     add     r12, r12, r2, lsl #2
-    ldr     r2, [r0, #K_RED]
-    ldr     r3, [r0, #K_DRED]
-    ldr     r8, [r0, #K_GREEN]
-    ldr     r9, [r0, #K_DGREEN]
-    ldr     r10, [r0, #K_BLUE]
-    ldr     r11, [r0, #K_DBLUE]
+    ldr     lr, [r0, #K_CO]
+    mov     r3, #0
+    push    {r12, lr}
+    str     r3, [r12, #8]
+    ldr     r4, [r0, #K_ATTRI]
+    add     r12, r0, #K_RED
+    ldmia   r12, {r2, r3, r8-r11}
     mov     r0, r1
-    mov     r1, r12
-    cmp     r0, r1
-    bhs     9f
-1:  ldmia   r0!, {r5, r12}
-    ldr     r4, [r0], #4
-    tst     r4, #0xFC0000
-    beq     2f
-    mla     r6, r3, r5, r2          @ red
-    and     r7, r4, #0x3F
-    mov     r6, r6, asr #15
-    mla     lr, r7, r6, r7
-    add     lr, lr, r6
-    mov     lr, lr, lsr #6
-    mla     r6, r9, r5, r8          @ green
-    and     r7, r4, #0xFC0
-    mov     r6, r6, asr #15
-    mla     r7, r6, r7, r7          @ (t * c + t) << 6
-    add     r7, r7, r6, lsl #6
+    mov     r1, r4
+    b       3f
+    .balign 32
+1:  mla     r7, r9, r4, r2
+    mla     r12, r11, r4, r8
+    mla     r4, r10, r4, r3
+    mov     r7, r7, asr #15         @ red
+    and     lr, r6, #0x3F
+    mla     lr, r7, lr, lr
+    mov     r12, r12, asr #15       @ blue
+    add     lr, lr, r7
+    and     r7, r6, #0x3F000
+    mla     r7, r12, r7, r7
+    mov     r4, r4, asr #15         @ green
+    add     r7, r7, r12, lsl #12
+    and     r12, r6, #0xFC0
+    mla     r12, r4, r12, r12
+    and     r7, r7, #0xFC0000
+    orr     r7, r7, lr
+    add     r12, r12, r4, lsl #6
+    and     r12, r12, #0x3F000
+    ldr     r4, [sp, #4]
+    orr     r7, r7, r12
     mov     r7, r7, lsr #6
-    bic     r7, r7, #0x3F
-    orr     lr, lr, r7
-    mla     r6, r11, r5, r10        @ blue
-    and     r7, r4, #0x3F000
-    mov     r6, r6, asr #15
-    mla     r7, r6, r7, r7
-    add     r7, r7, r6, lsl #12
-    mov     r7, r7, lsr #6
-    and     r7, r7, #0x3F000
-    orr     lr, lr, r7
-    ldr     r7, [sp, #4]            @ co
-    orr     lr, lr, #0xFC0000
-    orr     lr, lr, #0x4000000
-    str     lr, [r12, r7]
-    ldr     lr, [sp]
-    str     lr, [r12, #1024]
-2:  cmp     r0, r1
-    blo     1b
-9:  add     sp, sp, #8
+    orr     r7, r7, #0xFC0000
+    orr     r7, r7, #0x4000000
+    str     r7, [r5, r4]
+    str     r1, [r5, #1024]
+3:  ldmia   r0!, {r4, r5, r6}
+    tst     r6, #0xFC0000
+    bne     1b
+    ldr     r4, [sp]
+    cmp     r0, r4                  @ (past it: that was the item behind the last)
+    bls     3b
+    add     sp, sp, #8
     pop     {r4-r11, pc}
     .size r3df_p2b_gour_arm, . - r3df_p2b_gour_arm
 
