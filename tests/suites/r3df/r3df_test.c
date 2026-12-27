@@ -214,6 +214,7 @@ static void direct_frame(const char *name, int wv, uint32_t wc, int sp) {
  * equal to the fast mode of master 7060cbb (the same scenes and random sequence: tests/suites/r3df's own frames) */
 static uint32_t fast_hash = 2166136261u;
 static uint64_t w2_frames, w2_frames_bad, small_frames, small_frames_bad;
+static uint64_t fog_frames, fog_rows, fog_fewRows, fog_none, fog_bad;
 static void hash_layer(const uint32_t *b) { for (int i = 0; i < 256 * 192; i++) { fast_hash ^= b[i]; fast_hash *= 16777619u; } }
 static void run_fast(const char *name) {
     if (trace_on < 0) trace_on = getenv("R3DF_TRACE") ? atoi(getenv("R3DF_TRACE")) : 0;
@@ -251,6 +252,40 @@ static void run_fast(const char *name) {
             printf("  r3df walk2 %s: the frame differs with the stepping walker off (x %d y %d on 0x%08X off 0x%08X)\n", name,
                 fp % 256, fp / 256, first_fast[fp], b[fp]);
         }
+    }
+    /* EXP-0118: the fog pass on every line and only on those of polygons with fog: the same words */
+    if (R.d3 & 0x80) {
+        extern int r3df_cuts;
+        const uint32_t rows = r3df_solid.fog & 0xFFFFFF;
+        r3df_cuts &= ~R3DF_CUT_FOG;
+        r3d_test_reset(env);
+        r3d_test_draw(env, &a, &b);
+        r3df_cuts |= R3DF_CUT_FOG;
+        fog_frames++; fog_rows += __builtin_popcount(rows); fog_none += !rows;
+        /* the same frame with fog on one polygon or none, over a clear plane without it */
+        static uint8_t keepFog[sizeof polys / sizeof polys[0]];
+        static uint32_t few[256 * 192];
+        const uint32_t clear = R.clear & ~0x8000u;
+        const int one = npoly ? (int)(fog_frames * 7919u % (unsigned)npoly) : 0;
+        for (int i = 0; i < npoly; i++) { keepFog[i] = polys[i].fog; polys[i].fog = i == one && fog_frames % 4 != 0; }
+        r3d_test_regs(env, R.d3, R.edge, clear, R.clearD, R.fogC, R.fogO, R.fogT, R.toon);
+        for (int on = 0; on < 2; on++) {
+            if (!on) r3df_cuts &= ~R3DF_CUT_FOG;
+            r3d_test_scene(env, polys, npoly, verts, tex, pal);
+            r3d_test_reset(env);
+            r3d_test_draw(env, &a, &b);
+            r3df_cuts |= R3DF_CUT_FOG;
+            if (!on) memcpy(few, b, sizeof few);
+        }
+        const uint32_t rowsFew = r3df_solid.fog & 0xFFFFFF;
+        fog_fewRows += __builtin_popcount(rowsFew); fog_none += !rowsFew;
+        if (memcmp(few, b, sizeof few) && fog_bad++ < 4) printf("  r3df fog rows %s: the frame with one fogged polygon differs (rows %06X)\n", name, rowsFew);
+        for (int i = 0; i < npoly; i++) polys[i].fog = keepFog[i];
+        r3d_test_regs(env, R.d3, R.edge, R.clear, R.clearD, R.fogC, R.fogO, R.fogT, R.toon);
+        r3d_test_scene(env, polys, npoly, verts, tex, pal);
+        r3d_test_reset(env);
+        r3d_test_draw(env, &a, &b);
+        if (memcmp(first_fast, b, sizeof(first_fast)) && fog_bad++ < 4) printf("  r3df fog rows %s: the frame differs with the pass on every line (rows %06X)\n", name, rows);
     }
     /* perf/small-poly: with the small-polygon path off and on: the same words */
     for (int sm = 0; sm < 2; sm++) {
@@ -3290,6 +3325,10 @@ static void suite_scenes(void) {
         (unsigned long long)small_frames, (unsigned long long)small_frames_bad);
     CHECK(small_frames_bad == 0);
     CHECK(small_frames > 0);
+    printf("  r3df fog rows: %llu frames with fog drawn with the pass on every line and on the fogged polygons' (%.1f of 24 rows, and with fog on one polygon or none %.1f; none in %llu), %llu differ\n",
+        (unsigned long long)fog_frames, fog_frames ? (double)fog_rows / (double)fog_frames : 0,
+        fog_frames ? (double)fog_fewRows / (double)fog_frames : 0, (unsigned long long)fog_none, (unsigned long long)fog_bad);
+    CHECK(fog_bad == 0);
 }
 
 static void suite_lines(void) {

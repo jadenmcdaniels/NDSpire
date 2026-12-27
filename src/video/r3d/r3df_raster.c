@@ -2325,12 +2325,12 @@ static void r3df_finish_line(const r3d_ctx *c, int line, int haveUp) {
         if (!lnHas[line]) { r3df_out_uni(c, line); return; }
         const int x0 = lnR[line].lo & ~3, x1 = (lnR[line].hi1 + 4) & ~3;
         if (d3 & R3DF_BIT(5)) r3df_edge_mark(c, line, haveUp, x0, x1);
-        if (d3 & R3DF_BIT(7)) r3df_fog_line(c, line, x0, x1);
+        if (d3 & R3DF_BIT(7)) r3df_fog_row(c, line, x0, x1);
         r3df_out_drawn(c, line, lnR[line].lo, lnR[line].hi1 + 1);
         return;
     }
     if (d3 & R3DF_BIT(5)) r3df_edge_mark(c, line, haveUp, 0, 256);
-    if (d3 & R3DF_BIT(7)) r3df_fog_line(c, line, 0, 256);
+    if (d3 & R3DF_BIT(7)) r3df_fog_row(c, line, 0, 256);
     r3df_out_line(c, line);
 }
 
@@ -2420,7 +2420,7 @@ static void r3df_classify(r3df_poly *P, const r3d_ctx *c) {
         (P->color & 0x3FFFF) == 0x3FFFF)
         f |= R3DF_KF_WHITE;
     if (P->tex && P->tex->opaque) f |= R3DF_KF_OPAQUETEX;
-    P->kflags = f; r3df_solid.newd |= f & f << 9 & R3DF_KF_NEWD; /* (translucent and writes its depth) */
+    P->kflags = f; r3df_solid.newd |= f & f << 9 & R3DF_KF_NEWD; r3df_solid.fog |= FOG_ROWS(P, p);
 
     /* the kernel */
     const uint32_t special = R3DF_KF_EQUAL | R3DF_KF_WRAPX | R3DF_KF_UNCACHED | R3DF_KF_TEX32 | R3DF_KF_DECAL |
@@ -3544,3 +3544,5 @@ _Static_assert(offsetof(w3side, x) == 0 && offsetof(w3side, hideL) == 120 && off
     R3DF_KF_ANYTEX == 0x28003 && (R3DF_KF_WHITE | R3DF_KF_EQUAL | R3DF_KF_UNCACHED | R3DF_KF_DECAL | R3DF_KF_TOON | R3DF_KF_HIGHL) == 0xC4E0,
     "r3df_w3_poly_arm's offsets and bits (r3df_w3_set_arm.S)");
 #endif
+/* (r3df_bands.c r3df_fog_row) */
+void r3df_fog_line_ref(const r3d_ctx *c, int line, int x0, int x1) __attribute__((alias("r3df_fog_line")));

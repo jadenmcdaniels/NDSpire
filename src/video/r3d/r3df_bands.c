@@ -46,6 +46,17 @@ BD_FN void r3df_frame_open(const r3d_ctx *c) {
     r3df_solid.newd = 0;
     r3df_solid.fb = c->fb[0];
     r3df_solid.clear0 = !(cc >> 16 & 31);
+    r3df_solid.fog = 0u - ((cc >> 15 | d3 >> 14 | !(r3df_cuts & R3DF_CUT_FOG)) & 1); /* (bit 14: a clear image has its own) */
+    r3df_solid.cov = r3df_dcov;
+}
+
+/* the fog pass reads a line's attribute words for their fog bits, 60 cycles a group of four pixels (cache misses). nsmb-map
+ * has fog on and not one polygon with it, zeldaph fogs 8 pixels in 100. A line without: its coverage as in a frame without
+ * fog (above) */
+void r3df_fog_line_ref(const r3d_ctx *c, int line, int x0, int x1); /* r3df_raster.c r3df_fog_line */
+BD_FN void r3df_fog_row(const r3d_ctx *c, int line, int x0, int x1) {
+    if (r3df_solid.fog >> (line >> 3) & 1) r3df_fog_line_ref(c, line, x0, x1);
+    else r3df_dcov = r3df_solid.cov;
 }
 
 /* r3df_int.h. In place: range k ends at a line >= 2k - 1, so r[2k + 1] is written after r[0 .. 2k - 1] were read and,

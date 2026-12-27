@@ -126,8 +126,17 @@ int r3df_w3_poly_arm(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan
 #define SMALL_POLY r3df_small_poly
 #endif
 /* for r3df_cov_arm, a direct frame's lines without r3df_dcov: ln the lines whose a and b are made (or 0), newd not 0
- * when a translucent polygon of the frame writes its depth, fb the output's first row, clear0 the clear alpha is 0 */
-extern struct r3df_solid { const lnrange *ln; uint32_t newd; const uint32_t *fb; uint32_t clear0; } r3df_solid;
+ * when a translucent polygon of the frame writes its depth, fb the output's first row, clear0 the clear alpha is 0.
+ * fog: the rows of eight lines where a pixel can have the fog bit (r3df_classify: a polygon with fog; all with a clear
+ * plane that has it), cov: r3df_dcov on the others */
+extern struct r3df_solid { const lnrange *ln; uint32_t newd; const uint32_t *fb; uint32_t clear0, fog, cov; } r3df_solid;
+void r3df_fog_row(const r3d_ctx *c, int line, int x0, int x1); /* r3df_bands.c: r3df_fog_line where there can be fog */
+/* r3df_classify's word for r3df_solid.fog (newd: translucent and writes its depth): the rows of the polygon's lines on the
+ * screen, clamped without a branch (the function's profile) */
+#define LN_MIN0(v) ((v) & ~((v) >> 31))
+#define LN_MAX191(v) (191 + (((v) - 191) & (((v) - 191) >> 31)))
+#define LN_ROW(v) (LN_MIN0(LN_MAX191((int32_t)(v))) >> 3)
+#define FOG_ROWS(P, p) (((2u << LN_ROW((P)->bot - 1)) - (1u << LN_ROW((P)->top))) & (0u - (uint32_t)(p)->fog))
 void r3df_frame_open(const r3d_ctx *c);
 /* line l's colour row: the ring's or, in a direct frame, fb[0]'s (r3df_raster.c) */
 #define COLP(l) ((uint32_t *)((uintptr_t)DEPR(l) + (uintptr_t)coLine[l]))
