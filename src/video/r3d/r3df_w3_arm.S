@@ -86,6 +86,7 @@
     .equ F_ATTR, 16
     .equ F_DS, 20
     .equ F_NEXT, 28                 @ the next segments: r1, attribute, r1, attribute
+    .equ F_RUN, 44                  @ the first pixel of the run being drawn
     .equ F_LOOP, 48
     .equ F_RET, 52
     .equ F_C, 56                    @ r4 r7 r6 r8 over a white span
@@ -384,6 +385,7 @@ r3df_w3_lines_arm:
     sub     r4, r7, r0
     add     r4, r4, r6              @ delta = c - m den + m dW, c = D + q dW
     ldr     r0, [sp, #F_DP]
+    str     r0, [sp, #F_RUN]
     ldr     pc, [sp, #F_LOOP]
 .Lwret:
     add     r12, sp, #F_C

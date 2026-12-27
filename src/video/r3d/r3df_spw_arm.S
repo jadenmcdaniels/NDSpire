@@ -14,7 +14,12 @@
 @ Frame (48 bytes): 0 maskT << shT (<< 1 for 16-bit indices), 4 tex, 8 lut, 12 co - 4 (the colour word from the
 @ post-incremented depth pointer: the ring's or, in a direct frame, fb[0]'s, EXP-0118), 16 the segment's attribute,
 @ 20 dS, 24 dTsc, 28 the next segment's r1 (negative: none), 32 its attribute, 36 the third segment's r1, 40 its
-@ attribute, 44 the first segment's r1, 48 the loop, 52 where it returns to (the words are r3df_w3_lines_arm's too).
+@ attribute, 44 the first segment's r1, then the first pixel of the run being drawn, 48 the loop, 52 where it returns
+@ to (the words are r3df_w3_lines_arm's too).
+@
+@ The attribute is one word for a whole segment, so it is not written with every pixel (a load and a store that waits for
+@ the write buffer): a run of drawn pixels gets it in stores of four words when it ends, at a pixel that is not drawn, at
+@ the segment's end or at the span's (EXP-0118).
 @
 @ r3df_spw<0|1>_loops (1: 16-bit indices): the loops, for a caller that makes the registers and the frame itself
 @ (r3df_w3_lines_arm: what the entry checks and most of the frame are the polygon's).
@@ -163,6 +168,7 @@
     add     r4, r4, r6              @ delta = c - m den - m dden (dden = -dW)
     ldr     r1, [sp, #44]
     ldr     r0, [r0, #K_DP]
+    str     r0, [sp, #44]
     ldr     pc, [sp, #48]
     .endm
 
@@ -211,16 +217,15 @@
     .endif
     orr     r12, r12, #0x4000000
     str     r12, [r0, lr]           @ the colour
-    ldr     lr, [sp, #16]           @ the segment's attribute
-    str     lr, [r0, #1020]
-    bpl     4b
-    b       9f
-3:  subs    r1, r1, #ONE
     bpl     4b
     @ the segment's end: the next one, or the span's end
 9:  ldr     r1, [sp, #28]
+    ldr     r12, [sp, #44]          @ the run's first pixel
     cmp     r1, #0
-    blt     99f
+    blt     .Lspwend\w16
+    str     r0, [sp, #44]
+    cmp     r12, r0
+    blne    .Lspwfill\w16
     ldr     r12, [sp, #32]
     str     r12, [sp, #16]
     ldr     r12, [sp, #36]
@@ -230,7 +235,15 @@
     mvn     r12, #0
     str     r12, [sp, #36]
     b       4b
-99: ldr     pc, [sp, #52]
+    @ not drawn: the run before this pixel ends
+3:  ldr     r12, [sp, #44]
+    str     r0, [sp, #44]
+    sub     lr, r0, #4
+    cmp     r12, lr
+    blne    .Lspwfillp\w16
+    subs    r1, r1, #ONE
+    bpl     4b
+    b       9b
     @ corrections of q by one: the increment was larger (rem >= den) or smaller (rem < 0). m itself changes only when
     @ this pixel or the next one would need another (r3df_arm.S P1W: half as many corrections, EXP-0118)
 5:  ldr     r12, [sp, #20]          @ dS
@@ -329,6 +342,49 @@
 r3df_spw\w16\()_loops:               @ [opaque texture][dlsh / 4]
 93: .word   .Lspw\w16\()_0_0, .Lspw\w16\()_0_4, .Lspw\w16\()_0_8
     .word   .Lspw\w16\()_1_0, .Lspw\w16\()_1_4, .Lspw\w16\()_1_8
+    @ the attribute of the run from r12 up to r0 (.Lspwfillp: to the pixel before r0), more of the span to come
+.Lspwfillp\w16:
+    push    {r0-r3, lr}
+    sub     r1, r0, #4
+    b       1f
+.Lspwfill\w16:
+    push    {r0-r3, lr}
+    mov     r1, r0
+1:  ldr     r0, [sp, #20 + 16]
+    sub     lr, r1, r12
+    add     r12, r12, #1024
+    mov     r1, r0
+    mov     r2, r0
+    mov     r3, r0
+    subs    lr, lr, #16
+    blt     3f
+2:  stmia   r12!, {r0-r3}
+    subs    lr, lr, #16
+    bge     2b
+3:  tst     lr, #8
+    stmiane r12!, {r0, r1}
+    tst     lr, #4
+    strne   r0, [r12]
+    pop     {r0-r3, pc}
+    @ the same at the span's end: no other register is needed any more
+.Lspwend\w16:
+    ldr     lr, [sp, #16]
+    subs    r1, r0, r12
+    beq     3f
+    add     r12, r12, #1024
+    mov     r2, lr
+    mov     r3, lr
+    mov     r4, lr
+    subs    r1, r1, #16
+    blt     2f
+1:  stmia   r12!, {r2-r4, lr}
+    subs    r1, r1, #16
+    bge     1b
+2:  tst     r1, #8
+    stmiane r12!, {r2, r3}
+    tst     r1, #4
+    strne   r2, [r12]
+3:  ldr     pc, [sp, #52]
     SPWLOOP .Lspw\w16\()_1_0, \w16, 0, 1
     SPWLOOP .Lspw\w16\()_1_4, \w16, 4, 1
     SPWLOOP .Lspw\w16\()_1_8, \w16, 8, 1
