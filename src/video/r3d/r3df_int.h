@@ -79,4 +79,24 @@ int32_t r3df_white8_eqw_flatzt_arm(const r3df_kspan *k, int32_t stepQ, int32_t s
 int32_t r3df_trans8_eqw_flatzt_arm(const r3df_kspan *k, int32_t stepQ, int32_t stepR);
 #endif
 
+/* the kernels by name (r3df_span.c KT): r3df_unflip.c picks between a class's plain and mirrored / clamped ones, and
+ * its own (r3df_u_*) are r3df_ktab's flip column for perspective spans */
+#define R3DF_KNAMES1(c) void r3df_k_##c##_8l(r3df_kspan *), r3df_k_##c##_8l_f(r3df_kspan *), \
+    r3df_k_##c##_8p(r3df_kspan *), r3df_k_##c##_8p_f(r3df_kspan *), r3df_u_##c##_8p_f(r3df_kspan *), \
+    r3df_k_##c##_8w(r3df_kspan *), r3df_k_##c##_8w_f(r3df_kspan *), r3df_u_##c##_8w_f(r3df_kspan *), \
+    r3df_k_##c##_16l(r3df_kspan *), r3df_k_##c##_16l_f(r3df_kspan *), \
+    r3df_k_##c##_16p(r3df_kspan *), r3df_k_##c##_16p_f(r3df_kspan *), r3df_u_##c##_16p_f(r3df_kspan *), \
+    r3df_k_##c##_16w(r3df_kspan *), r3df_k_##c##_16w_f(r3df_kspan *), r3df_u_##c##_16w_f(r3df_kspan *);
+R3DF_KNAMES1(white) R3DF_KNAMES1(mod) R3DF_KNAMES1(gour) R3DF_KNAMES1(trans) R3DF_KNAMES1(transnd)
+#define KROW2(k, u) { { { k##_8l, k##_8l_f }, { k##_8p, u##_8p_f }, { k##_8w, u##_8w_f } }, \
+                      { { k##_16l, k##_16l_f }, { k##_16p, u##_16p_f }, { k##_16w, u##_16w_f } } }
+/* the white class's perspective W spans without flip: r3df_spw_arm.S on ARM, spw_ok's choice in C elsewhere */
+#if defined(__arm__)
+#define r3df_kw_white_8w r3df_spw_white8_arm
+#define r3df_kw_white_16w r3df_spw_white16_arm
+#endif
+void r3df_kw_white_8w(r3df_kspan *k);
+void r3df_kw_white_16w(r3df_kspan *k);
+int r3df_unflip(r3df_kspan *k, int32_t u1);
+
 #endif

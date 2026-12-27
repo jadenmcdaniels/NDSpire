@@ -627,20 +627,20 @@ KT(trans, F_TRANS)
 KT(transnd, F_TRANS_ND)
 #define KROW(pre, c) { { { pre##c##_8l, pre##c##_8l_f }, { pre##c##_8p, pre##c##_8p_f }, { pre##c##_8w, pre##c##_8w_f } }, \
                        { { pre##c##_16l, pre##c##_16l_f }, { pre##c##_16p, pre##c##_16p_f }, { pre##c##_16w, pre##c##_16w_f } } }
-/* the white class's W spans without flip: one pass where spw_ok holds (dec11 wpass) */
-#if defined(__arm__)
-#define r3df_kw_white_8w r3df_spw_white8_arm
-#define r3df_kw_white_16w r3df_spw_white16_arm
-#else
-static void r3df_kw_white_8w(r3df_kspan *k) { if (spw_ok(k)) r3df_spw_white_c(k, 0); else r3df_k_white_8w(k); }
-static void r3df_kw_white_16w(r3df_kspan *k) { if (spw_ok(k)) r3df_spw_white_c(k, 1); else r3df_k_white_16w(k); }
+/* the white class's W spans without flip: one pass where spw_ok holds (dec11 wpass); names: r3df_int.h.
+ * r3df_ktab's flip column (KROWU, KROWW) is r3df_unflip.c's: perspective spans that cross no texture edge go to the plain
+ * kernels (EXP-0118), the others to the flip kernels above. (Keep the functions here on their lines: the profile) */
+#if !defined(__arm__)
+
+void r3df_kw_white_8w(r3df_kspan *k) { if (spw_ok(k)) r3df_spw_white_c(k, 0); else r3df_k_white_8w(k); }
+void r3df_kw_white_16w(r3df_kspan *k) { if (spw_ok(k)) r3df_spw_white_c(k, 1); else r3df_k_white_16w(k); }
 #endif
-#define KROWW { { { r3df_k_white_8l, r3df_k_white_8l_f }, { r3df_k_white_8p, r3df_k_white_8p_f }, \
-                  { r3df_kw_white_8w, r3df_k_white_8w_f } }, \
-                { { r3df_k_white_16l, r3df_k_white_16l_f }, { r3df_k_white_16p, r3df_k_white_16p_f }, \
-                  { r3df_kw_white_16w, r3df_k_white_16w_f } } }
+#define KROWW { { { r3df_k_white_8l, r3df_k_white_8l_f }, { r3df_k_white_8p, r3df_u_white_8p_f }, \
+                  { r3df_kw_white_8w, r3df_u_white_8w_f } }, { { r3df_k_white_16l, r3df_k_white_16l_f }, \
+                  { r3df_k_white_16p, r3df_u_white_16p_f }, { r3df_kw_white_16w, r3df_u_white_16w_f } } }
+#define KROWU(c) KROW2(r3df_k_##c, r3df_u_##c)
 const r3df_kernel_fn r3df_ktab[R3DF_KB_COUNT][2][3][2] = {
-    KROWW, KROW(r3df_k_, mod), KROW(r3df_k_, gour), KROW(r3df_k_, trans), KROW(r3df_k_, transnd) };
+    KROWW, KROWU(mod), KROWU(gour), KROWU(trans), KROWU(transnd) };
 const r3df_kernel_fn r3df_ktab_ref[R3DF_KB_COUNT][2][3][2] = {
     KROW(r3df_r_, white), KROW(r3df_r_, mod), KROW(r3df_r_, gour), KROW(r3df_r_, trans), KROW(r3df_r_, transnd) };
 const uint32_t r3df_ktab_flags[R3DF_KB_COUNT] = { F_WHITE, F_MOD, F_GOUR, F_TRANS, F_TRANS_ND };
