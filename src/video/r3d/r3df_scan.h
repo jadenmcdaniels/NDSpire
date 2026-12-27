@@ -16,10 +16,10 @@
 static FILE *scanTrace;
 #endif
 
-typedef struct __attribute__((may_alias)) {
-    int z0, z1, w0, w1, h;
-    const scan_curve *ptr;
-} scan_curve_key;
+/* (scan_curve_key: r3df_scan_job.h, EXP-0118; lines
+ *
+ *  kept)
+ */
 typedef struct __attribute__((may_alias)) {
     const uint32_t *lut;
     uint32_t mod;
@@ -479,12 +479,12 @@ R3DF_INLINE uint32_t scan_z_step(int delta, unsigned width) {
 /* One side of a flat polygon: the edges from the top vertex down to the
  * bottom in one direction, a row at a time. r3df_scan_edge starts the
  * next edge with height > 0 as the one-side walk did. */
-typedef struct {
-    const r3d_vertex *v, *l, *r, *u, *b;
-    int k, step, left, x, inc, wide, dx, w0, w1, len, h, t;
-    uint32_t wa;
-    rcp div;
-} scan_edge;
+/* (scan_edge: r3df_scan_job.h, as r3df_sides.c makes the spans of the ARM build
+ * with the kernels of r3df_palette_arm.S, EXP-0118; r3df_scan_sides below is
+ * the reference, and what runs without the assembler kernels. Its lines are
+ * kept in number: the profile of this unit names functions by their lines.)
+ *
+ */
 
 R3DF_INLINE const r3d_vertex *scan_vertex(const r3d_poly *a, const r3d_vertex *v, int k) {
     return v + (a->crossed && (k == 2 || k == 3) ? k^1 : k);
@@ -741,7 +741,7 @@ static __attribute__((noinline, optimize("Os"))) int r3df_scan_shapes(scan_mem *
                 if (!r3df_scan_inside(a, l, r, lb, rb, col, w1)) goto general;
                 j->flags &= ~SCAN_FLIP;
             }
-            const scan_curve *profile = r3df_scan_profile(m, cursor, end, l, lb, w0, w1, h, isolated);
+            const scan_curve *profile = SCAN_PROFILE(m, cursor, end, l, lb, w0, w1, h, isolated);
             if (!profile) return 0;
             j->curve = profile;
             j->flags |= SCAN_TILE;
@@ -774,7 +774,7 @@ general:
     if (!p->flat) *cursor += h * (sizeof(scan_rgb) / 4);
     j->sp = sp; j->rgb = rgb; j->poly = a; j->mod = p->color;
     const int single = (r3df_scan_stream & 2) && !(j->flags & (SCAN_GOUR | SCAN_TRANS | SCAN_MOD | SCAN_FLIP));
-    if (p->flat && a->size >= 3 && (!a->crossed || a->size >= 4) && r3df_scan_sides(sp, p, single)) {
+    if (p->flat && a->size >= 3 && (!a->crossed || a->size >= 4) && SCAN_SIDES(sp, p, single)) {
         if (single) j->flags |= SCAN_SINGLE;
         sp[0].e0 = sp[0].width;
         sp[h-1].e0 = sp[h-1].width;

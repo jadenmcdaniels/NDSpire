@@ -65,6 +65,7 @@ typedef struct r3df_poly {
     uint32_t color;        /* flat colour RGBA6 with the polygon alpha */
 } r3df_poly;
 
+typedef struct rcp { uint32_t d, m; } rcp; /* a divisor and its reciprocal (r3df_raster.c) */
 extern int r3df_use_asm;
 #if R3DF_COUNTING
 /* counting builds only (dec05 others, r3dstats=1): kernel calls, pixel visits and pass-1 survivors by the kernel's

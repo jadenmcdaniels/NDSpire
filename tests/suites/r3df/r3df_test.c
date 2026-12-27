@@ -453,6 +453,114 @@ static void pal_q_call(const uint32_t *rcp, uint32_t n, uint32_t width, uint32_t
     __asm__ volatile("push {r7, r11}\n mov r7, r3\n bl r3df_pal_q\n pop {r7, r11}\n"
         : "+r"(r0), "+r"(r1), "+r"(r5), "+r"(r6), "+r"(r12), "+r"(r3) : : "r2", "r8", "r9", "lr", "cc", "memory");
 }
+/* EXP-0118: the packed scan's spans of flat polygons (r3df_sides.c) against r3df_scan_sides: 3 to 8 corners, crossed
+ * quads, both windings, vertical, wide and one-row edges, equal W, one-texel polygons, spans of one pixel, ends off the
+ * screen (refused by both), heights to 192 (more than one lot of rows) */
+#include "r3df_scan_job.h"
+static void sides_tests(void) {
+    static uint32_t rc[513];
+    static scan_span sa[193], sb[193];
+    static r3d_vertex v[8];
+    for (uint32_t d = 0; d <= 512; d++) rc[d] = d < 2 ? 0xFFFFFFFFu : 0xFFFFFFFFu / d;
+    int made = 0, refused = 0, bad = 0, one = 0;
+    long rows = 0;
+    {   /* (a frame of nothing: makes the reference's reciprocals) */
+        static uint32_t layer[256 * 192];
+        r3d_ctx e = { .fb = { layer }, .polys = polys, .verts = verts, .tex3D = tex, .pal3D = pal, .edgeColor = R.edge,
+            .toonTable = R.toon, .clearDepth = 0x7fff };
+        r3df_frame(&e, 0, 0);
+    }
+    for (int rep = 0; rep < 16000; rep++) {
+        r3d_poly a = { 0 };
+        r3d_ctx c = { .verts = v };
+        r3df_poly p = { .p = &a, .ctx = &c };
+        const int n = 3 + (int)(rnd() % (rep & 1 ? 2 : 6)), small = rnd() % 3, eq = rnd() % 4 == 0, flat = rnd() % 4 == 0;
+        const int cx = rr(-2, 250), cy = rr(0, 170), wd = small ? rr(1, 24) : rr(1, 255), ht = small ? rr(1, 24) : rr(1, 191 - cy > 0 ? 191 - cy : 1);
+        const uint32_t w = (uint32_t)rr(1, 32767), z = rnd() & 0xFFFFFF;
+        /* corners on the box's outline, in order: up the left side, down the right one */
+        const int right = 1 + (int)(rnd() % (unsigned)(n - 1));
+        for (int i = 0; i < n; i++) {
+            const int k = i < right ? i : i - right, m = i < right ? right : n - right, up = i >= right;
+            int y = m > 1 ? ht * k / (m - 1) : rr(0, ht), x = rnd() & 1 ? 0 : rr(0, wd / 2);
+            if (m > 1 && k && k < m - 1) y = rr(ht * (k - 1) / (m - 1), ht * (k + 1) / (m - 1));
+            if (up) { y = ht - y; x = wd - x; }
+            v[i].x = cx + x; v[i].y = cy + y;
+            v[i].z = flat ? (int)z : rnd() % 3 ? (int)(rnd() & 0xFFFFFF) : (int)((z + (rnd() & 0xFFF)) & 0xFFFFFF);
+            v[i].w = eq ? (int)w : rnd() % 3 ? rr(1, 32767) : (int)(w > 32000 ? w : w + rnd() % 700);
+            v[i].s = (int16_t)rnd(); v[i].t = (int16_t)(rnd() & 1 ? rnd() : rnd() & 0x3FF);
+        }
+        a.size = (uint8_t)n; a.clockwise = rnd() & 1; a.wShift = 0;
+        if (n == 4 && rnd() % 4 == 0) { r3d_vertex t = v[2]; v[2] = v[3]; v[3] = t; a.crossed = 1; }
+        int lo = v[0].y, hi = v[0].y;
+        for (int i = 1; i < n; i++) { if (v[i].y < lo) lo = v[i].y; if (v[i].y > hi) hi = v[i].y; }
+        if (hi == lo || hi - lo > 192) continue;
+        p.top = (int16_t)lo; p.bot = (int16_t)hi;
+        const int single = rnd() & 1;
+        memset(sa, 0xA5, sizeof sa); memset(sb, 0xA5, sizeof sb);
+        const int ra = r3df_scan_sides_ref(sb, &p, single), rb = r3df_scan_sides_fast(sa, &p, single, rc);
+        if (ra) { made++; rows += hi - lo; for (int i = 0; i < hi - lo; i++) one += sb[i].width == 1; } else refused++;
+        if ((ra != rb || (ra && memcmp(sa, sb, sizeof(scan_span) * (size_t)(hi - lo + 1)))) && bad++ < 4) {
+            int i = 0;
+            while (i < hi - lo && !memcmp(&sa[i], &sb[i], sizeof sa[0])) i++;
+            printf("  r3df sides: %d corners, crossed %d, winding %d, returns %d not %d; row %d of %d: x %d %d w %d %d e %d %d %d %d z %X %X dz %X %X s %d %d %d %d W %d %d %d %d\n", n, a.crossed, a.clockwise, rb, ra, i, hi - lo,
+                sa[i].x, sb[i].x, sa[i].width, sb[i].width, sa[i].e0, sb[i].e0, sa[i].e1, sb[i].e1, (unsigned)sa[i].z, (unsigned)sb[i].z, (unsigned)sa[i].dz, (unsigned)sb[i].dz,
+                sa[i].s0, sb[i].s0, sa[i].s1, sb[i].s1, sa[i].w0, sb[i].w0, sa[i].w1, sb[i].w1);
+        }
+    }
+    /* the tiles' depth profiles, against r3df_scan_profile */
+    extern const scan_curve *r3df_scan_profile_ref(void *m, uint32_t **cursor, uint32_t *end, const r3d_vertex *l,
+        const r3d_vertex *b, int w0, int w1, int h, int isolated);
+    extern unsigned r3df_pal_pack_arm(const uint32_t *, uint32_t *, uint32_t *, uint32_t *);
+    static scan_curve_key keys[64];
+    static uint32_t ca[192 * 7 + 16] __attribute__((aligned(32))), cb[192 * 7 + 16];
+    int pbad = 0, prof = 0;
+    for (int rep = 0; rep < 6000; rep++) {
+        r3d_vertex l = { .y = rr(0, 191), .z = (int)(rnd() & 0xFFFFFF) }, b = { .z = rnd() % 5 ? (int)(rnd() & 0xFFFFFF) : l.z };
+        const int h = rep < 192 ? rep + 1 : rr(1, rep & 1 ? 20 : 192), iso = rnd() & 1, w0 = rnd() % 8 ? rr(1, 32767) : rr(1, 3);
+        const int w1 = rnd() % 4 == 0 ? w0 : rnd() % 8 ? rr(1, 32767) : rr(1, 3);
+        if (w0 == w1 && !(w0 & 0xFE)) continue;
+        memset(ca, 0x5A, sizeof ca); memset(keys, 0, sizeof keys);
+        uint32_t *at = ca + rr(0, 7), *was = at, *bt = cb;
+        const scan_curve *x = r3df_scan_profile_fast(keys, &at, ca + 192 * 7 + 16, &l, &b, w0, w1, (uint32_t)h << 1 | (unsigned)iso, rc);
+        const scan_curve *y = r3df_scan_profile_ref(NULL, &bt, cb + 192 * 7 + 16, &l, &b, w0, w1, h, 1);
+        const int words = h * (iso ? 7 : 2);
+        if (!x || !y || (const uint32_t *)(const void *)x != was || memcmp(x, y, (size_t)h * 8) ||
+            at != (const uint32_t *)(const void *)x + words || ((const uint32_t *)(const void *)x)[2 * h] != 0x5A5A5A5A) pbad++;
+        /* found again, unless it is an isolated tile's; refused when the scratch is full */
+        uint32_t *at2 = at;
+        if (!iso && (r3df_scan_profile_fast(keys, &at2, ca + 192 * 7 + 16, &l, &b, w0, w1, (uint32_t)h << 1, rc) != x || at2 != at)) pbad++;
+        memset(keys, 0, sizeof keys);
+        at2 = was;
+        if (r3df_scan_profile_fast(keys, &at2, was + words - 1, &l, &b, w0, w1, (uint32_t)h << 1 | (unsigned)iso, rc) || at2 != was) pbad++;
+        prof++;
+    }
+    /* a row's tokens, its masks and whether a pixel is untouched */
+    int kbad = 0;
+    for (int rep = 0; rep < 3000; rep++) {
+        static uint32_t z[256], ta[130], tb[128];
+        const int kind = rep % 5;
+        for (int i = 0; i < 256; i++) {
+            z[i] = kind == 0 ? rnd() & 0x7FFFFFFF : kind == 1 ? rnd() : kind == 2 ? rnd() & 0xFFFFF1FF : 0xFFFFF000u | (rnd() & 0x7FF);
+            if (kind == 4 && rnd() % 100 == 0) z[i] |= 0xFFFFF800u;
+            if (kind == 0 && rep % 10 == 0 && i == (rep / 10 * 7) % 256) z[i] = 0xFFFFF800u | (rnd() & 0x7FF);
+        }
+        uint32_t na = 5, ea = 5, nb = 0, eb = 0, any = 0;
+        memset(ta, 0x33, sizeof ta);
+        for (int i = 0; i < 256; i++) {
+            if (z[i] & 512) nb |= 1u << (i >> 3);
+            if (z[i] & 1024) eb |= 1u << (i >> 3);
+            any |= z[i] >= 0xFFFFF800u;
+            if (!(i & 1)) tb[i / 2] = z[i] & 1023; else tb[i / 2] |= (z[i] & 1023) << 16;
+        }
+        const unsigned got = r3df_pal_pack_arm(z, ta, &na, &ea);
+        if (!got != !any || na != nb || ea != eb || memcmp(ta, tb, sizeof tb) || ta[128] != 0x33333333) kbad++;
+    }
+    printf("  r3df sides: %d depth profiles, %d differ; 3000 token rows, %d differ\n", prof, pbad, kbad);
+    CHECK(pbad == 0 && kbad == 0);
+    printf("  r3df sides: %d polygons, %ld rows (%d of one pixel), %d more refused; %d differ\n", made, rows, one, refused, bad);
+    CHECK(bad == 0 && made > 3000 && refused > 100);
+}
+
 static void pal_q_tests(void) {
     static uint32_t rc[513];
     for (uint32_t d = 0; d <= 512; d++) rc[d] = d < 2 ? 0xFFFFFFFFu : 0xFFFFFFFFu / d;
@@ -2888,6 +2996,7 @@ void suite_run(void) {
         vcol_tests();
 #if defined(__arm__)
         pal_q_tests();
+        sides_tests();
 #endif
         spw_tests();
     }

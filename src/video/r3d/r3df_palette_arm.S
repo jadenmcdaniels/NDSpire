@@ -130,8 +130,7 @@ r3df_palette_band_arm:
     add     r6, r6, r1, asr #9
     add     r7, r7, r3, asr #9
 .Lfixed:
-    subs    r7, r7, r6
-    beq     .Lconstant
+    sub     r7, r7, r6
     mov     r6, r6, lsl #8
     mov     r1, r7, lsl #16
     cmp     r7, r1, asr #16
@@ -290,16 +289,11 @@ r3df_palette_band_arm:
     mov     r9, r3, lsl lr
     ldrsh   r6, [r0, #JOB_SL]
     ldrsh   r7, [r0, #JOB_SR]
-    subs    r7, r7, r6
-    mov     r6, r6, lsl lr
-    beq     .Lconstant
+    sub     r7, r7, r6
     mov     r7, r7, lsl lr
     mov     r6, r6, lsl #8
+    mov     r6, r6, lsl lr
     b       .Lsample
-.Lconstant:
-    @ One texel for the whole row.
-    and     r6, r9, r6, lsr #4
-    add     r10, r10, r6
 .Luniform:
     @ Every S maps to the same decoded colour, even with different indices.
     @ Advance the quad's edges once, also for a fully transparent row.
@@ -1429,3 +1423,433 @@ r3df_pal_flip_arm:
     add     sp, sp, #TF_FRAME
     pop     {r4-r11, pc}
     .size r3df_pal_flip_arm, . - r3df_pal_flip_arm
+
+    @ The packed scan's set-up (r3df_sides.c): r2 rows (1..SIDE_ROWS, all of
+    @ one edge) of the left (r3 = 0) or the right side (1) into the records
+    @ at r1. A record is a row's:
+    @   +0 left, +8 right:   first | last << 16, Z | (vertical edge) << 31
+    @   +16 left, +28 right: S, T and W in the upper halfwords
+    @ In short passes, each with its state in registers: the positions (and
+    @ the depth, stepped exactly, of an edge with a row a step), the factors,
+    @ the attributes. scan_factor and scan_edge_z (r3df_scan.h) bit for bit.
+    .equ SR_LIST, 0                     @ positions, then factors
+    .equ SR_OUT, 32
+    .equ SR_N, 36
+    .equ SR_OUT1, 40
+    .equ SR_FRAME, 44
+    .section .palext,"ax",%progbits
+    .global r3df_side_rows_arm
+    .type r3df_side_rows_arm, %function
+    .balign 32
+r3df_side_rows_arm:
+    push    {r4-r11, lr}
+    sub     sp, sp, #SR_FRAME
+    add     r1, r1, r3, lsl #3
+    add     ip, r1, #16
+    add     ip, ip, r3, lsl #2          @ +16 or +28
+    str     ip, [sp, #SR_OUT]
+    str     r2, [sp, #SR_N]
+    ldmib   r0, {r4-r7}                 @ (l, r) u, b
+    ldr     r4, [r6, #VERTEX_Z]
+    ldr     r5, [r7, #VERTEX_Z]
+    ldr     r10, [r0, #EDGE_LEN]
+    ldr     r11, [r0, #EDGE_RCP]
+    ldr     lr, [r0, #(EDGE_XPOS + 8)]
+    cmp     lr, #0
+    bne     .Lsr_wide
+
+    @ Z = low + floor(D pos / len), or D (len - pos): quotient and remainder
+    @ of the first row, then stepped by those of D.
+    ldr     r8, [r0, #EDGE_T]
+    subs    r9, r5, r4                  @ D
+    movlt   r4, r5                      @ low
+    rsblt   r9, r9, #0
+    sublt   r8, r10, r8
+    mul     r3, r9, r8
+    mov     r7, #0
+    movlt   r7, #1                      @ falling
+    umull   ip, r5, r3, r11
+    mul     ip, r5, r10
+    sub     r6, r3, ip                  @ the remainder
+    cmp     r6, r10
+    subhs   r6, r6, r10
+    addhs   r5, r5, #1
+    add     r5, r5, r4                  @ Z
+    umull   ip, r8, r9, r11
+    mul     ip, r8, r10
+    sub     r9, r9, ip
+    cmp     r9, r10
+    subhs   r9, r9, r10
+    addhs   r8, r8, #1                  @ its step r8, r9
+    cmp     r7, #0
+    beq     1f
+    rsb     r8, r8, #0
+    cmp     r9, #0
+    subne   r8, r8, #1
+    rsbne   r9, r9, r10
+1:  ldr     lr, [r0, #(EDGE_XPOS + 12)]
+    ldr     r3, [r0, #EDGE_XPOS]
+    ldr     ip, [r0, #(EDGE_XPOS + 4)]
+    cmp     lr, #0
+    orreq   r5, r5, #0x80000000
+2:  mov     r4, r3, lsr #16
+    orr     r4, r4, r4, lsl #16
+    add     r3, r3, ip
+    strd    r4, [r1], #SIDE_REC
+    add     r5, r5, r8
+    add     r6, r6, r9
+    cmp     r6, r10
+    subhs   r6, r6, r10
+    addhs   r5, r5, #1
+    subs    r2, r2, #1
+    bne     2b
+    str     r3, [r0, #EDGE_XPOS]
+
+    @ The factors: 512 pos (w0 >> 1) / ((w1 >> 1) (len - pos) + wa pos).
+    @ The upper-endpoint reciprocal needs two corrections at most.
+    .macro SIDE_DIV q, n, d, rec, a, b
+    clz     \a, \d
+    mov     \b, \d, lsl \a
+    mov     \b, \b, lsr #23
+    and     \b, \b, #255
+    ldr     \b, [\rec, \b, lsl #2]
+    rsb     \a, \a, #31
+    umull   lr, \q, \b, \n
+    mov     \q, \q, lsr \a
+    mul     \b, \q, \d
+    sub     \b, \n, \b
+    cmp     \b, \d
+    addhs   \q, \q, #1
+    subhs   \b, \b, \d
+    cmp     \b, \d
+    addhs   \q, \q, #1
+    .endm
+    ldr     r2, [sp, #SR_N]
+    ldr     r3, [r0, #EDGE_T]
+    add     r4, r3, r2
+    str     r4, [r0, #EDGE_T]
+    ldr     r5, [r0, #EDGE_W0]
+    ldr     r6, [r0, #(EDGE_W0 + 4)]
+    ldr     r7, [r0, #EDGE_WA]
+    mov     r5, r5, lsr #1
+    mov     r6, r6, lsr #1
+    mov     r5, r5, lsl #9              @ the numerator's step
+    sub     r7, r7, r6                  @ the denominator's
+    mul     r8, r6, r10
+    mla     r8, r7, r3, r8              @ the denominator
+    mul     r9, r5, r3                  @ the numerator
+    add     r1, sp, #SR_LIST
+    ldr     r4, .Lsr_rec
+    cmp     r9, #0
+    bne     4f
+3:  mov     ip, #0                      @ position 0, or W below 2
+    subs    r2, r2, #1
+    strh    ip, [r1], #2
+    beq     .Lsr_values
+    add     r8, r8, r7
+    adds    r9, r9, r5
+    beq     3b
+4:  SIDE_DIV ip, r9, r8, r4, r6, r3
+    subs    r2, r2, #1
+    strh    ip, [r1], #2
+    add     r8, r8, r7
+    add     r9, r9, r5
+    bne     4b
+
+    @ S, T and W from the factors: base << 16 + (delta << 7) factor.
+.Lsr_values:
+    ldr     r1, [r0, #EDGE_U]
+    ldr     r2, [r0, #EDGE_B]
+    ldr     r3, [r0, #EDGE_W0]
+    ldr     ip, [r0, #(EDGE_W0 + 4)]
+    ldrsh   r4, [r1, #VERTEX_ST]
+    ldrsh   r5, [r1, #(VERTEX_ST + 2)]
+    ldrsh   r6, [r2, #VERTEX_ST]
+    ldrsh   r7, [r2, #(VERTEX_ST + 2)]
+    sub     ip, ip, r3
+    sub     r6, r6, r4
+    sub     r7, r7, r5
+    mov     r8, ip, lsl #7
+    mov     r6, r6, lsl #7
+    mov     r7, r7, lsl #7
+    mov     r9, r3, lsl #16
+    mov     r4, r4, lsl #16
+    mov     r5, r5, lsl #16
+    ldr     r2, [sp, #SR_N]
+    ldr     r0, [sp, #SR_OUT]
+    add     r1, sp, #SR_LIST
+5:  ldrh    r3, [r1], #2
+    subs    r2, r2, #1
+    mla     r10, r3, r6, r4
+    mla     r11, r3, r7, r5
+    mla     ip, r3, r8, r9
+    stmia   r0, {r10, r11, ip}
+    add     r0, r0, #SIDE_REC
+    bne     5b
+    add     sp, sp, #SR_FRAME
+    pop     {r4-r11, pc}
+
+    @ An edge with more than a pixel a row: the row's part of it from first
+    @ to last. The values are the first pixel's, on the right side the last
+    @ one's (or the first one's, when the row has none of it).
+.Lsr_wide:
+    str     r1, [sp, #SR_OUT1]
+    ldr     r7, [r6]                    @ u's X
+    ldr     r9, [r0, #EDGE_XPOS]
+    ldr     r8, [r0, #(EDGE_XPOS + 4)]
+    ldr     ip, [r0, #(EDGE_XPOS + 12)]
+    add     lr, sp, #SR_LIST
+1:  mov     r4, r9, asr #16
+    add     r9, r9, r8
+    mov     r5, r9, asr #16
+    cmp     ip, #0
+    subge   r5, r5, #1
+    sublt   r6, r4, #1
+    movlt   r4, r5                      @ first
+    movlt   r5, r6                      @ last
+    cmp     r3, #0
+    moveq   r6, r4
+    movne   r6, r5
+    cmp     r6, r4
+    movlt   r6, r4
+    sub     r6, r6, r7
+    cmp     r6, r10
+    movhi   r6, r10
+    strh    r6, [lr], #2
+    mov     r4, r4, lsl #16
+    mov     r4, r4, lsr #16
+    orr     r4, r4, r5, lsl #16
+    str     r4, [r1], #SIDE_REC
+    subs    r2, r2, #1
+    bne     1b
+    str     r9, [r0, #EDGE_XPOS]
+    ldr     r1, [sp, #SR_OUT1]
+    ldr     r2, [sp, #SR_N]
+    ldr     r3, [r0, #EDGE_T]
+    ldr     r6, [r0, #EDGE_U]
+    ldr     r7, [r0, #EDGE_B]
+    add     r3, r3, r2
+    str     r3, [r0, #EDGE_T]
+    ldr     r4, [r6, #VERTEX_Z]
+    ldr     r5, [r7, #VERTEX_Z]
+    mov     r6, #0
+    subs    r9, r5, r4
+    movlt   r4, r5
+    rsblt   r9, r9, #0
+    movlt   r6, #1                      @ falling
+    add     lr, sp, #SR_LIST
+2:  ldrh    r3, [lr], #2
+    cmp     r6, #0
+    rsbne   r3, r3, r10
+    mul     r8, r9, r3
+    umull   ip, r5, r8, r11
+    mul     ip, r5, r10
+    sub     r8, r8, ip
+    cmp     r8, r10
+    adc     r5, r5, r4                  @ (one more for a remainder over len)
+    str     r5, [r1, #4]
+    add     r1, r1, #SIDE_REC
+    subs    r2, r2, #1
+    bne     2b
+    ldr     r2, [sp, #SR_N]
+    ldr     r5, [r0, #EDGE_W0]
+    ldr     r3, [r0, #(EDGE_W0 + 4)]
+    ldr     r7, [r0, #EDGE_WA]
+    mov     r5, r5, lsr #1
+    mov     r3, r3, lsr #1
+    mov     r5, r5, lsl #9
+    mul     r6, r3, r10
+    sub     r7, r7, r3
+    ldr     r4, .Lsr_rec
+    add     r1, sp, #SR_LIST
+3:  ldrh    r3, [r1]
+    mov     ip, #512
+    cmp     r3, r10
+    bhs     4f
+    mul     r9, r5, r3
+    mov     ip, #0
+    cmp     r9, #0
+    beq     4f
+    mla     r8, r7, r3, r6
+    SIDE_DIV ip, r9, r8, r4, r11, r3
+4:  strh    ip, [r1], #2
+    subs    r2, r2, #1
+    bne     3b
+    b       .Lsr_values
+.Lsr_rec:
+    .word   r3d_recip_table
+    .size r3df_side_rows_arm, . - r3df_side_rows_arm
+
+    @ A tile's depth profile (r3df_scan_profile): r2 rows at r0, each
+    @ Z << 8 | (W a multiple of 128) and the vertical factor. r1 the edge:
+    @ w0, w1, len, wa and div made, u and b its upper and lower vertex.
+    .global r3df_scan_curve_arm
+    .type r3df_scan_curve_arm, %function
+    .balign 32
+r3df_scan_curve_arm:
+    push    {r4-r11, lr}
+    sub     sp, sp, #20
+    ldr     r6, [r1, #EDGE_U]
+    ldr     r7, [r1, #EDGE_B]
+    ldr     r10, [r1, #EDGE_LEN]
+    ldr     r11, [r1, #EDGE_RCP]
+    ldr     r4, [r6, #VERTEX_Z]
+    ldr     r5, [r7, #VERTEX_Z]
+    @ the depth's step: quotient (r5) and remainder (r4), rising or falling
+    mov     r3, r4                      @ Z of row 0
+    subs    r9, r5, r4
+    mov     r7, #0
+    rsblt   r9, r9, #0
+    mvnlt   r7, #0
+    umull   ip, r5, r9, r11
+    mul     ip, r5, r10
+    sub     r4, r9, ip
+    cmp     r4, r10
+    subhs   r4, r4, r10
+    addhs   r5, r5, #1
+    cmp     r7, #0
+    beq     1f
+    rsb     r5, r5, #0
+    cmp     r4, #0
+    subne   r5, r5, #1
+    rsbne   r4, r4, r10
+1:  stmia   sp, {r4, r5, r10}           @ step's remainder and quotient, len
+    ldr     r5, [r1, #EDGE_W0]
+    ldr     r6, [r1, #(EDGE_W0 + 4)]
+    ldr     r7, [r1, #EDGE_WA]
+    sub     r11, r6, r5                 @ w1 - w0
+    mov     r1, r5, lsl #9
+    str     r1, [sp, #12]               @ w0 << 9
+    mov     r5, r5, lsr #1
+    mov     r6, r6, lsr #1
+    mul     r8, r6, r10                 @ the denominator
+    mov     r5, r5, lsl #9              @ the numerator's step
+    sub     r7, r7, r6                  @ the denominator's
+    mov     r9, #0                      @ the numerator
+    mov     r6, #0                      @ the depth's remainder
+    str     r2, [sp, #16]
+2:  @ r0 out, r3 Z, r5 r9 numerator, r6 remainder, r7 r8 denominator
+    cmp     r9, #0
+    mov     ip, #0
+    beq     3f
+    ldr     r4, .Lsr_rec
+    SIDE_DIV ip, r9, r8, r4, r1, r2
+3:  ldr     r1, [sp, #12]
+    mov     r10, r3, lsl #8
+    mla     r1, r11, ip, r1             @ W << 9
+    ldmia   sp, {r2, r4, lr}
+    tst     r1, #0xFE00
+    orreq   r10, r10, #1
+    str     r10, [r0], #4
+    str     ip, [r0], #4
+    add     r3, r3, r4
+    add     r6, r6, r2
+    cmp     r6, lr
+    subhs   r6, r6, lr
+    addhs   r3, r3, #1
+    ldr     r2, [sp, #16]
+    add     r8, r8, r7
+    add     r9, r9, r5
+    subs    r2, r2, #1
+    str     r2, [sp, #16]
+    bne     2b
+    add     sp, sp, #20
+    pop     {r4-r11, pc}
+    .size r3df_scan_curve_arm, . - r3df_scan_curve_arm
+
+    @ The spans (r1) between the two sides of the records at r0. r2 is
+    @ (rows - 1) << 1 | (opaque texels only: a span of one pixel keeps just
+    @ its left values), r3 rcp32. Returns the next span, 0 for a row whose
+    @ ends do not make a span on the screen.
+    .global r3df_side_merge_arm
+    .type r3df_side_merge_arm, %function
+    .balign 32
+r3df_side_merge_arm:
+    push    {r4-r11, lr}
+1:  ldmia   r0!, {r4-r7}
+    mov     r8, r4, lsl #16
+    mov     r8, r8, lsr #16             @ the left side's first pixel
+    mov     r9, r6, lsl #16
+    mov     r9, r9, asr #16             @ the right side's first
+    mov     r10, r6, asr #16            @ and last
+    cmp     r7, #0
+    bge     3f
+    @ A vertical right edge is a pixel to the left, but not at 0 and not on
+    @ a vertical left edge.
+    bic     r7, r7, #0x80000000
+    cmp     r9, #0
+    beq     3f
+    cmp     r5, #0
+    bge     2f
+    cmp     r9, r8
+    beq     3f
+2:  sub     r9, r9, #1
+    sub     r10, r10, #1
+3:  bic     r5, r5, #0x80000000
+    cmp     r10, r8
+    blt     9f
+    cmp     r9, r8
+    movlt   r9, r8
+    cmp     r10, r9
+    movlt   r10, r9
+    sub     r10, r10, r8                @ width - 1
+    cmp     r8, #256
+    cmplo   r10, #256
+    bhs     9f
+    mov     r6, r4, lsr #16
+    cmp     r6, r9
+    movhi   r6, r9
+    sub     r6, r6, r8
+    sub     r9, r9, r8
+    add     r6, r6, #1
+    orr     r6, r6, r9, lsl #16         @ e0, e1
+    add     r4, r8, r10, lsl #16
+    add     r4, r4, #65536              @ x, width
+    subs    r9, r7, r5                  @ the depth's step: ceil_step
+    mov     ip, r5, lsl #8
+    mov     r5, r6
+    mov     r6, ip                      @ z
+    mov     r7, #0
+    beq     4f
+    rsblt   r8, r9, #0
+    movgt   r8, r9
+    mov     r8, r8, lsl #8
+    addgt   r8, r8, r10
+    add     r10, r10, #1
+    ldr     r11, [r3, r10, lsl #2]
+    umull   ip, r7, r11, r8
+    mul     ip, r7, r10
+    sub     r8, r8, ip
+    cmp     r8, r10
+    addhs   r7, r7, #1
+    subhs   r8, r8, r10
+    cmp     r8, r10
+    addhs   r7, r7, #1
+    cmp     r9, #0
+    rsblt   r7, r7, #0
+4:  cmp     r4, #0x20000
+    ldmia   r0!, {r8-r11, ip, lr}
+    blo     6f
+5:  mov     r8, r8, lsr #16
+    mov     r11, r11, lsr #16
+    orr     r8, r8, r11, lsl #16
+    mov     r9, r9, lsr #16
+    mov     ip, ip, lsr #16
+    orr     r9, r9, ip, lsl #16
+    mov     r10, r10, lsr #16
+    mov     lr, lr, lsr #16
+    orr     r10, r10, lr, lsl #16
+    subs    r2, r2, #2
+    stmia   r1!, {r4-r10}
+    bge     1b
+    mov     r0, r1
+    pop     {r4-r11, pc}
+6:  tst     r2, #1
+    movne   r7, #0
+    movne   r11, #0
+    movne   ip, #0
+    movne   lr, r10
+    b       5b
+9:  mov     r0, #0
+    pop     {r4-r11, pc}
+    .size r3df_side_merge_arm, . - r3df_side_merge_arm

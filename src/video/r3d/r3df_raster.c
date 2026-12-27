@@ -132,7 +132,7 @@ R3DF_INLINE uint32_t ilinrev(uint32_t v1, uint32_t v2, uint32_t x1, uint32_t x, 
 }
 
 /* ---- exact division by a cached reciprocal --------------------------------------------------------------------- */
-typedef struct rcp { uint32_t d, m; } rcp; /* m = floor((2^32 - 1) / d) for d >= 2 */
+/* (typedef struct rcp { uint32_t d, m; }: r3df_int.h) m = floor((2^32 - 1) / d) for d >= 2 */
 R3DF_INLINE rcp rcp_make(uint32_t d) { rcp r; r.d = d; r.m = d > 1 ? rcp_of(d) : 0; return r; }
 /* floor(n / r.d), exact (two corrections cover every n < 2^32) */
 R3DF_INLINE uint32_t rdiv(rcp r, uint32_t n) {
@@ -3514,4 +3514,12 @@ int r3df_test_walk3_white(const r3d_ctx *c, int count, const uint8_t *tex8, cons
     coMode = 0;
     return bad;
 }
+#endif
+
+#if defined(__arm__)
+/* EXP-0118: the packed scan's edge walk and its spans in C, for r3df_sides.c */
+int r3df_scan_edge_ref(scan_edge *e, const r3d_poly *a, int n) __attribute__((alias("r3df_scan_edge")));
+int r3df_scan_sides_ref(scan_span *sp, const r3df_poly *p, int single) __attribute__((alias("r3df_scan_sides")));
+const scan_curve *r3df_scan_profile_ref(scan_mem *m, uint32_t **cursor, uint32_t *end, const r3d_vertex *l,
+    const r3d_vertex *b, int w0, int w1, int h, int isolated) __attribute__((alias("r3df_scan_profile")));
 #endif
