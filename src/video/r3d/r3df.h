@@ -241,6 +241,7 @@ int r3df_test_kernel(int which, int useAsm, r3df_kspan *k);
 int r3df_test_walk(const r3d_ctx *c, int count, int first);
 int r3df_test_walk2(const r3d_ctx *c, int count, int first, int mode, const uint32_t *kf, long *made);
 int r3df_test_walk3(const r3d_ctx *c, int count, int first, int mode, const uint32_t *kf, long *made);
+int r3df_test_walk3_white(const r3d_ctx *c, int count, const uint8_t *tex8, const uint16_t *tex16, const uint32_t *lut, long *made);
 /* perf/small-poly: the small-polygon path against the band walker on c's polygon-bands of at most maxLines lines, the
  * kernel calls recorded (made[0] calls, made[1] lines); returns the bands that differ (-1 in the calculator build) */
 int r3df_test_small(const r3d_ctx *c, int count, int first, int maxLines, const uint32_t *kf, long *made);

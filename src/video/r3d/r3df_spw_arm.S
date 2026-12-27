@@ -14,10 +14,10 @@
 @ Frame (48 bytes): 0 maskT << shT (<< 1 for 16-bit indices), 4 tex, 8 lut, 12 co - 4 (the colour word from the
 @ post-incremented depth pointer: the ring's or, in a direct frame, fb[0]'s, EXP-0118), 16 the segment's attribute,
 @ 20 dS, 24 dTsc, 28 the next segment's r1 (negative: none), 32 its attribute, 36 the third segment's r1, 40 its
-@ attribute, 44 the first segment's r1, 48 the loop.
+@ attribute, 44 the first segment's r1, 48 the loop, 52 where it returns to (the words are r3df_w3_lines_arm's too).
 @
-@ r3df_spw<0|1>_go(k, loop), loop a word of r3df_spw<0|1>_loops (1: 16-bit indices): the span without the checks, for
-@ a caller that knows they hold (r3df_w3_lines_arm: they are the polygon's).
+@ r3df_spw<0|1>_loops (1: 16-bit indices): the loops, for a caller that makes the registers and the frame itself
+@ (r3df_w3_lines_arm: what the entry checks and most of the frame are the polygon's).
 
     .syntax unified
     .arm
@@ -71,8 +71,10 @@
 @ a span's set-up (one for the six loops of an index width); r0 = k, r1 = the loop (SPWLOOP's first pixel)
     .macro SPWSETUP w16
     push    {r4-r11, lr}
-    sub     sp, sp, #52
+    ldr     r2, 94f
+    sub     sp, sp, #56
     str     r1, [sp, #48]
+    str     r2, [sp, #52]
     @ the texture
     ldr     r1, [r0, #K_SHT]
     ldr     r12, [r0, #K_MASKS]
@@ -228,8 +230,7 @@
     mvn     r12, #0
     str     r12, [sp, #36]
     b       4b
-99: add     sp, sp, #52
-    pop     {r4-r11, pc}
+99: ldr     pc, [sp, #52]
     @ corrections of q by one: the increment was larger (rem >= den) or smaller (rem < 0)
 5:  ldr     r12, [sp, #20]          @ dS
     ldr     lr, [sp, #24]           @ dTsc
@@ -302,13 +303,14 @@
     tst     r12, #KF_OPAQUETEX
     addne   r3, r3, #12
     ldr     r1, [r3, r2]            @ (dlsh 0/4/8: a word each)
-    .global r3df_spw\w16\()_go
-r3df_spw\w16\()_go:                  @ (k, the loop): the checks hold (r3df_w3_lines_arm)
     SPWSETUP \w16
+98: add     sp, sp, #56
+    pop     {r4-r11, pc}
 90: b       \fallback
     .balign 4
 91: .word   r3df_cuts
 92: .word   r3df_use_asm
+94: .word   98b
     .global r3df_spw\w16\()_loops
 r3df_spw\w16\()_loops:               @ [opaque texture][dlsh / 4]
 93: .word   .Lspw\w16\()_0_0, .Lspw\w16\()_0_4, .Lspw\w16\()_0_8

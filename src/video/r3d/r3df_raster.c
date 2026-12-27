@@ -885,7 +885,7 @@ static void spn_print(void) {
 /* tests/suites/r3df (r3df_test_walk2): the kernel calls of a polygon-band recorded instead of made. One record per
  * call: which kernel, and every field that call's walker path sets for it */
 #define CAP_W 30
-static int capN, capMax;
+static int capN, capMax; static int32_t capEdge = -1, capAttr = -1, capSt = -1; /* (masks: r3df_w3_lines_arm makes no edge words without edge marking, no stencil pointer without a shadow) */
 static int32_t *capBuf;
 static int32_t *cap_new(int kind) {
     if (capN + CAP_W > capMax) { capN = capMax + 1; return 0; }
@@ -896,8 +896,8 @@ static int32_t *cap_new(int kind) {
     return o;
 }
 static void cap_common(int32_t *o, const r3df_kspan *k) {
-    o[1] = (int32_t)(k->dp - ringB[0].dep); o[2] = (int32_t)k->n; o[3] = k->e0; o[4] = k->e1; o[5] = (int32_t)k->attr;
-    o[6] = (int32_t)k->attrI; o[7] = (int32_t)k->flags; o[8] = (int32_t)k->D;
+    o[1] = (int32_t)(k->dp - ringB[0].dep); o[2] = (int32_t)k->n; o[3] = k->e0 & capEdge; o[4] = k->e1 & capEdge; o[5] = (int32_t)k->attr & capAttr;
+    o[6] = (int32_t)k->attrI & capAttr; o[7] = (int32_t)k->flags; o[8] = (int32_t)k->D;
 #if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)
     o[CAP_W - 1] = (int32_t)k->co; /* (wwalk2: the colour offset, rfin) */
 #endif
@@ -906,7 +906,7 @@ static void cap_table(int kind, const r3df_kspan *k) {
     int32_t *o = cap_new(kind);
     if (!o) return;
     cap_common(o, k);
-    o[9] = (int32_t)k->dD; o[10] = (int32_t)k->onlyTrans; o[11] = (int32_t)(k->st - stR[0]);
+    o[9] = (int32_t)k->dD; o[10] = (int32_t)k->onlyTrans; o[11] = (int32_t)(k->st - stR[0]) & capSt;
     if (kind == 2 || (k->flags & R3DF_KF_ANYTEX)) { o[12] = k->S; o[13] = k->dS; o[14] = k->T; o[15] = k->dT; }
     if (kind == 2 || (k->flags & R3DF_KF_GOUR)) { o[16] = k->R; o[17] = k->dR; o[18] = k->G; o[19] = k->dG; o[20] = k->B; o[21] = k->dB; }
     if (kind == 1) { o[22] = k->q; o[23] = k->r; o[24] = k->den; o[25] = k->c; o[26] = k->dden; o[27] = k->m; }
@@ -3403,7 +3403,7 @@ int r3df_test_walk3(const r3d_ctx *c, int count, int first, int mode, const uint
             if (mode == 0) { r3df_w3_band_test(&P, a, b, c->disp3DCnt); continue; }
             r3df_kspan ks;
             int nA, lw = a;
-            walkCap = 1; capMax = CAPMAX;
+            walkCap = 1; capMax = CAPMAX; capEdge = c->disp3DCnt & 0x20 ? -1 : 0; capAttr = capEdge | ~0x4000; capSt = p->mode == 3 ? -1 : 0;
             for (int pass = 0; pass < 2; pass++) {
                 for (int l = a; l < b; l++) { lnR[l].lo = 256; lnR[l].hi = 0; stClear[l] = (uint8_t)((l * 7 + i) & 1); }
                 capBuf = pass ? capB : capA; capN = 0;
@@ -3422,7 +3422,7 @@ int r3df_test_walk3(const r3d_ctx *c, int count, int first, int mode, const uint
                     memcpy(lnA, lnR + a, (size_t)(b - a) * sizeof lnA[0]); memcpy(stA, stClear + a, (size_t)(b - a));
                 }
             }
-            walkCap = 0;
+            walkCap = 0; capEdge = capAttr = capSt = -1;
             int d = nA != capN || nA > CAPMAX || memcmp(capA, capB, (size_t)(nA > CAPMAX ? 0 : nA) * sizeof capA[0]) ||
                 memcmp(lnA, lnR + a, (size_t)(b - a) * sizeof lnA[0]) || memcmp(stA, stClear + a, (size_t)(b - a));
             if (d && bad++ < 4) {
@@ -3435,6 +3435,83 @@ int r3df_test_walk3(const r3d_ctx *c, int count, int first, int mode, const uint
         }
     }
     if (mode == 0) { if (made) made[0] += walkTestLines; return walkTestBad; }
+    return bad;
+}
+
+/* tests/suites/r3df (EXP-0118): the W-buffered polygons of c's list as white textured ones, drawn (not recorded) by
+ * the walker's assembler instance (on the PC its C body) and by the band walker with the two-pass kernels: every
+ * line's colour, depth and attribute words (the edge bit only with edge marking), its drawn range and stencil mark
+ * must be the same. tex8 / tex16: a texture of 64 x 32 indices below 256, lut its colours, some of alpha 0, then 256
+ * opaque ones. made: [0] pixels drawn, [1] lines */
+int r3df_test_walk3_white(const r3d_ctx *c, int count, const uint8_t *tex8, const uint16_t *tex16, const uint32_t *lut, long *made) {
+    static lblk before[BAND], ref[BAND];
+    static uint32_t row[BAND][260], rowRef[BAND][260];
+    static lnrange lnA[BAND];
+    static uint8_t stA[BAND];
+    r3df_init_tables();
+    int bad = 0;
+    const int cuts = r3df_cuts;
+    uint32_t seed = 0x9E3779B9u;
+    for (int i = 0; i < count; i++) {
+        r3d_poly q = c->polys[i];
+        if (!q.wBuffer) continue;
+        const r3d_vertex *v = c->verts + q.vertices;
+        const int w16 = i & 1, opaque = (i >> 1) & 1, own = (i >> 2) & 1, edge = (c->disp3DCnt >> 5) & 1;
+        q.mode = 0; q.alpha = 0x3F; q.textureFmt = 3; q.sizeS = 64; q.sizeT = 32; q.repeatS = q.repeatT = 1; q.flipS = q.flipT = 0;
+        r3df_tex t;
+        memset(&t, 0, sizeof t);
+        t.kind = w16 ? R3DF_TEX_IDX16 : R3DF_TEX_IDX8; t.data = w16 ? (void *)tex16 : (void *)tex8; t.lut = lut + 256 * opaque; t.lutN = 256; t.shT = 6;
+        r3df_poly P;
+        memset(&P, 0, sizeof P);
+        P.p = &q; P.ctx = c; P.idx = (uint16_t)i; P.tex = &t;
+        int top = 192 * 2, bot = -1000;
+        for (int j = 0; j < q.size; j++) { if (v[j].y < top) top = v[j].y; if (v[j].y > bot) bot = v[j].y; }
+        if (top == bot) bot++;
+        P.top = (int16_t)top; P.bot = (int16_t)bot; P.flat = 1;
+        P.kflags = (w16 ? R3DF_KF_TEX16 : R3DF_KF_TEX8) | R3DF_KF_WBUF | R3DF_KF_WHITE | (opaque ? R3DF_KF_OPAQUETEX : 0);
+        P.cls = R3DF_CLS_TEX_FLAT; P.color = 0xFFFFFFu;
+        P.kern = r3df_ktab[R3DF_KB_WHITE][w16][0][0]; P.kernP = r3df_ktab[R3DF_KB_WHITE][w16][2][0];
+        for (int L0 = top - top % BAND; L0 < bot && L0 < 192; L0 += BAND) {
+            const int a = top > L0 ? top : L0, b0 = bot < 192 ? bot : 192, b = b0 < L0 + BAND ? b0 : L0 + BAND, n = b - a;
+            if (a >= b) continue;
+            for (int l = 0; l < n; l++) for (int x = 0; x < 256; x++) {
+                seed = seed * 1664525u + 1013904223u;
+                before[l].col[x] = seed >> 6; before[l].dep[x] = (int32_t)(seed >> ((seed >> 5 & 3) ? 8 : 12)); before[l].att[x] = seed >> 15;
+            }
+            r3df_kspan ks;
+            for (int pass = 0; pass < 2; pass++) {
+                r3df_cuts = pass ? cuts | R3DF_CUT_WPASS : cuts & ~R3DF_CUT_WPASS;
+                for (int l = a; l < b; l++) {
+                    ringB[RSLOT(l)] = before[l - a];
+                    lnR[l].lo = 256; lnR[l].hi = 0; stClear[l] = (uint8_t)((l * 7 + i) & 1);
+                    memset(row[l - a], 0x5A, sizeof row[0]);
+                    coLine[l] = own ? (intptr_t)(row[l - a] + 2) - (intptr_t)ringB[RSLOT(l)].dep : -1024;
+                }
+                r3df_kspan_poly(&P, &ks);
+                int lw = a;
+                if (pass) {
+#if W2_ASM
+                    if (r3df_use_asm) lw = r3df_w3_band_arm(&P, a, b, c->disp3DCnt, &ks); else
+#endif
+                    lw = r3df_w3_band(&P, a, b, c->disp3DCnt, &ks);
+                }
+                if (lw < b) r3df_band_poly(&P, lw, b, c->disp3DCnt, &ks);
+                for (int l = a; l < b; l++) if (!edge) for (int x = 0; x < 256; x++) ringB[RSLOT(l)].att[x] &= ~0x4000u;
+                if (!pass) {
+                    for (int l = a; l < b; l++) ref[l - a] = ringB[RSLOT(l)];
+                    memcpy(rowRef, row, sizeof row); memcpy(lnA, lnR + a, (size_t)n * sizeof lnA[0]); memcpy(stA, stClear + a, (size_t)n);
+                }
+            }
+            r3df_cuts = cuts;
+            int d = memcmp(rowRef, row, sizeof row) || memcmp(lnA, lnR + a, (size_t)n * sizeof lnA[0]) || memcmp(stA, stClear + a, (size_t)n);
+            for (int l = a; l < b; l++) {
+                d |= memcmp(&ref[l - a], &ringB[RSLOT(l)], sizeof ref[0]) != 0;
+                if (made) { made[1]++; for (int x = 0; x < 256; x++) made[0] += ref[l - a].dep[x] != before[l - a].dep[x]; }
+            }
+            if (d && bad++ < 4) fprintf(stderr, "r3df_test_walk3_white poly %d (16-bit %d opaque %d own row %d edge %d) lines %d-%d differ\n", i, w16, opaque, own, edge, a, b);
+        }
+    }
+    coMode = 0;
     return bad;
 }
 #endif

@@ -1020,6 +1020,12 @@ static void walk3_tests(void) {
     memset(&c, 0, sizeof c);
     c.polys = wp; c.verts = wv;
     long made[3] = { 0, 0, 0 }, madeC[3] = { 0, 0, 0 }, lines0 = 0, bad0 = 0, bad1 = 0, bad2 = 0, polyLines = 0;
+    static uint8_t t8[64 * 32];
+    static uint16_t t16[64 * 32];
+    static uint32_t tl[512];
+    long white[2] = { 0, 0 }, badW = 0;
+    for (int i = 0; i < 64 * 32; i++) { t8[i] = (uint8_t)rnd(); t16[i] = (uint16_t)(rnd() & 255); }
+    for (int i = 0; i < 512; i++) tl[i] = (rnd() & 0x3FFFF) | (i >= 256 || rr(0, 3) ? 0xFC0000u : 0);
     extern int r3df_use_asm;
     long cls[8] = { 0 }; /* polygon-lines generated: W, Gouraud, untextured, shadow, X-major side, translucent, crossed, one line */
     for (int batch = 0; batch < 200; batch++) {
@@ -1029,6 +1035,7 @@ static void walk3_tests(void) {
         long m0[2] = { 0, 0 };
         bad0 += r3df_test_walk3(&c, np, 0, 0, kf, m0) + r3df_test_walk3(&c, np, restart, 0, kf, m0);
         lines0 += m0[0];
+        if (batch % 8 == 0) badW += r3df_test_walk3_white(&c, np, t8, t16, tl, white);
         bad1 += r3df_test_walk3(&c, np, 0, 1, kf, made) + r3df_test_walk3(&c, np, restart, 1, kf, made);
 #if defined(__arm__)
         /* (the lines the assembler made above, made by the C body) */
@@ -1041,6 +1048,9 @@ static void walk3_tests(void) {
         " %ld, translucent %ld, crossed quads %ld, one-line %ld); the general walker's lines against the per-line walk: %ld"
         " made, %ld differ; its polygon-bands against the band walker's kernel calls: %ld calls on %ld lines, %ld bands differ\n",
         polyLines, cls[0], cls[1], cls[2], cls[3], cls[4], cls[5], cls[6], cls[7], lines0, bad0, made[0], made[1], bad1);
+    printf("  r3df walk3: the W-buffered polygons white and textured, drawn: %ld pixels on %ld lines, %ld bands differ from the band walker's two-pass kernels\n",
+        white[0], white[1], badW);
+    CHECK(badW == 0 && white[0] > 100000);
     CHECK(bad0 == 0);
     CHECK(bad1 == 0);
     CHECK(lines0 > polyLines / 2);
@@ -2562,14 +2572,12 @@ static void scan_finish_arm_test(void) {
 }
 #endif
 
-void suite_run(void) {
-    for (int i = 0; i < 4; i++) { tex[i] = calloc(TEX_SLOT * 2, 1); texNull[i] = (i == 1) ? NULL : tex[i]; }
-    for (int i = 0; i < 6; i++) { pal[i] = calloc(PAL_SLOT * 5, 1); palNull[i] = (i == 2) ? NULL : pal[i]; }
-    fill_vram();
-    r3d_init();
-    env = r3d_test_open_modes(R3D_MODE_ORACLE, R3D_MODE_FAST);
-    envS = r3d_test_open_modes(R3D_MODE_FAST, R3D_MODE_FAST);
-    envD = r3d_test_open_modes(R3D_MODE_FAST, R3D_MODE_FAST);
+/* the first argument: the sum of the parts to run (all without it), so that they can run at once: 1 the scenes against
+ * the reference, 2 the lines as gpu.cpp reads them, 4 the packed path, 8 the kernels, 16 the walkers. (Each part's
+ * random numbers go on from the parts before it.) */
+static int parts_on(int part) { return check_argc < 2 || (atoi(check_argv[1]) & part); }
+
+static void suite_scenes(void) {
     scenes_textures();
     scenes_shadows();
     scenes_edges();
@@ -2611,6 +2619,9 @@ void suite_run(void) {
         (unsigned long long)small_frames, (unsigned long long)small_frames_bad);
     CHECK(small_frames_bad == 0);
     CHECK(small_frames > 0);
+}
+
+static void suite_lines(void) {
     scenes_sparse(1200, 0);
     printf("  r3df sparse: %llu frames (%llu with a re-render), %llu lines read as gpu.cpp reads them: %llu uniform, %llu differ from the"
         " full path, %llu with a wrong uniform flag\n", (unsigned long long)sp_frames, (unsigned long long)sp_rerender,
@@ -2632,6 +2643,9 @@ void suite_run(void) {
     CHECK(dr_flag == 0);
     CHECK(dr_cov == 0);
     CHECK(dr_direct > 300);
+}
+
+static void suite_packed(void) {
 #if defined(__arm__)
     shared_edge_frames();
 #endif
@@ -2654,14 +2668,32 @@ void suite_run(void) {
     scan_finish_arm_test();
 #endif
     texture_remap_frames();
+}
+
+void suite_run(void) {
+    for (int i = 0; i < 4; i++) { tex[i] = calloc(TEX_SLOT * 2, 1); texNull[i] = (i == 1) ? NULL : tex[i]; }
+    for (int i = 0; i < 6; i++) { pal[i] = calloc(PAL_SLOT * 5, 1); palNull[i] = (i == 2) ? NULL : pal[i]; }
+    fill_vram();
+    r3d_init();
+    env = r3d_test_open_modes(R3D_MODE_ORACLE, R3D_MODE_FAST);
+    envS = r3d_test_open_modes(R3D_MODE_FAST, R3D_MODE_FAST);
+    envD = r3d_test_open_modes(R3D_MODE_FAST, R3D_MODE_FAST);
+    if (parts_on(1)) suite_scenes();
+    if (parts_on(2)) suite_lines();
+    r3df_invalidate(); /* (the texture table is empty before the first frame, whichever part draws it) */
+    if (parts_on(4)) suite_packed();
     r3d_test_close(envS);
     r3d_test_close(envD);
     r3d_test_close(env);
-    kernels();
-    spw_tests();
-    walk_tests();
-    walk2_tests();
-    walk3_tests();
-    small_tests();
-    w2class_tests();
+    if (parts_on(8)) {
+        kernels();
+        spw_tests();
+    }
+    if (parts_on(16)) {
+        walk_tests();
+        walk2_tests();
+        walk3_tests();
+        small_tests();
+        w2class_tests();
+    }
 }
