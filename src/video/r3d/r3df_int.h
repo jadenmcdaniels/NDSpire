@@ -116,6 +116,9 @@ extern lnrange lnR[];
 #if defined(__arm__)
 void r3df_small_poly_fast(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
 #define SMALL_POLY r3df_small_poly_fast
+/* a W-buffered polygon in the general walker's frames (r3df_w3_set_arm.S, EXP-0118; r3df_w3_band_arm its reference) */
+int r3df_w3_poly_arm(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
+#define W3_BAND r3df_w3_poly_arm
 #else
 #define SMALL_POLY r3df_small_poly
 #endif

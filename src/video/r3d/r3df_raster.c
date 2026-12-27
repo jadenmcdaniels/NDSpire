@@ -3052,7 +3052,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
             const int w3go = w3_takes(P);
             if (w3go) {
 #if W2_ASM
-                if (r3df_use_asm) lw = r3df_w3_band_arm(P, la, lb, d3, &ks); else
+                if (r3df_use_asm) lw = W3_BAND(P, la, lb, d3, &ks); else
 #endif
 #if W3_C
                 lw = r3df_w3_band(P, la, lb, d3, &ks);
@@ -3491,7 +3491,7 @@ int r3df_test_walk3_white(const r3d_ctx *c, int count, const uint8_t *tex8, cons
                 int lw = a;
                 if (pass) {
 #if W2_ASM
-                    if (r3df_use_asm) lw = r3df_w3_band_arm(&P, a, b, c->disp3DCnt, &ks); else
+                    if (r3df_use_asm) lw = W3_BAND(&P, a, b, c->disp3DCnt, &ks); else
 #endif
                     lw = r3df_w3_band(&P, a, b, c->disp3DCnt, &ks);
                 }
@@ -3529,4 +3529,18 @@ extern uint8_t r3df_st_ref[RING][256] __attribute__((alias("stR")));
 extern uint8_t r3df_stclear_ref[192] __attribute__((alias("stClear")));
 extern intptr_t r3df_coline_ref[193] __attribute__((alias("coLine")));
 extern uint32_t r3df_rcp32_ref[513] __attribute__((alias("rcp32")));
+/* the general walker's polygons in C and its marks, for r3df_w3_set_arm.S */
+#if W2_ASM
+int r3df_w3_band_ref(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k) __attribute__((alias("r3df_w3_band_arm")));
+#endif
+extern uint8_t r3df_stdirty_ref[RING] __attribute__((alias("stDirty")));
+_Static_assert(offsetof(w3side, x) == 0 && offsetof(w3side, hideL) == 120 && offsetof(w3a, S) == 0 && sizeof(w3a) == 668 && sizeof(lblk) == 3104 &&
+    offsetof(lblk, dep) == 1024 && W3S_XMAJ == 1 && W3S_NEG == 2 && W3S_FSTEP == 16 && W3S_FLINE == 32 && W3P_TEX == 1 && W3P_GOUR == 2 &&
+    W3P_MASK == 4 && W3P_ST == 8 && W3P_TRANSNC == 16 && W3P_HR == 32 && W3P_HL == 64 && W3P_EDGE == 128 && W3P_CLIP == 0x10000 &&
+    W3_D1 == 128 && offsetof(r3df_poly, cls) == 18 && offsetof(r3df_poly, flat) == 19 && offsetof(r3df_poly, trans) == 21 &&
+    offsetof(r3df_poly, kernP) == 32 && offsetof(r3df_poly, color) == 36 && offsetof(r3d_poly, clockwise) == 24 &&
+    offsetof(r3d_poly, mode) == 25 && offsetof(r3d_poly, alpha) == 26 && offsetof(r3df_kspan, color) == 136 &&
+    R3DF_CLS_TEX_FLAT == 1 && R3DF_KB_WHITE == 0 && (R3DF_CUT_WPASS | R3DF_CUT_SOLID) == 0x42 && R3DF_W3_NOXMAJ == 0x40 &&
+    R3DF_KF_ANYTEX == 0x28003 && (R3DF_KF_WHITE | R3DF_KF_EQUAL | R3DF_KF_UNCACHED | R3DF_KF_DECAL | R3DF_KF_TOON | R3DF_KF_HIGHL) == 0xC4E0,
+    "r3df_w3_poly_arm's offsets and bits (r3df_w3_set_arm.S)");
 #endif

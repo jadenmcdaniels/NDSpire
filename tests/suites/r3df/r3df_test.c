@@ -1424,6 +1424,103 @@ static void small_arm_tests(void) {
 }
 #endif
 
+#if defined(__arm__)
+/* the general walker's polygon set-up in assembler (r3df_w3_set_arm.S) against r3df_w3_band_arm's C around the same line
+ * loop: every kernel call recorded (small_rec's words and the factor's), the ranges and the marks */
+typedef struct { uint32_t w[32]; } w3_call;
+static w3_call w3Rec[2][260];
+static int w3N, w3On;
+static void w3_rec(r3df_kspan *k) {
+    if (w3N < 260) {
+        uint32_t *o = w3Rec[w3On][w3N].w;
+        memset(o, 0, sizeof(w3_call));
+        if (k->flags & R3DF_KF_ANYTEX) { o[0] = (uint32_t)k->S; o[1] = (uint32_t)k->T; o[2] = (uint32_t)k->dS; o[3] = (uint32_t)k->dT; }
+        if (k->flags & R3DF_KF_GOUR) {
+            o[4] = (uint32_t)k->R; o[5] = (uint32_t)k->G; o[6] = (uint32_t)k->B; o[7] = (uint32_t)k->dR; o[8] = (uint32_t)k->dG; o[9] = (uint32_t)k->dB;
+        }
+        o[10] = k->D; o[11] = k->dD; o[12] = (uint32_t)k->q; o[13] = (uint32_t)k->r; o[14] = (uint32_t)k->den; o[15] = (uint32_t)k->c;
+        o[16] = (uint32_t)k->dden; o[17] = k->n; o[18] = (uint32_t)(uintptr_t)k->dp; o[19] = (uint32_t)(uintptr_t)k->st;
+        o[20] = k->attr; o[21] = k->attrI; if (k->attr != k->attrI) { o[22] = (uint32_t)k->e0; o[23] = (uint32_t)k->e1; }
+        o[24] = k->flags; o[25] = k->onlyTrans; o[26] = (uint32_t)k->co; o[27] = (uint32_t)k->m;
+    }
+    w3N++;
+}
+static void w3_set_tests(void) {
+    extern int r3df_w3_band_ref(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
+    extern uint8_t r3df_stclear_ref[192], r3df_stdirty_ref[64];
+    extern intptr_t r3df_coline_ref[193];
+    static r3d_poly wp[2048];
+    static r3d_vertex wv[2048 * 8];
+    static uint32_t kf[2048];
+    static uint8_t tex[64 * 64];
+    static uint32_t lut[256];
+    long cls[8] = { 0 }, polyLines = 0, polys = 0, lines = 0, calls = 0, kinds[4] = { 0 }, stopped = 0;
+    int bad = 0;
+    r3d_ctx c;
+    memset(&c, 0, sizeof c);
+    c.polys = wp; c.verts = wv;
+    for (int i = 0; i < 256; i++) lut[i] = 0xFFFFFF;
+    for (int batch = 0; batch < 60; batch++) {
+        const int np = gen_walk_polys(wp, wv, kf, batch % 3 ? rr(1, 12) : 0, cls, &polyLines);
+        for (int l = 0; l < 192; l++) r3df_coline_ref[l] = batch & 1 ? -1024 : -1024 - 4096 * (intptr_t)(l + 1);
+        for (int i = 0; i < np; i++) {
+            r3d_poly *p = &wp[i];
+            r3d_vertex *v = wv + p->vertices;
+            p->wBuffer = 1;
+            if (batch % 4 == 3) for (int j = 0; j < p->size; j++) v[j].w = (int32_t)(1 + rnd() % 0xFFFF);   /* (any 16-bit W) */
+            if (batch % 4 == 3) p->wShift = 0;
+            r3df_poly P;
+            memset(&P, 0, sizeof P);
+            P.p = p; P.ctx = &c; P.idx = (uint16_t)i;
+            int top = 400, bot = -1000, flat = 1;
+            for (int j = 0; j < p->size; j++) { if (v[j].y < top) top = v[j].y; if (v[j].y > bot) bot = v[j].y; flat &= v[j].color == v[0].color; }
+            if (top == bot) bot++;
+            P.top = (int16_t)top; P.bot = (int16_t)bot; P.flat = (uint8_t)flat;
+            P.kflags = (p->textureFmt ? R3DF_KF_TEX8 | kf[i] : 0) | R3DF_KF_WBUF | (flat ? 0 : R3DF_KF_GOUR) |
+                (p->mode == 3 ? (p->id == 0 ? R3DF_KF_MASK : R3DF_KF_SHADOW) | R3DF_KF_TRANS : rnd() % 3 == 0 ? R3DF_KF_TRANS : 0);
+            P.trans = (P.kflags & R3DF_KF_TRANS) != 0;
+            P.cls = R3DF_CLS_TEX_GOUR; P.color = 0xFFFFFFu; P.kern = P.kernP = w3_rec;
+            const uint32_t d3 = (rnd() & 1 ? 0x20u : 0) | (rnd() & 1 ? 8u : 0);
+            if (top < 0) continue;
+            for (int L0 = top & ~31; L0 < bot && L0 < 192; L0 += 32) {
+                const int a = top > L0 ? top : L0, b = (bot < 192 ? bot : 192) < L0 + 32 ? (bot < 192 ? bot : 192) : L0 + 32;
+                r3df_kspan k;
+                lnrange rg[2][192];
+                uint8_t sc[2][192], sd[2][64];
+                int n[2], ret[2];
+                for (int s = 0; s < 2; s++) {
+                    for (int l = 0; l < 192; l++) { lnR[l] = LN_NONE; r3df_stclear_ref[l] = 1; }
+                    memset(r3df_stdirty_ref, 0, 64);
+                    memset(&k, 0, sizeof k);
+                    k.color = 0xFFFFFF; k.poly = &P; k.tex8 = tex; k.lut = lut; k.maskS = k.maskT = 63; k.shT = 6; k.dsh = 8; k.flags = P.kflags;
+                    k.loS = k.loT = INT32_MIN; k.hiS = k.hiT = INT32_MAX;
+                    w3On = s; w3N = 0;
+                    ret[s] = s ? r3df_w3_poly_arm(&P, a, b, d3, &k) : r3df_w3_band_ref(&P, a, b, d3, &k);
+                    n[s] = w3N;
+                    memcpy(rg[s], lnR, sizeof rg[s]); memcpy(sc[s], r3df_stclear_ref, sizeof sc[s]); memcpy(sd[s], r3df_stdirty_ref, 64);
+                }
+                int d = n[0] != n[1] || n[0] > 260 || ret[0] != ret[1] || memcmp(rg[0], rg[1], sizeof rg[0]) || memcmp(sc[0], sc[1], sizeof sc[0]) ||
+                    memcmp(sd[0], sd[1], 64);
+                for (int j = 0; !d && j < n[0]; j++) d = memcmp(&w3Rec[0][j], &w3Rec[1][j], sizeof(w3_call)) ? j + 1 : 0;
+                if (d && bad++ < 3) {
+                    printf("  w3set: poly %d lines %d-%d of %d-%d size %d cw %d cr %d d3 %x kf %x: %d / %d calls, returned %d / %d, call %d\n", i, a, b,
+                        top, bot, p->size, p->clockwise, p->crossed, d3, P.kflags, n[0], n[1], ret[0], ret[1], d - 1);
+                    for (int j = 0; j < 32 && d <= n[0]; j++)
+                        if (w3Rec[0][d - 1].w[j] != w3Rec[1][d - 1].w[j]) printf("    word %d: %x / %x\n", j, w3Rec[0][d - 1].w[j], w3Rec[1][d - 1].w[j]);
+                    for (int j = 0; j < p->size; j++) printf("    v %d %d w %x s %d t %d c %x\n", v[j].x, v[j].y, v[j].w >> (p->wShift > 0 ? p->wShift : 0), v[j].s, v[j].t, v[j].color);
+                }
+                polys++; lines += b - a; calls += n[0]; stopped += ret[0] < b;
+                kinds[0] += !flat; kinds[1] += p->mode == 3; kinds[2] += p->crossed; kinds[3] += top + 1 == bot;
+            }
+        }
+    }
+    printf("  r3df w3 set-up: %ld polygon-bands (Gouraud %ld, shadows %ld, crossed %ld, one-line %ld), %ld lines, %ld kernel calls, %ld left"
+        " to the band walker; %d differ\n", polys, kinds[0], kinds[1], kinds[2], kinds[3], lines, calls, stopped, bad);
+    CHECK(bad == 0);
+    CHECK(polys > 20000 && calls > 100000 && kinds[1] > 1000 && kinds[3] > 100);
+}
+#endif
+
 static void small_tests(void) {
     static r3d_poly wp[2048];
     static r3d_vertex wv[2048 * 8];
@@ -3121,6 +3218,7 @@ void suite_run(void) {
         small_tests();
 #if defined(__arm__)
         small_arm_tests();
+        w3_set_tests();
 #endif
         w2class_tests();
     }
