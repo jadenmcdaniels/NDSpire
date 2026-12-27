@@ -443,6 +443,42 @@ static void trim_tests(void) {
     CHECK(bad == 0);
 }
 
+#if defined(__arm__)
+/* EXP-0118: the palette rows' perspective factors (r3df_pal_q) against the division, every width with W pairs from equal
+ * to 1:32767, a byte a pixel and nothing after the last one */
+static void pal_q_call(const uint32_t *rcp, uint32_t n, uint32_t width, uint32_t w0, uint32_t w1, uint8_t *out) {
+    register const uint32_t *r0 __asm__("r0") = rcp; register uint32_t r1 __asm__("r1") = n;
+    register uint32_t r5 __asm__("r5") = width, r6 __asm__("r6") = w0; register uint32_t r12 __asm__("r12") = (uint32_t)out;
+    register uint32_t r3 __asm__("r3") = w1;
+    __asm__ volatile("push {r7, r11}\n mov r7, r3\n bl r3df_pal_q\n pop {r7, r11}\n"
+        : "+r"(r0), "+r"(r1), "+r"(r5), "+r"(r6), "+r"(r12), "+r"(r3) : : "r2", "r8", "r9", "lr", "cc", "memory");
+}
+static void pal_q_tests(void) {
+    static uint32_t rc[513];
+    for (uint32_t d = 0; d <= 512; d++) rc[d] = d < 2 ? 0xFFFFFFFFu : 0xFFFFFFFFu / d;
+    int spans = 0, bad = 0;
+    for (int rep = 0; rep < 9000; rep++) {
+        const uint32_t width = rep < 512 ? 1 + rep % 256 : (uint32_t)rr(1, rep & 1 ? 24 : 256), n = rnd() & 1 ? width : (uint32_t)rr(1, (int)width);
+        const int kind = rep % 6;
+        uint32_t w0 = (uint32_t)rr(1, 32767), w1 = kind == 0 ? w0 : kind == 1 ? (uint32_t)rr(1, 32767) : kind == 2 ? 1 :
+            kind == 3 ? w0 + w0 / 40 : kind == 4 ? w0 - w0 / 50 : (w0 + 32767) / 2;
+        if (kind == 2) { w1 = (uint32_t)rr(1, 40); w0 = 32767 - (uint32_t)rr(0, 40); if (rnd() & 1) { uint32_t t = w0; w0 = w1; w1 = t; } }
+        if (w1 > 32767) w1 = 32767;
+        uint8_t q[264];
+        memset(q, 0xA5, sizeof q);
+        pal_q_call(rc, n, width, w0, w1, q);
+        for (uint32_t i = 0; i < n; i++) {
+            const uint32_t want = w0 == w1 ? (i * ((rc[width] >> 8) + 1)) >> 16 : (uint32_t)(((uint64_t)256 * i * w0) / ((uint64_t)(width - i) * w1 + (uint64_t)i * w0));
+            if (q[i] != want && bad++ < 4) printf("  r3df pal q: width %u w %u %u pixel %u: %u, not %u\n", (unsigned)width, (unsigned)w0, (unsigned)w1, (unsigned)i, q[i], (unsigned)want);
+        }
+        if (q[n] != 0xA5 && bad++ < 4) printf("  r3df pal q: width %u: written past pixel %u\n", (unsigned)width, (unsigned)n);
+        spans++;
+    }
+    printf("  r3df pal q: %d spans' perspective factors, %d differ\n", spans, bad);
+    CHECK(bad == 0);
+}
+#endif
+
 /* EXP-0118: Gouraud-translucent and toon spans (r3df_vcol.c) against the generic kernel, bit for bit: both index widths,
  * mirrored and clamped spans, translucent and opaque polygons, the depth written or not, the polygon's alpha, edge
  * segments, over opaque, translucent (the same polygon ID among them) and empty pixels, 1 to 255 pixels wide; and spans
@@ -2850,6 +2886,9 @@ void suite_run(void) {
         kernels();
         trim_tests();
         vcol_tests();
+#if defined(__arm__)
+        pal_q_tests();
+#endif
         spw_tests();
     }
     if (parts_on(16)) {

@@ -28,21 +28,19 @@
     @ r0 job base, r1..r2 halfword index range, r3 band row pointers.
     @ Stack words 0..3 hold the four arguments (r1 advances by two).
     @ Words 4..6 hold current job, absolute Y and exclusive row limit.
-    @ Words 7..20 hold the general span constants. SP stays aligned.
-    .equ FRAME, 84
-    .equ L_TL, 28
-    .equ L_MT, 32
+    @ Words 7.. hold a general job's constants and its row's, L_Q the row's
+    @ perspective factors, a byte a pixel. SP stays aligned.
+    .equ FRAME, 324
+    .equ L_SP, 28                       @ the row's span
+    .equ L_RCP, 32
     .equ L_SH, 36
-    .equ L_P0, 44
-    .equ L_SPAN, 48
-    .equ L_INC, 52
-    .equ L_DX, 56
-    .equ L_DEN, 60
-    .equ L_DN, 64
-    .equ L_SL, 68
-    .equ L_DS, 72
-    .equ L_DT, 76
-    .equ L_MS, 80
+    .equ L_MS, 40                       @ S mask
+    .equ L_MT, 44                       @ (T mask << shift) | hole << 16
+    .equ L_CAP, 48
+    .equ L_NEXT, 52                     @ the runs after this one: n2 | n3 << 16
+    .equ L_DS, 56
+    .equ L_DT, 60
+    .equ L_Q, 64
     .section .text.r3df_palette_band_arm,"ax",%progbits
     .global r3df_palette_band_arm
     .type r3df_palette_band_arm, %function
@@ -314,8 +312,6 @@ r3df_palette_band_arm:
 .Luniform_last:
     UNIFORM_PIXEL r6
     b       .Lend
-.Lcuts:
-    .word   r3df_scan_cuts
 .Lrec:
     .word   r3d_recip_table
 .Lspecial:
@@ -330,281 +326,364 @@ r3df_palette_band_arm:
     ldr     r0, [sp, #16]
     ldr     r2, [sp, #24]
     b       .Ladvance
-    @ General spans retain interpolation and scalar escapes from the
-    @ scan band. r8 (hole limit), r10 (texture) and r11 (token base)
-    @ survive all rows of a job, including calls into the scalar path.
+    @ General jobs (EXP-0118). One pass makes the perspective factor of
+    @ every pixel of a row (r3df_pal_q), the next samples, with all it needs
+    @ in registers. S and T are scaled so that both parts of the texel's
+    @ index come out of the upper halfword, modulo 2^32: S << 16 is one
+    @ texel, T << 16 one texel row's bytes. The edge pixels at both ends
+    @ are runs of their own with the edge bit in the token.
 .Lgjob:
+    tst     r9, #FLAG_FLIP
+    bne     .Lspecial
     ldr     r6, [r0, #JOB_MASK]
     ldr     r10, [r0, #JOB_TEX]
-    HOLE_LIMIT r8, r9
+    mov     r4, r6, lsl #22
+    mov     r4, r4, lsr #22
+    mov     r5, r6, lsl #12
+    mov     r5, r5, lsr #22
+    mov     r6, r6, lsr #20
+    mov     r5, r5, lsl r6
+    cmp     r5, #65536
+    bhs     .Lspecial                   @ over 64K texels
+    tst     r9, #FLAG_HOLE
+    orrne   r5, r5, #65536
     mov     r11, r9, lsr #TOKEN_SHIFT
-    mov     ip, r6, lsl #22
-    mov     ip, ip, lsr #22
-    str     ip, [sp, #L_MS]
-    mov     ip, r6, lsl #12
-    mov     ip, ip, lsr #22
-    str     ip, [sp, #L_MT]
-    mov     ip, r6, lsr #20
-    str     ip, [sp, #L_SH]
-.Lgrow:
-    str     r1, [sp, #20]
     ldrh    ip, [r0, #JOB_TOP]
-    ldr     r4, [r0, #JOB_SP]
-    ldr     r9, [r0, #JOB_FL]
+    ldr     r8, [r0, #JOB_SP]
+    ldr     r7, [r0, #JOB_RCP]
     sub     ip, r1, ip
     rsb     ip, ip, ip, lsl #3
-    add     r4, r4, ip, lsl #2          @ the row's span (28 bytes)
-    tst     r9, #(FLAG_FLIP|FLAG_GOUR|FLAG_MOD)
-    bne     .Lgc
-    ldrh    r5, [r4, #SPAN_WIDTH]
-    tst     r9, #FLAG_SINGLE
-    beq     .Lusual
+    add     r8, r8, ip, lsl #2          @ the first row's span (28 bytes)
+    str     r8, [sp, #L_SP]
+    str     r7, [sp, #L_RCP]
+    str     r6, [sp, #L_SH]
+    str     r4, [sp, #L_MS]
+    str     r5, [sp, #L_MT]
+    mov     r4, r8
+.Lgrow:
+    ldr     r5, [r4, #SPAN_X]           @ x, width
+    ldr     r7, [r4, #SPAN_W0]          @ w0, w1
+    str     r1, [sp, #20]
+    mov     ip, r5, lsl #16
+    movs    r5, r5, lsr #16
+    beq     .Lgnext
     cmp     r5, #1
     beq     .Lsingle
-.Lusual:
-    ldrh    r6, [r4, #SPAN_W0]
-    ldrh    r7, [r4, #SPAN_W1]
-    cmp     r5, #0
-    beq     .Lgnext
-    subs    lr, r6, r7                  @ dx
-    bne     .Lgdx
-    tst     r6, #127
-    beq     .Lgc                        @ equal W on a multiple of 128
-    b       .Lgok
-.Lgdx:
-    cmp     lr, #0
-    rsblt   ip, lr, #0
-    movge   ip, lr
-    cmp     r7, ip, lsl #5
-    bhs     .Lgok
-    ldr     ip, .Lcuts
-    ldr     ip, [ip]
-    tst     ip, #1
-    beq     .Lgc                        @ abs(dx)*32 > w1 divides
-    orr     r9, r9, #16384
-.Lgok:
-    ldr     ip, [r3, #BAND_START]
-    str     lr, [sp, #L_DX]
-    ldr     r0, [r0, #JOB_RCP]
-    sub     ip, r1, ip
-    ldr     r2, [r3, ip, lsl #2]        @ depth row
-    ldr     r3, [r3, #BAND_BIAS]
-    mul     r7, r5, r7                  @ den = w1 * width
-    mov     r6, r6, lsl #8              @ dn = w0 << 8
-    ldr     ip, [r0, r5, lsl #2]        @ rcp32[width]
-    str     r7, [sp, #L_DEN]
-    str     r6, [sp, #L_DN]
-    mov     ip, ip, lsr #8
-    add     ip, ip, #1
-    tst     r9, #16384
-    movne   ip, #0
-    str     ip, [sp, #L_INC]
+    rsb     ip, ip, #0x1000000
+    mov     r1, r5
+    cmp     r5, ip, lsr #16
+    movhi   r1, ip, lsr #16             @ the pixels on the screen
+    str     r1, [sp, #L_CAP]
+    mov     r6, r7, lsl #16
+    mov     r7, r7, lsr #16
+    cmp     r7, r6, lsr #16
+    tsteq   r7, #127
+    beq     .Lglinear                   @ equal W on a multiple of 128
+    ldr     r0, [sp, #L_RCP]
+    mov     r6, r6, lsr #16
+    add     ip, sp, #L_Q
+    bl      r3df_pal_q
+    @ r0 depth pointer, r2 Z, r3 its step, r1 the edges (e0, e1), r6 S0 and
+    @ r7 T0 << 12, r4 dS and r5 dT << 4 (T not yet scaled by the row size)
+    .macro GENERAL_LOAD
+    ldr     r8, [sp, #20]
+    ldr     ip, [sp, #12]
     ldrh    r0, [r4, #SPAN_X]
-    ldrh    r6, [r4, #SPAN_E0]
-    ldrh    r7, [r4, #SPAN_E1]
-    rsb     r1, r0, #256
-    cmp     r5, r1
-    movlt   r1, r5                      @ cap
-    add     r0, r2, r0, lsl #2          @ depth at x
-    add     ip, r0, r6, lsl #2
-    add     ip, ip, #4
-    str     ip, [sp, #L_P0]             @ edge iff post-index - P0 >= SPAN (unsigned)
-    subs    ip, r7, r6
-    movlt   ip, #0
-    mov     ip, ip, lsl #2
-    str     ip, [sp, #L_SPAN]
-    ldrsh   r6, [r4, #SPAN_S0]
-    ldrsh   r7, [r4, #SPAN_S1]
-    ldrsh   r5, [r4, #SPAN_T0]
-    ldrsh   ip, [r4, #SPAN_T1]
-    ldr     r2, [r4, #SPAN_Z]
-    add     r2, r2, r3                  @ biased 24.8, retain fractional carry
-    ldr     r3, [r4, #SPAN_DZ]
-    sub     r7, r7, r6                  @ ds
-    sub     ip, ip, r5                  @ dt
-    mov     r6, r6, lsl #8              @ sl
-    mov     r5, r5, lsl #8              @ tl
-    str     r5, [sp, #L_TL]
-    orrs    lr, lr, r3
-    bne     .Lpersp_t
-    @ Equal W and depth: the factor's upper half drives SMLABT/SMLATT
-    @ when both deltas are signed halfwords.
-    mov     lr, r7, lsl #16
-    cmp     r7, lr, asr #16
-    moveq   r4, ip, lsl #16
-    cmpeq   ip, r4, asr #16
-    bne     .Lpersp_t
-    mov     lr, lr, lsr #16
-    orr     r7, lr, r4                  @ dt:ds
-    ldr     r5, [sp, #L_INC]
-    ldr     r3, [sp, #L_MS]
-    mov     r2, r2, lsr #8
-    mov     r4, #0
-.Llvl:
-    ldr     ip, [r0], #4
-    cmp     r2, ip, lsr #11
-    bhs     .Llvl_skip
-    ldr     ip, [sp, #L_TL]
-    smlabt  lr, r7, r4, r6
-    ldr     r9, [sp, #L_MT]
-    smlatt  ip, r7, r4, ip
-    and     lr, r3, lr, asr #12
-    and     ip, r9, ip, asr #12
-    ldr     r9, [sp, #L_SH]
-    add     lr, lr, ip, lsl r9
-    ldrb    lr, [r10, lr]
-    ldr     r9, [sp, #L_P0]
-    sub     r9, r0, r9
-    ldr     ip, [sp, #L_SPAN]
-    cmp     lr, r8
-    ble     .Llvl_skip
-    cmp     r9, ip
-    add     lr, lr, r11
-    orrhs   lr, lr, #1024
-    orr     lr, lr, r2, lsl #11
-    str     lr, [r0, #-4]
-.Llvl_skip:
-    add     r4, r4, r5
-    subs    r1, r1, #1
-    bne     .Llvl
-    b       .Lgnext
-    .macro SCAN_Q label
-    ldr     r5, [sp, #L_INC]
-    ldr     r6, [sp, #L_DX]
-    cmp     r5, #0
-    beq     .L\label\()_divide
-    mul     r7, r5, r4
-    cmp     r6, #0
-    mov     r7, r7, lsr #16             @ q
-    beq     .L\label\()_q
-    ldr     r9, [sp, #L_DEN]
-    ldr     r5, [sp, #L_DN]
-    mla     r9, r6, r4, r9              @ dv = den + dx*i
-    mul     r5, r4, r5                  @ i*dn
-    mul     r6, r7, r9
-    sub     r5, r5, r6                  @ rem
-.L\label\()_up:
-    cmp     r5, r9
-    subge   r5, r5, r9
-    addge   r7, r7, #1
-    bge     .L\label\()_up
-.L\label\()_down:
-    cmp     r5, #0
-    addlt   r5, r5, r9
-    sublt   r7, r7, #1
-    blt     .L\label\()_down
-    b       .L\label\()_q
-.L\label\()_divide:
-    ldr     r9, [sp, #L_DEN]
-    ldr     r5, [sp, #L_DN]
-    mla     r9, r6, r4, r9
-    mul     r5, r4, r5
-    @ q = 256*i*w0 / ((width-i)*w1 + i*w0) < 256, w0,w1 in 1..32767.
-    @ The upper endpoint reciprocal (r3d_tables.c) underestimates by at most
-    @ 1/257 + 2^-31 relatively. Thus one exact remainder correction suffices.
-    clz     r6, r9
-    mov     r7, r9, lsl r6
-    ldr     ip, .Lrec
-    mov     r7, r7, lsr #23
-    and     r7, r7, #255
-    ldr     ip, [ip, r7, lsl #2]
-    rsb     r6, r6, #31
-    umull   lr, r7, ip, r5
-    mov     r7, r7, lsr r6
-    mul     ip, r7, r9
-    sub     r5, r5, ip
-    cmp     r5, r9
-    addhs   r7, r7, #1
-.L\label\()_q:
+    and     r8, r8, #(BAND_LINES-1)
+    ldmib   r4, {r1-r5}
+    ldr     lr, [ip, #BAND_BIAS]
+    ldr     r8, [ip, r8, lsl #2]
+    mov     r6, r4, lsl #16
+    mov     r7, r5, lsl #16
+    add     r2, r2, lr                  @ biased 24.8, retain fractional carry
+    add     r0, r8, r0, lsl #2
+    mov     r6, r6, asr #4
+    mov     r7, r7, asr #4
     .endm
-
-.Lpersp_t:
-    str     r6, [sp, #L_SL]
-    str     r7, [sp, #L_DS]
-    str     ip, [sp, #L_DT]
-    mov     r4, #0
-.Lpsp:
+    GENERAL_LOAD
+    mov     r4, r4, asr #16
+    mov     r5, r5, asr #16
+    mov     r4, r4, lsl #4
+    mov     r5, r5, lsl #4
+    sub     r4, r4, r6, asr #8
+    sub     r5, r5, r7, asr #8
+.Lgdraw:
+    ldr     r8, [sp, #L_SH]
+    ldr     ip, [sp, #L_CAP]
+    mov     r5, r5, lsl r8
+    mov     r7, r7, lsl r8
+    ldrd    r8, [sp, #L_MS]
+    mov     lr, r1, lsr #16
+    mov     r1, r1, lsl #16
+    cmp     ip, r1, lsr #16
+    movhs   r1, r1, lsr #16
+    movlo   r1, ip                      @ the left edge's pixels
+    cmp     lr, ip
+    movhi   lr, ip
+    cmp     lr, r1
+    movlo   lr, r1
+    sub     ip, ip, lr                  @ the right edge's
+    sub     lr, lr, r1                  @ those between them
+    orr     lr, lr, ip, lsl #16
+    str     lr, [sp, #L_NEXT]
+    orr     r11, r11, #1024
+    sub     r8, r8, #65536
+    cmp     r1, #0
+    add     r8, r8, r1, lsl #16
+    add     r1, sp, #L_Q
+    beq     .Lgrun
+.Lgpx:
     ldr     ip, [r0], #4
+    ldrb    lr, [r1], #1
+    mov     ip, ip, lsr #11
+    cmp     ip, r2, lsr #8
+    bls     .Lgskip
+    mla     ip, lr, r4, r6
+    mla     lr, r5, lr, r7
+    and     ip, r8, ip, lsr #16
+    and     lr, r9, lr, lsr #16
+    add     lr, lr, ip
+    ldrb    ip, [r10, lr]
     mov     lr, r2, lsr #8
-    cmp     lr, ip, lsr #11
-    bhs     .Lpsp_skip
-    SCAN_Q  psp
-    ldr     r5, [sp, #L_SL]
-    ldr     r6, [sp, #L_DS]
-    ldr     r9, [sp, #L_TL]
-    ldr     lr, [sp, #L_DT]
-    mla     r5, r7, r6, r5
-    mla     r9, r7, lr, r9
-    ldr     r6, [sp, #L_MS]
-    ldr     lr, [sp, #L_MT]
-    ldr     r7, [sp, #L_SH]
-    and     r5, r6, r5, asr #12
-    and     r9, lr, r9, asr #12
-    add     r5, r5, r9, lsl r7
-    ldrb    r5, [r10, r5]
-    ldr     r6, [sp, #L_P0]
-    ldr     r7, [sp, #L_SPAN]
-    cmp     r5, r8
-    ble     .Lpsp_skip
-    sub     r6, r0, r6
-    mov     lr, r2, lsr #8
-    cmp     r6, r7
-    add     r5, r5, r11
-    orrhs   r5, r5, #1024
-    orr     r5, r5, lr, lsl #11
-    str     r5, [r0, #-4]
-.Lpsp_skip:
+    cmp     ip, r9, lsr #16
+    addhs   ip, ip, r11
+    orrhs   ip, ip, lr, lsl #11
+    strhs   ip, [r0, #-4]
+.Lgskip:
     add     r2, r2, r3
-    add     r4, r4, #1
-    subs    r1, r1, #1
-    bne     .Lpsp
-    b       .Lgnext
+    subs    r8, r8, #65536
+    bhs     .Lgpx
+.Lgrun:
+    ldr     lr, [sp, #L_NEXT]
+    eor     r11, r11, #1024
+    cmp     lr, #0
+    mov     ip, lr, lsr #16
+    beq     .Lgnext
+    str     ip, [sp, #L_NEXT]
+    movs    ip, lr, lsl #16
+    beq     .Lgrun
+    add     r8, r8, ip
+    b       .Lgpx
+.Lgnext:
+    ldr     r4, [sp, #L_SP]
+    ldr     r1, [sp, #20]
+    ldr     r2, [sp, #24]
+    add     r4, r4, #SPAN_SIZE
+    add     r1, r1, #1
+    str     r4, [sp, #L_SP]
+    cmp     r1, r2
+    blt     .Lgrow
+    ldmia   sp, {r0-r3}
+    b       .Ljob
 
 .Lsingle:
-    @ Only the left vertex matters for this opaque span. Both texture
-    @ coordinates use factor zero and the only pixel is an edge.
-    and     ip, r1, #(BAND_LINES-1)
-    ldr     r2, [r3, ip, lsl #2]
-    ldrh    r0, [r4, #SPAN_X]
+    @ Only the left vertex matters for one pixel: the factor is zero, and
+    @ it is an edge.
+    ldr     r3, [sp, #12]
+    and     lr, r1, #(BAND_LINES-1)
+    ldr     r2, [r3, lr, lsl #2]
     ldr     r5, [r4, #SPAN_Z]
-    ldr     r6, [r2, r0, lsl #2]
     ldr     lr, [r3, #BAND_BIAS]
+    ldr     r6, [r2, ip, lsr #14]!
     add     r5, r5, lr
     mov     r5, r5, lsr #8
     cmp     r5, r6, lsr #11
     bhs     .Lgnext
-    ldrsh   r6, [r4, #SPAN_S0]
     ldrsh   r7, [r4, #SPAN_T0]
-    ldr     lr, [sp, #L_MS]
-    ldr     r1, [sp, #L_MT]
-    and     r6, lr, r6, lsr #4
-    and     r7, r1, r7, lsr #4
-    ldr     lr, [sp, #L_SH]
-    add     r6, r6, r7, lsl lr
+    ldrsh   r6, [r4, #SPAN_S0]
+    ldr     ip, [sp, #L_SH]
+    ldrd    r8, [sp, #L_MS]
+    mov     r7, r7, lsl #12
+    mov     r7, r7, lsl ip
+    and     r6, r8, r6, lsr #4
+    and     r7, r9, r7, lsr #16
+    add     r6, r6, r7
     ldrb    r6, [r10, r6]
     orr     r5, r11, r5, lsl #11
-    cmp     r6, r8
     orr     r5, r5, #1024
-    addgt   r5, r5, r6
-    strgt   r5, [r2, r0, lsl #2]
+    cmp     r6, r9, lsr #16
+    addhs   r5, r5, r6
+    strhs   r5, [r2]
     b       .Lgnext
-.Lgc:
-    ldr     r0, [sp, #16]
-    ldr     r1, [sp, #20]
-    ldr     r3, [sp, #12]
-    add     r2, r1, #1
-    bl      r3df_palette_slow
-.Lgnext:
-    ldr     r1, [sp, #20]
-    ldr     r2, [sp, #24]
-    add     r1, r1, #1
-    cmp     r1, r2
-    ldrlt   r0, [sp, #16]
-    ldrlt   r3, [sp, #12]
-    blt     .Lgrow
-    ldmia   sp, {r0-r3}
-    b       .Ljob
+
+    @ The perspective factors of a span's pixels, exact:
+    @ floor(256 i w0 / ((width - i) w1 + i w0)), i < width <= 256, or, at
+    @ equal W, (i ((rcp32[width] >> 8) + 1)) >> 16, a byte each.
+    @ r0 rcp32, r1 the pixels to make (1..width), r5 width, r6 w0, r7 w1,
+    @ ip where. Keeps r4, r10 and r11.
+    @ The numerator and the denominator are linear in i. From one pixel to
+    @ the next the factor grows by m, last pixel's increment, and the
+    @ remainder by delta = dn - q dx - m (the next den); what is left over
+    @ is corrected by one at a time. m itself changes only when the next
+    @ pixel would need the same correction. Where W changes so much in so
+    @ few pixels that this takes many corrections, each pixel divides.
+    .global r3df_pal_q
+    .type r3df_pal_q, %function
+    .balign 32
+r3df_pal_q:
+    mov     r2, #0
+    subs    r1, r1, #1
+    strb    r2, [ip], #1                @ pixel 0: 0
+    bxeq    lr
+    subs    r3, r6, r7                  @ dx
+    ldr     r0, [r0, r5, lsl #2]
+    beq     .Lq_level
+    mul     r8, r7, r5                  @ den
+    mov     r9, r3
+    rsblt   r9, r3, #0
+    cmp     r7, r9, lsl #5
+    mov     r6, r6, lsl #8              @ dn, the numerator's step
+    blo     .Lq_steep
+    mov     r0, r0, lsr #24             @ m: 256 / width
+.Lq_start:
+    mul     r7, r0, r3
+    add     r5, r8, r3
+    mul     r9, r0, r5
+    mov     r7, r7, lsl #1              @ 2 m dx
+    sub     r5, r6, r9                  @ delta
+    mov     r9, #0                      @ q
+.Lq_step:
+    add     r8, r8, r3
+    add     r2, r2, r5
+    sub     r5, r5, r7
+    add     r9, r9, r0
+    cmp     r2, r8                      @ unsigned: a remainder below 0, too
+    bhs     .Lq_fix
+.Lq_put:
+    subs    r1, r1, #1
+    strb    r9, [ip], #1
+    bne     .Lq_step
+    bx      lr
+.Lq_fix:
+    cmp     r2, #0
+    blt     .Lq_less
+.Lq_more:
+    sub     r2, r2, r8
+    add     r9, r9, #1
+    sub     r5, r5, r3
+    cmp     r2, r8
+    bge     .Lq_m_more
+    add     r6, r2, r5
+    sub     r6, r6, r8
+    cmp     r6, r3
+    blt     .Lq_put
+.Lq_m_more:
+    sub     r5, r5, r8
+    sub     r5, r5, r3
+    add     r7, r7, r3, lsl #1
+    add     r0, r0, #1
+    cmp     r2, r8
+    bge     .Lq_more
+    b       .Lq_put
+.Lq_less:
+    adds    r2, r2, r8
+    sub     r9, r9, #1
+    add     r5, r5, r3
+    bmi     .Lq_m_less
+    adds    r6, r2, r5
+    bpl     .Lq_put
+.Lq_m_less:
+    add     r5, r5, r8
+    add     r5, r5, r3
+    sub     r7, r7, r3, lsl #1
+    sub     r0, r0, #1
+    cmp     r2, #0
+    blt     .Lq_less
+    b       .Lq_put
+.Lq_level:
+    mov     r0, r0, lsr #8
+    add     r0, r0, #1
+.Lq_even:
+    add     r2, r2, r0
+    subs    r1, r1, #1
+    mov     r3, r2, lsr #16
+    strb    r3, [ip], #1
+    bne     .Lq_even
+    bx      lr
+    @ q = n / den < 256, w0 and w1 in 1..32767. The upper endpoint
+    @ reciprocal (r3d_tables.c) underestimates by at most 1/257 + 2^-31
+    @ relatively. Thus one exact remainder correction suffices.
+.Lq_steep:
+    mul     r7, r8, r5                  @ w1 width^2, below 2^31
+    ldr     r0, .Lrec
+    cmp     r7, r9, lsl #9
+    bls     .Lq_all
+    @ Few corrections: divide for pixel 1 only, its factor is the first m.
+    .macro PERSP_DIV q, n, den, lo, hi, m, sh
+    clz     \sh, \den
+    mov     \m, \den, lsl \sh
+    mov     \m, \m, lsr #23
+    and     \m, \m, #255
+    ldr     \m, [r0, \m, lsl #2]
+    rsb     \sh, \sh, #31
+    umull   \lo, \hi, \m, \n
+    mov     \q, \hi, lsr \sh
+    mul     \m, \q, \den
+    sub     \m, \n, \m
+    cmp     \m, \den
+    addhs   \q, \q, #1
+    .endm
+    push    {r4, r10}
+    add     r5, r8, r3
+    PERSP_DIV r0, r6, r5, r4, r10, r7, r9
+    pop     {r4, r10}
+    b       .Lq_start
+.Lq_all:
+    push    {r4, lr}
+.Lq_divide:
+    add     r8, r8, r3
+    add     r2, r2, r6
+    PERSP_DIV r9, r2, r8, r4, r9, r7, r5
+    subs    r1, r1, #1
+    strb    r9, [ip], #1
+    bne     .Lq_divide
+    pop     {r4, pc}
     .size r3df_palette_band_arm, . - r3df_palette_band_arm
+
+    @ Rows at equal W on a multiple of 128 (in r3df_palette_band_arm's
+    @ frame): the factor is the pixel's number and dS and dT are steps,
+    @ rounded up, with twelve fraction bits (ceil_step). r1 the pixels, r4
+    @ the span, r5 its width, two or more.
+    .section .palext,"ax",%progbits
+    .balign 4
+.Lglinear:
+    add     ip, sp, #L_Q
+    mov     r2, #0
+1:  strb    r2, [ip, r2]
+    add     r2, r2, #1
+    cmp     r2, r1
+    bne     1b
+    ldr     r0, [sp, #L_RCP]
+    ldr     r2, [r4, #SPAN_S0]
+    ldr     r3, [r4, #SPAN_T0]
+    ldr     r0, [r0, r5, lsl #2]
+    .macro CEIL_STEP reg
+    mov     r8, \reg, lsl #16
+    mov     \reg, \reg, asr #16
+    sub     \reg, \reg, r8, asr #16
+    movs    r8, \reg, lsl #12
+    rsbmi   r8, r8, #0
+    addpl   r8, r8, r5
+    subpl   r8, r8, #1
+    umull   r9, lr, r8, r0
+    mul     r9, lr, r5
+    sub     r8, r8, r9
+    cmp     r8, r5
+    addhs   lr, lr, #1
+    subhs   r8, r8, r5
+    cmp     r8, r5
+    addhs   lr, lr, #1
+    cmp     \reg, #0
+    movge   \reg, lr
+    rsblt   \reg, lr, #0
+    .endm
+    CEIL_STEP r2
+    CEIL_STEP r3
+    str     r2, [sp, #L_DS]
+    str     r3, [sp, #L_DT]
+    GENERAL_LOAD
+    ldrd    r4, [sp, #L_DS]
+    b       .Lgdraw
 
     @ A uniform translucent row leaves opaque ID, depth and edge intact.
     @ Cache the most recent (RGBA,id) operation on each destination token
@@ -924,9 +1003,9 @@ r3df_pal_tquad_arm:
     .size r3df_pal_tquad_arm, . - r3df_pal_tquad_arm
 
     @ Translucent general jobs (FLAG_TRANS, no TILE/FLIP/GOUR/MOD).
-    @ Uses the exact perspective reciprocal + 1 correction instead of r3df_udiv
-    @ and hits interleaved palWork->mix and palWork->solid caches inline.
-    .equ TG_FRAME, 76
+    @ The factors come from r3df_pal_q; hits interleaved palWork->mix and
+    @ palWork->solid caches inline.
+    .equ TG_FRAME, 332
     .equ TG_J, 0
     .equ TG_Y, 4
     .equ TG_LIM, 8
@@ -935,10 +1014,9 @@ r3df_pal_tquad_arm:
     .equ TG_PW, 20
     .equ TG_P0, 24
     .equ TG_SPAN, 28
-    .equ TG_INC, 32
-    .equ TG_DX, 36
-    .equ TG_DEN, 40
-    .equ TG_DN, 44
+    .equ TG_ZP, 32
+    .equ TG_CAP, 36
+    .equ TG_Q, 76                    @ the factors, a byte a pixel
     .equ TG_SL, 48
     .equ TG_DS, 52
     .equ TG_TL, 56
@@ -959,7 +1037,6 @@ r3df_pal_tgen_arm:
     and     r4, r4, #63
     str     r4, [sp, #TG_ID]
     str     r5, [sp, #TG_PW]
-    add     r8, r5, #PAL_MIX
     ldr     r10, [r0, #JOB_TEX]
     ldr     r11, [r0, #JOB_LUT]
     ldr     r6, [r0, #JOB_MASK]
@@ -984,45 +1061,31 @@ r3df_pal_tgen_arm:
     beq     .Ltg_next_row
     ldrh    r6, [r4, #SPAN_W0]
     ldrh    r7, [r4, #SPAN_W1]
-    subs    lr, r6, r7                      @ dx = w0 - w1
-    bne     .Ltg_dx
-    tst     r6, #127
+    cmp     r6, r7
+    tsteq   r6, #127
     beq     .Ltg_c_fallback                 @ linear-W -> C
-    mov     r9, #0
-    b       .Ltg_ok
-.Ltg_dx:
-    cmp     lr, #0
-    rsblt   ip, lr, #0
-    movge   ip, lr
-    cmp     r7, ip, lsl #5
-    movhs   r9, #0
-    movlo   r9, #1                          @ abs(dx)*32 > w1 -> exact reciprocal divide
-.Ltg_ok:
     ldr     ip, [r3, #BAND_START]
-    str     lr, [sp, #TG_DX]
-    ldr     r0, [r0, #JOB_RCP]
+    ldrh    r2, [r4, #SPAN_X]
     sub     ip, r1, ip
-    ldr     r2, [r3, ip, lsl #2]            @ z_row
-    ldr     r3, [r3, #BAND_BIAS]
-    mul     r7, r5, r7                      @ den = w1 * width
-    mov     r6, r6, lsl #8                  @ dn = w0 << 8
-    ldr     ip, [r0, r5, lsl #2]            @ rcp32[width]
-    str     r7, [sp, #TG_DEN]
-    str     r6, [sp, #TG_DN]
-    mov     ip, ip, lsr #8
-    add     ip, ip, #1
-    cmp     r9, #0
-    movne   ip, #0
-    str     ip, [sp, #TG_INC]
-    ldrh    r0, [r4, #SPAN_X]
-    ldrh    r6, [r4, #SPAN_E0]
-    ldrh    r7, [r4, #SPAN_E1]
-    rsb     r1, r0, #256
+    ldr     lr, [r3, ip, lsl #2]            @ z_row
+    rsb     r1, r2, #256
+    add     lr, lr, r2, lsl #2              @ zptr = z_row + x
     cmp     r5, r1
     movlt   r1, r5                          @ cap
     cmp     r1, #0
     ble     .Ltg_next_row
-    add     r0, r2, r0, lsl #2              @ zptr = z_row + x
+    str     lr, [sp, #TG_ZP]
+    str     r1, [sp, #TG_CAP]
+    ldr     r0, [r0, #JOB_RCP]
+    add     ip, sp, #TG_Q
+    bl      r3df_pal_q
+    ldr     r8, [sp, #TG_PW]
+    ldr     r0, [sp, #TG_ZP]
+    add     r8, r8, #PAL_MIX
+    ldr     r1, [sp, #TG_CAP]
+    ldr     r3, [sp, #TG_B]
+    ldrh    r6, [r4, #SPAN_E0]
+    ldrh    r7, [r4, #SPAN_E1]
     add     ip, r0, r6, lsl #2
     add     ip, ip, #4
     str     ip, [sp, #TG_P0]
@@ -1030,6 +1093,7 @@ r3df_pal_tgen_arm:
     movlt   ip, #0
     mov     ip, ip, lsl #2
     str     ip, [sp, #TG_SPAN]
+    ldr     r3, [r3, #BAND_BIAS]
     ldrsh   r5, [r4, #SPAN_S0]
     ldrsh   r6, [r4, #SPAN_S1]
     ldrsh   r7, [r4, #SPAN_T0]
@@ -1043,37 +1107,13 @@ r3df_pal_tgen_arm:
     ldr     r2, [r4, #SPAN_Z]
     add     r2, r2, r3                      @ z + bias
     ldr     r3, [r4, #SPAN_DZ]
-    mov     r4, #0                          @ i
+    add     r4, sp, #TG_Q                   @ the factors
 .Ltg_px:
     ldr     ip, [r0], #4
+    ldrb    r7, [r4], #1                    @ q
     mov     lr, r2, lsr #8
     cmp     lr, ip, lsr #11
     bhs     .Ltg_skip
-    ldr     r5, [sp, #TG_INC]
-    ldr     r6, [sp, #TG_DX]
-    cmp     r5, #0
-    beq     .Ltg_divide
-    mul     r7, r5, r4
-    cmp     r6, #0
-    mov     r7, r7, lsr #16
-    beq     .Ltg_q
-    ldr     r9, [sp, #TG_DEN]
-    ldr     r5, [sp, #TG_DN]
-    mla     r9, r6, r4, r9                  @ dv = den + dx*i
-    mul     r5, r4, r5                      @ i*dn
-    mul     r6, r7, r9
-    sub     r5, r5, r6                      @ rem
-.Ltg_up:
-    cmp     r5, r9
-    subge   r5, r5, r9
-    addge   r7, r7, #1
-    bge     .Ltg_up
-.Ltg_down:
-    cmp     r5, #0
-    addlt   r5, r5, r9
-    sublt   r7, r7, #1
-    blt     .Ltg_down
-.Ltg_q:
     add     ip, sp, #TG_SL
     ldmia   ip, {r5, r6, r9, lr}            @ sl, ds, tl, dt
     mla     r5, r7, r6, r5
@@ -1104,7 +1144,6 @@ r3df_pal_tgen_arm:
     str     r6, [r0, #-4]
 .Ltg_skip:
     add     r2, r2, r3
-    add     r4, r4, #1
     subs    r1, r1, #1
     bne     .Ltg_px
     b       .Ltg_next_row
@@ -1145,25 +1184,6 @@ r3df_pal_tgen_arm:
     mov     r7, r0
     pop     {r0-r3}
     b       .Ltg_solid_ok
-.Ltg_divide:
-    ldr     r9, [sp, #TG_DEN]
-    ldr     r5, [sp, #TG_DN]
-    mla     r9, r6, r4, r9
-    mul     r5, r4, r5
-    clz     r6, r9
-    mov     r7, r9, lsl r6
-    ldr     ip, .Ltg_rec
-    mov     r7, r7, lsr #23
-    and     r7, r7, #255
-    ldr     ip, [ip, r7, lsl #2]
-    rsb     r6, r6, #31
-    umull   lr, r7, ip, r5
-    mov     r7, r7, lsr r6
-    mul     ip, r7, r9
-    sub     r5, r5, ip
-    cmp     r5, r9
-    addhs   r7, r7, #1
-    b       .Ltg_q
 .Ltg_c_fallback:
     ldr     r0, [sp, #TG_J]
     ldr     r1, [sp, #TG_Y]
@@ -1183,8 +1203,6 @@ r3df_pal_tgen_arm:
 .Ltg_done:
     add     sp, sp, #TG_FRAME
     pop     {r4-r11, pc}
-.Ltg_rec:
-    .word   r3d_recip_table
 .Ltg_hash:
     .word   2654435761
     .size r3df_pal_tgen_arm, . - r3df_pal_tgen_arm
@@ -1192,18 +1210,18 @@ r3df_pal_tgen_arm:
     @ Opaque clamped/mirrored general jobs (FLAG_FLIP, no TILE/TRANS/GOUR/MOD).
     @ Skips LUT lookup entirely and evaluates scan_coord inline from mode bits
     @ packed in r2>>16: bit 0=repS, 1=flipS, 2=repT, 3=flipT. Linear-W -> C.
-    .equ TF_FRAME, 76
+    .equ TF_FRAME, 332
     .equ TF_J, 0
     .equ TF_Y, 4
     .equ TF_LIM, 8
     .equ TF_B, 12
     .equ TF_MODE, 16
+    .equ TF_HOLE, 20                @ hole limit
     .equ TF_P0, 24
     .equ TF_SPAN, 28
-    .equ TF_INC, 32
-    .equ TF_DX, 36
-    .equ TF_DEN, 40
-    .equ TF_DN, 44
+    .equ TF_ZP, 32
+    .equ TF_CAP, 36
+    .equ TF_Q, 76                    @ the factors, a byte a pixel
     .equ TF_SL, 48
     .equ TF_DS, 52
     .equ TF_TL, 56
@@ -1225,6 +1243,7 @@ r3df_pal_flip_arm:
     str     r4, [sp, #TF_MODE]
     ldr     r9, [r0, #JOB_FL]
     HOLE_LIMIT r8, r9
+    str     r8, [sp, #TF_HOLE]
     mov     r11, r9, lsr #TOKEN_SHIFT
     ldr     r10, [r0, #JOB_TEX]
     ldr     r6, [r0, #JOB_MASK]
@@ -1249,45 +1268,30 @@ r3df_pal_flip_arm:
     beq     .Ltf_next_row
     ldrh    r6, [r4, #SPAN_W0]
     ldrh    r7, [r4, #SPAN_W1]
-    subs    lr, r6, r7                      @ dx = w0 - w1
-    bne     .Ltf_dx
-    tst     r6, #127
+    cmp     r6, r7
+    tsteq   r6, #127
     beq     .Ltf_c_fallback                 @ linear-W -> C
-    mov     r9, #0
-    b       .Ltf_ok
-.Ltf_dx:
-    cmp     lr, #0
-    rsblt   ip, lr, #0
-    movge   ip, lr
-    cmp     r7, ip, lsl #5
-    movhs   r9, #0
-    movlo   r9, #1
-.Ltf_ok:
     ldr     ip, [r3, #BAND_START]
-    str     lr, [sp, #TF_DX]
-    ldr     r0, [r0, #JOB_RCP]
+    ldrh    r2, [r4, #SPAN_X]
     sub     ip, r1, ip
-    ldr     r2, [r3, ip, lsl #2]            @ z_row
-    ldr     r3, [r3, #BAND_BIAS]
-    mul     r7, r5, r7                      @ den = w1 * width
-    mov     r6, r6, lsl #8                  @ dn = w0 << 8
-    ldr     ip, [r0, r5, lsl #2]            @ rcp32[width]
-    str     r7, [sp, #TF_DEN]
-    str     r6, [sp, #TF_DN]
-    mov     ip, ip, lsr #8
-    add     ip, ip, #1
-    cmp     r9, #0
-    movne   ip, #0
-    str     ip, [sp, #TF_INC]
-    ldrh    r0, [r4, #SPAN_X]
-    ldrh    r6, [r4, #SPAN_E0]
-    ldrh    r7, [r4, #SPAN_E1]
-    rsb     r1, r0, #256
+    ldr     lr, [r3, ip, lsl #2]            @ z_row
+    rsb     r1, r2, #256
+    add     lr, lr, r2, lsl #2              @ zptr = z_row + x
     cmp     r5, r1
     movlt   r1, r5                          @ cap
     cmp     r1, #0
     ble     .Ltf_next_row
-    add     r0, r2, r0, lsl #2              @ zptr = z_row + x
+    str     lr, [sp, #TF_ZP]
+    str     r1, [sp, #TF_CAP]
+    ldr     r0, [r0, #JOB_RCP]
+    add     ip, sp, #TF_Q
+    bl      r3df_pal_q
+    ldr     r8, [sp, #TF_HOLE]
+    ldr     r0, [sp, #TF_ZP]
+    ldr     r1, [sp, #TF_CAP]
+    ldr     r3, [sp, #TF_B]
+    ldrh    r6, [r4, #SPAN_E0]
+    ldrh    r7, [r4, #SPAN_E1]
     add     ip, r0, r6, lsl #2
     add     ip, ip, #4
     str     ip, [sp, #TF_P0]
@@ -1295,6 +1299,7 @@ r3df_pal_flip_arm:
     movlt   ip, #0
     mov     ip, ip, lsl #2
     str     ip, [sp, #TF_SPAN]
+    ldr     r3, [r3, #BAND_BIAS]
     ldrsh   r5, [r4, #SPAN_S0]
     ldrsh   r6, [r4, #SPAN_S1]
     ldrsh   r7, [r4, #SPAN_T0]
@@ -1308,37 +1313,13 @@ r3df_pal_flip_arm:
     ldr     r2, [r4, #SPAN_Z]
     add     r2, r2, r3                      @ z + bias
     ldr     r3, [r4, #SPAN_DZ]
-    mov     r4, #0                          @ i
+    add     r4, sp, #TF_Q                   @ the factors
 .Ltf_px:
     ldr     ip, [r0], #4
+    ldrb    r7, [r4], #1                    @ q
     mov     lr, r2, lsr #8
     cmp     lr, ip, lsr #11
     bhs     .Ltf_skip
-    ldr     r5, [sp, #TF_INC]
-    ldr     r6, [sp, #TF_DX]
-    cmp     r5, #0
-    beq     .Ltf_divide
-    mul     r7, r5, r4
-    cmp     r6, #0
-    mov     r7, r7, lsr #16
-    beq     .Ltf_q
-    ldr     r9, [sp, #TF_DEN]
-    ldr     r5, [sp, #TF_DN]
-    mla     r9, r6, r4, r9
-    mul     r5, r4, r5
-    mul     r6, r7, r9
-    sub     r5, r5, r6
-.Ltf_up:
-    cmp     r5, r9
-    subge   r5, r5, r9
-    addge   r7, r7, #1
-    bge     .Ltf_up
-.Ltf_down:
-    cmp     r5, #0
-    addlt   r5, r5, r9
-    sublt   r7, r7, #1
-    blt     .Ltf_down
-.Ltf_q:
     add     ip, sp, #TF_SL
     ldmia   ip, {r5, r6, r9, lr}            @ sl, ds, tl, dt
     mla     r5, r7, r6, r5
@@ -1392,29 +1373,9 @@ r3df_pal_flip_arm:
     str     r5, [r0, #-4]
 .Ltf_skip:
     add     r2, r2, r3
-    add     r4, r4, #1
     subs    r1, r1, #1
     bne     .Ltf_px
     b       .Ltf_next_row
-.Ltf_divide:
-    ldr     r9, [sp, #TF_DEN]
-    ldr     r5, [sp, #TF_DN]
-    mla     r9, r6, r4, r9
-    mul     r5, r4, r5
-    clz     r6, r9
-    mov     r7, r9, lsl r6
-    ldr     ip, .Ltf_rec
-    mov     r7, r7, lsr #23
-    and     r7, r7, #255
-    ldr     ip, [ip, r7, lsl #2]
-    rsb     r6, r6, #31
-    umull   lr, r7, ip, r5
-    mov     r7, r7, lsr r6
-    mul     ip, r7, r9
-    sub     r5, r5, ip
-    cmp     r5, r9
-    addhs   r7, r7, #1
-    b       .Ltf_q
 .Ltf_c_fallback:
     ldr     r0, [sp, #TF_J]
     ldr     r1, [sp, #TF_Y]
@@ -1434,6 +1395,4 @@ r3df_pal_flip_arm:
 .Ltf_done:
     add     sp, sp, #TF_FRAME
     pop     {r4-r11, pc}
-.Ltf_rec:
-    .word   r3d_recip_table
     .size r3df_pal_flip_arm, . - r3df_pal_flip_arm
