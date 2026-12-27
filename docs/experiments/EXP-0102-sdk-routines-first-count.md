@@ -150,8 +150,8 @@ The other groups were not sized again, and plat-door, plat-bag, NSMB and Mario K
 
 1. **Remaining SDK routines remain open (2026-12-23 update):** The original 2 ms single-shot bar has been retired
    ([ROADMAP.md](../ROADMAP.md)). The unbuilt pieces (`MI_SendGXCommandAsync` setup ~0.3 ms, interrupt-mask glue ~0.1 ms,
-   and `NNS_G3dGeBufferOP_N3` ~0.2 ms) are small exact wins worth revisiting as cumulative gains, alongside
-   [EXP-0013](EXP-0013-io-row-divsqrt.md)'s OAM family thunk.
+   and `NNS_G3dGeBufferOP_N3` ~0.2 ms) are small exact wins worth revisiting as cumulative gains. **Done in
+   [EXP-0117](EXP-0117-native-sdk-routines.md):** built together they give 0.6 ms on Platinum.
 2. **Guest memory through the memory unit** was sized in [EXP-0103](EXP-0103-guest-mmu-count.md) (`0.59–0.74 ms` on
    Platinum, `1.30 ms` on NSMB, `1.87 ms` on MKDS) and deferred behind lower-risk exact cuts.
 
