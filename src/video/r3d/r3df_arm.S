@@ -1698,6 +1698,156 @@ r3df_p2b_gour_arm:
     P2BTRANS r3df_p2b_transnd_arm, 1
 
 @ ---------------------------------------------------------------------------------------------------------------
+@ The vertex colours of the classes without a pass of their own (r3df_vcol.c, EXP-0118): the texel of every item
+@ {texel, p, d} is replaced by the pixel's colour, which r3df_p2b_trans[nd]_arm then writes or blends.
+@ void r3df_vc_u_arm(const k2item *it, int count, int32_t *us): the items' u kept for them (count > 0)
+@ void r3df_vc_<gour|toon>_arm(const r3df_kspan *k, k2item *it, int count, const int32_t *us)
+@   gour: the texel modulated by (C + dC u) >> 15 per channel
+@   toon: by the toon table's colour for the red (R + dR u) >> 15, >> 1
+@   the alpha both by the polygon's: (ta (ca + 1) + ca) >> 6
+@ r0 item, r1 end, r2 R, r3 dR, r4 texel, r5 u, r6 / r7 / lr scratch, r8 G, r9 dG, r10 B, r11 dB, r12 us; [sp] ca + 1
+    .section .palext,"ax",%progbits
+    .global r3df_vc_u_arm
+    .type r3df_vc_u_arm, %function
+    .balign 32
+r3df_vc_u_arm:
+    push    {r4, lr}
+    subs    r1, r1, #2
+    blt     2f
+1:  ldr     r3, [r0], #12
+    ldr     r4, [r0], #12
+    subs    r1, r1, #2
+    str     r3, [r2], #4
+    str     r4, [r2], #4
+    bge     1b
+2:  adds    r1, r1, #2
+    ldrne   r3, [r0]
+    strne   r3, [r2]
+    pop     {r4, pc}
+    .size r3df_vc_u_arm, . - r3df_vc_u_arm
+
+    .global r3df_vc_gour_arm
+    .type r3df_vc_gour_arm, %function
+    .balign 32
+r3df_vc_gour_arm:
+    push    {r4-r11, lr}
+    mov     r12, r3
+    ldr     r4, [r0, #K_COLOR]
+    mov     r4, r4, lsr #18
+    and     r4, r4, #0x3F
+    add     r4, r4, #1
+    push    {r4}
+    add     r5, r1, r2, lsl #3
+    add     r5, r5, r2, lsl #2
+    ldr     r2, [r0, #K_RED]
+    ldr     r3, [r0, #K_DRED]
+    ldr     r8, [r0, #K_GREEN]
+    ldr     r9, [r0, #K_DGREEN]
+    ldr     r10, [r0, #K_BLUE]
+    ldr     r11, [r0, #K_DBLUE]
+    mov     r0, r1
+    mov     r1, r5
+1:  ldr     r4, [r0], #12
+    ldr     r5, [r12], #4
+    tst     r4, #0xFC0000
+    beq     2f
+    mla     r6, r3, r5, r2          @ red
+    and     r7, r4, #0x3F
+    mov     r6, r6, asr #15
+    mla     lr, r7, r6, r7
+    add     lr, lr, r6
+    mla     r6, r9, r5, r8          @ green
+    and     r7, r4, #0xFC0
+    mov     lr, lr, lsr #6
+    mov     r6, r6, asr #15
+    mla     r7, r6, r7, r7
+    add     r7, r7, r6, lsl #6
+    mla     r6, r11, r5, r10        @ blue
+    mov     r7, r7, lsr #6
+    bic     r7, r7, #0x3F
+    orr     lr, lr, r7
+    and     r7, r4, #0x3F000
+    mov     r6, r6, asr #15
+    mla     r7, r6, r7, r7
+    add     r7, r7, r6, lsl #12
+    ldr     r5, [sp]                @ the alpha
+    mov     r7, r7, lsr #6
+    and     r7, r7, #0x3F000
+    orr     lr, lr, r7
+    and     r4, r4, #0xFC0000
+    mov     r4, r4, lsr #18
+    mla     r6, r5, r4, r5
+    sub     r6, r6, #1
+    mov     r6, r6, lsr #6
+    orr     lr, lr, r6, lsl #18
+    str     lr, [r0, #-12]
+2:  cmp     r0, r1
+    blo     1b
+    add     sp, sp, #4
+    pop     {r4-r11, pc}
+    .size r3df_vc_gour_arm, . - r3df_vc_gour_arm
+
+@ r0 item, r1 end, r2 R, r3 dR, r4 texel, r5 u / the toon colour, r6 / r7 / r8 / lr scratch, r9 the toon table, r11 ca + 1,
+@ r12 us
+    .global r3df_vc_toon_arm
+    .type r3df_vc_toon_arm, %function
+    .balign 32
+r3df_vc_toon_arm:
+    push    {r4-r9, r11, lr}
+    mov     r12, r3
+    ldr     r4, [r0, #K_COLOR]
+    ldr     r9, 9f
+    mov     r4, r4, lsr #18
+    and     r4, r4, #0x3F
+    add     r11, r4, #1
+    add     r5, r1, r2, lsl #3
+    add     r5, r5, r2, lsl #2
+    ldr     r2, [r0, #K_RED]
+    ldr     r3, [r0, #K_DRED]
+    mov     r0, r1
+    mov     r1, r5
+1:  ldr     r4, [r0], #12
+    ldr     r5, [r12], #4
+    tst     r4, #0xFC0000
+    beq     2f
+    mla     r6, r3, r5, r2
+    and     r7, r4, #0x3F
+    mov     r6, r6, asr #16         @ red >> 1
+    ldr     r5, [r9, r6, lsl #2]
+    and     r8, r4, #0xFC0
+    and     r6, r5, #0x3F           @ red
+    mla     lr, r7, r6, r7
+    add     lr, lr, r6
+    mov     r6, r5, lsr #6          @ green
+    and     r6, r6, #0x3F
+    mla     r7, r6, r8, r8
+    mov     lr, lr, lsr #6
+    add     r7, r7, r6, lsl #6
+    mov     r7, r7, lsr #6
+    bic     r7, r7, #0x3F
+    orr     lr, lr, r7
+    and     r8, r4, #0x3F000        @ blue
+    mov     r6, r5, lsr #12
+    and     r6, r6, #0x3F
+    mla     r7, r6, r8, r8
+    and     r4, r4, #0xFC0000       @ the alpha
+    add     r7, r7, r6, lsl #12
+    mov     r7, r7, lsr #6
+    and     r7, r7, #0x3F000
+    orr     lr, lr, r7
+    mov     r4, r4, lsr #18
+    mla     r6, r11, r4, r11
+    sub     r6, r6, #1
+    mov     r6, r6, lsr #6
+    orr     lr, lr, r6, lsl #18
+    str     lr, [r0, #-12]
+2:  cmp     r0, r1
+    blo     1b
+    pop     {r4-r9, r11, pc}
+9:  .word   r3df_toon6
+    .size r3df_vc_toon_arm, . - r3df_vc_toon_arm
+
+@ ---------------------------------------------------------------------------------------------------------------
 @ void r3df_mask_w<ws>_arm(r3df_kspan *k): the shadow mask class (mode 3, ID 0) on a perspective W-buffer span:
 @ depth ((W0 << 8) + dW * q) >> 8 << ws as P1W; where the depth test fails, stencil bit 0 set (kern_body R3DF_KF_MASK)
 @ r0 dp, r1 n, r2 old depth, r3 q, r4 rem, r5 den, r6 c, r7 m, r8 dden, r9 D0, r10 dW, r11 stencil, r12 scratch,

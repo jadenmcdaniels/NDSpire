@@ -2462,7 +2462,7 @@ static void r3df_classify(r3df_poly *P, const r3d_ctx *c) {
         if (P->kern == r3df_k_mask_c && (f & R3DF_KF_WBUF)) P->kernP = r3df_k_mask_pw_c;
         else if (P->kern == r3df_k_shadow_c && (f & R3DF_KF_WBUF)) P->kernP = r3df_k_shadow_pw_c;
         else if (P->cls == R3DF_CLS_FLAT && (f & R3DF_KF_WBUF)) P->kernP = r3df_k_flat_pw_c;
-        else P->kernP = r3df_k_generic;
+        else P->kernP = r3df_k_vcol_w;
     }
 }
 

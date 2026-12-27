@@ -117,6 +117,11 @@ extern struct r3df_solid { const lnrange *ln; uint32_t newd; const uint32_t *fb;
 void r3df_frame_open(const r3d_ctx *c);
 /* line l's colour row: the ring's or, in a direct frame, fb[0]'s (r3df_raster.c) */
 #define COLP(l) ((uint32_t *)((uintptr_t)DEPR(l) + (uintptr_t)coLine[l]))
+/* the two-pass kernels' list: a pixel that passed the depth test, u the factor or the index, then its texel (r3df_span.c) */
+typedef struct r3df_k2item { int32_t u; int32_t *p; int32_t d; } r3df_k2item;
+extern r3df_k2item r3df_k2list[257];
+int r3df_unflip(r3df_kspan *k, int32_t u1); /* r3df_unflip.c */
+void r3df_k_vcol_w(r3df_kspan *k);          /* r3df_vcol.c: perspective spans of the classes without a kernel */
 /* the kernels by name (r3df_span.c KT): r3df_unflip.c picks between a class's plain and mirrored / clamped ones, and
  * its own (r3df_u_*) are r3df_ktab's flip column for perspective spans */
 #define R3DF_KNAMES1(c) void r3df_k_##c##_8l(r3df_kspan *), r3df_k_##c##_8l_f(r3df_kspan *), \

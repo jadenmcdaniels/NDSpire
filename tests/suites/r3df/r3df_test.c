@@ -443,6 +443,57 @@ static void trim_tests(void) {
     CHECK(bad == 0);
 }
 
+/* EXP-0118: Gouraud-translucent and toon spans (r3df_vcol.c) against the generic kernel, bit for bit: both index widths,
+ * mirrored and clamped spans, translucent and opaque polygons, the depth written or not, the polygon's alpha, edge
+ * segments, over opaque, translucent (the same polygon ID among them) and empty pixels, 1 to 255 pixels wide; and spans
+ * that are not theirs (no blending, translucent pixels only, a depth shift of 12) */
+extern uint32_t r3df_toon6[32];
+static void vcol_tests(void) {
+    uint32_t keep[32];
+    memcpy(keep, r3df_toon6, sizeof keep);
+    for (int i = 0; i < 32; i++) r3df_toon6[i] = rnd() & 0xFFFFFF;
+    int runs = 0, bad = 0, narrow[5] = { 0 };
+    for (int rep = 0; rep < 24000; rep++) {
+        const int trans = rnd() & 1, toon = rnd() & 1, gour = !toon || (rnd() & 1);
+        uint32_t F = R3DF_KF_PERSP | R3DF_KF_WBUF | R3DF_KF_NOEND | (rnd() & 1 ? R3DF_KF_TEX8 : R3DF_KF_TEX16) | (toon ? R3DF_KF_TOON : 0) |
+            (gour ? R3DF_KF_GOUR : 0) | (trans ? R3DF_KF_TRANS : 0) | (rnd() % 8 ? R3DF_KF_BLEND : 0) | (trans && (rnd() & 1) ? R3DF_KF_NEWD : 0) |
+            (rnd() % 3 == 0 ? R3DF_KF_FLIP : 0);
+        for (int i = 0; i < 1024; i++) if (!(rep & 255) || (i & 63) == (rep & 63)) lutk[i] = rnd() & 0x3FFFF;
+        for (int i = 0; i < 1024; i++) lutk[i] = (lutk[i] & 0x3FFFF) | (i % 5 ? 0x3Fu : trans ? (uint32_t)(i * 7 + rep) & 0x3F : 0) << 18;
+        r3df_kspan ka, kc;
+        rand_span(&ka, 2, F);
+        if (rnd() % 3 == 0 && ka.n > 4) { ka.n = (uint32_t)rr(1, 4); ka.e0 = rr(0, (int)ka.n); ka.e1 = rr(ka.e0, (int)ka.n); }
+        ka.flags = F;
+        if (!trans) ka.color |= 0x3Fu << 18;
+        if (rnd() % 32 == 0) ka.dlsh = 12;
+        if (rnd() & 1) ka.attr = ka.attrI;
+        const int n = (int)ka.n, x0 = rr(0, 256 - n), far = rnd() & 1;
+        narrow[n < 5 ? n - 1 : 4]++;
+        for (int i = 0; i < 256; i++) {
+            lb_a[i] = (rnd() & 0x3FFFF) | (rnd() % 4 ? 0x3Fu : rnd() & 0x3F) << 18 | 0x4000000;
+            if (rnd() % 8 == 0) lb_a[i] &= ~0xFC0000u;
+            lb_a[256 + i] = far ? 0xFFFFFFF : rnd() & 0xFFFFFF;
+            lb_a[512 + i] = (rnd() & 0x37FFF) & ~(rnd() & 1 ? 0x1000u : 0);
+            if (rnd() % 4 == 0) lb_a[512 + i] = (lb_a[512 + i] & ~0xFC0u) | 0x1000 | ka.polyId << 6;
+        }
+        memcpy(lb_b, lb_a, sizeof lb_a);
+        kc = ka;
+        ka.dp = (int32_t *)lb_a + 256 + x0; ka.st = st_a + x0;
+        kc.dp = (int32_t *)lb_b + 256 + x0; kc.st = st_b + x0;
+        pick_co(&ka, &kc, x0);
+        const uint32_t color = ka.color;
+        r3df_k_vcol_w(&ka);
+        r3df_k_generic(&kc);
+        if ((memcmp(lb_a, lb_b, sizeof lb_a) || !CB_SAME || ka.color != color || ka.n != kc.n || ka.dp - (int32_t *)lb_a != kc.dp - (int32_t *)lb_b) && bad++ < 4)
+            printf("  r3df vcol: flags %06X n %d e %d %d dlsh %d colour %06X: differs\n", F, n, ka.e0, ka.e1, ka.dlsh, color);
+        runs++;
+    }
+    memcpy(r3df_toon6, keep, sizeof keep);
+    printf("  r3df vcol: %d Gouraud-translucent and toon W spans (1 pixel %d, 2 %d, 3 %d, 4 %d, wider %d), %d differ from the generic kernel\n",
+        runs, narrow[0], narrow[1], narrow[2], narrow[3], narrow[4], bad);
+    CHECK(bad == 0);
+}
+
 static void kernels(void) {
     for (int i = 0; i < 64 * 64; i++) { t8[i] = (uint8_t)rnd(); t16[i] = (uint16_t)(rnd() & 1023); }
     int runs = 0;
@@ -2798,6 +2849,7 @@ void suite_run(void) {
     if (parts_on(8)) {
         kernels();
         trim_tests();
+        vcol_tests();
         spw_tests();
     }
     if (parts_on(16)) {
