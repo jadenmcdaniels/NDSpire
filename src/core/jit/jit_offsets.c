@@ -45,7 +45,7 @@ _Static_assert(O(arm7) / 32 == O(bank) / 32, "stub_hleret reads arm7 on the bank
 _Static_assert(O(jit_iobuf) < 1020 && !(O(jit_iobuf) & 3), "the LDM thunk's buffer: an add immediate from r11");
 _Static_assert(O(jit_gxq) < 4096, "jit_emit.c JIO_W_GXQ's stage pointer in reach");
 _Static_assert(O(jit_iod) < 4096 && O(jit_imep) < 4096 && O(jit_iep) < 4096 && O(jit_lim) < 4096 && O(gcycles) < 4096 &&
-               O(noods_cpsr) < 4096, "jit_emit.c jit_sdk_emit's fields in reach");
+               O(noods_cpsr) < 4096, "jit_tpl_arm.S's fields in reach");
 _Static_assert(O(r[12]) == 48 && O(r[13]) == 52 && O(r[14]) == 56, "guest r12-r14 at 48-56");
 
 void jit_offsets(void)
@@ -63,6 +63,8 @@ void jit_offsets(void)
     D(JO_CW, O(jit_cw));
     D(JO_IMEP, O(jit_imep));
     D(JO_IEP, O(jit_iep));
+    D(JO_IOD, O(jit_iod));
+    D(JO_GXQ, O(jit_gxq));
     D(JO_TAIL, O(jit_tail));
     D(JO_CFN_MEM, O(jit_cfn[0]));
     D(JO_CFN_FALLBACK, O(jit_cfn[1]));

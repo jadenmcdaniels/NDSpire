@@ -65,7 +65,7 @@ public:
     bool armedFor(int mode) const { return (armed >> (cpu ? mode << 1 : mode)) & 1; }
     bool armedOk() { uint32_t a = armed; updateArmed(); bool ok = a == armed; armed = a; return ok; } // ev1 (tests)
 
-private:
+private: friend struct JitTplDev; // (EXP-0117: src/core/jit/jit_tpl_dev.cpp)
     Core *core;
     bool cpu;
 

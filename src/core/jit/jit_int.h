@@ -96,7 +96,7 @@ typedef struct jit_out {
     uint32_t nsites, nexits;
     uint32_t native;          /* records emitted natively */
     int fail;
-    int sdk;                  /* sdk-leaf: the block starts with an SDK leaf's intrinsic (jit_emit.c jit_sdk_emit) */
+    int sdk;                  /* sdk-leaf: the block starts with an SDK routine that reaches I/O (jit_tpl.c, jit_send_emit) */
     int nosdk;                /* sdk-leaf, in: no intrinsic (jit_compile's retry when the block could not be listed) */
     uint16_t *recoff;         /* jit-dense (measurement, not in the calculator's build): when set, recoff[i] = the word
                                * at which record i's code starts, recoff[count] = the end of the body (jit.c jit_map_write) */
@@ -202,9 +202,9 @@ struct jit_cpu {
     uint32_t nthk;
     jit_ioblk_t ioblk[JIT_IOBLK_N];
     uint32_t nioblk;
-    /* sdk-leaf: the blocks compiled as an SDK leaf's intrinsic (their index; a slot whose block is killed or gone is
-     * reused, jit_sdk_slot; a block recompiled without one stays listed: a kill of it costs a compile): killed together when the direct I/O path may no longer serve IME / IE / IF (a map
-     * over the I/O page, jit_epoch); emptied by a flush */
+    /* sdk-leaf: the blocks compiled as an SDK leaf's intrinsic (their index; a slot whose block is killed, gone or made
+     * again without one, jit_sdk_code, is reused: jit_sdk_slot): killed together when the direct I/O path may no longer
+     * serve IME / IE / IF or OAM (a map over their page, jit_epoch); emptied by a flush */
     uint16_t sdk_bi[JIT_SDK_N];
     uint32_t nsdk;
     struct jit_cpu *shadow;   /* lockstep: unused */
@@ -243,15 +243,19 @@ static inline void jit_heat_visit(struct jit_cpu *j, jit_blk_t *jb, uint32_t bi,
     j->heat_n = n + 1u;
 }
 
-/* sdk-leaf: the slot of jit_cpu.sdk_bi block bi takes: its own, a block no longer compiled or killed, or a new one;
- * -1 = none free */
+/* sdk-leaf (EXP-0117): the code each listed block had when it was listed, [JIT_SDK_N]: the first words of meta[]
+ * (in the struct they would move everything after it on the heap, the translated code too: 0.2 ms on one scene) */
+static inline uint32_t *jit_sdk_code(const struct jit_cpu *j) { return j->meta; }
+/* sdk-leaf: the slot of jit_cpu.sdk_bi block bi takes: its own, one whose block is no longer the code it was listed for
+ * (killed, or its index another block's by now), or a new one; -1 = none free */
 static inline int jit_sdk_slot(const struct jit_cpu *j, uint32_t bi)
 {
+    const uint32_t *code = jit_sdk_code(j);
     int fr = -1;
     for (uint32_t k = 0; k < j->nsdk; k++) {
         const jit_blk_t *jb = &j->blk[j->sdk_bi[k]];
         if (j->sdk_bi[k] == bi) return (int) k;
-        if (fr < 0 && (!jb->code || jb->dead)) fr = (int) k;
+        if (fr < 0 && (jb->code != code[k] || jb->dead)) fr = (int) k;
     }
     return fr >= 0 ? fr : j->nsdk < JIT_SDK_N ? (int) j->nsdk : -1;
 }
@@ -440,10 +444,15 @@ uint32_t jit_emit_io_span(interp_cpu_t *st, uint32_t at, uint32_t *w, int32_t pe
 uint32_t jit_emit_fthunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t base, uint32_t lo, uint32_t n,
                          uint32_t amask, const uint16_t *runs, int32_t pend1, uint32_t fn, int cls, uint32_t generic, int data);
 int jit_io_thunk_ok(interp_cpu_t *st, uint32_t a);
-/* sdk-leaf: the interrupt registers' store functions an SDK leaf's intrinsic calls through stub_io_x (interp_glue.cpp jit_tk_w_ime / ie / if) */
-void jit_sdk_fns(uint32_t *w_ime, uint32_t *w_ie, uint32_t *w_if);
-/* sdk-leaf (jit_emit.c): 1 = block b (count records) starts with a known SDK leaf the emitter will do whole */
-int jit_sdk_match(interp_cpu_t *st, const interp_blk_t *b, uint32_t count);
+/* sdk-leaf (jit_tpl.c): the template of the NitroSDK routine that block b starts, copied into it; whether the direct I/O
+ * path may still serve what the listed blocks reach (jit_epoch). JIT_TPL_*: the emitter's test of a first word, 1 in 6 of
+ * them pass (suite jit_tpl checks that the table's do) */
+int jit_tpl_emit(interp_cpu_t *st, interp_blk_t *b, uint32_t count, jit_out_t *o);
+int jit_tpl_io_ok(interp_cpu_t *st, uint32_t a);
+void jit_sdk_fns(uint32_t *w_ime, uint32_t *w_ie, uint32_t *w_if);   /* interp_glue.cpp jit_tk_w_ime / ie / if */
+int jit_tpl_test(const uint32_t *body, uint32_t n);                   /* tests: which template a body starts with, -1 = none */
+#define JIT_TPL_MUL  0x80D1AFD7u
+#define JIT_TPL_HASH 0x62000911u
 extern uint32_t jit_thunk_prof;   /* JITPROF=1 builds: the counter the next thunk increments */
 /* the cycles a record adds to the block's static sum (the rest is subtracted by its own code) */
 uint32_t jit_static_cycles(const interp_cpu_t *st, const interp_rec_t *x, int native);

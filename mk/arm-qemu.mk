@@ -36,7 +36,7 @@ $(BUILD)/gen/jit_offsets.h: src/core/jit/jit_offsets.c src/core/cpu/interp.h src
 	@mkdir -p $(dir $@)
 	$(ARM_CC) -std=gnu11 $(ARCH) -O2 $(INT32) -S -o - $< | sed -n 's/^JITDEF \([A-Z_0-9]*\) #\{0,1\}\(-\{0,1\}[0-9]*\)$$/#define \1 \2/p' > $@.tmp
 	@test -s $@.tmp && mv $@.tmp $@
-$(ARM_OBJ)/src/core/jit/jit_stubs.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h
+$(ARM_OBJ)/src/core/jit/jit_stubs.o $(ARM_OBJ)/src/core/jit/jit_tpl_arm.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h src/core/jit/jit_tpl.h
 $(ARM_OBJ)/%.o: %.cpp
 	@mkdir -p $(dir $@)
 	$(ARM_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
@@ -60,7 +60,7 @@ CS_WRAP_OBJ := $(ARM_OBJ)/src/core/sram/core_stack_wrap.o
 # same source gets another code and data placement. The cold SND objects stay last (Makefile SND_COLD_SRCS). Empty or
 # 0: the normal order. The program is relinked when the seed changes (build/arm-qemu/layout.txt).
 LAYOUT_SEED ?=
-ARM_COLD_OBJS := $(filter $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(SND_COLD_SRCS))),$(ARM_OBJS))
+ARM_COLD_OBJS := $(filter $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(SND_COLD_SRCS) $(JIT_TPL_SRCS) src/core/jit/jit_tpl_arm.S)),$(ARM_OBJS))
 ifneq ($(filter-out 0,$(LAYOUT_SEED)),)
 ifneq ($(shell echo '$(LAYOUT_SEED)' | grep -Ex '[0-9]+'),$(LAYOUT_SEED))
 $(error LAYOUT_SEED must be a non-negative integer)

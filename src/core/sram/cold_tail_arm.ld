@@ -64,6 +64,12 @@
      * spare room, so that nothing else moves; without the profile the block is too full for it */
     *(.jitcold)
     *(.palext)
+    /* EXP-0117: the NitroSDK templates (src/core/jit/jit_tpl_arm.S). Three pages, though two would do: where the heap
+     * begins decides which of its pages share a set of the TLB. Two pages on, some hot ones of cvdos do, and it loses
+     * 0.4 ms, as main does with two pages of nothing. Only here: on the calculator the heap is where the OS puts it */
+    nds_tpl_begin = .;
+    *(.coldend)
+    . = MAX(., nds_tpl_begin + 0x2800);
     . = nds_cold_end + ((. - nds_cold_end + 0xFFF) & ~0xFFF);
 }
 .rodata : {

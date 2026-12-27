@@ -314,14 +314,15 @@ static void jit_do_flush(struct jit_cpu *j)
 #endif
     j->arena_used = j->arena_first;
     j->norder = 0;
-    j->nmeta = 0;
+    j->nmeta = JIT_SDK_N;   /* (its first words: jit_sdk_code) */
     memset(j->blk, 0, (size_t) j->maxblocks * sizeof *j->blk);
     memset(j->sc, 0, sizeof j->sc);
     jit_la_clear(j->st);
     j->link_site = j->fwd_site = 0;
     j->la_pending = 0;
-    j->st->jit_resume = 0;
-    j->st->jit_irqc = 0;   /* (stage 5: the IRQ entry's cached handler body is gone with the arena) */
+    interp_cpu_t *st = j->st;
+    st->jit_resume = 0;
+    st->jit_irqc = 0;   /* (stage 5: the IRQ entry's cached handler body is gone with the arena) */
     j->stay_interp = 0;
     j->flush_pending = 0;
     j->nthk = 0;
@@ -744,6 +745,34 @@ void jit_on_invalidate(interp_cpu_t *st, uint32_t bi)
  * C path sees the epoch move, so that the running block goes on as the interpreter's records would and the next
  * block transition finds what interp_follow would find. */
 static void jit_thunks_check(struct jit_cpu *j, int all);
+/* sdk-leaf (EXP-0117), out of line after the code whose place in the link is fixed (section .coldend): a map over the
+ * registers or OAM kills the listed blocks (jit_epoch), a new one is listed (jit_compile). JIT_PAD: unreached bytes that
+ * give a function the size it had, so that the hot code after it stays on its cache lines (0.3 to 0.7 ms on three scenes) */
+#define JIT_COLDEND __attribute__((noinline, section(".coldend")))
+#ifdef __arm__
+#define JIT_PAD(n) __asm__ volatile("b 1f\n .space %c0\n1:" :: "i" (n))
+#else
+#define JIT_PAD(n) ((void) 0)
+#endif
+#define JIT_PAD_EPOCH 0x90     /* jit_epoch 0x2c4, jit_compile 0x5a0 */
+#define JIT_PAD_COMPILE 4
+static JIT_COLDEND void jit_sdk_epoch(struct jit_cpu *j)
+{
+    if (jit_tpl_io_ok(j->st, 0x04000208u)) return;
+    for (uint32_t k = 0; k < j->nsdk; k++) {
+        jit_blk_t *jb = &j->blk[j->sdk_bi[k]];
+        if (jb->code == jit_sdk_code(j)[k] && !jb->dead) { jit_kill(j, jb); jb->dead = 2; j->s.sdk_dropped++; }
+    }
+    j->nsdk = 0;
+}
+static JIT_COLDEND void jit_sdk_list(struct jit_cpu *j, uint32_t k, uint32_t bi, uint32_t code)
+{
+    if (k >= JIT_SDK_N) return;
+    j->sdk_bi[k] = (uint16_t) bi;
+    jit_sdk_code(j)[k] = code;
+    if (k == j->nsdk) j->nsdk++;
+    j->s.sdk_made++;
+}
 static void jit_epoch(struct jit_cpu *j)
 {
     interp_cpu_t *st = j->st;
@@ -758,13 +787,8 @@ static void jit_epoch(struct jit_cpu *j)
         if (interp_host(st, b->pc) != b->host || !interp_blk_lits_ok(st, b)) { jit_kill(j, jb); jb->dead = 2; j->s.epoch_dropped++; }   /* (its body may be running; cpu4: its folded literals moved) */
     }
     jit_thunks_check(j, 0);   /* (stage 3: a map over an I/O page) */
-    if (j->nsdk && !jit_io_thunk_ok(st, 0x04000208u)) {   /* (sdk-leaf: the same for the intrinsics' IME / IE / IF) */
-        for (uint32_t k = 0; k < j->nsdk; k++) {
-            jit_blk_t *jb = &j->blk[j->sdk_bi[k]];
-            if (jb->code && !jb->dead) { jit_kill(j, jb); jb->dead = 2; j->s.sdk_dropped++; }
-        }
-        j->nsdk = 0;
-    }
+    if (j->nsdk) jit_sdk_epoch(j);   /* (sdk-leaf: the same for the intrinsics' registers and OAM) */
+    JIT_PAD(JIT_PAD_EPOCH);
 }
 #if defined(__arm__)
 /* EXP-0102: the bytes jit_epoch lost (jit_thunk_unpatch), so that the code after it, in no ordering file, stays in place */
@@ -882,7 +906,7 @@ static int jit_compile(struct jit_cpu *j, interp_blk_t *b, int zone)
         n = jit_emit_block(st, b, count, &o);
         if (!o.fail && o.sdk && (sdk_k = jit_sdk_slot(j, bi)) < 0) {
             /* sdk-leaf, fail closed: an intrinsic block that cannot be listed (for jit_epoch's kill) is made again
-             * without the intrinsic (jit_sdk_find refuses when there is no slot, so this is not expected) */
+             * without the intrinsic (jit_tpl_emit refuses when there is no slot, so this is not expected) */
             if (n) jit_write_code(o.w, n * 4);
             nosdk = 1;
             continue;
@@ -921,10 +945,9 @@ static int jit_compile(struct jit_cpu *j, interp_blk_t *b, int zone)
         j->arena_used += n * 4;
     }
     if (j->nmeta > j->s.meta_max) j->s.meta_max = j->nmeta;
-    if (o.sdk && sdk_k >= 0 && sdk_k < JIT_SDK_N) {   /* (sdk-leaf: listed once, in the slot checked above) */
-        j->sdk_bi[sdk_k] = (uint16_t) bi;
-        if ((uint32_t) sdk_k == j->nsdk) j->nsdk++;
-        j->s.sdk_made++;
+    if (o.sdk) {   /* (sdk-leaf: listed once, in the slot checked above) */
+        jit_sdk_list(j, (uint32_t) sdk_k, bi, o.addr);
+        JIT_PAD(JIT_PAD_COMPILE);
     }
     jit_write_code(o.w, n * 4);
     j->s.blocks++;
@@ -3002,23 +3025,16 @@ uint32_t jit_test_code(interp_cpu_t *st, uint32_t pc_t, uint32_t *out, uint32_t 
     return 0;
 }
 
-/* tests (sdk-leaf): 1 = the live compiled block for pc | T starts with an SDK leaf's intrinsic (its body's first word
- * branches over the two function words, the first jit_tk_w_ie's or jit_tk_w_if's), 0 = it does not, -1 = no live block; *made / *dropped the CPU's counts (jit_stats_t) */
+/* tests (sdk-leaf): 1 = the live compiled block for pc | T starts with a NitroSDK routine's template (jit_tpl_arm.S), 0 = it
+ * does not, -1 = no live block; *made / *dropped the CPU's counts (jit_stats_t) */
 int jit_test_sdk(interp_cpu_t *st, uint32_t pc_t, uint32_t *made, uint32_t *dropped)
 {
     struct jit_cpu *j = st->jit;
-    uint32_t w[4], fime, fie, fif;
-    jit_sdk_fns(&fime, &fie, &fif);
+    static uint32_t w[256];
     if (made) *made = j ? (uint32_t) j->s.sdk_made : 0;
     if (dropped) *dropped = j ? (uint32_t) j->s.sdk_dropped : 0;
-    if (jit_test_code(st, pc_t, w, 4) < 3) return -1;
-    uint32_t at = 0;
-    for (uint32_t kk = jit_order_n(j); kk-- > 0;) {
-        uint32_t k = jit_order_idx(j, kk), bi = j->order_bi[k];
-        jit_blk_t *jb = &j->blk[bi];
-        if (st->blocks[bi].key == pc_t && jb->code == j->order_code[k] && !jb->dead) { at = jb->code + JB_BODY; break; }
-    }
-    return at && w[2] == jit_enc_b(14, 0, at, at + 12) && (w[3] == fie || w[3] == fif);
+    uint32_t n = jit_test_code(st, pc_t, w, 256);
+    return n < 3 ? -1 : jit_tpl_test(w + JB_BODY / 4, n - JB_BODY / 4) >= 0;
 }
 
 /* tests (review-jit3-hw finding 1): a killed block's entries must lead to stub_inval_* whatever thunks its sites had.

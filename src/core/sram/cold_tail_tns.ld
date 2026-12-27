@@ -55,6 +55,7 @@
     /* EXP-0115: .palext (24 KB since W1.2's C++ fallbacks) is past the block's spare room: whole pages after it, as in
        cold_tail_arm.ld, so that the block keeps its fixed 60 KB (tools/calib/pgo.py checks it) */
     *(.palext)
+    *(.coldend)   /* EXP-0117: the NitroSDK templates (src/core/jit/jit_tpl_arm.S) */
     . = nds_cold_end + ((. - nds_cold_end + 0xFFF) & ~0xFFF);
 }
 .data : {
