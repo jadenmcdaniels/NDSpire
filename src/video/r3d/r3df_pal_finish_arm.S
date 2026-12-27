@@ -6,52 +6,58 @@
     .balign 32
 r3df_pal_pack_arm:
     @ r0 depth, r1 packed colour output, r2/r3 nonzero-ID/edge masks.
+    @ Returns whether a pixel is untouched, including a translucent one over
+    @ clear. The masks' bits are rotated in through the carry, the edge mask
+    @ behind a marker that falls out after its 32 groups. An untouched depth
+    @ is all ones, so only a group with bit 31 in the OR of its words, made
+    @ for the masks anyway, is looked at pixel by pixel (EXP-0118).
     push    {r2-r11,lr}
     mov     r2, #0
-    mov     r3, #0
     push    {r2}
+    mov     r3, #0x80000000
     mov     ip, #1024
     sub     ip, ip, #1
-    mov     lr, #1
 .Lpack:
     ldmia   r0!, {r4-r11}
-    @ Detect any untouched depth, including a translucent pixel over clear.
-    cmn     r4, #2048
-    cmnlo   r5, #2048
+    .macro PACK a,b
+    and     lr, ip, \a
+    orr     \a, \a, \b
+    and     \b, ip, \b
+    orr     \b, lr, \b, lsl #16
+    .endm
+    PACK r4,r5
+    PACK r6,r7
+    PACK r8,r9
+    PACK r10,r11
+    orr     r4, r4, r6
+    orr     r8, r8, r10
+    orr     r4, r4, r8
+    stmia   r1!, {r5,r7,r9,r11}
+    movs    r5, r4, lsl #23             @ C: 512
+    mov     r2, r2, rrx
+    cmp     r4, #0
+    bmi     .Lpack_far
+.Lpack_near:
+    movs    r5, r4, lsl #22             @ C: 1024
+    movs    r3, r3, rrx
+    bcc     .Lpack
+    pop     {r0,r4,r5}
+    str     r2, [r4]
+    str     r3, [r5]
+    pop     {r4-r11,pc}
+.Lpack_far:
+    ldmdb   r0, {r5-r11,lr}
+    cmn     r5, #2048
     cmnlo   r6, #2048
     cmnlo   r7, #2048
     cmnlo   r8, #2048
     cmnlo   r9, #2048
     cmnlo   r10, #2048
     cmnlo   r11, #2048
-    strhs   lr, [sp]
-    .macro PACK a,b,c
-    and     \c, ip, \a
-    orr     \a, \a, \b
-    and     \b, ip, \b
-    orr     \b, \c, \b, lsl #16
-    .endm
-    @ r4..r11 occupied. Save the input pointer while using it as scratch.
-    str     r0, [sp, #-4]!
-    PACK r4,r5,r0
-    PACK r6,r7,r0
-    PACK r8,r9,r0
-    PACK r10,r11,r0
-    orr     r4, r4, r6
-    orr     r8, r8, r10
-    orr     r4, r4, r8
-    stmia   r1!, {r5,r7,r9,r11}
-    ldr     r0, [sp], #4
-    tst     r4, #512
-    orrne   r2, r2, lr
-    tst     r4, #1024
-    orrne   r3, r3, lr
-    movs    lr, lr, lsl #1
-    bne     .Lpack
-    pop     {r0,r4,r5}
-    str     r2, [r4]
-    str     r3, [r5]
-    pop     {r4-r11,pc}
+    cmnlo   lr, #2048
+    movhs   r5, #1
+    strhs   r5, [sp]
+    b       .Lpack_near
     .size r3df_pal_pack_arm, . - r3df_pal_pack_arm
 
     @ The finish reads IDs from the original depth words. Only the output
