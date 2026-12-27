@@ -128,6 +128,7 @@ extern int r3df_cuts;
 #define R3DF_CUT_BIAS 0x1  /* item 2: r3df_p1_z_eqw_arm's remainder kept biased (rem - den) */
 #define R3DF_CUT_SOLID 0x40 /* not a switch: r3df_frame_open's, the frames in which lines are proved opaque (EXP-0118) */
 #define R3DF_CUT_FOG 0x80   /* the fog pass only on the lines of polygons with fog (r3df_bands.c, EXP-0118) */
+#define R3DF_CUT_ATTR 0x100 /* attribute words cleared only on the lines where something reads them (r3df_int.h, EXP-0118) */
 #define R3DF_CUT_WPASS 0x2 /* dec11 wpass: the white W-buffered textured spans (8/16-bit indices, no flip) in one pass
                             * (r3df_span.c spw_white, r3df_spw_arm.S) instead of k2_body's two; r3dcuts=1 turns it off */
 /* raster-mem: where the packed scan path (r3df_scan.h) keeps its depth ring and translucent ID rows (scan_rows):

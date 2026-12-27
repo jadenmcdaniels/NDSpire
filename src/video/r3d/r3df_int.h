@@ -128,15 +128,26 @@ int r3df_w3_poly_arm(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan
 /* for r3df_cov_arm, a direct frame's lines without r3df_dcov: ln the lines whose a and b are made (or 0), newd not 0
  * when a translucent polygon of the frame writes its depth, fb the output's first row, clear0 the clear alpha is 0.
  * fog: the rows of eight lines where a pixel can have the fog bit (r3df_classify: a polygon with fog; all with a clear
- * plane that has it), cov: r3df_dcov on the others */
-extern struct r3df_solid { const lnrange *ln; uint32_t newd; const uint32_t *fb; uint32_t clear0, fog, cov; } r3df_solid;
+ * plane that has it), cov: r3df_dcov on the others.
+ * at, fogOn: the rows where attribute words are read, AT_NEED: by a translucent or shadow span (its polygon ID test), the
+ * fog pass or the edge pass (every row, in at). Elsewhere r3df_prep_band leaves them as they are: atStale[s], ~0, a ring
+ * slot whose words outside its drawn range may be stale too (needed next, its line is cleared whole: r3df_prep_rows, which
+ * widens the range and calls r3df_prep_band) */
+extern struct r3df_solid { const lnrange *ln; uint32_t newd; const uint32_t *fb; uint32_t clear0, fog, cov, at, fogOn; } r3df_solid;
+extern uint32_t r3df_at_stale[64];
+extern uint16_t r3df_rg_lo[64], r3df_rg_hi[64];
+void r3df_prep_rows(int L0, uint32_t lm, uint32_t ccol, int32_t cdep, uint32_t cat);
+void r3df_prep_band_ref(int L0, uint32_t lm, uint32_t ccol, int32_t cdep, uint32_t cat);
+#define AT_NEED(l) (0u - ((r3df_solid.at | (r3df_solid.fog & r3df_solid.fogOn)) >> ((l) >> 3) & 1))
 void r3df_fog_row(const r3d_ctx *c, int line, int x0, int x1); /* r3df_bands.c: r3df_fog_line where there can be fog */
-/* r3df_classify's word for r3df_solid.fog (newd: translucent and writes its depth): the rows of the polygon's lines on the
- * screen, clamped without a branch (the function's profile) */
+/* r3df_classify's words for r3df_solid.fog and at (newd: translucent and writes its depth): the rows of the polygon's lines
+ * on the screen, clamped without a branch (the function's profile); at: translucent (shadows are), but for mask volumes */
 #define LN_MIN0(v) ((v) & ~((v) >> 31))
 #define LN_MAX191(v) (191 + (((v) - 191) & (((v) - 191) >> 31)))
 #define LN_ROW(v) (LN_MIN0(LN_MAX191((int32_t)(v))) >> 3)
-#define FOG_ROWS(P, p) (((2u << LN_ROW((P)->bot - 1)) - (1u << LN_ROW((P)->top))) & (0u - (uint32_t)(p)->fog))
+#define LN_ROWS(P) ((2u << LN_ROW((P)->bot - 1)) - (1u << LN_ROW((P)->top)))
+#define NOTE_ROWS(P, p, f) do { const uint32_t rows_ = LN_ROWS(P); r3df_solid.fog |= rows_ & (0u - (uint32_t)(p)->fog); \
+        r3df_solid.at |= rows_ & (0u - ((uint32_t)(P)->trans & ((f) / R3DF_KF_MASK ^ 1u) & 1u)); } while (0)
 void r3df_frame_open(const r3d_ctx *c);
 /* a colour table modulated by a flat polygon's colour (r3df_modlut.c): w made from src with col this frame (n words) */
 extern struct r3df_modlut { const uint32_t *src; uint32_t col, frame; uint16_t n; uint32_t w[256]; } r3df_ml;

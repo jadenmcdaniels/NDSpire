@@ -29,6 +29,7 @@ _Static_assert(offsetof(struct r3df_solid, newd) == sizeof(void *) && (sizeof(vo
     (offsetof(struct r3df_solid, fb) == 8 && offsetof(struct r3df_solid, clear0) == 12)), "r3df_cov_arm's offsets");
 uint32_t r3df_dframe, r3df_dcov;
 struct r3df_solid r3df_solid;
+uint32_t r3df_at_stale[64];
 BD_FN void r3df_frame_open(const r3d_ctx *c) {
     r3df_lcd_end(0);
     const uint32_t d3 = c->disp3DCnt, cc = c->clearColor;
@@ -48,6 +49,8 @@ BD_FN void r3df_frame_open(const r3d_ctx *c) {
     r3df_solid.clear0 = !(cc >> 16 & 31);
     r3df_solid.fog = 0u - ((cc >> 15 | d3 >> 14 | !(r3df_cuts & R3DF_CUT_FOG)) & 1); /* (bit 14: a clear image has its own) */
     r3df_solid.cov = r3df_dcov;
+    r3df_solid.fogOn = 0u - (uint32_t)fog;
+    r3df_solid.at = 0u - (uint32_t)(edge | !(r3df_cuts & R3DF_CUT_ATTR));
 }
 
 /* the fog pass reads a line's attribute words for their fog bits, 60 cycles a group of four pixels (cache misses). nsmb-map
@@ -77,4 +80,14 @@ BD_FN int r3df_setup_pass_end(int16_t r[194]) {
     r[0] = (int16_t)n;
     r3df_polylines = sum;
     return r3df_tex_reset_happened();
+}
+
+BD_FN void r3df_prep_rows(int L0, uint32_t lm, uint32_t ccol, int32_t cdep, uint32_t cat) {
+    for (uint32_t m = lm; m; m &= m - 1) {
+        const int l = L0 + __builtin_ctz(m);
+        const uint32_t s = (uint32_t)l & 63, need = AT_NEED(l);
+        if (need & r3df_at_stale[s]) { r3df_rg_lo[s] = 0; r3df_rg_hi[s] = 256; }
+        r3df_at_stale[s] = ~need;
+    }
+    r3df_prep_band_ref(L0, lm, ccol, cdep, cat);
 }
