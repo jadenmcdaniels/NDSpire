@@ -130,7 +130,8 @@ r3df_palette_band_arm:
     add     r6, r6, r1, asr #9
     add     r7, r7, r3, asr #9
 .Lfixed:
-    sub     r7, r7, r6
+    subs    r7, r7, r6
+    beq     .Lconstant
     mov     r6, r6, lsl #8
     mov     r1, r7, lsl #16
     cmp     r7, r1, asr #16
@@ -172,71 +173,91 @@ r3df_palette_band_arm:
     cmp     r11, #0
     beq     .Lcut
 
-    @ Compare both pixels before either fetch. Fully opaque pairs can
-    @ advance the pointer and write both packed words with one STM.
-    .macro TILE_PAIRS name, cut
+    @ Four pixels at a time (EXP-0094's groups, EXP-0118): all four depths
+    @ are compared before any fetch, and r8 and r11, which the row's last
+    @ pixel wants again, hold depths and texels. Nine groups in ten are
+    @ wholly in front or wholly behind; of the others two pixels are drawn
+    @ one by one before the next four are tried. r1, even, counts them.
+    .macro TILE_GROUPS name, cut
 .L\name:
-    ldmia   r0, {ip, lr}
-    cmp     r5, ip, lsr #11
-    bhs     .Lpartial\@
-    cmp     r5, lr, lsr #11
-    bhs     .Lmixed
+    subs    r1, r1, #4
+    blt     .L\name\()_two
+.L\name\()_four:
+    ldmia   r0, {r8, r11, ip, lr}
+    cmp     r5, r8, lsr #11
+    cmplo   r5, r11, lsr #11
+    cmplo   r5, ip, lsr #11
+    cmplo   r5, lr, lsr #11
+    bhs     .L\name\()_behind
+    smlabt  r8, r7, r2, r6
+    add     r2, r2, r3
+    smlabt  r11, r7, r2, r6
+    add     r2, r2, r3
     smlabt  ip, r7, r2, r6
     add     r2, r2, r3
     smlabt  lr, r7, r2, r6
+    add     r2, r2, r3
+    and     r8, r9, r8, lsr #12
+    ldrb    r8, [r10, r8]
+    and     r11, r9, r11, lsr #12
+    ldrb    r11, [r10, r11]
     and     ip, r9, ip, lsr #12
     ldrb    ip, [r10, ip]
     and     lr, r9, lr, lsr #12
     ldrb    lr, [r10, lr]
-    add     r2, r2, r3
     .if \cut
+    cmp     r8, #0
+    addne   r8, r8, r4
+    strne   r8, [r0]
+    cmp     r11, #0
+    addne   r11, r11, r4
+    strne   r11, [r0, #4]
     cmp     ip, #0
     addne   ip, ip, r4
-    strne   ip, [r0]
+    strne   ip, [r0, #8]
     cmp     lr, #0
     addne   lr, lr, r4
-    strne   lr, [r0, #4]
-    add     r0, r0, #8
+    strne   lr, [r0, #12]
+    add     r0, r0, #16
     .else
+    add     r8, r8, r4
+    add     r11, r11, r4
     add     ip, ip, r4
     add     lr, lr, r4
-    stmia   r0!, {ip, lr}
+    stmia   r0!, {r8, r11, ip, lr}
     .endif
-    subs    r1, r1, #2
-    bne     .L\name
-    b       .Llast
-.Lpartial\@:
-    @ If only one Z test passed, select its factor and destination.
-    cmp     r5, lr, lsr #11
-    blo     .Lmixed_right
-    add     r2, r2, r3, lsl #1
-    add     r0, r0, #8
-    subs    r1, r1, #2
-    bne     .L\name
-    b       .Llast
+.L\name\()_next:
+    subs    r1, r1, #4
+    bge     .L\name\()_four
+.L\name\()_two:
+    adds    r1, r1, #4
+    .if \cut
+    mov     r11, #0
+    .else
+    mvn     r11, #0
+    .endif
+    beq     .Llast
+    b       .Lpair
+.L\name\()_behind:
+    cmp     r5, r8, lsr #11
+    cmphs   r5, r11, lsr #11
+    cmphs   r5, ip, lsr #11
+    cmphs   r5, lr, lsr #11
+    blo     .L\name\()_two
+    add     r2, r2, r3, lsl #2
+    add     r0, r0, #16
+    b       .L\name\()_next
     .endm
 
-    TILE_PAIRS solid, 0
-    TILE_PAIRS cut, 1
-.Lmixed_right:
-    add     lr, r2, r3
-    add     ip, r0, #4
-    b       .Lone
-.Lmixed:
-    mov     lr, r2
-    mov     ip, r0
-.Lone:
-    smlabt  lr, r7, lr, r6
-    add     r2, r2, r3, lsl #1
-    and     lr, r9, lr, lsr #12
-    ldrb    lr, [r10, lr]
-    add     r0, r0, #8
-    cmp     lr, r11
-    addgt   lr, lr, r4
-    strgt   lr, [ip]
+    TILE_GROUPS solid, 0
+    TILE_GROUPS cut, 1
+.Lpair:
+    TILE_PIXEL r4
+    TILE_PIXEL r4
     subs    r1, r1, #2
     bne     .Ldispatch
 .Llast:
+    orr     r8, r4, #1024
     TILE_PIXEL r8
 .Lend:
     add     ip, sp, #16
@@ -269,11 +290,16 @@ r3df_palette_band_arm:
     mov     r9, r3, lsl lr
     ldrsh   r6, [r0, #JOB_SL]
     ldrsh   r7, [r0, #JOB_SR]
-    sub     r7, r7, r6
+    subs    r7, r7, r6
+    mov     r6, r6, lsl lr
+    beq     .Lconstant
     mov     r7, r7, lsl lr
     mov     r6, r6, lsl #8
-    mov     r6, r6, lsl lr
     b       .Lsample
+.Lconstant:
+    @ One texel for the whole row.
+    and     r6, r9, r6, lsr #4
+    add     r10, r10, r6
 .Luniform:
     @ Every S maps to the same decoded colour, even with different indices.
     @ Advance the quad's edges once, also for a fully transparent row.
@@ -292,23 +318,30 @@ r3df_palette_band_arm:
     UNIFORM_PIXEL r6
     subs    r1, r1, #2
     blt     .Lend
-    beq     .Luniform_last
     tst     r1, #1
-    bne     .Luniform_odd
-.Luniform_loop:
-    ldmia   r0, {ip, lr}
-    cmp     r5, ip, lsr #11
-    strlo   r4, [r0]
-    cmp     r5, lr, lsr #11
-    strlo   r4, [r0, #4]
-    add     r0, r0, #8
-    subs    r1, r1, #2
-    bne     .Luniform_loop
-    b       .Luniform_last
-.Luniform_odd:
+    beq     .Luniform_even
     UNIFORM_PIXEL r4
-    subs    r1, r1, #1
-    bne     .Luniform_loop
+.Luniform_even:
+    tst     r1, #2
+    beq     .Luniform_four
+    UNIFORM_PIXEL r4
+    UNIFORM_PIXEL r4
+.Luniform_four:
+    subs    r1, r1, #4
+    blt     .Luniform_last
+.Luniform_loop:
+    ldmia   r0, {r7, r8, ip, lr}
+    cmp     r5, r7, lsr #11
+    strlo   r4, [r0]
+    cmp     r5, r8, lsr #11
+    strlo   r4, [r0, #4]
+    cmp     r5, ip, lsr #11
+    strlo   r4, [r0, #8]
+    cmp     r5, lr, lsr #11
+    strlo   r4, [r0, #12]
+    add     r0, r0, #16
+    subs    r1, r1, #4
+    bge     .Luniform_loop
 .Luniform_last:
     UNIFORM_PIXEL r6
     b       .Lend
