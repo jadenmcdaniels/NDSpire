@@ -438,7 +438,7 @@ const r3df_tex *r3df_tex_get(const r3d_ctx *c, const r3d_poly *p) {
         if (e->k0 != k0 || e->k1 != k1 || e->k2 != k2) continue;
         if (e->kind == R3DF_TEX_NONE) return 0;
         if (e->frame == curFrame) { r3df_st.texHits++; return e; }
-        uint32_t sh = r3df_source_hash(c, p, e);
+        uint32_t sh = r3df_known_hash(c, p, e);
         if (sh == e->hash) { e->frame = curFrame; r3df_st.texHits++; return e; }
         /* changed: decode again in place if it fits in its old storage, else as a new entry */
         r3df_st.texMismatch++;
@@ -475,7 +475,7 @@ const r3df_tex *r3df_tex_get(const r3d_ctx *c, const r3d_poly *p) {
             e->rowFlags = flags;
         }
     }
-    e->hash = r3df_source_hash(c, p, e);
+    e->hash = r3df_known_hash(c, p, e);
     e->frame = curFrame;
     r3df_st.texDecodes++;
     r3df_st.arenaUsed = arenaUsed;
@@ -508,7 +508,7 @@ int r3df_tex_changed_since(const r3d_ctx *c, const r3d_poly *p, const r3df_tex *
 int r3df_same_textures(const r3d_ctx *c) {
     if (!c->out || c->out != lastOutput) return 0;
     for (int i = 0; i < nEntries; i++) {
-        const r3df_tex *e = &entries[i];
+        r3df_tex *e = &entries[i];
         if (e->frame != curFrame) continue;
         r3d_poly p = {0};
         p.textureAddr = e->k0 & 0xFFFFFF;
@@ -516,7 +516,10 @@ int r3df_same_textures(const r3d_ctx *c) {
         p.sizeS = (uint16_t)e->k2;
         p.sizeT = (uint16_t)(e->k2 >> 16);
         p.paletteAddr = e->k1;
-        if (r3df_source_hash(c, &p, e) != e->hash) return 0;
+        if (r3df_known_hash(c, &p, e) != e->hash) return 0;
     }
     return 1;
 }
+
+/* (r3df_texgen.c; the function stays static, as its profile has it) */
+extern __typeof__(r3df_source_hash) r3df_source_hash_ref __attribute__((alias("r3df_source_hash")));

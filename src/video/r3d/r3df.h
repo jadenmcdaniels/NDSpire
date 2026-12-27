@@ -47,6 +47,7 @@ typedef struct r3df_stats {
     uint32_t specialWhy[8];               /* special-class polygons by reason: equal, wrap, uncached, tex32, decal, toon, highlight */
     uint32_t linesPoly;                   /* lines inside the line range of at least one polygon (summed over batches) */
     uint32_t linesDrawn;                  /* lines where a kernel was given at least one pixel */
+    uint32_t texKnown, texKnownWrong;     /* textures not hashed again (r3df_texgen.c); r3dwatch=1 on the PC: that had changed */
 } r3df_stats;
 extern r3df_stats r3df_st;
 
@@ -140,7 +141,7 @@ void *r3df_rows(void);
 /* Rasterise the frame described by c (lists, registers, slots; c->fb[0] receives the colour words exactly as
  * Gpu3DRenderer::framebuffer[0] holds them) from band (firstLine / 4) down to line 191, finish passes included */
 int r3df_frame(const r3d_ctx *c, int polyCount, int firstLine); /* returns R3DF_USES_* */
-int r3df_same_textures(const r3d_ctx *c);
+int r3df_same_textures(const r3d_ctx *c); int r3df_same_textures_now(const r3d_ctx *c); /* (_now: r3df_texgen.c) */
 #define R3DF_USES_UNCACHED 2
 #define R3DF_USES_TOON 1 /* a toon/highlight polygon was drawn: the toon table matters */
 /* nds_r3d_watch: called at the frame's last 3D line; compares the frame's texture sources with the batch's */

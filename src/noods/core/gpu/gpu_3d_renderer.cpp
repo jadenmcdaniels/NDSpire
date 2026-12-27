@@ -373,7 +373,7 @@ void Gpu3DRenderer::syncR3d() {
     r3d.polyTop = polygonTop;
     r3d.polyBot = polygonBot;
     r3d.tex3D = core->memory.tex3D;
-    r3d.pal3D = core->memory.pal3D;
+    r3d.pal3D = core->memory.pal3D; r3d.vram = core->memory.vramBanks(); r3d.vramGen = nds_vram_gen;
     r3d.disp3DCnt = disp3DCnt;
     if (r3dMode() == R3D_MODE_ORACLE) r3d.disp3DCnt &= ~BIT(4); // the image-difference oracle: AA off
     r3d.clearColor = clearColor;
@@ -467,7 +467,7 @@ void Gpu3DRenderer::drawFast(int line) {
             bool same = batchMapGen == core->memory.mapGen;
             if (!same && !(batchUses & R3DF_USES_UNCACHED) && !(disp3DCnt & BIT(14))) {
                 syncR3d();
-                same = r3df_same_textures(&r3d);
+                same = r3df_same_textures_now(&r3d);
             }
             if (same) {
                 batchMapGen = core->memory.mapGen;

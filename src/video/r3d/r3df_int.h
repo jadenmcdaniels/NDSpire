@@ -28,6 +28,7 @@ typedef struct r3df_tex {
     void *data;            /* uint8_t[] (IDX8), uint16_t[] (IDX16: 4x4 with more than 64 palette sets) or uint32_t[]
                             * (RAW32), sizeS * sizeT texels, row-major */
     const uint32_t *lut;   /* IDX8: 256 RGBA6 words; IDX16: 4 per palette set */
+    uint32_t slots, epoch;   /* r3df_texgen.c: the VRAM slots its hash reads, and when it was last known to hold */
 } r3df_tex;
 
 #define R3DF_TEX_ENTRIES 512
@@ -44,6 +45,8 @@ extern int strip_tex_dirty;
 #endif
 
 void r3df_tex_frame_begin(const r3df_out *output);
+void r3df_tex_frame_open(const r3d_ctx *c); /* r3df_texgen.c: the slots' changes, then r3df_tex_frame_begin */
+uint32_t r3df_known_hash(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e);
 int r3df_tex_reset_happened(void);
 const r3df_tex *r3df_tex_get(const r3d_ctx *c, const r3d_poly *p);
 const r3df_tex *r3df_tex_overflow(void);

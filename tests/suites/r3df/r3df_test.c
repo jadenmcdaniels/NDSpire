@@ -722,6 +722,91 @@ static void vcol_tests(void) {
     CHECK(bad == 0);
 }
 
+/* EXP-0118: a texture is hashed again only when one of its VRAM slots can have changed (r3df_texgen.c). Random textures of
+ * every format over the banks as Memory lays them out, some over a slot's end or an unmapped slot; between the frames banks
+ * are taken away, written and put back (the count goes up), swapped, or left alone; every answer against the hash of the
+ * bytes. Without counts every texture with a mapped slot is hashed as before */
+uint32_t r3df_source_hash_ref(const r3d_ctx *c, const r3d_poly *p, const r3df_tex *e);
+static void texgen_tests(void) {
+    static uint8_t bank[0x98000];
+    static const uint32_t at[7] = { 0, 0x20000, 0x40000, 0x60000, 0x80000, 0x90000, 0x94000 };
+    static r3df_out out;
+    uint32_t gen[9] = { 0 };
+    uint8_t *tex[4], *pal[6];
+    r3d_ctx c;
+    r3d_poly p[24];
+    long lookups = 0, wrong = 0, stale = 0, changes = 0, sames = 0, notSames = 0;
+    memset(&c, 0, sizeof c); memset(p, 0, sizeof p);
+    c.tex3D = tex; c.pal3D = pal; c.out = &out; c.vram = bank; c.vramGen = gen;
+    for (uint32_t i = 0; i < sizeof bank; i += 4) *(uint32_t *)(bank + i) = rnd();
+    for (int i = 0; i < 4; i++) tex[i] = bank + at[i];
+    for (int i = 0; i < 4; i++) pal[i] = bank + at[4] + i * 0x4000;
+    pal[4] = bank + at[5]; pal[5] = bank + at[6];
+    for (int i = 0; i < 24; i++) {
+        p[i].textureFmt = (uint8_t)(1 + i % 7);
+        p[i].sizeS = (uint16_t)(8 << rnd() % 4); p[i].sizeT = (uint16_t)(8 << rnd() % 4);
+        p[i].textureAddr = p[i].textureFmt == 5 ? (rnd() % 2 * 0x40000) + (rnd() & 0xFFF8) : rnd() % 4 == 0 ? (1 + rnd() % 3) * 0x20000 - 64 : rnd() & 0x7FFF8;
+        p[i].paletteAddr = rnd() % 4 == 0 ? (1 + rnd() % 5) * 0x4000 - 16 : rnd() & 0x17FF0;
+        p[i].repeatS = p[i].repeatT = 1;
+    }
+    const int opened = !r3df_ready();
+    if (opened) r3df_open(R3DF_ARENA_DEFAULT);
+    r3df_invalidate();
+    const uint32_t known0 = r3df_st.texKnown;
+    uint32_t knownIn = 0;
+    for (int f = 0; f < 3000; f++) {
+        const int what = rnd() % 8, b = rnd() % 7;
+        if (f == 2000) knownIn = r3df_st.texKnown - known0;
+        if (f >= 2000) c.vramGen = 0; /* (no counts from here on; the bytes change without a word) */
+        if (what == 0 || f >= 2000) { /* a bank written: only possible while it is mapped elsewhere */
+            for (int i = 0; i < 64; i++) *(uint32_t *)(bank + at[b] + (rnd() % ((b < 4 ? 0x20000u : b < 5 ? 0x10000u : 0x4000u) >> 2)) * 4) = rnd();
+            if (rnd() & 1) memset(bank + at[b], (int)rnd(), 0x4000);
+            gen[b] += 2; changes++;
+        }
+        else if (what == 1) { gen[b] += 2; changes++; } /* remapped, the same bytes */
+        else if (what == 2) { /* two slots swapped, or one unmapped */
+            if (rnd() & 1) { const int i = rnd() % 4, j = rnd() % 4; uint8_t *t = tex[i]; tex[i] = tex[j]; tex[j] = t; gen[i]++; gen[j]++; }
+            else { const int i = rnd() % 4; tex[i] = tex[i] ? 0 : bank + at[i]; gen[i]++; }
+            changes++;
+        }
+        r3df_tex_frame_open(&c);
+        uint32_t usedNow = 0;
+        for (int n = 0; n < 12; n++) {
+            const int qi = rnd() % 24;
+            const r3d_poly *q = &p[qi];
+            usedNow |= 1u << qi;
+            const r3df_tex *e = r3df_tex_get(&c, q);
+            lookups++;
+            if (e && e->hash != r3df_source_hash_ref(&c, q, e) && wrong++ < 4)
+                printf("  r3df texgen: frame %d format %d at %05X / %05X: the hash is not the bytes'\n", f, q->textureFmt, q->textureAddr, q->paletteAddr);
+        }
+        if (rnd() % 4 == 0) { /* the frame drawn before, asked for again after a change or none */
+            if (rnd() & 1) { for (uint32_t i = rnd() % 0x400; i < 0x4000; i += 0x400) bank[at[b] + i] ^= 0x5A; gen[b] += 2; changes++; }
+            const uint32_t used = usedNow; /* the frame's textures */
+            const int same = r3df_same_textures_now(&c);
+            int is = 1;
+            for (int i = 0; i < 24; i++) if (used >> i & 1) {
+                const r3df_tex *e = r3df_tex_get(&c, &p[i]); /* (this frame's entries come back unchecked) */
+                if (e && e->hash != r3df_source_hash_ref(&c, &p[i], e)) is = 0;
+            }
+            if (same && !is) stale++;
+            if (rnd() & 1) { /* the same question with every texture hashed (this makes every slot new for the next frame) */
+                r3d_ctx d = c;
+                d.vramGen = 0;
+                if (r3df_same_textures_now(&d) != same) stale++;
+            }
+            sames += same; notSames += !same;
+        }
+    }
+    printf("  r3df texgen: %ld lookups, %ld mapping changes, %u textures not hashed again with the counts, %u without; %ld wrong;"
+        " frames asked for again: %ld the same, %ld not, %ld of the answers wrong\n",
+        lookups, changes, knownIn, r3df_st.texKnown - known0 - knownIn, wrong, sames, notSames, stale);
+    CHECK(wrong == 0 && stale == 0);
+    CHECK(knownIn > 5000 && sames > 100 && notSames > 30);
+    r3df_invalidate();
+    if (opened) r3df_close();
+}
+
 static void kernels(void) {
     for (int i = 0; i < 64 * 64; i++) { t8[i] = (uint8_t)rnd(); t16[i] = (uint16_t)(rnd() & 1023); }
     int runs = 0;
@@ -3290,6 +3375,7 @@ void suite_run(void) {
         trim_tests();
         vcol_tests();
         spl_tests();
+        texgen_tests();
 #if defined(__arm__)
         pal_q_tests();
         sides_tests();

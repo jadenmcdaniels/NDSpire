@@ -2886,7 +2886,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
     if (d3 & R3DF_BIT(5)) {
         for (int i = 0; i < 8; i++) edge6[i] = R3DF_BIT(26) | rgba5to6((0x1Fu << 15) | c->edgeColor[i]);
     }
-    r3df_tex_frame_begin(c->out);
+    r3df_tex_frame_open(c);
     int resetAt = -1;
     const int fuse = R3DF_CUT_SCAN | R3DF_CUT_FUSE;
     if (direct && !firstLine && !nds_r3d_watch && (r3df_cuts & fuse & df) == fuse &&
@@ -3134,9 +3134,9 @@ void r3df_stats_print(void) {
         smallVisits, smallLines, smallDraw);
 #endif
     fprintf(stderr, "r3df-tex lookups=%u hits=%u decodes=%u mismatch=%u overflow256=%u uncached=%u resets=%u hashed=%u decoded=%u"
-        " arena_peak=%u arena=%u mid_tex_change=%u mid_map_change=%u\n", s->texLookups, s->texHits, s->texDecodes,
+        " arena_peak=%u arena=%u mid_tex_change=%u mid_map_change=%u known=%u known_wrong=%u\n", s->texLookups, s->texHits, s->texDecodes,
         s->texMismatch, s->texOverflow, s->texUncached, s->texResets, s->texBytesHashed, s->texBytesDecoded,
-        s->arenaPeak, s->arenaSize, s->midTexChange, s->midMapChange);
+        s->arenaPeak, s->arenaSize, s->midTexChange, s->midMapChange, s->texKnown, s->texKnownWrong);
     fprintf(stderr, "r3df-walk bands=%u segs=%u lines shared=%u direct=%u persp=%u linear=%u drawspan=%u cross=%u none=%u\n", s->wkBands,
         s->wkSegs, s->wkLines[0], s->wkLines[1], s->wkLines[2], s->wkLines[3], s->wkLines[4], s->wkLines[5], s->wkLines[6]);
     fprintf(stderr, "r3df-walk2 lines direct=%u persp=%u linear=%u none=%u back: polygon=%u line=%u segment lines: asm=%u c=%u\n",

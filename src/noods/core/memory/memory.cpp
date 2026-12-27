@@ -681,7 +681,7 @@ static inline bool vramOutsideTcm(const Cp15 &cp15) {
 }
 
 // Same-binary ablation for headless speed tests (vramfast=0).
-extern "C" { int nds_vram_fast = 1; }
+extern "C" { int nds_vram_fast = 1; uint32_t nds_vram_gen[9]; } // (_gen: VRAMCNT changes by bank, memory.h)
 
 // A-D each own eight exclusive LCDC slots. Only these slots and one texture
 // binding can change on an LCDC <-> texture transition. Highest bank wins.
@@ -2390,7 +2390,7 @@ void Memory::writeVramCnt(int index, uint8_t value) {
     if (newv == (oldv & masks[index])) return;
     if (g2dDue) g2dFlushAll(core, G2D_FL_MAP);
     uint8_t m = vramCnt2dMask(index, oldv) | vramCnt2dMask(index, newv);
-    vramCnt[index] = newv;
+    vramCnt[index] = newv; nds_vram_gen[index]++;
     uint8_t from = oldv & 0x87, to = newv & 0x87;
     if (nds_vram_fast && index < 4 && vramSlotsValid && !core->gbaMode &&
         ((from == 0x80 && to == 0x83) || (from == 0x83 && to == 0x80)) && vramOutsideTcm(core->cp15))
