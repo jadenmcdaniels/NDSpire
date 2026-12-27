@@ -22,17 +22,36 @@ _Static_assert(offsetof(r3df_kspan, R) == 24 && offsetof(r3df_kspan, G) == 28 &&
     offsetof(r3df_kspan, color) == 136 && offsetof(r3df_kspan, dsh) == 164 && offsetof(r3df_kspan, polyId) == 156 && offsetof(r3df_kspan, fogBit) == 160 &&
     sizeof(item) == 12, "r3df_vc_*_arm's and r3df_p2b_trans_arm's offsets (r3df_arm.S)");
 
+void r3df_edges_t(const r3df_kspan *k, int cnt), r3df_edges_o(const r3df_kspan *k, int cnt);
+_Static_assert(offsetof(r3df_kspan, S) == 0 && offsetof(r3df_kspan, T) == 4 && offsetof(r3df_kspan, dS) == 8 && offsetof(r3df_kspan, dT) == 12 &&
+    offsetof(r3df_kspan, D) == 16 && offsetof(r3df_kspan, dD) == 20 && offsetof(r3df_kspan, q) == 48 && offsetof(r3df_kspan, r) == 52 &&
+    offsetof(r3df_kspan, den) == 56 && offsetof(r3df_kspan, c) == 60 && offsetof(r3df_kspan, dden) == 64 && offsetof(r3df_kspan, m) == 68 &&
+    offsetof(r3df_kspan, n) == 72 && offsetof(r3df_kspan, dp) == 76 && offsetof(r3df_kspan, tex8) == 84 && offsetof(r3df_kspan, tex16) == 88 &&
+    offsetof(r3df_kspan, lut) == 96 && offsetof(r3df_kspan, maskS) == 100 && offsetof(r3df_kspan, maskT) == 104 && offsetof(r3df_kspan, shT) == 108 &&
+    offsetof(r3df_kspan, attr) == 140 && offsetof(r3df_kspan, attrI) == 144 && offsetof(r3df_kspan, dsh) == 164 && offsetof(r3df_kspan, dlsh) == 168 &&
+    offsetof(r3df_kspan, flags) == 172 && offsetof(r3df_kspan, onlyTrans) == 176 && R3DF_KF_NOEND == 0x200000,
+    "r3df_spl_arm.S's offsets and flag");
+
 static int32_t vcU[257];
 
-/* the edge bit on the edge pixels written opaque (k2_body's rule for translucent classes: they hold the item's depth and
- * are not translucent); the items are in pixel order, so only runs at both ends are edge pixels */
-__attribute__((noinline, section(".palext"))) static void vcol_edges(const r3df_kspan *k, int cnt) {
+/* the edge bit on the edge pixels written opaque; the items are in pixel order, so only runs at both ends are edge pixels.
+ * _t: k2_body's rule for translucent classes: they hold the item's depth and are not translucent. _o (r3df_spl_arm.S):
+ * every item was written */
+__attribute__((noinline, section(".palext"))) void r3df_edges_t(const r3df_kspan *k, int cnt) {
     const int n = (int)k->n, e0 = k->e0 < 0 ? 0 : k->e0 > n ? n : k->e0, e1 = k->e1 < 0 ? 0 : k->e1 > n ? n : k->e1;
     const int32_t *const p0 = k->dp + e0, *const p1 = k->dp + e1;
     const int32_t attr = (int32_t)k->attr;
     const item *const l = r3df_k2list;
     for (int j = 0; j < cnt && l[j].p < p0; j++) if (*l[j].p == l[j].d && !(l[j].p[256] & 0x1000)) l[j].p[256] = attr;
     for (int j = cnt - 1; j >= 0 && l[j].p >= p1; j--) if (*l[j].p == l[j].d && !(l[j].p[256] & 0x1000)) l[j].p[256] = attr;
+}
+__attribute__((noinline, section(".palext"))) void r3df_edges_o(const r3df_kspan *k, int cnt) {
+    const int n = (int)k->n, e0 = k->e0 < 0 ? 0 : k->e0 > n ? n : k->e0, e1 = k->e1 < 0 ? 0 : k->e1 > n ? n : k->e1;
+    const int32_t *const p0 = k->dp + e0, *const p1 = k->dp + e1;
+    const int32_t attr = (int32_t)k->attr;
+    const item *const l = r3df_k2list;
+    for (int j = 0; j < cnt && l[j].p < p0; j++) l[j].p[256] = attr;
+    for (int j = cnt - 1; j >= 0 && l[j].p >= p1; j--) l[j].p[256] = attr;
 }
 
 __attribute__((noinline, section(".palext"))) void r3df_k_vcol_w(r3df_kspan *k) {
@@ -61,7 +80,7 @@ __attribute__((noinline, section(".palext"))) void r3df_k_vcol_w(r3df_kspan *k) 
     k->color = 0xFFFFFFu; /* (it is in the texels) */
     ((F & R3DF_KF_NEWD) ? r3df_p2b_transnd_arm : r3df_p2b_trans_arm)(k, l, cnt);
     k->color = color;
-    if (k->attr != k->attrI) vcol_edges(k, cnt);
+    if (k->attr != k->attrI) r3df_edges_t(k, cnt);
 }
 #else
 void r3df_k_vcol_w(r3df_kspan *k) { r3df_k_generic(k); }

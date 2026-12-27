@@ -451,6 +451,81 @@ static void trim_tests(void) {
     CHECK(bad == 0);
 }
 
+/* EXP-0118: the other textured classes' W spans (r3df_spl_arm.S: the depth test and the texels in one loop) against
+ * kern_body, bit for bit: every class, index width, depth shift (0, 4, 8 and wShift -4), mirrored and clamped axes, texture
+ * sizes, alpha-0 texels, hidden ends, edge ranges, 1 to 255 pixels wide; and spans it must leave to the two-pass kernel
+ * (an end state wanted, a factor that is not the depth's, fractions below 1/4096, a depth shift of 16, onlyTrans). It never
+ * writes the factor's increment (m), which the two-pass kernels do: that tells which path ran */
+static void spl_tests(void) {
+    long runs = 0, bad = 0, own = 0, taken = 0, left = 0, narrow[5] = { 0 };
+    for (int i = 0; i < 64 * 64; i++) { t8[i] = (uint8_t)rnd(); t16[i] = (uint16_t)(rnd() & 1023); }
+    for (int rep = 0; rep < 40000; rep++) {
+        const int kb = rr(R3DF_KB_MOD, R3DF_KB_TRANS_ND), w16 = rnd() & 1, fl = rnd() % 3 == 0, trans = kb >= R3DF_KB_TRANS;
+        const uint32_t F = r3df_ktab_flags[kb] | (fl ? R3DF_KF_FLIP : 0) | (w16 ? R3DF_KF_TEX16 : R3DF_KF_TEX8) | R3DF_KF_PERSP | R3DF_KF_WBUF | R3DF_KF_NOEND;
+        for (int i = 0; i < 1024; i++) if (!(rep & 255) || (i & 63) == (rep & 63))
+            lutk[i] = (rnd() & 0x3FFFF) | (rnd() % 3 == 0 ? 0u : !trans ? 0x3Fu : rnd() & 0x3F) << 18;
+        for (int i = 0; i < 1024; i++) if (!trans && (lutk[i] & 0xFC0000)) lutk[i] |= 0xFC0000;
+        r3df_kspan ka, kc, k0s;
+        do rand_span(&k0s, 2, F); while (rnd() % 4 && k0s.n > 40);
+        if (rnd() % 3 == 0 && k0s.n > 4) { k0s.n = (uint32_t)rr(1, 4); k0s.e0 = rr(0, (int)k0s.n); k0s.e1 = rr(k0s.e0, (int)k0s.n); }
+        const int32_t w0 = (int32_t)(k0s.c + k0s.q * k0s.dden) >> 8;
+        k0s.D = (uint32_t)w0 << 8; k0s.dD = (uint32_t)(-k0s.dden);
+        k0s.flags = F; k0s.onlyTrans = 0;
+        if (!trans) k0s.color |= 0x3Fu << 18;
+        shift12(&k0s);
+        if (rnd() & 1) k0s.attrI = k0s.attr;
+        const int lS = rr(0, 6), lT = rr(0, 6);
+        k0s.maskS = (1u << lS) - 1; k0s.maskT = (1u << lT) - 1; k0s.shT = (uint32_t)lS;
+        if (k0s.fbS) k0s.fbS = 1 << lS;
+        if (k0s.fbT) k0s.fbT = 1 << lT;
+        if (!k0s.loS) k0s.hiS = (int32_t)k0s.maskS;
+        if (!k0s.loT) k0s.hiT = (int32_t)k0s.maskT;
+        if (fl && (rnd() & 1)) { k0s.dS >>= 6; k0s.dT >>= 6; k0s.dS &= ~15; k0s.dT &= ~15; } /* (crosses no texture edge) */
+        const int why = rnd() % 16;
+        int mine = !fl;
+        if (why == 0) { k0s.flags &= ~R3DF_KF_NOEND; mine = 0; }
+        else if (why == 1) { k0s.dD += 1; mine = 0; }
+        else if (why == 2) { k0s.S += rr(1, 15); mine = 0; }
+        else if (why == 3) { k0s.dS += rr(1, 15); mine = 0; }
+        else if (why == 4) { k0s.onlyTrans = 1; mine = 0; }
+        else if (why == 5) { k0s.dsh = 16; k0s.dlsh = 0; mine = 0; }
+        else if (why == 6) { k0s.dsh = 8; k0s.dlsh = 12; mine = 0; }
+        if (trans && w16) mine = 0; /* (no loop: the two-pass kernels) */
+        const int n = (int)k0s.n, x0 = rr(0, 256 - n), sr = (int)k0s.dsh - 8, far = rnd() & 1, w1 = w0 + (int)k0s.dD;
+        const int32_t lo = (w0 < w1 ? w0 : w1) >> sr << k0s.dlsh, hi = (((w0 > w1 ? w0 : w1) >> sr) + 1) << k0s.dlsh;
+        const int a = rnd() & 1 ? 0 : rr(0, n), b = rnd() & 1 ? 0 : rr(0, n);
+        narrow[n < 5 ? n - 1 : 4]++;
+        for (int i = 0; i < 256; i++) {
+            const int x = i - x0;
+            lb_a[i] = (rnd() & 0x3FFFF) | (rnd() % 4 ? 0x3Fu : rnd() & 0x3F) << 18 | 0x4000000;
+            if (rnd() % 8 == 0) lb_a[i] &= ~0xFC0000u;
+            lb_a[256 + i] = (uint32_t)(x < a || x >= n - b ? lo - (rnd() & 1 ? rr(0, lo) : 0) : far ? 0xFFFFFFF : rr(lo, hi));
+            lb_a[512 + i] = (rnd() & 0x37FFF) & ~(rnd() & 1 ? 0x1000u : 0);
+            if (rnd() % 4 == 0) lb_a[512 + i] = (lb_a[512 + i] & ~0xFC0u) | 0x1000 | k0s.polyId << 6;
+        }
+        memcpy(lb_b, lb_a, sizeof lb_a);
+        ka = kc = k0s;
+        ka.dp = (int32_t *)lb_a + 256 + x0; ka.st = st_a + x0;
+        kc.dp = (int32_t *)lb_b + 256 + x0; kc.st = st_b + x0;
+        pick_co(&ka, &kc, x0);
+        r3df_ktab[kb][w16][2][fl](&ka);
+        r3df_ktab_ref[kb][w16][2][fl](&kc);
+        const int same = !memcmp(lb_a, lb_b, sizeof lb_a) && CB_SAME &&
+            ((k0s.flags & R3DF_KF_NOEND) || (ka.q == kc.q && ka.r == kc.r && ka.den == kc.den && ka.c == kc.c && ka.S == kc.S && ka.T == kc.T));
+        if (!same && bad++ < 6)
+            printf("  r3df spl: class %d w16 %d flip %d n %d dsh %u dlsh %u e %d %d why %d: differs\n", kb, w16, fl, n, k0s.dsh, k0s.dlsh, k0s.e0, k0s.e1, why);
+        runs++;
+        if (mine) { own++; taken += ka.m == k0s.m; }
+        else left++;
+    }
+    printf("  r3df spl: %ld W spans of the classes with colours (1 pixel %ld, 2 %ld, 3 %ld, 4 %ld, wider %ld), %ld for the one loop (%ld took it), %ld others; %ld differ\n",
+        runs, narrow[0], narrow[1], narrow[2], narrow[3], narrow[4], own, taken, left, bad);
+    CHECK(bad == 0);
+#if defined(__arm__)
+    CHECK(own > 10000 && own == taken);
+#endif
+}
+
 #if defined(__arm__)
 /* EXP-0118: the palette rows' perspective factors (r3df_pal_q) against the division, every width with W pairs from equal
  * to 1:32767, a byte a pixel and nothing after the last one */
@@ -3214,6 +3289,7 @@ void suite_run(void) {
         kernels();
         trim_tests();
         vcol_tests();
+        spl_tests();
 #if defined(__arm__)
         pal_q_tests();
         sides_tests();

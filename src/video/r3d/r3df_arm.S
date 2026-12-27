@@ -187,6 +187,7 @@
 @ depth (r12) is at one of its ends, as 0 <= q <= 256.
 @ The factor of pixel k0 of a span is 256 w0 k0 / den, so both numerators here are multiples of 256, and w0 k0 <= den.
     .section .palext,"ax",%progbits
+    .global r3df_p1_trim_arm
     .type r3df_p1_trim_arm, %function
     .balign 32
 r3df_p1_trim_arm:

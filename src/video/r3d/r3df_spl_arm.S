@@ -1,0 +1,311 @@
+@ r3df_spl_arm.S (EXP-0118): the perspective W-buffered spans of the textured classes that are not white, ARMv5TE, ARM
+@ state, aligned accesses only. The two-pass kernels (r3df_span.c k2_body) went over such a span three times: the factor
+@ and the depth test into a list of {u, p, d} (r3df_p1_w<ws>_arm), the texels into the list (r3df_p2a_*), the colours
+@ (r3df_p2b_*). Here the first two are one loop, with S, T and the depth stepped along the factor as in r3df_spw_arm.S,
+@ and a pixel whose texel has alpha 0 is not in the list at all (two thirds of the listed pixels of zeldaph's translucent
+@ polygons).
+@
+@ void r3df_s_<mod|gour>_<8|16>w(r3df_kspan *k), r3df_s_<trans|transnd>_8w: a span that is not as below goes to the
+@ two-pass kernel r3df_k_<class>_<8|16>w: R3DF_KF_NOEND (nobody reads the span's end state), dden == -dD, dsh 8 with dlsh
+@ 0, 4 or 8, or dsh 12 with dlsh 0; not onlyTrans; S and dS multiples of 16 (every perspective span's: s << 12, ds << 4).
+@
+@ Loop registers: r0 dp (post-incremented), r1 the pixels left less one << 17 | maskS (<< 1 for 16-bit indices), r2 rem,
+@ r3 den, r4 delta, r5 dW (= -dden), r6 m dW, r7 Dacc, r8 Sacc << 5 | u, r9 m dS', r10 Tsc, r11 m dTsc, r12 / lr scratch.
+@ S << 5 keeps the 11 texel bits of S (maskS has 10 at most) and has nine 0 bits below, room for u (0 .. 256): dS' is
+@ (dS << 5) + 1.
+@ Frame: 0 maskT << shT (<< 1 for 16-bit indices), 4 tex, 8 lut, 12 the list's end, 16 dS', 20 dTsc, 24 the return,
+@ 28 the loop, 32 -, 36 k, 40 dW (the last two as in P1W's frame, r3df_arm.S: r3df_p1_trim_arm wants them).
+
+    .syntax unified
+    .arm
+
+    .equ K_S, 0
+    .equ K_DS, 8
+    .equ K_DT, 12
+    .equ K_D, 16
+    .equ K_DD, 20
+    .equ K_Q, 48
+    .equ K_DDEN, 64
+    .equ K_N, 72
+    .equ K_DP, 76
+    .equ K_TEX8, 84
+    .equ K_TEX16, 88
+    .equ K_LUT, 96
+    .equ K_MASKS, 100
+    .equ K_MASKT, 104
+    .equ K_SHT, 108
+    .equ K_ATTR, 140
+    .equ K_ATTRI, 144
+    .equ K_DSH, 164
+    .equ K_DLSH, 168
+    .equ K_FLAGS, 172
+    .equ K_ONLYTRANS, 176
+    .equ KF_NOEND, 0x200000
+    .equ ONE, 1 << 17               @ one pixel in r1
+
+    .section .palext,"ax",%progbits
+
+    @ the W depth: (Dacc >> 8) << ws, or Dacc >> 12 for ws -4
+    .macro SPLDEPTH rd, ws
+    .if \ws == 8
+    bic     \rd, r7, #0xFF
+    .elseif \ws < 0
+    mov     \rd, r7, asr #(8 - (\ws))
+    .else
+    mov     \rd, r7, asr #8
+    .if \ws
+    mov     \rd, \rd, lsl #\ws
+    .endif
+    .endif
+    .endm
+
+    @ the loop, entered at \name. tr 0: the depth is written, items {u, p, texel}; 1: items {texel, p, d}
+    .macro SPLLOOP name, w16, ws, tr
+    .balign 32
+4:  sub     r3, r3, r5              @ den += dden
+    add     r2, r2, r4              @ rem += delta
+    add     r4, r4, r6, lsl #1      @ delta -= 2 m dden
+    add     r7, r7, r6              @ Dacc += m dW
+    add     r8, r8, r9              @ Sacc += m dS'
+    add     r10, r10, r11           @ Tsc += m dTsc
+    cmp     r2, r3                  @ unsigned: rem >= den, or rem < 0
+    bhs     5f
+\name:
+1:  ldr     r12, [r0], #4           @ the old depth
+    SPLDEPTH lr, \ws
+    cmp     r12, lr
+    ble     3f
+    ldmia   sp, {r12, lr}           @ maskTsh, tex
+    and     r12, r12, r10, lsr #(16 - \w16)
+    add     lr, lr, r12
+    and     r12, r1, r8, lsr #(21 - \w16) @ (r1's low bits: maskS)
+    .if \w16
+    ldrh    r12, [lr, r12]
+    .else
+    ldrb    r12, [lr, r12]
+    .endif
+    ldr     lr, [sp, #8]            @ lut
+    ldr     r12, [lr, r12, lsl #2]
+    .if \tr
+    ldr     lr, [sp, #12]
+    tst     r12, #0xFC0000
+    beq     3f                      @ alpha 0: not drawn
+    subs    r1, r1, #ONE
+    str     r12, [lr], #12
+    sub     r12, r0, #4
+    str     r12, [lr, #-8]
+    SPLDEPTH r12, \ws
+    str     r12, [lr, #-4]
+    str     lr, [sp, #12]
+    .else
+    SPLDEPTH lr, \ws
+    tst     r12, #0xFC0000
+    beq     3f
+    str     lr, [r0, #-4]
+    ldr     lr, [sp, #12]
+    subs    r1, r1, #ONE            @ (in the load's delay)
+    str     r12, [lr, #8]
+    mov     r12, r8, lsl #23
+    mov     r12, r12, lsr #23
+    str     r12, [lr], #12          @ u
+    sub     r12, r0, #4
+    str     r12, [lr, #-8]
+    str     lr, [sp, #12]
+    .endif
+    bpl     4b
+    ldr     pc, [sp, #24]
+3:  subs    r1, r1, #ONE
+    bpl     4b
+    ldr     pc, [sp, #24]
+    @ corrections of the factor by one (r3df_spw_arm.S SPWLOOP)
+5:  ldr     r12, [sp, #16]          @ dS'
+    ldr     lr, [sp, #20]           @ dTsc
+    cmp     r2, #0
+    blt     6f
+51: sub     r2, r2, r3              @ rem -= den
+    add     r4, r4, r5              @ delta -= dden
+    add     r7, r7, r5
+    add     r8, r8, r12
+    add     r10, r10, lr
+    cmp     r2, r3
+    bge     52f
+    add     lr, r2, r4
+    add     lr, lr, r5
+    cmp     lr, r3                  @ rem + delta >= den + dden: the next pixel's, too
+    blt     1b
+    ldr     lr, [sp, #20]
+52: sub     r4, r4, r3              @ m + 1: delta -= den + dden
+    add     r4, r4, r5
+    add     r6, r6, r5
+    add     r9, r9, r12
+    add     r11, r11, lr
+    cmp     r2, r3
+    bge     51b
+    b       1b
+6:  adds    r2, r2, r3              @ rem += den
+    sub     r4, r4, r5              @ delta += dden
+    sub     r7, r7, r5
+    sub     r8, r8, r12
+    sub     r10, r10, lr
+    bmi     62f
+    adds    lr, r2, r4              @ rem + delta < 0: the next pixel's, too
+    bpl     1b
+    ldr     lr, [sp, #20]
+62: add     r4, r4, r3              @ m - 1: delta += den + dden
+    sub     r4, r4, r5
+    sub     r6, r6, r5
+    sub     r9, r9, r12
+    sub     r11, r11, lr
+    cmp     r2, #0
+    blt     6b
+    b       1b
+    .endm
+
+    @ the set-up: r0 k, r2 dW, r3 the entry's {loop, return} for the depth shift. The hidden ends are taken off first
+    @ (r3df_p1_trim_arm: r1 and r2 the pixels left and k's factor; with none left it returns from here)
+    .macro SPLSETUP w16
+    .balign 32
+.Lsplset\w16:
+    push    {r4-r11, lr}
+    push    {r0, r2}
+    ldr     r1, [r0, #K_N]
+    ldr     r2, [r0, #K_DP]
+    mov     r11, r3
+    cmp     r1, #16
+    blhs    r3df_p1_trim_arm
+    ldmia   r11, {r3, r4}
+    sub     sp, sp, #36
+    ldr     lr, [r0, #K_SHT]
+    str     r4, [sp, #24]           @ the return
+    str     r3, [sp, #28]           @ the loop
+    ldr     r12, [r0, #K_MASKS]
+    ldr     r4, [r0, #K_MASKT]
+    .if \w16
+    ldr     r5, [r0, #K_TEX16]
+    mov     r12, r12, lsl #1
+    mov     r4, r4, lsl #1
+    .else
+    ldr     r5, [r0, #K_TEX8]
+    .endif
+    ldr     r9, [r0, #K_DS]
+    ldr     r11, [r0, #K_DT]
+    ldr     r6, [r0, #K_LUT]
+    ldr     r7, 1f
+    mov     r4, r4, lsl lr
+    mov     r9, r9, lsl #5
+    mov     r11, r11, lsl lr        @ dTsc
+    add     r9, r9, #1              @ dS'
+    stmia   sp, {r4-r7, r9, r11}
+    sub     r12, r12, #ONE
+    add     r1, r12, r1, lsl #17    @ maskS and the pixels less one
+    ldmia   r0, {r8, r10}           @ S T
+    add     r12, r0, #K_Q
+    mov     r8, r8, lsl #5
+    mov     r10, r10, lsl lr
+    ldr     lr, [r0, #K_D]
+    ldmia   r12, {r3-r7, r12}       @ q r den c dden m
+    mov     r0, r2                  @ dp
+    mla     r8, r9, r3, r8          @ Sacc
+    mla     r10, r11, r3, r10       @ Tsc
+    rsb     r7, r7, #0              @ dW
+    mla     lr, r7, r3, lr          @ Dacc
+    mul     r9, r12, r9             @ m dS'
+    mul     r11, r12, r11           @ m dTsc
+    mov     r2, r4                  @ rem
+    mov     r3, r5                  @ den
+    mul     r4, r12, r5
+    mov     r5, r7
+    mov     r7, lr
+    sub     r4, r6, r4
+    mul     r6, r12, r5             @ m dW
+    add     r4, r4, r6              @ delta = c - m den - m dden
+    ldr     pc, [sp, #28]
+1:  .word   r3df_k2list
+    .endm
+
+    SPLSETUP 0
+    SPLSETUP 1
+
+    @ the entry: the checks, then the set-up with the loop of the depth shift; after the loop the colours (r3df_p2b_*)
+    @ and, where the span has edge pixels, their attribute (r3df_vcol.c)
+    .macro SPLENTRY name, w16, tr, p2b, edges, fallback
+    .global \name
+    .type \name, %function
+    .balign 32
+\name:
+    ldr     r12, [r0, #K_FLAGS]
+    ldr     r2, [r0, #K_DD]
+    ldr     r3, [r0, #K_DDEN]
+    tst     r12, #KF_NOEND
+    beq     90f
+    cmn     r2, r3                  @ dden == -dD
+    bne     90f
+    ldr     r1, [r0, #K_DSH]
+    ldr     r3, [r0, #K_DLSH]
+    ldr     r12, [r0, #K_ONLYTRANS]
+    sub     r1, r1, #8
+    add     r1, r3, r1, lsl #2      @ dlsh (dsh 8), or 16 (dsh 12)
+    cmp     r1, #16
+    bhi     90f
+    cmp     r12, #0
+    ldr     r3, [r0, #K_S]
+    ldr     r12, [r0, #K_DS]
+    bne     90f
+    tst     r1, #3
+    orr     r12, r12, r3
+    tsteq   r12, #15
+    bne     90f
+    adr     r3, 93f
+    ldr     r12, [r3, r1, lsl #1]!
+    cmp     r12, #0                 @ (dlsh 12: no loop)
+    bne     .Lsplset\w16
+90: b       \fallback
+98: ldr     r0, [sp, #36]
+    ldr     r2, [sp, #12]
+    ldr     r1, 91f
+    add     sp, sp, #44
+    subs    r2, r2, r1
+    popeq   {r4-r11, pc}
+    ldr     r3, 92f
+    mov     r2, r2, lsr #2
+    ldr     r4, [r0, #K_ATTR]
+    ldr     r5, [r0, #K_ATTRI]
+    mul     r2, r3, r2              @ the items (12 bytes each)
+    cmp     r4, r5
+    popeq   {r4-r11, lr}
+    beq     \p2b
+    mov     r4, r0
+    mov     r5, r2
+    bl      \p2b
+    mov     r0, r4
+    mov     r1, r5
+    pop     {r4-r11, lr}
+    b       \edges
+    .balign 4
+91: .word   r3df_k2list
+92: .word   0xAAAAAAAB              @ 1 / 3
+93: .word   .Lspl\w16\()\tr\()_0, 98b, .Lspl\w16\()\tr\()_4, 98b, .Lspl\w16\()\tr\()_8, 98b, 0, 0, .Lspl\w16\()\tr\()_12, 98b
+    .size \name, . - \name
+    .endm
+
+    SPLENTRY r3df_s_gour_8w, 0, 0, r3df_p2b_gour_arm, r3df_edges_o, r3df_k_gour_8w
+    SPLENTRY r3df_s_gour_16w, 1, 0, r3df_p2b_gour_arm, r3df_edges_o, r3df_k_gour_16w
+    SPLENTRY r3df_s_mod_8w, 0, 0, r3df_p2b_mod_arm, r3df_edges_o, r3df_k_mod_8w
+    SPLENTRY r3df_s_mod_16w, 1, 0, r3df_p2b_mod_arm, r3df_edges_o, r3df_k_mod_16w
+    SPLENTRY r3df_s_trans_8w, 0, 1, r3df_p2b_trans_arm, r3df_edges_t, r3df_k_trans_8w
+    SPLENTRY r3df_s_transnd_8w, 0, 1, r3df_p2b_transnd_arm, r3df_edges_t, r3df_k_transnd_8w
+
+    SPLLOOP .Lspl00_0, 0, 0, 0
+    SPLLOOP .Lspl00_4, 0, 4, 0
+    SPLLOOP .Lspl00_8, 0, 8, 0
+    SPLLOOP .Lspl00_12, 0, -4, 0
+    SPLLOOP .Lspl10_0, 1, 0, 0
+    SPLLOOP .Lspl10_4, 1, 4, 0
+    SPLLOOP .Lspl10_8, 1, 8, 0
+    SPLLOOP .Lspl10_12, 1, -4, 0
+    SPLLOOP .Lspl01_0, 0, 0, 1
+    SPLLOOP .Lspl01_4, 0, 4, 1
+    SPLLOOP .Lspl01_8, 0, 8, 1
+    SPLLOOP .Lspl01_12, 0, -4, 1
+
+    .section .note.GNU-stack,"",%progbits

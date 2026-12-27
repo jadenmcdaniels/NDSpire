@@ -142,13 +142,27 @@ void r3df_k_vcol_w(r3df_kspan *k);          /* r3df_vcol.c: perspective spans of
     r3df_k_##c##_16p(r3df_kspan *), r3df_k_##c##_16p_f(r3df_kspan *), r3df_u_##c##_16p_f(r3df_kspan *), \
     r3df_k_##c##_16w(r3df_kspan *), r3df_k_##c##_16w_f(r3df_kspan *), r3df_u_##c##_16w_f(r3df_kspan *);
 R3DF_KNAMES1(white) R3DF_KNAMES1(mod) R3DF_KNAMES1(gour) R3DF_KNAMES1(trans) R3DF_KNAMES1(transnd)
-#define KROW2(k, u) { { { k##_8l, k##_8l_f }, { k##_8p, u##_8p_f }, { k##_8w, u##_8w_f } }, \
-                      { { k##_16l, k##_16l_f }, { k##_16p, u##_16p_f }, { k##_16w, u##_16w_f } } }
+#define KROW2(k, u, s) { { { k##_8l, k##_8l_f }, { k##_8p, u##_8p_f }, { s##_8w, u##_8w_f } }, \
+                         { { k##_16l, k##_16l_f }, { k##_16p, u##_16p_f }, { s##_16w, u##_16w_f } } }
 /* the white class's perspective W spans without flip: r3df_spw_arm.S on ARM, spw_ok's choice in C elsewhere */
 #if defined(__arm__)
 #define r3df_kw_white_8w r3df_spw_white8_arm
 #define r3df_kw_white_16w r3df_spw_white16_arm
 #endif
+/* the other textured classes' (r3df_spl_arm.S; the two-pass kernels elsewhere) */
+#if defined(__arm__)
+void r3df_s_mod_8w(r3df_kspan *k), r3df_s_mod_16w(r3df_kspan *k), r3df_s_gour_8w(r3df_kspan *k), r3df_s_gour_16w(r3df_kspan *k);
+void r3df_s_trans_8w(r3df_kspan *k), r3df_s_transnd_8w(r3df_kspan *k);
+#else
+#define r3df_s_mod_8w r3df_k_mod_8w
+#define r3df_s_mod_16w r3df_k_mod_16w
+#define r3df_s_gour_8w r3df_k_gour_8w
+#define r3df_s_gour_16w r3df_k_gour_16w
+#define r3df_s_trans_8w r3df_k_trans_8w
+#define r3df_s_transnd_8w r3df_k_transnd_8w
+#endif
+#define r3df_s_trans_16w r3df_k_trans_16w
+#define r3df_s_transnd_16w r3df_k_transnd_16w
 void r3df_kw_white_8w(r3df_kspan *k);
 void r3df_kw_white_16w(r3df_kspan *k);
 int r3df_unflip(r3df_kspan *k, int32_t u1);

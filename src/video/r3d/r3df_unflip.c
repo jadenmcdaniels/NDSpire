@@ -6,7 +6,8 @@
  * between those at the two ends. When both ends are in the same period of a mirrored axis, or on the same side of a
  * clamped one, the whole span is a plain span of other constants, exactly:
  *   an even period, or inside a clamped texture:  S(u) as it is (the plain kernel's mask takes the period off);
- *   an odd period:   the texel is ~(S(u) >> 16), which is (~S(u)) >> 16 = ((~S) + (-dS) u) >> 16;
+ *   an odd period:   the texel is ~(S(u) >> 16), which is (~S(u)) >> 16 = ((~S) + (-dS) u) >> 16 (with S and dS
+ *                    multiples of 16, as every walker's, also with ~S's low four bits cleared);
  *   below / above a clamped texture:  texel 0 / size - 1 all along (dS 0).
  * Anything else (a span that crosses an edge) keeps the flip kernel.
  *
@@ -35,7 +36,7 @@ R3DF_INLINE int unflip_axis(int32_t *v, int32_t *d, int32_t u1, int32_t lo, uint
     if (lo) { /* (INT32_MIN: the axis repeats; fb: its size when it is mirrored, else 0) */
         if (!fb) return 1;
         if ((a ^ b) & ~mask) return 0;
-        if (a & fb) { *v = ~v0; *d = -*d; }
+        if (a & fb) { *v = (v0 | *d) & 15 ? ~v0 : ~v0 & ~15; *d = -*d; } /* (the fraction's low four bits stay 0: r3df_spl_arm.S) */
         return 1;
     }
     if (!((a | b) & ~mask)) return 1;
@@ -70,14 +71,14 @@ UF_FN static void unflip_end(r3df_kspan *k, r3df_kernel_fn plain, r3df_kernel_fn
         else if (r3df_unflip(k, u1)) plain(k); \
         else flip(k); \
     }
-/* (the white class's W spans have a single-pass kernel, r3df_kw_white_*; the others are the two-pass ones) */
+/* (the W spans' plain kernels: the white class's single-pass one, r3df_kw_white_*, and the others' r3df_s_*) */
 #define UF(cls, w) \
     UF1(r3df_u_##cls##_8p_f, r3df_k_##cls##_8p, r3df_k_##cls##_8p_f) \
     UF1(r3df_u_##cls##_8w_f, w##_8w, r3df_k_##cls##_8w_f) \
     UF1(r3df_u_##cls##_16p_f, r3df_k_##cls##_16p, r3df_k_##cls##_16p_f) \
     UF1(r3df_u_##cls##_16w_f, w##_16w, r3df_k_##cls##_16w_f)
 UF(white, r3df_kw_white)
-UF(mod, r3df_k_mod)
-UF(gour, r3df_k_gour)
-UF(trans, r3df_k_trans)
-UF(transnd, r3df_k_transnd)
+UF(mod, r3df_s_mod)
+UF(gour, r3df_s_gour)
+UF(trans, r3df_s_trans)
+UF(transnd, r3df_s_transnd)

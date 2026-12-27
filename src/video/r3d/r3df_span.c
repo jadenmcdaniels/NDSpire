@@ -638,7 +638,7 @@ void r3df_kw_white_16w(r3df_kspan *k) { if (spw_ok(k)) r3df_spw_white_c(k, 1); e
 #define KROWW { { { r3df_k_white_8l, r3df_k_white_8l_f }, { r3df_k_white_8p, r3df_u_white_8p_f }, \
                   { r3df_kw_white_8w, r3df_u_white_8w_f } }, { { r3df_k_white_16l, r3df_k_white_16l_f }, \
                   { r3df_k_white_16p, r3df_u_white_16p_f }, { r3df_kw_white_16w, r3df_u_white_16w_f } } }
-#define KROWU(c) KROW2(r3df_k_##c, r3df_u_##c)
+#define KROWU(c) KROW2(r3df_k_##c, r3df_u_##c, r3df_s_##c)
 const r3df_kernel_fn r3df_ktab[R3DF_KB_COUNT][2][3][2] = {
     KROWW, KROWU(mod), KROWU(gour), KROWU(trans), KROWU(transnd) };
 const r3df_kernel_fn r3df_ktab_ref[R3DF_KB_COUNT][2][3][2] = {
