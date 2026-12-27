@@ -20,13 +20,13 @@
  *     frame's uniform word as the clear plane has no fog bit;
  *   - any other clear plane with such fog: the fog pass reads every attribute word (bits 16 and 17, as the edge pass;
  *     fog can make a translucent pixel over nothing opaque, and the line is then called 2, not 3: only less is known);
- *   - any other clear plane without fog: r3df_cov_arm. The coverage is 1 where the clear alpha is 0 and the drawn
- *     range is not the whole line, and 3 where the walker has proved it: the spans of polygons without a hole cover
- *     the line, all nearer than the clear plane. A pixel such a span does not write holds something nearer, opaque or
- *     (never after a translucent polygon that writes its depth: newd) blended over it. Else the row is read. */
-_Static_assert(R3DF_KF_TRANS << 9 == R3DF_KF_NEWD, "r3df_classify's newd");
-_Static_assert(offsetof(struct r3df_solid, newd) == sizeof(void *) && (sizeof(void *) != 4 ||
-    (offsetof(struct r3df_solid, fb) == 8 && offsetof(struct r3df_solid, clear0) == 12)), "r3df_cov_arm's offsets");
+ *   - any other clear plane, on the lines without fog: r3df_cov_arm. The coverage is 1 where the clear alpha is 0 and the drawn
+ *     range is not the whole line, and 3 where the walker has proved it: the spans of opaque polygons without a hole
+ *     cover the line, all nearer than the clear plane. A pixel such a span does not write holds something nearer, and
+ *     that is opaque: the polygons with a translucent pixel are drawn after all the others (r3df_frame_setup). What
+ *     they blend over alpha 63 keeps it. Else the row is read. */
+_Static_assert(sizeof(void *) != 4 || (offsetof(struct r3df_solid, fb) == 4 && offsetof(struct r3df_solid, clear0) == 8),
+    "r3df_cov_arm's offsets");
 uint32_t r3df_dframe, r3df_dcov;
 struct r3df_solid r3df_solid;
 uint32_t r3df_at_stale[64];
@@ -41,10 +41,9 @@ BD_FN void r3df_frame_open(const r3d_ctx *c) {
     r3df_dframe = df;
     r3df_dcov = opaque ? 3 : 0;
     /* (a W depth is at most 0xFFFF << 8: nearer than a clear plane at 0xFFFFFF) */
-    const int solid = df == DF_DIRECT && !opaque && !fog && r3df_direct && c->clearDepth == 0x7FFF;
+    const int solid = df == DF_DIRECT && !opaque && r3df_direct && c->clearDepth == 0x7FFF;
     r3df_cuts = solid ? r3df_cuts | R3DF_CUT_SOLID : r3df_cuts & ~R3DF_CUT_SOLID;
     r3df_solid.ln = solid ? lnR : 0;
-    r3df_solid.newd = 0;
     r3df_solid.fb = c->fb[0];
     r3df_solid.clear0 = !(cc >> 16 & 31);
     r3df_solid.fog = 0u - ((cc >> 15 | d3 >> 14 | !(r3df_cuts & R3DF_CUT_FOG)) & 1); /* (bit 14: a clear image has its own) */

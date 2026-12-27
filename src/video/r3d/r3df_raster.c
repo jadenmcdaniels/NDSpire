@@ -2420,7 +2420,7 @@ static void r3df_classify(r3df_poly *P, const r3d_ctx *c) {
         (P->color & 0x3FFFF) == 0x3FFFF)
         f |= R3DF_KF_WHITE;
     if (P->tex && P->tex->opaque) f |= R3DF_KF_OPAQUETEX;
-    P->kflags = f; r3df_solid.newd |= f & f << 9 & R3DF_KF_NEWD; NOTE_ROWS(P, p, f);
+    P->kflags = f; NOTE_ROWS(P, p, f);
 
     /* the kernel */
     const uint32_t special = R3DF_KF_EQUAL | R3DF_KF_WRAPX | R3DF_KF_UNCACHED | R3DF_KF_TEX32 | R3DF_KF_DECAL |

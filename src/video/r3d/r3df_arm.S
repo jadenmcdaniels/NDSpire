@@ -1131,13 +1131,11 @@ r3df_cov_arm:
     bxne    lr                      @ known
     push    {r4-r10, lr}
     ldr     r3, 9f + 4
-    ldmia   r3, {r4-r7}             @ r3df_solid: ln newd fb clear0
+    ldmia   r3, {r4, r6, r7}        @ r3df_solid: ln fb clear0
     cmp     r2, #256
     bne     7f
     cmp     r4, #0
     beq     8f
-    cmp     r5, #0
-    bne     8f
     sub     r6, r1, r6
     ldr     r4, [r4, r6, lsr #8]    @ the line's b1 | a << 8 | ...: a word for 1,024 bytes
     mov     r0, #3

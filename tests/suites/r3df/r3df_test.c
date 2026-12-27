@@ -201,7 +201,7 @@ static void direct_frame(const char *name, int wv, uint32_t wc, int sp) {
             }
             dr_diff += d; dr_flag += f; dr_cov += cv; dr_lines++;
             if (r3df_solid.ln && ob) {
-                dr_proved += r3df_solid.ln[V].a > r3df_solid.ln[V].b1 && !r3df_solid.newd && !ub;
+                dr_proved += r3df_solid.ln[V].a > r3df_solid.ln[V].b1 && !ub;
                 dr_whole += ob->cov[V] == 3 && !ub;
             }
         }
