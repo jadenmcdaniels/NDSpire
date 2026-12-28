@@ -604,6 +604,51 @@ static void spl_tests(void) {
 #endif
 }
 
+/* EXP-0118: a shadow mask's W spans (r3df_spl_arm.S r3df_mask_w<ws>s_arm) against kern_body: depth shifts 0, 4 and 8, 1 to
+ * 255 pixels, hidden and drawn runs; an end state that is read and a W that is not the factor's are the older kernel's,
+ * which writes the factor's increment (m): that tells which one ran */
+static void mask_tests(void) {
+    extern int r3df_use_asm;
+    void r3df_k_mask_pw(r3df_kspan *k);
+    long bad = 0, own = 0, taken = 0, marked = 0, px = 0;
+    const int was = r3df_use_asm;
+    for (int rep = 0; rep < 40000; rep++) {
+        r3df_kspan ka, kc, k0s;
+        do rand_span(&k0s, 2, R3DF_KF_MASK | R3DF_KF_PERSP | R3DF_KF_WBUF | R3DF_KF_NOEND); while (rnd() % 4 && k0s.n > 40);
+        if (rnd() % 3 == 0 && k0s.n > 4) k0s.n = (uint32_t)rr(1, 4);
+        const int32_t w0 = (int32_t)(k0s.c + k0s.q * k0s.dden) >> 8;
+        k0s.D = (uint32_t)w0 << 8; k0s.dD = (uint32_t)(-k0s.dden); k0s.dsh = 8; k0s.dlsh = 4u * (uint32_t)rr(0, 2);
+        k0s.flags = R3DF_KF_MASK | R3DF_KF_PERSP | R3DF_KF_WBUF | R3DF_KF_NOEND;
+        const int why = rnd() % 8; int mine = 1;
+        if (why == 0) { k0s.flags &= ~R3DF_KF_NOEND; mine = 0; }
+        else if (why == 1) { k0s.dD += 1; mine = 0; }
+        const int n = (int)k0s.n, x0 = rr(0, 256 - n), far = rnd() % 4, w1 = w0 + (int)k0s.dD;
+        const int32_t lo = (w0 < w1 ? w0 : w1) << k0s.dlsh, hi = ((w0 > w1 ? w0 : w1) + 1) << k0s.dlsh;
+        for (int i = 0; i < 256; i++) {
+            lb_a[i] = rnd(); lb_a[512 + i] = rnd(); st_a[i] = (uint8_t)rnd();
+            lb_a[256 + i] = (uint32_t)(far == 0 ? 0xFFFFFFF : far == 1 ? lo : rr(lo, hi));
+        }
+        memcpy(lb_b, lb_a, sizeof lb_a); memcpy(st_b, st_a, sizeof st_a);
+        ka = kc = k0s;
+        ka.dp = (int32_t *)lb_a + 256 + x0; ka.st = st_a + x0;
+        kc.dp = (int32_t *)lb_b + 256 + x0; kc.st = st_b + x0;
+        r3df_use_asm = 1; r3df_k_mask_pw(&ka);
+        r3df_use_asm = 0; r3df_k_mask_pw(&kc);
+        r3df_use_asm = 1;
+        if ((memcmp(lb_a, lb_b, sizeof lb_a) || memcmp(st_a, st_b, sizeof st_a) ||
+             (!(k0s.flags & R3DF_KF_NOEND) && (ka.q != kc.q || ka.r != kc.r || ka.den != kc.den || ka.c != kc.c))) && bad++ < 6)
+            printf("  r3df mask: n %d dlsh %u why %d: differs\n", n, k0s.dlsh, why);
+        if (mine) { own++; taken += ka.m == k0s.m; }
+        for (int i = 0; i < n; i++) { px++; marked += (st_b[x0 + i] & 1); }
+    }
+    r3df_use_asm = was;
+    printf("  r3df mask: 40000 W spans (%ld pixels, %ld marked after), %ld for the stepped loop (%ld took it); %ld differ\n", px, marked, own, taken, bad);
+    CHECK(bad == 0);
+#if defined(__arm__)
+    CHECK(own > 20000 && own == taken);
+#endif
+}
+
 #if defined(__arm__)
 /* EXP-0118: the palette rows' perspective factors (r3df_pal_q) against the division, every width with W pairs from equal
  * to 1:32767, a byte a pixel and nothing after the last one */
@@ -3967,6 +4012,7 @@ void suite_run(void) {
         trim_tests();
         vcol_tests();
         spl_tests();
+        mask_tests();
         texgen_tests();
         setup_tests(); modlut_tests();
         wide_tests();

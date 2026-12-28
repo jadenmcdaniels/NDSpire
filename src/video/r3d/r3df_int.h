@@ -60,6 +60,10 @@ void r3df_kspan_poly_ref(const struct r3df_poly *P, r3df_kspan *k);
 #if defined(__arm__)
 void r3df_kspan_poly_arm(const struct r3df_poly *P, r3df_kspan *k);
 #define r3df_kspan_poly(P, k) r3df_kspan_poly_arm(P, k)
+/* (r3df_spl_arm.S: stepped; a span they do not take goes on to r3df_arm.S's kernel of that name) */
+#define r3df_mask_w0_arm r3df_mask_w0s_arm
+#define r3df_mask_w4_arm r3df_mask_w4s_arm
+#define r3df_mask_w8_arm r3df_mask_w8s_arm
 #endif
 const r3df_tex *r3df_tex_get(const r3d_ctx *c, const r3d_poly *p);
 const r3df_tex *r3df_tex_overflow(void);
