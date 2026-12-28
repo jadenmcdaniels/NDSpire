@@ -993,6 +993,66 @@ static void gour_tests(void) {
 #endif
 
 #if defined(__arm__)
+/* EXP-0118: a fogged line by r3df_fog_line_arm against r3df_raster.c r3df_fog_line: every shift (above 10 and fog of the
+ * alpha alone are the C version's), depths below the table, inside each step and past its end, runs of one depth and of
+ * one colour, single pixels with fog, ranges from 0 pixels to the line, the line's own colour row and another one */
+void r3df_fog_line_ref(const r3d_ctx *c, int line, int x0, int x1);
+void r3df_fog_row(const r3d_ctx *c, int line, int x0, int x1);
+extern intptr_t r3df_coLine[193];
+extern uint32_t r3df_dcov;
+extern void *r3df_ringp;
+static void fog_tests(void) {
+    static uint32_t line0[776], got[776], row0[256], rowGot[256], row[256];
+    static uint8_t tbl[32];
+    long bad = 0, px = 0, asmLines = 0, zone[3] = { 0, 0, 0 };
+    const uint32_t fogWas = r3df_solid.fog, covWas = r3df_dcov; const int asmWas = r3df_use_asm;
+    r3df_solid.fog = 0xFFFFFFFFu;
+    for (int rep = 0; rep < 30000; rep++) {
+        r3d_ctx c; memset(&c, 0, sizeof c);
+        const int shift = rnd() % 8 ? rr(0, 10) : rr(11, 15), alpha = rnd() % 16 == 0, l = rr(0, 191), step = 0x400 >> shift;
+        const int x0 = rr(0, 64) * 4, x1 = rnd() % 4 ? x0 + 4 * rr(0, 64 - x0 / 4) : x0, far = rnd() % 4 == 0;
+        c.disp3DCnt = (uint32_t)shift << 8 | (uint32_t)alpha << 6 | 0x80; c.fogColor = rnd() & 0x1F7FFF; c.fogOffset = rnd() % 4 ? rnd() & 0x7FFF : 0; c.fogTable = tbl;
+        for (int i = 0; i < 32; i++) tbl[i] = (uint8_t)(rnd() % 8 ? rnd() & 127 : 127 * (rnd() & 1));
+        uint32_t *const R = (uint32_t *)((char *)r3df_ringp + ((uint32_t)l * 3 & 63) * 3104);
+        uint32_t d = 0, p = 0;
+        const int few = (int)(rnd() % 3);
+        for (int x = 0; x < 256; x++) {
+            if (x == 0 || rnd() % 3 == 0) {
+                const int32_t v = (int32_t)c.fogOffset + (far ? rr(0, 0x7FFF) : rr(-2 * step - 2, 34 * step + 40));
+                d = (uint32_t)(v < 0 ? 0 : v > 0x7FFF ? 0x7FFF : v) << 9 | (rnd() & 511);
+            }
+            if (x == 0 || rnd() % 4 == 0) p = rnd() & 0x7FFFFFF;
+            R[x] = p; R[256 + x] = d;
+            R[512 + x] = (rnd() & 0x31FFF) | (few == 0 ? 0x2000 : few == 1 ? (rnd() & 0x2000) : rnd() % 16 ? 0 : 0x2000);
+            row[x] = rnd() & 0x7FFFFFF;
+        }
+        const intptr_t was = r3df_coLine[l], co = rnd() & 1 ? -1024 : (intptr_t)row - (intptr_t)(R + 256);
+        r3df_coLine[l] = co;
+        memcpy(line0, R, sizeof line0); memcpy(row0, row, sizeof row);
+        r3df_dcov = 9; r3df_use_asm = 1; r3df_fog_row(&c, l, x0, x1);
+        const uint32_t cov = r3df_dcov;
+        memcpy(got, R, sizeof got); memcpy(rowGot, row, sizeof row);
+        memcpy(R, line0, sizeof line0); memcpy(row, row0, sizeof row);
+        r3df_dcov = 9; r3df_fog_line_ref(&c, l, x0, x1);
+        if ((memcmp(got, R, sizeof got) || memcmp(rowGot, row, sizeof row) || cov != r3df_dcov) && bad++ < 4)
+            printf("  r3df fog line: shift %d alpha alone %d pixels %d-%d: differs (coverage %u / %u)\n", shift, alpha, x0, x1, (unsigned)cov, (unsigned)r3df_dcov);
+        if (shift <= 10 && !alpha) {
+            asmLines++;
+            for (int x = x0; x < x1; x++) if (line0[512 + x] & 0x2000) {
+                const int32_t q = ((int32_t)(line0[256 + x] >> 9) - (int32_t)c.fogOffset) >> (10 - shift);
+                px++; zone[q < 1 ? 0 : q >= 32 ? 2 : 1]++;
+            }
+        }
+        r3df_coLine[l] = was;
+    }
+    r3df_solid.fog = fogWas; r3df_dcov = covWas; r3df_use_asm = asmWas;
+    printf("  r3df fog line: 30000 lines (%ld the assembler's, %ld fogged pixels: before the table %ld, in it %ld, past it %ld), %ld differ\n",
+        asmLines, px, zone[0], zone[1], zone[2], bad);
+    CHECK(bad == 0 && asmLines > 10000 && zone[0] > 10000 && zone[1] > 10000 && zone[2] > 10000);
+}
+#endif
+
+#if defined(__arm__)
 /* EXP-0118: a polygon's constant span fields (r3df_w3_set_arm.S r3df_kspan_poly_arm) against r3df_kspan_poly: every
  * texture kind and none, repeating, mirrored and clamped axes, W shifts of both signs, coloured flat polygons (left to
  * the C version), nothing else in the record or behind it written */
@@ -3913,6 +3973,7 @@ void suite_run(void) {
 #if defined(__arm__)
         texel_tests();
         gour_tests();
+        fog_tests();
         kspan_tests();
         pal_q_tests();
         sides_tests();

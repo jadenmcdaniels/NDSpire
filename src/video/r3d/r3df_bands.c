@@ -78,9 +78,27 @@ BD_FN void r3df_frame_open(const r3d_ctx *c) {
  * has fog on and not one polygon with it, zeldaph fogs 8 pixels in 100. A line without: its coverage as in a frame without
  * fog (above) */
 void r3df_fog_line_ref(const r3d_ctx *c, int line, int x0, int x1); /* r3df_raster.c r3df_fog_line */
+#if defined(__arm__)
+struct r3df_fogk { uint32_t ra, gb; int32_t off; uint32_t k; const uint8_t *tbl; };
+_Static_assert(sizeof(struct r3df_fogk) == 20 && offsetof(struct r3df_fogk, off) == 8 && offsetof(struct r3df_fogk, tbl) == 16, "r3df_fog_line_arm");
+uint32_t r3df_fog_line_arm(const int32_t *dp, intptr_t co, int n, const struct r3df_fogk *f); /* r3df_spl_arm.S */
+extern intptr_t r3df_coLine[193]; /* r3df_raster.c */
+#endif
 BD_FN void r3df_fog_row(const r3d_ctx *c, int line, int x0, int x1) {
-    if (r3df_solid.fog >> (line >> 3) & 1) r3df_fog_line_ref(c, line, x0, x1);
-    else r3df_dcov = r3df_solid.cov;
+    if (!(r3df_solid.fog >> (line >> 3) & 1)) { r3df_dcov = r3df_solid.cov; return; }
+#if defined(__arm__)
+    const uint32_t d3 = c->disp3DCnt, fc = c->fogColor, shift = d3 >> 8 & 15;
+    if (r3df_use_asm && !(d3 & R3DF_BIT(6)) && shift <= 10) { /* (bit 6: only the alpha is blended) */
+#define FOG6(v) (((v) & 31) * 2 + (((v) & 31) != 0)) /* (rgba5to6, r3df_raster.c) */
+        const struct r3df_fogk f = { FOG6(fc) | FOG6(fc >> 16) << 18, FOG6(fc >> 5) | FOG6(fc >> 10) << 16,
+            (int32_t)c->fogOffset, 10 - shift, c->fogTable };
+        const int32_t *const dep = (const int32_t *)((uintptr_t)r3df_ringp + ((uint32_t)line * 3u & 63) * 3104u + 1024);
+        const uint32_t acc = r3df_fog_line_arm(dep + x0, r3df_coLine[line], x1 - x0, &f);
+        r3df_dcov = 3 - (acc >> 17 & 1) - (acc >> 16 & 1);
+        return;
+    }
+#endif
+    r3df_fog_line_ref(c, line, x0, x1);
 }
 
 /* r3df_int.h. In place: range k ends at a line >= 2k - 1, so r[2k + 1] is written after r[0 .. 2k - 1] were read and,

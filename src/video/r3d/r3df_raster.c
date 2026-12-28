@@ -3557,6 +3557,7 @@ _Static_assert(offsetof(w3side, x) == 0 && offsetof(w3side, hideL) == 120 && off
 #endif
 /* (r3df_bands.c r3df_fog_row) */
 void r3df_fog_line_ref(const r3d_ctx *c, int line, int x0, int x1) __attribute__((alias("r3df_fog_line")));
+extern intptr_t r3df_coLine[193] __attribute__((alias("coLine")));
 #if defined(__arm__)
 /* (r3df_rows.c) */
 extern uint16_t r3df_rglo_ref[RING] __attribute__((alias("rgLo"))), r3df_rghi_ref[RING] __attribute__((alias("rgHi")));

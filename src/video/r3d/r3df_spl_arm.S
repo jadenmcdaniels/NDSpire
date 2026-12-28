@@ -393,4 +393,124 @@ r3df_mod_lut_arm:
     MODLUT 0
     .size r3df_mod_lut_arm, . - r3df_mod_lut_arm
 
+    @ uint32_t r3df_fog_line_arm(const int32_t *dp, intptr_t co, int n, const struct r3df_fogk *f): r3df_raster.c
+    @ r3df_fog_line for n pixels (a multiple of 4) from dp on, with fog that blends the colour and a step of 1 or more (a
+    @ shift of 10 at most); the attribute words OR'ed. The density of a depth is kept for the next pixel, and so is a
+    @ colour's blend (four fogged pixels of five on zeldaph). Two channels in one word: 63 * 128 takes 13 bits, so red goes
+    @ with alpha (18 bits on) and green with blue (moved to 16). The table's bytes are 7 bits, a colour word 27.
+    @ r0 the attribute words, r1 co, r2 their end, r3 f, r7 the last blend, r8 the OR (in a group: its fog bits), r9 the
+    @ last depth, r10 its density, r11 the last blend's colour (all ones: none), r12 the pixel's depth word
+    .global r3df_fog_line_arm
+    .type r3df_fog_line_arm, %function
+    .balign 32
+r3df_fog_line_arm:
+    push    {r4-r11, lr}
+    cmp     r2, #0
+    add     r0, r0, #1024
+    sub     sp, sp, #4
+    add     r2, r0, r2, lsl #2
+    mov     r8, #0
+    mov     r9, #0x80000000         @ (no depth)
+    mvn     r10, #0
+    mvn     r11, #0
+    ble     9f
+1:  ldmia   r0!, {r4-r6, r12}
+    orr     lr, r4, r5
+    orr     lr, lr, r6
+    orr     lr, lr, r12
+    orr     r8, r8, lr
+    tst     lr, #0x2000
+    bne     2f
+    cmp     r0, r2
+    blo     1b
+9:  mov     r0, r8
+    add     sp, sp, #4
+    pop     {r4-r11, pc}
+2:  str     r8, [sp]
+    and     r8, r4, #0x2000
+    and     r5, r5, #0x2000
+    orr     r8, r8, r5, lsl #1
+    and     r6, r6, #0x2000
+    orr     r8, r8, r6, lsl #2
+    and     r12, r12, #0x2000
+    orr     r8, r8, r12, lsl #3
+    orr     r8, r8, #0x20000        @ (the end of the four)
+    mov     r8, r8, lsr #13
+    sub     r12, r0, #1040
+3:  movs    r8, r8, lsr #1
+    bcc     7f
+    ldr     r4, [r12]
+    ldr     r5, [r12, r1]
+    cmp     r4, r9
+    bne     5f
+4:  cmp     r5, r11
+    bne     6f
+    str     r7, [r12, r1]
+7:  add     r12, r12, #4
+    cmp     r8, #1
+    bne     3b
+    ldr     r8, [sp]
+    cmp     r0, r2
+    blo     1b
+    b       9b
+    @ the density of depth r4
+5:  movs    r9, r4
+    rsbmi   r4, r4, #0
+    mov     r4, r4, asr #9          @ / 512, towards 0
+    rsbmi   r4, r4, #0
+    add     r6, r3, #8
+    ldmia   r6, {r5, r6, lr}        @ the offset, log2 of the step, the table
+    sub     r4, r4, r5
+    mov     r5, r4, asr r6
+    sub     r4, r4, r5, lsl r6      @ between the entries
+    subs    r5, r5, #1              @ the entry
+    blt     51f
+    cmp     r5, #31
+    bge     52f
+    add     lr, lr, r5
+    ldrb    r5, [lr, #1]
+    ldrb    lr, [lr]
+    sub     r5, r5, lr
+    mul     r4, r5, r4
+    add     r4, r4, lr, lsl r6
+    mov     r4, r4, lsr r6
+53: cmp     r4, #127
+    moveq   r4, #128
+    cmp     r4, r10
+    ldr     r5, [r12, r1]
+    movne   r10, r4
+    mvnne   r11, #0
+    b       4b
+51: ldrb    r4, [lr]
+    b       53b
+52: ldrb    r4, [lr, #31]
+    b       53b
+    @ the blend of colour r5
+6:  mov     r11, r5
+    and     r4, r5, #0x3F
+    and     r5, r5, #0xFC0000
+    orr     r4, r4, r5              @ red, alpha
+    ldmia   r3, {r5, lr}            @ the fog's: red and alpha, green and blue
+    rsb     r6, r10, #128
+    mul     r5, r10, r5
+    mla     r5, r6, r4, r5
+    mov     r4, r11, lsr #6
+    and     r4, r4, #0x3F
+    and     r7, r11, #0x3F000
+    orr     r4, r4, r7, lsl #4      @ green, blue
+    mul     lr, r10, lr
+    mla     lr, r6, r4, lr
+    and     r7, r5, #0x1F80
+    mov     r7, r7, lsr #7
+    and     r5, r5, #0x7E000000
+    orr     r7, r7, r5, lsr #7
+    and     r4, lr, #0x1F80
+    orr     r7, r7, r4, lsr #1
+    and     lr, lr, #0x1F800000
+    orr     r7, r7, lr, lsr #11
+    orr     r7, r7, #0x4000000
+    str     r7, [r12, r1]
+    b       7b
+    .size r3df_fog_line_arm, . - r3df_fog_line_arm
+
     .section .note.GNU-stack,"",%progbits
