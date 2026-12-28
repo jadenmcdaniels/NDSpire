@@ -90,14 +90,13 @@ extern uint32_t r3df_edge6_ref[8];
 #define RL(l) (&((ring_line *)r3df_ringp)[((l) * 3) & 63])
 /* pixel x (0 or 255): the neighbour outside the line is the clear plane, like clrRow's */
 static void edge_end(ring_line *R, const uint32_t *atU, const uint32_t *atD, uint32_t *fb, int x) {
-    const uint32_t a = R->att[x], id = a & 0x3F;
+    const uint32_t a = R->att[x], *const n[4] = { &R->att[x ? 254 : 1], r3df_clrrow_ref.at, atU + x, atD + x };
     if (!(a & 0x4000)) return;
     R->att[x] = a & ~0x4000u;
-    const int xi = x ? 254 : 1;
+    if (!(((n[0][0] ^ a) | (n[1][0] ^ a) | (n[2][0] ^ a) | (n[3][0] ^ a)) & 0x3F)) return; /* (no depth read, as a rule) */
     const int32_t d = R->dep[x];
-    const uint32_t *const cl = r3df_clrrow_ref.at;
-#define EDGE_AT(p) (((p)[0] & 0x3F) != id && d < ((const int32_t *)(p))[-256])
-    if (EDGE_AT(&R->att[xi]) || EDGE_AT(cl) || EDGE_AT(atU + x) || EDGE_AT(atD + x)) fb[x] = r3df_edge6_ref[id >> 3];
+    for (int i = 0; i < 4; i++)
+        if (((n[i][0] ^ a) & 0x3F) && d < ((const int32_t *)n[i])[-256]) { fb[x] = r3df_edge6_ref[(a & 0x3F) >> 3]; return; }
 }
 RW_FN static void edge_line(int line, int haveUp, uint32_t m) {
     ring_line *const R = RL(line);
