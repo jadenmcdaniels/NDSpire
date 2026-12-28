@@ -887,75 +887,62 @@ static void texgen_tests(void) {
 }
 
 #if defined(__arm__)
-/* EXP-0118: the texel pass of mirrored and clamped textures (r3df_unflip.c texels: the plain loop where every pixel of the
- * list is on one side of the texture's edges) against the loop that mirrors and clamps every pixel: lists of 1 to 256
- * pixels with gaps, of linear spans and of factors, every size up to 256, all four loops; the list, the depth words and
- * the span as they were. Which one ran: the upper limits of a clamp are read by the second alone, so a wrong one
- * changes nothing where the plain loop runs */
-#define TX(n) void r3df_p2a_##n##u_arm(const r3df_kspan *, uint32_t *, int), r3df_p2a_##n##f_arm(const r3df_kspan *, uint32_t *, int);
+/* EXP-0118: the texel pass (r3df_arm.S P2A, P2AF) against its definition in C: lists of 1 to 256 pixels with gaps, every
+ * texture size of up to 64 K texels, each axis repeated, mirrored or clamped (for the plain loops: repeated), starts up
+ * to the ends of the 16-bit range on both sides, all eight loops; the lists, the depth words and what follows them */
+typedef void (*p2a_fn)(const r3df_kspan *, uint32_t *, int);
+#define TX(n) void r3df_p2a_##n##_arm(const r3df_kspan *, uint32_t *, int), r3df_p2a_##n##f_arm(const r3df_kspan *, uint32_t *, int);
 TX(o8) TX(o16) TX(t8) TX(t16)
+static int32_t texel_axis(int32_t v, int32_t fb, int32_t lo, int32_t hi, uint32_t mask) {
+    v >>= 16;
+    if (v & fb) v = ~v;
+    v = v < lo ? lo : v > hi ? hi : v;
+    return v & (int32_t)mask;
+}
 static void texel_tests(void) {
-    static void (*const sel[4])(const r3df_kspan *, uint32_t *, int) = { r3df_p2a_o8u_arm, r3df_p2a_o16u_arm, r3df_p2a_t8u_arm, r3df_p2a_t16u_arm };
-    static void (*const ref[4])(const r3df_kspan *, uint32_t *, int) = { r3df_p2a_o8f_arm, r3df_p2a_o16f_arm, r3df_p2a_t8f_arm, r3df_p2a_t16f_arm };
-    static uint8_t x8[65536]; static uint16_t x16[65536]; static uint32_t lut[1024];
-    static uint32_t la[260 * 3], lb[260 * 3], lc[260 * 3]; static uint32_t da[260], db[260];
-    long runs = 0, bad = 0, plain = 0, inside = 0, crossPx = 0, crossPlain = 0;
+    static const p2a_fn fn[2][4] = { { r3df_p2a_o8_arm, r3df_p2a_o16_arm, r3df_p2a_t8_arm, r3df_p2a_t16_arm },
+                                     { r3df_p2a_o8f_arm, r3df_p2a_o16f_arm, r3df_p2a_t8f_arm, r3df_p2a_t16f_arm } };
+    static uint8_t x8[65536]; static uint16_t x16[65536]; static uint32_t lut[1024], la[260 * 3], lb[260 * 3], da[260], db[260];
+    long runs = 0, bad = 0, px[3] = { 0, 0, 0 }, changed = 0;
     for (int i = 0; i < 65536; i++) { x8[i] = (uint8_t)rnd(); x16[i] = (uint16_t)(rnd() & 1023); }
     for (int i = 0; i < 1024; i++) lut[i] = (rnd() & 0x3FFFF) | (rnd() % 4 ? 0x3Fu << 18 : 0);
-    for (int rep = 0; rep < 40000; rep++) {
-        const int w = rep & 3, lS = rr(3, 8), lT = rr(3, 8), n = rnd() % 8 == 0 ? rr(60, 256) : rnd() % 4 ? rr(1, 60) : rr(1, 6), small = rnd() & 1;
+    for (int rep = 0; rep < 60000; rep++) {
+        const int w = rep & 3, flip = rep % 12 >= 4, lS = rr(3, 10), lT = rr(3, 16 - lS < 10 ? 16 - lS : 10), far = rnd() % 8 == 0;
+        const int n = rnd() % 16 == 0 ? 256 : rnd() % 4 ? rr(1, 40) : rr(1, 4);
+        const int mS = flip ? (int)(rnd() % 3) : 0, mT = flip ? (int)(rnd() % 3) : 0; /* repeated, mirrored, clamped */
         r3df_kspan k; memset(&k, 0, sizeof k);
         k.tex8 = x8; k.tex16 = x16; k.lut = lut; k.shT = (uint32_t)lS; k.maskS = (1u << lS) - 1; k.maskT = (1u << lT) - 1;
-        const int modeS = rnd() % 3, modeT = rnd() % 3; /* repeated, mirrored, clamped */
-        k.fbS = modeS == 1 ? 1u << lS : 0; k.fbT = modeT == 1 ? 1u << lT : 0;
-        k.loS = modeS == 2 ? 0 : INT32_MIN; k.hiS = modeS == 2 ? (int32_t)k.maskS : INT32_MAX;
-        k.loT = modeT == 2 ? 0 : INT32_MIN; k.hiT = modeT == 2 ? (int32_t)k.maskT : INT32_MAX;
-        k.S = (rr(-3 << lS, 3 << lS) << 16) + (int32_t)(rnd() & 0xFFFF); k.T = (rr(-3 << lT, 3 << lT) << 16) + (int32_t)(rnd() & 0xFFFF);
-        k.dS = small ? rr(-3000, 3000) : rr(-90000, 90000); k.dT = small ? rr(-3000, 3000) : rr(-90000, 90000);
+        k.fbS = mS == 1 ? 1 << lS : 0; k.loS = mS == 2 ? 0 : INT32_MIN; k.hiS = mS == 2 ? (int32_t)k.maskS : INT32_MAX;
+        k.fbT = mT == 1 ? 1 << lT : 0; k.loT = mT == 2 ? 0 : INT32_MIN; k.hiT = mT == 2 ? (int32_t)k.maskT : INT32_MAX;
+        k.S = far ? (int32_t)(rnd() ^ rnd() << 16) : rr(-3 << lS, 3 << lS) * 65536 + (int32_t)(rnd() & 0xFFFF);
+        k.T = far ? (int32_t)(rnd() ^ rnd() << 16) : rr(-3 << lT, 3 << lT) * 65536 + (int32_t)(rnd() & 0xFFFF);
+        k.dS = rnd() & 1 ? rr(-3000, 3000) : rr(-200000, 200000); k.dT = rnd() & 1 ? rr(-3000, 3000) : rr(-200000, 200000);
+        if (rnd() % 8 == 0) { k.S &= ~0xFFFF; k.dS = rr(-2, 2) * 65536; k.T &= ~0xFFFF; k.dT = rr(-2, 2) * 65536; } /* (on the texels' edges) */
         uint32_t u = (uint32_t)rr(0, 40);
-        for (int i = 0; i < n; i++) { la[i * 3] = u; la[i * 3 + 1] = (uint32_t)(uintptr_t)&da[i]; la[i * 3 + 2] = rnd() & 0xFFFFFF; u += rnd() % 3 ? 1 : (uint32_t)rr(0, 6); da[i] = db[i] = rnd(); }
-        for (int i = n; i < n + 4; i++) { la[i * 3] = la[i * 3 + 1] = la[i * 3 + 2] = 0xEEEEEEEE; da[i] = db[i] = 0xEEEEEEEE; }
-        memcpy(lb, la, sizeof lb); memcpy(lc, la, sizeof lc);
-        for (int i = 0; i < n; i++) lb[i * 3 + 1] = (uint32_t)(uintptr_t)&db[i];
-        /* on one side of every edge? */
-        int one = 1, a0 = 0, b0 = 0;
+        for (int i = 0; i < 260; i++) {
+            la[i * 3] = u; la[i * 3 + 1] = (uint32_t)(uintptr_t)&da[i]; la[i * 3 + 2] = rnd() & 0xFFFFFF; da[i] = rnd();
+            u += rnd() % 3 ? 1 : (uint32_t)rr(0, 6);
+        }
+        memcpy(lb, la, sizeof lb); memcpy(db, da, sizeof db);
         for (int i = 0; i < n; i++) {
-            const int a = (int32_t)((uint32_t)k.S + (uint32_t)k.dS * la[i * 3]) >> 16, b = (int32_t)((uint32_t)k.T + (uint32_t)k.dT * la[i * 3]) >> 16;
-            const int ca = modeS == 1 ? a >> lS : modeS == 2 ? (a < 0 ? -1 : a > (int)k.maskS) : 0, cb = modeT == 1 ? b >> lT : modeT == 2 ? (b < 0 ? -1 : b > (int)k.maskT) : 0;
-            if (!i) { a0 = ca; b0 = cb; }
-            one &= ca == a0 && cb == b0;
+            const int32_t s = (int32_t)((uint32_t)k.S + (uint32_t)k.dS * lb[i * 3]), t = (int32_t)((uint32_t)k.T + (uint32_t)k.dT * lb[i * 3]);
+            const int32_t a = texel_axis(s, k.fbS, k.loS, k.hiS, k.maskS), b = texel_axis(t, k.fbT, k.loT, k.hiT, k.maskT);
+            const uint32_t x = lut[w & 1 ? x16[a + (b << lS)] : x8[a + (b << lS)]];
+            changed += a != ((s >> 16) & (int32_t)k.maskS) || b != ((t >> 16) & (int32_t)k.maskT);
+            if (w >= 2) lb[i * 3] = x;
+            else { if (x & 0xFC0000) db[i] = lb[i * 3 + 2]; lb[i * 3 + 2] = x; }
+            px[flip ? 1 + (mS == 2 || mT == 2) : 0]++;
         }
         const r3df_kspan k0 = k;
-        sel[w](&k, la, n);
-        int same = !memcmp(&k, &k0, sizeof k);
-        ref[w](&k, lb, n);
-        for (int i = 0; i < n + 4; i++) {
-            const uint32_t pa = i < n ? (uint32_t)(uintptr_t)&da[i] : 0xEEEEEEEE, pb = i < n ? (uint32_t)(uintptr_t)&db[i] : 0xEEEEEEEE;
-            same &= la[i * 3] == lb[i * 3] && la[i * 3 + 1] == pa && lb[i * 3 + 1] == pb && la[i * 3 + 2] == lb[i * 3 + 2] && da[i] == db[i];
-        }
-        if (!one) { /* pieces: how many pixels the plain loop drew (as below) */
-            k.hiS = k.hiT = -5;
-            for (int i = 0; i < n; i++) lc[i * 3 + 1] = (uint32_t)(uintptr_t)&db[i];
-            sel[w](&k, lc, n);
-            for (int i = 0; i < n; i++) { crossPx++; crossPlain += lc[i * 3 + 2] == la[i * 3 + 2] && lc[i * 3] == la[i * 3]; }
-            k = k0;
-        }
+        fn[flip][w](&k, la, n);
         runs++;
-        if (!same && bad++ < 4) printf("  r3df texels: loop %d, %d pixels, modes %d %d: differs\n", w, n, modeS, modeT);
-        if (one && n >= 4) {
-            inside++;
-            k.hiS = k.hiT = -5; /* (read by the other loop alone: its texels are all others) */
-            for (int i = 0; i < n; i++) lc[i * 3 + 1] = (uint32_t)(uintptr_t)&db[i];
-            sel[w](&k, lc, n);
-            int eq = 1;
-            for (int i = 0; i < n; i++) eq &= lc[i * 3 + 2] == la[i * 3 + 2] && lc[i * 3] == la[i * 3];
-            plain += eq;
-        }
+        if ((memcmp(&k, &k0, sizeof k) || memcmp(la, lb, sizeof la) || memcmp(da, db, sizeof da)) && bad++ < 4)
+            printf("  r3df texels: loop %d%s, %d pixels, modes %d %d, size %d x %d: differs\n", w, flip ? " flip" : "", n, mS, mT, 1 << lS, 1 << lT);
     }
-    printf("  r3df texels: %ld lists, %ld with 4 pixels or more on one side of the edges (%ld by the plain loop), %ld differ; of %ld pixels in the others %ld by the plain loop\n", runs, inside, plain, bad, crossPx, crossPlain);
+    printf("  r3df texels: %ld lists, %ld differ; pixels: plain loops %ld, mirrored %ld, clamped %ld (%ld mirrored or held at an edge)\n",
+        runs, bad, px[0], px[1], px[2], changed);
     CHECK(bad == 0);
-    CHECK(inside > 5000 && plain == inside);
-    CHECK(crossPlain > crossPx / 4 && crossPlain < crossPx);
+    CHECK(px[0] > 100000 && px[1] > 100000 && px[2] > 100000 && changed > 200000);
 }
 #endif
 

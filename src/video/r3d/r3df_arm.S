@@ -1309,7 +1309,7 @@ r3df_cov_arm:
 @ p, d}). The C wrapper (r3df_span.c k2_body) sets the edge bit afterwards, as for the white kernel.
 @ non-flip registers: r0 item, r1 end, r2 S, r3 dS, r4 Tsc, r5 dTsc, r6 maskS, r7 maskT << shT, r8 tex, r9 lut,
 @ r10 u / t, r11 s / texel, r12 p, lr d / scratch; flip: [sp] fbS fbT loS hiS loT hiT shT, r4 T, r5 dT, r7 maskT
-    .macro P2A name, w16, flip, trans
+    .macro P2A name, w16, trans
     .section .text.\name,"ax",%progbits
     .global \name
     .type \name, %function
@@ -1328,25 +1328,9 @@ r3df_cov_arm:
     ldr     r6, [r0, #K_MASKS]
     ldr     r7, [r0, #K_MASKT]
     ldr     r10, [r0, #K_SHT]
-    .if \flip
-    str     r10, [sp, #24]
-    ldr     r10, [r0, #K_FBS]
-    str     r10, [sp, #0]
-    ldr     r10, [r0, #K_FBT]
-    str     r10, [sp, #4]
-    ldr     r10, [r0, #K_LOS]
-    str     r10, [sp, #8]
-    ldr     r10, [r0, #K_HIS]
-    str     r10, [sp, #12]
-    ldr     r10, [r0, #K_LOT]
-    str     r10, [sp, #16]
-    ldr     r10, [r0, #K_HIT]
-    str     r10, [sp, #20]
-    .else
     mov     r4, r4, lsl r10
     mov     r5, r5, lsl r10
     mov     r7, r7, lsl r10
-    .endif
     .if \w16
     ldr     r8, [r0, #K_TEX16]
     .else
@@ -1359,38 +1343,10 @@ r3df_cov_arm:
     bhs     9f
 1:  ldmia   r0!, {r10, r12, lr}     @ u, p, d
     mla     r11, r3, r10, r2        @ S + dS * u
-    .if \flip
-    mov     r11, r11, asr #16
-    mla     r10, r5, r10, r4        @ T + dT * u
-    mov     r10, r10, asr #16
-    ldr     lr, [sp, #0]
-    tst     r11, lr
-    mvnne   r11, r11
-    ldr     lr, [sp, #8]
-    cmp     r11, lr
-    movlt   r11, lr
-    ldr     lr, [sp, #12]
-    cmp     r11, lr
-    movgt   r11, lr
-    and     r11, r11, r6
-    ldr     lr, [sp, #4]
-    tst     r10, lr
-    mvnne   r10, r10
-    ldr     lr, [sp, #16]
-    cmp     r10, lr
-    movlt   r10, lr
-    ldr     lr, [sp, #20]
-    cmp     r10, lr
-    movgt   r10, lr
-    and     r10, r10, r7
-    ldr     lr, [sp, #24]
-    add     r11, r11, r10, lsl lr
-    .else
     and     r11, r6, r11, lsr #16
     mla     r10, r5, r10, r4        @ Tsc + dTsc * u
     and     r10, r7, r10, lsr #16
     add     r11, r11, r10
-    .endif
     .if \w16
     mov     r11, r11, lsl #1
     ldrh    r11, [r8, r11]
@@ -1402,9 +1358,6 @@ r3df_cov_arm:
     str     r11, [r0, #-12]         @ {texel, p, d}
     .else
     tst     r11, #0xFC0000
-    .if \flip
-    ldrne   lr, [r0, #-4]
-    .endif
     strne   lr, [r12]               @ the depth of a pixel that will be drawn
     str     r11, [r0, #-4]          @ {u, p, texel}
     .endif
@@ -1415,14 +1368,99 @@ r3df_cov_arm:
     .size \name, . - \name
     .endm
 
-    P2A r3df_p2a_o8_arm, 0, 0, 0
-    P2A r3df_p2a_o16_arm, 1, 0, 0
-    P2A r3df_p2a_o8f_arm, 0, 1, 0
-    P2A r3df_p2a_o16f_arm, 1, 1, 0
-    P2A r3df_p2a_t8_arm, 0, 0, 1
-    P2A r3df_p2a_t16_arm, 1, 0, 1
-    P2A r3df_p2a_t8f_arm, 0, 1, 1
-    P2A r3df_p2a_t16f_arm, 1, 1, 1
+@ The same for a texture that is mirrored or clamped on either axis (EXP-0118). One form does all three, in registers:
+@   t = s & T ? ~(s >> sh) : s, then t & mask      (s the coordinate in 16.16, >> with its sign)
+@ mirrored: T the period's bit, sh 0; clamped: T the bits above the mask, sh 31 (~-1 = 0 below, ~0 = the mask above);
+@ repeated: T 0. sh is in the mask's low byte, where a register shift takes it from; the bits it lets through are
+@ shifted out (16 for S; 16 - shT, 6 at least, for T: sh has 5). The list's count - 1 is in bits 8-15 of S's mask.
+@ r0 item, r1/lr scratch, r2 S, r3 dS, r4 T, r5 dT, r6 maskS << 16 | (count - 1) << 8 | shS, r7 maskT << 16 | shT,
+@ r8 texels, r9 lut, r10 T of S, r11 T of T, r12 16 - K_SHT
+    .macro P2AF name, w16, trans
+    .section .text.\name,"ax",%progbits
+    .global \name
+    .type \name, %function
+    .balign 32
+\name:
+    subs    r12, r2, #1
+    bxlt    lr
+    push    {r4-r11, lr}
+    ldr     r6, [r0, #K_MASKS]
+    ldr     r7, [r0, #K_MASKT]
+    ldr     r10, [r0, #K_FBS]
+    ldr     r11, [r0, #K_FBT]
+    ldr     r2, [r0, #K_LOS]
+    ldr     r3, [r0, #K_LOT]
+    mov     r6, r6, lsl #16
+    mov     r7, r7, lsl #16
+    mov     r10, r10, lsl #16
+    mov     r11, r11, lsl #16
+    cmp     r2, #0                  @ (clamped: 0, else INT32_MIN)
+    eoreq   r10, r6, #0xFF000000
+    eoreq   r10, r10, #0xFF0000
+    orreq   r6, r6, #31
+    cmp     r3, #0
+    eoreq   r11, r7, #0xFF000000
+    eoreq   r11, r11, #0xFF0000
+    orreq   r7, r7, #31
+    orr     r6, r6, r12, lsl #8
+    ldr     r12, [r0, #K_SHT]
+    ldr     r2, [r0, #K_S]
+    ldr     r3, [r0, #K_DS]
+    ldr     r4, [r0, #K_T]
+    ldr     r5, [r0, #K_DT]
+    .if \w16
+    ldr     r8, [r0, #K_TEX16]
+    .else
+    ldr     r8, [r0, #K_TEX8]
+    .endif
+    ldr     r9, [r0, #K_LUT]
+    rsb     r12, r12, #16
+    mov     r0, r1
+1:  ldr     r1, [r0], #12           @ u
+    mla     lr, r3, r1, r2          @ S + dS * u
+    mla     r1, r5, r1, r4          @ T + dT * u
+    tst     lr, r10
+    mvnne   lr, lr, asr r6
+    tst     r1, r11
+    mvnne   r1, r1, asr r7
+    and     lr, lr, r6
+    and     r1, r1, r7
+    mov     lr, lr, lsr #16
+    add     lr, lr, r1, lsr r12
+    .if \w16
+    add     lr, lr, lr
+    ldrh    lr, [r8, lr]
+    .else
+    ldrb    lr, [r8, lr]
+    .endif
+    .if \trans
+    tst     r6, #0xFF00
+    sub     r6, r6, #0x100
+    ldr     lr, [r9, lr, lsl #2]
+    str     lr, [r0, #-12]          @ {texel, p, d}
+    .else
+    ldr     r1, [r0, #-4]           @ d
+    ldr     lr, [r9, lr, lsl #2]
+    str     lr, [r0, #-4]           @ {u, p, texel}
+    tst     lr, #0xFC0000
+    ldrne   lr, [r0, #-8]           @ p
+    strne   r1, [lr]                @ the depth of a pixel that will be drawn
+    tst     r6, #0xFF00
+    sub     r6, r6, #0x100
+    .endif
+    bne     1b
+    pop     {r4-r11, pc}
+    .size \name, . - \name
+    .endm
+
+    P2A r3df_p2a_o8_arm, 0, 0
+    P2A r3df_p2a_o16_arm, 1, 0
+    P2AF r3df_p2a_o8f_arm, 0, 0
+    P2AF r3df_p2a_o16f_arm, 1, 0
+    P2A r3df_p2a_t8_arm, 0, 1
+    P2A r3df_p2a_t16_arm, 1, 1
+    P2AF r3df_p2a_t8f_arm, 0, 1
+    P2AF r3df_p2a_t16f_arm, 1, 1
 
 @ void r3df_p2b_white_arm(const r3df_kspan *k, const k2item *it, int count): items {u, p, texel}
     .section .text.r3df_p2b_white_arm,"ax",%progbits

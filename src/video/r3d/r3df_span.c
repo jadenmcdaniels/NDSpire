@@ -269,12 +269,12 @@ void r3df_p2_white16_arm(const r3df_kspan *k, k2item *it, int count);
 typedef void (*r3df_p2_fn)(const r3df_kspan *k, k2item *it, int count);
 void r3df_p2a_o8_arm(const r3df_kspan *, k2item *, int);
 void r3df_p2a_o16_arm(const r3df_kspan *, k2item *, int);
-void r3df_p2a_o8u_arm(const r3df_kspan *, k2item *, int); /* (r3df_unflip.c: r3df_p2a_o8f_arm, or r3df_p2a_o8_arm) */
-void r3df_p2a_o16u_arm(const r3df_kspan *, k2item *, int);
+void r3df_p2a_o8f_arm(const r3df_kspan *, k2item *, int);
+void r3df_p2a_o16f_arm(const r3df_kspan *, k2item *, int);
 void r3df_p2a_t8_arm(const r3df_kspan *, k2item *, int);
 void r3df_p2a_t16_arm(const r3df_kspan *, k2item *, int);
-void r3df_p2a_t8u_arm(const r3df_kspan *, k2item *, int);
-void r3df_p2a_t16u_arm(const r3df_kspan *, k2item *, int);
+void r3df_p2a_t8f_arm(const r3df_kspan *, k2item *, int);
+void r3df_p2a_t16f_arm(const r3df_kspan *, k2item *, int);
 void r3df_p2b_white_arm(const r3df_kspan *, k2item *, int);
 void r3df_p2b_mod_arm(const r3df_kspan *, k2item *, int);
 void r3df_p2b_gour_arm(const r3df_kspan *, k2item *, int);
@@ -282,8 +282,8 @@ void r3df_p2b_trans_arm(const r3df_kspan *, k2item *, int);
 void r3df_p2b_transnd_arm(const r3df_kspan *, k2item *, int);
 /* [translucent][16-bit][flip] */
 static const r3df_p2_fn p2a_tab[2][2][2] = {
-    { { r3df_p2a_o8_arm, r3df_p2a_o8u_arm }, { r3df_p2a_o16_arm, r3df_p2a_o16u_arm } },
-    { { r3df_p2a_t8_arm, r3df_p2a_t8u_arm }, { r3df_p2a_t16_arm, r3df_p2a_t16u_arm } } };
+    { { r3df_p2a_o8_arm, r3df_p2a_o8f_arm }, { r3df_p2a_o16_arm, r3df_p2a_o16f_arm } },
+    { { r3df_p2a_t8_arm, r3df_p2a_t8f_arm }, { r3df_p2a_t16_arm, r3df_p2a_t16f_arm } } };
 #endif
 int r3df_use_asm = 1; /* tests/suites/r3df switches it off to run the C passes */
 r3df_k2item r3df_k2list[257];
