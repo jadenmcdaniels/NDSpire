@@ -946,6 +946,52 @@ static void texel_tests(void) {
 }
 #endif
 
+#if defined(__arm__)
+/* EXP-0118: the Gouraud colour pass (r3df_arm.S r3df_p2b_gour_arm, r3df_p2b_grey) against its definition: lists of 1 to 256
+ * texels, a part of them transparent, with three colours, with one, and with one but for a single value (the entry's
+ * four tests); the depth words, the colours at another offset, the attributes and what lies behind them */
+void r3df_p2b_gour_arm(const r3df_kspan *, uint32_t *, int);
+static void gour_tests(void) {
+    static uint32_t la[260 * 3], ma[1024], mb[1024]; /* 256 depth words, 256 attributes, 256 colours */
+    long bad = 0, px[3] = { 0, 0, 0 }, over = 0;
+    for (int rep = 0; rep < 60000; rep++) {
+        const int n = rnd() % 16 == 0 ? 256 : rr(1, 30), kind = rep % 3;
+        r3df_kspan k; memset(&k, 0, sizeof k);
+        int32_t *const c = &k.R, *const d = &k.dR; /* (R G B, dR dG dB) */
+        for (int i = 0; i < 3; i++) {
+            const int c0 = rnd() % 4 ? rr(0, 63) : 63 * (int)(rnd() & 1), c1 = rnd() % 4 ? rr(0, 63) : c0;
+            c[i] = c0 << 15; d[i] = (c1 - c0) * 128; /* (u 256: the other end) */
+        }
+        if (kind) { c[1] = c[2] = c[0]; d[1] = d[2] = d[0]; }
+        if (kind == 2) { const int w = rnd() % 6; if (w < 3) { c[w] ^= 1 << 15; d[w] = d[(w + 1) % 3] = d[(w + 2) % 3] = 0; } else d[w - 3] = 0; }
+        k.attrI = rnd() & 0x3FFFF; k.co = 2048;
+        uint32_t u = 0;
+        for (int i = 0; i < 1024; i++) ma[i] = mb[i] = rnd();
+        for (int i = 0; i < 260; i++) la[i * 3 + 2] = 0xFFFFFFFF;
+        for (int i = 0; i < n; i++) {
+            const uint32_t x = (rnd() & 0x3FFFF) | (rnd() % 4 ? 0xFC0000 : 0);
+            la[i * 3] = u; la[i * 3 + 1] = (uint32_t)(uintptr_t)&ma[i]; la[i * 3 + 2] = x;
+            if (x >> 18) {
+                uint32_t v = 0x4FC0000;
+                for (int j = 0; j < 3; j++) {
+                    const uint32_t t = x >> (6 * j) & 63, e = (uint32_t)((c[j] + d[j] * (int32_t)u) >> 15);
+                    over += e > 63;
+                    v |= (((t + 1) * (e + 1) - 1) >> 6) << (6 * j);
+                }
+                mb[512 + i] = v; mb[256 + i] = k.attrI;
+            }
+            px[kind]++;
+            u = u + 1 + rnd() % 3 > 256 ? 256 : u + 1 + rnd() % 3;
+            if (u > 256) u = 256;
+        }
+        r3df_p2b_gour_arm(&k, la, n);
+        if (memcmp(ma, mb, sizeof ma) && bad++ < 4) printf("  r3df gouraud: %d pixels, kind %d: differs\n", n, kind);
+    }
+    printf("  r3df gouraud: %ld lists differ; pixels in three colours %ld, in one %ld, in one but for a value %ld\n", bad, px[0], px[1], px[2]);
+    CHECK(bad == 0 && over == 0);
+}
+#endif
+
 /* EXP-0118: the set-up in one pass (r3df_setup.c) against r3df_frame_setup's two: random lists over random textures of
  * every format, translucent, clamped, mirrored and untextured polygons, some off the screen or without a height, with a
  * texture store large enough and one that fills up during a frame. Runs of four frames from an empty store, first with
@@ -3729,6 +3775,7 @@ void suite_run(void) {
         setup_tests(); modlut_tests();
 #if defined(__arm__)
         texel_tests();
+        gour_tests();
         pal_q_tests();
         sides_tests();
 #endif

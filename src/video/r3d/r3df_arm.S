@@ -1645,15 +1645,18 @@ r3df_p2b_gour_arm:
     add     r12, r1, r2, lsl #3
     add     r12, r12, r2, lsl #2
     ldr     lr, [r0, #K_CO]
-    mov     r3, #0
     push    {r12, lr}
-    str     r3, [r12, #8]
-    ldr     r4, [r0, #K_ATTRI]
+    str     r2, [r12, #8]           @ (the count: no alpha bits)
     add     r12, r0, #K_RED
     ldmia   r12, {r2, r3, r8-r11}
     mov     r0, r1
-    mov     r1, r4
-    b       3f
+    ldr     r1, [r12, #(K_ATTRI - K_RED)]
+    cmp     r2, r3                  @ grey along the span?
+    cmpeq   r3, r8
+    cmpeq   r9, r10
+    cmpeq   r10, r11
+    bne     3f
+    b       r3df_p2b_grey
     .balign 32
 1:  mla     r7, r9, r4, r2
     mla     r12, r11, r4, r8
@@ -1689,6 +1692,46 @@ r3df_p2b_gour_arm:
     add     sp, sp, #8
     pop     {r4-r11, pc}
     .size r3df_p2b_gour_arm, . - r3df_p2b_gour_arm
+
+@ ... with one colour for the three channels (every Gouraud span of mkds, all but 1 in 700 of zeldaph's): one
+@ interpolation c, then t (c + 1) + c in two multiplications, red and blue in their places in one word (12-bit products
+@ at bits 0 and 12), green in the other. Entered from r3df_p2b_gour_arm, with its frame.
+@ r0 item, r1 attrI, r2 C, r9 dC, r3 0x3F03F, r8 co, r10 0xFC0FC0, r11 bit 26 | alpha 63, r4 u / c, r5 p, r6 texel, r7 / r12
+    .section .palext,"ax",%progbits
+    .type r3df_p2b_grey, %function
+    .balign 32
+r3df_p2b_grey:
+    ldr     r8, [sp, #4]
+    mov     r3, #0x3F
+    orr     r3, r3, #0x3F000
+    mov     r10, r3, lsl #6
+    mov     r11, #0xFC0000
+    orr     r11, r11, #0x4000000
+    b       3f
+1:  mla     r4, r9, r4, r2
+    and     r7, r6, r3              @ red and blue
+    and     r12, r6, #0xFC0
+    mov     r4, r4, asr #15
+    mla     r7, r4, r7, r7
+    mla     r12, r4, r12, r12
+    add     r7, r7, r4
+    add     r7, r7, r4, lsl #12
+    add     r12, r12, r4, lsl #6
+    and     r7, r7, r10
+    and     r12, r12, #0x3F000
+    orr     r7, r7, r12
+    orr     r7, r11, r7, lsr #6
+    str     r7, [r5, r8]
+    str     r1, [r5, #1024]
+3:  ldmia   r0!, {r4, r5, r6}
+    tst     r6, #0xFC0000
+    bne     1b
+    ldr     r4, [sp]
+    cmp     r0, r4
+    bls     3b
+    add     sp, sp, #8
+    pop     {r4-r11, pc}
+    .size r3df_p2b_grey, . - r3df_p2b_grey
 
 @ void r3df_p2b_trans[nd]_arm(const r3df_kspan *k, const k2item *it, int count): items {texel, p, d}; translucent
 @ classes with blending on (DISP3DCNT bit 3), never onlyTrans: col = modulate(texel, colour) with the alpha; alpha 0
