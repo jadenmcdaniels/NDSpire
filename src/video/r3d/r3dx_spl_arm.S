@@ -252,6 +252,10 @@
     .type \name, %function
     .balign 32
 \name:
+    ldr     r12, 94f
+    ldr     r12, [r12]
+    cmp     r12, #0
+    beq     90f
     ldr     r12, [r0, #K_FLAGS]
     ldr     r2, [r0, #K_DD]
     ldr     r3, [r0, #K_DDEN]
@@ -262,48 +266,62 @@
     ldr     r1, [r0, #K_DSH]
     ldr     r3, [r0, #K_DLSH]
     ldr     r12, [r0, #K_ONLYTRANS]
-    sub     r1, r1, #8
-    add     r1, r3, r1, lsl #2      @ dlsh (dsh 8), or 16 (dsh 12)
-    cmp     r1, #16
-    bhi     90f
     cmp     r12, #0
-    ldr     r3, [r0, #K_S]
-    ldr     r12, [r0, #K_DS]
     bne     90f
-    tst     r1, #3
+    @ Validate dsh and dlsh separately: accept (dsh==8, dlsh in {0,4,8}) -> r1=dlsh,
+    @ or (dsh==12, dlsh==0) -> r1=12. Reject wShift==16 (dsh==8, dlsh==16)!
+    cmp     r1, #8
+    bne     88f
+    tst     r3, #3
+    bne     90f
+    cmp     r3, #8
+    bhi     90f
+    mov     r1, r3
+    b       89f
+88: cmp     r1, #12
+    cmpeq   r3, #0
+    bne     90f
+    mov     r1, #12
+89: ldr     r3, [r0, #K_S]
+    ldr     r12, [r0, #K_DS]
     orr     r12, r12, r3
-    tsteq   r12, #15
+    tst     r12, #15
     bne     90f
     adr     r3, 93f
-    ldr     r12, [r3, r1, lsl #1]!
-    cmp     r12, #0                 @ (dlsh 12: no loop)
-    bne     .Lsplset\w16
+    add     r3, r3, r1, lsl #1      @ entry r1/4 (8 bytes each)
+    b       .Lsplset\w16
 90: b       \fallback
 98: ldr     r0, [sp, #36]
     ldr     r2, [sp, #12]
     ldr     r1, 91f
-    add     sp, sp, #44
+    add     sp, sp, #40             @ keep SP 8-byte aligned (-40 from entry) across bl \p2b
     subs    r2, r2, r1
-    popeq   {r4-r11, pc}
+    beq     97f
     ldr     r3, 92f
     mov     r2, r2, lsr #2
     ldr     r4, [r0, #K_ATTR]
     ldr     r5, [r0, #K_ATTRI]
     mul     r2, r3, r2              @ the items (12 bytes each)
     cmp     r4, r5
-    popeq   {r4-r11, lr}
-    beq     \p2b
+    beq     96f
     mov     r4, r0
     mov     r5, r2
     bl      \p2b
     mov     r0, r4
     mov     r1, r5
+    add     sp, sp, #4
     pop     {r4-r11, lr}
     b       \edges
+96: add     sp, sp, #4
+    pop     {r4-r11, lr}
+    b       \p2b
+97: add     sp, sp, #4
+    pop     {r4-r11, pc}
     .balign 4
 91: .word   r3df_k2list
 92: .word   0xAAAAAAAB              @ 1 / 3
-93: .word   .Lspl\w16\()\tr\()_0, 98b, .Lspl\w16\()\tr\()_4, 98b, .Lspl\w16\()\tr\()_8, 98b, 0, 0, .Lspl\w16\()\tr\()_12, 98b
+94: .word   r3df_use_asm
+93: .word   .Lspl\w16\()\tr\()_0, 98b, .Lspl\w16\()\tr\()_4, 98b, .Lspl\w16\()\tr\()_8, 98b, .Lspl\w16\()\tr\()_12, 98b
     .size \name, . - \name
     .endm
 

@@ -8,7 +8,11 @@
  * the same statements GCC 14 -O3 allocates the inlined form's line loop worse (MKDS +60K instructions a frame, NSMB
  * +5K); the hook and the kernel pointers in the frame's function had cost NSMB 6% and MKDS 4% of its instructions
  * (DEVNOTES "The band walker without its test hooks"). Measure the frame's instance after any edit here. */
-static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *ks) {
+static __attribute__((noinline
+#if !BP_TEST
+    , no_profile_instrument_function
+#endif
+    )) void BP_NAME(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *ks) {
     const r3d_poly *polygon = P->p;
     ewalk w;
     r3df_walk_init(P, &w);

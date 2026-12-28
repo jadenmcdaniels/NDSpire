@@ -43,7 +43,7 @@ static uint8_t stR[RING][256];
 #define COLR(l) (RINGL(l).col)
 #define DEPR(l) (RINGL(l).dep)
 #define ATTR(l) (RINGL(l).att)
-static uint8_t stClear[192];
+static _Alignas(4) uint8_t stClear[192];
 /* r3d4 (DEVNOTES "3D drawing when little is drawn"): what a frame costs follows what it draws.
  *   - ring slot s holds the clear values (ringCol / ringDep / ringAtt) in its colour, depth and attribute words
  *     outside [rgLo[s], rgHi[s]) (empty when lo >= hi), and a zero stencil unless stDirty[s]: a line is cleared
@@ -53,8 +53,8 @@ static uint8_t stClear[192];
  *     (r3df_out.uni), their word the clear colour, fogged when the clear attributes carry the fog bit;
  *   - the finish (edge marking, fog) and the copy to fb[0] run over [lnLo, lnHi) of the drawn lines only. */
 int r3df_sparse = 1;
-static uint16_t rgLo[RING], rgHi[RING];
-static uint8_t stDirty[RING];
+static _Alignas(4) uint16_t rgLo[RING], rgHi[RING];
+static _Alignas(4) uint8_t stDirty[RING];
 static uint32_t ringCol, ringAtt;
 static int32_t ringDep;
 static int ringKeyOk;
@@ -74,7 +74,7 @@ static uint32_t frameU;     /* the word of the frame's uniform lines */
 int r3df_direct = 1;
 int r3df_cuts = ~(R3DF_CUT_ORDER | R3DF_CUT_SOLID | R3DF_CUT_FAR | R3DF_CUT_LAZY); /* (r3df.h R3DF_CUT_*) */
 static int direct;              /* the frame's mode */
-static intptr_t coLine[192];    /* per line: the colour word's distance in bytes from the depth word (COLP, r3df_int.h) */
+static intptr_t coLine[193];    /* per line (+1 sentinel for ldmia on line 191): colour offset from depth (COLP, r3df_int.h) */
 static int coMode;              /* what coLine holds: 1 the ring's, 2 direct into coFb's rows, 0 nothing yet */
 static uint32_t *coFb;          /* (fb[0] of the frame when direct) */
 static r3df_out *frameOut;      /* the frame's output state (c->out) */
@@ -2252,7 +2252,7 @@ static __attribute__((noinline)) void r3df_fog_line(const r3d_ctx *c, int line, 
 extern void r3df_fill_words_arm(uint32_t *dst, uint32_t val, int n);
 extern uint32_t r3df_copy_cov_arm(uint32_t *dst, const uint32_t *src, int n);
 R3DF_INLINE void fill_words(uint32_t *d, uint32_t v, int n) { r3df_fill_words_arm(d, v, n); }
-R3DF_INLINE uint8_t copy_words_cov(uint32_t *restrict d, const uint32_t *restrict s, int n) {
+R3DF_INLINE uint8_t copy_words_cov(uint32_t *d, const uint32_t *s, int n) {
     return (uint8_t)r3df_copy_cov_arm(d, s, n);
 }
 #else
@@ -2273,7 +2273,7 @@ R3DF_INLINE void copy_words(uint32_t *restrict d, const uint32_t *restrict s, in
 
 /* the finished ring line to the output */
 static __attribute__((noinline)) void r3df_out_line(const r3d_ctx *c, int line) {
-    R3DF_ROOM(44, line); const uint8_t cov = copy_words_cov(c->fb[0] + line * 256, COLP(line), 256);
+    const uint8_t cov = copy_words_cov(c->fb[0] + line * 256, COLP(line), 256);
     r3df_out *o = c->out;
     if (o) { o->uni[line] = 0; o->cov[line] = cov; o->keyOk[line] = 0; }
 }
@@ -3539,7 +3539,7 @@ _Static_assert(offsetof(scan_mem, curves) == SCAN_CURVES_AT, "scan_mem.curves");
 void r3df_small_poly_ref(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k) __attribute__((alias("r3df_small_poly")));
 extern uint8_t r3df_st_ref[RING][256] __attribute__((alias("stR")));
 extern uint8_t r3df_stclear_ref[192] __attribute__((alias("stClear")));
-extern intptr_t r3df_coline_ref[192] __attribute__((alias("coLine")));
+extern intptr_t r3df_coline_ref[193] __attribute__((alias("coLine")));
 extern uint32_t r3df_rcp32_ref[513] __attribute__((alias("rcp32")));
 /* the general walker's polygons in C and its marks, for r3dx_w3_set_arm.S */
 #if W2_ASM
@@ -3558,7 +3558,7 @@ _Static_assert(offsetof(w3side, x) == 0 && offsetof(w3side, s0) == 64 && offseto
 #endif
 /* (r3dx_bands.c r3df_fog_row) */
 void r3df_fog_line_ref(const r3d_ctx *c, int line, int x0, int x1) __attribute__((alias("r3df_fog_line")));
-extern intptr_t r3df_coLine[192] __attribute__((alias("coLine")));
+extern intptr_t r3df_coLine[193] __attribute__((alias("coLine")));
 #if defined(__arm__)
 /* (r3dx_rows.c) */
 extern uint16_t r3df_rglo_ref[RING] __attribute__((alias("rgLo"))), r3df_rghi_ref[RING] __attribute__((alias("rgHi")));

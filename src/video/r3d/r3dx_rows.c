@@ -19,12 +19,13 @@ typedef struct ring_line { uint32_t col[256]; int32_t dep[256]; uint32_t att[256
 _Static_assert(sizeof(ring_line) == 3104 && offsetof(ring_line, att) == 2048 && offsetof(struct r3df_clrrow, at) == 1024, "lblk (r3df_raster.c), r3df_edge_units_arm");
 extern uint8_t r3df_st_ref[64][256], r3df_stdirty_ref[64], r3df_stclear_ref[192];
 extern uint16_t r3df_rglo_ref[64], r3df_rghi_ref[64];
-extern intptr_t r3df_coline_ref[192];
+extern intptr_t r3df_coline_ref[193];
 void r3df_fill_words_arm(uint32_t *dst, uint32_t val, int n);
 
 struct r3df_lz r3df_lz; /* (ccol cdep cat: r3df_w3_arm.S .Lrows) */
-_Static_assert(offsetof(struct r3df_lz, ccol) == 0 && offsetof(struct r3df_lz, cdep) == 4 && offsetof(struct r3df_lz, cat) == 8,
-    "r3df_w3_arm.S .Lrows");
+_Static_assert(offsetof(struct r3df_lz, ccol) == 0 && offsetof(struct r3df_lz, cdep) == 4 && offsetof(struct r3df_lz, cat) == 8 &&
+    offsetof(struct r3df_lz, d0) % 4 == 0 && offsetof(struct r3df_lz, d1) % 4 == 0,
+    "r3df_w3_arm.S .Lrows and word-aligned d0/d1");
 
 /* d's words [a, b) that are not in [x, y) */
 static void fill_outside(uint32_t *d, uint32_t v, int a, int b, int x, int y) {

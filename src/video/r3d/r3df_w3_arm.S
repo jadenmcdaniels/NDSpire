@@ -130,10 +130,10 @@
     ldmia   \base, {r0-r3, r12, lr}
     add     r2, r2, r12
     add     r1, r1, lr
-    mul     lr, r0, r12
+    mul     lr, r12, r0
     add     r0, r0, r3
     sub     r1, r1, lr
-    mul     lr, r3, r2
+    mul     lr, r2, r3
     subs    r1, r1, lr
     bmi     2f
     cmp     r1, r2
@@ -161,7 +161,7 @@
     .endm
 @ side \off's factor at xe (w3_fdirect: \x on an X-major side, else the line) into its q: 0 / 512 at and past the
 @ ends, else (A (xe - xe1) << 9) / (B (xe2 - xe) + wa (xe - xe1)), A <= wa, so at most 512; A (K - 1) < 2^23 and B or
-@ wa not 0 (W3S_NOASM otherwise). r2 r5 r10 r11 lr change
+@ wa not 0 (W3S_NOASM otherwise). r2 r5 r10 r11 lr change (reciprocal multiply, exact with at most two corrections)
     .macro W3FLINE off, x, xmaj, fline
     tst     r7, #\fline
     beq     9f
@@ -180,13 +180,27 @@
     ldr     lr, [r4, #\off + S_XE1 + 12]
     mul     r11, r10, r11
     ldr     r10, [r4, #\off + S_W0]
-    mla     r11, lr, r5, r11
+    mla     r11, lr, r5, r11        @ den = B (xe2 - xe) + wa (xe - xe1)
     mov     r10, r10, lsr #1        @ A
-    mul     r10, r5, r10
-    rsb     r11, r11, #0
-    DIVBITS 9, r2, r10, r11
-    adds    r10, r10, r11
-    adc     r2, r2, #0
+    mul     r2, r10, r5             @ A (xe - xe1)
+    clz     r5, r11
+    mov     r2, r2, lsl #9          @ n = (A (xe - xe1)) << 9
+    mov     r10, r11, lsl r5
+    mov     r10, r10, lsr #23
+    and     r10, r10, #255
+    ldr     lr, .Lw3_rec
+    ldr     lr, [lr, r10, lsl #2]
+    rsb     r5, r5, #31
+    umull   r10, lr, r2, lr
+    mov     r10, lr, lsr r5         @ q
+    mul     lr, r11, r10
+    sub     r2, r2, lr
+    cmp     r2, r11
+    subhs   r2, r2, r11
+    addhs   r10, r10, #1
+    cmp     r2, r11
+    addhs   r10, r10, #1
+    mov     r2, r10
 8:  str     r2, [r4, #\off + S_F]
 9:
     .endm
@@ -413,8 +427,8 @@ r3df_w3_lines_arm:
     str     r11, [sp, #F_DS + 4]
     mlane   r8, r9, r6, r8
     mlane   r10, r11, r6, r10
-    mul     r6, r12, r5             @ m dW
-    mul     r0, r12, r3
+    mul     r6, r5, r12             @ m dW
+    mul     r0, r3, r12
     mul     r9, r12, r9
     mul     r11, r12, r11
     sub     r4, r7, r0
@@ -673,6 +687,8 @@ r3df_w3_lines_arm:
     W3FLINE W3_S1, r12, R_XMAJ, R_FLINE
     sub     r2, r1, r9
     b       .Lfactors
+.Lw3_rec:
+    .word   r3d_recip_table
 
     @ edge marking: all edge on the polygon's first and last lines and where x3 <= x2 + 1; else [e0, e1) is the
     @ interior, e0 = x2 + 1 - va, e1 = x3 - va (no edge word when they hold the whole span)

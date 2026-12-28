@@ -65,6 +65,9 @@ void r3df_close(void) {
     arena = 0;
     arenaSize = arenaUsed = 0;
     nEntries = 0;
+    r3df_vram.banks = NULL;
+    r3df_vram.gen = NULL;
+    r3df_ml.src = NULL;
 }
 int r3df_ready(void) { return arena != 0; }
 const void *r3df_arena_at(uint32_t *bytes) { *bytes = arenaSize; return arena; }
@@ -77,6 +80,7 @@ void r3df_invalidate(void) {
     arenaUsed = 0;
     nEntries = 0;
     memset(table, 0xFF, sizeof(table));
+    r3df_ml.src = NULL;
 }
 
 /* ---- VRAM access as getTexture / getPalette (slot = address >> 17 / >> 14; out-of-range slots read as unmapped) */
@@ -507,6 +511,7 @@ int r3df_tex_changed_since(const r3d_ctx *c, const r3d_poly *p, const r3df_tex *
  * or a frame from another renderer makes this check inapplicable. */
 int r3df_same_textures(const r3d_ctx *c) {
     if (!c->out || c->out != lastOutput) return 0;
+    r3df_slots_now(c);
     for (int i = 0; i < nEntries; i++) {
         r3df_tex *e = &entries[i];
         if (e->frame != curFrame) continue;

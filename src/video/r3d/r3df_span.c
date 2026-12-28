@@ -106,26 +106,26 @@ R3DF_INLINE void kern_body(r3df_kspan *k, const uint32_t F) {
     for (; n; n--, fb++, dp++, at++, st++) {
         int32_t d;
         int32_t qf = q;
-        if (F & R3DF_KF_DIV) {
+        if (__builtin_expect(F & R3DF_KF_DIV, 0)) {
             /* drawPolygon's per-pixel factor as it divides: q is x - x1, den the width, cc / dden the edge W values
              * (u32 products, NooDS's udivVar) */
             const uint32_t kk = (uint32_t)q;
             qf = kk ? (int32_t)r3d_udiv_var(((uint32_t)cc * kk) << 8, (uint32_t)dden * ((uint32_t)den - kk) + (uint32_t)cc * kk) : 0;
         }
-        if ((F & R3DF_KF_PERSP) && (F & R3DF_KF_WBUF)) d = (int32_t)((((int32_t)D + (int32_t)dD * qf) >> dsh) << dlsh);
+        if (__builtin_expect((F & R3DF_KF_PERSP) && (F & R3DF_KF_WBUF), 0)) d = (int32_t)((((int32_t)D + (int32_t)dD * qf) >> dsh) << dlsh);
         else d = (int32_t)((D >> dsh) << dlsh);
         int32_t old = *dp;
         int pass;
-        if (F & R3DF_KF_EQUAL) {
+        if (__builtin_expect(F & R3DF_KF_EQUAL, 0)) {
             uint32_t m = (F & R3DF_KF_WBUF) ? 0xFF : 0x200;
             pass = (uint32_t)old >= (uint32_t)d - m && (uint32_t)old <= (uint32_t)d + m;
         }
         else pass = old > d;
-        if (F & R3DF_KF_MASK) {
+        if (__builtin_expect(F & R3DF_KF_MASK, 0)) {
             if (!pass) *st |= 1;
             goto next;
         }
-        if (F & R3DF_KF_SHADOW) {
+        if (__builtin_expect(F & R3DF_KF_SHADOW, 0)) {
             if (!pass || !(*st & 1) || (*at & 0x3F) == polyId) goto next;
         }
         else if (!pass) goto next;
@@ -137,22 +137,22 @@ R3DF_INLINE void kern_body(r3df_kspan *k, const uint32_t F) {
             else if (F & R3DF_KF_GOUR)
                 vc = (color & 0xFC0000) | ((uint32_t)(B >> 15) << 12) | ((uint32_t)(G >> 15) << 6) | (uint32_t)(R >> 15);
             uint32_t col;
-            if (F & R3DF_KF_ANYTEX) {
+            if (__builtin_expect(F & R3DF_KF_ANYTEX, 1)) {
                 int s, t;
-                if (F & R3DF_KF_PERSP) { s = (S + dS * qf) >> 16; t = (T + dT * qf) >> 16; }
+                if (__builtin_expect(F & R3DF_KF_PERSP, 1)) { s = (S + dS * qf) >> 16; t = (T + dT * qf) >> 16; }
                 else { s = S >> 16; t = T >> 16; }
                 uint32_t texel;
-                if (F & R3DF_KF_UNCACHED) {
+                if (__builtin_expect(F & R3DF_KF_UNCACHED, 0)) {
                     texel = r3df_tex_read_vram(k->poly->ctx, k->poly->p, s, t);
                 }
                 else {
                     uint32_t o;
-                    if (F & R3DF_KF_WRAPX) {
+                    if (__builtin_expect(F & R3DF_KF_WRAPX, 0)) {
                         const r3d_poly *p = k->poly->p;
                         o = ((uint32_t)wrap1(t, p->sizeT, p->repeatT, p->flipT) << shT) + (uint32_t)wrap1(s, p->sizeS, p->repeatS, p->flipS);
                     }
                     else {
-                        if (F & R3DF_KF_FLIP) {
+                        if (__builtin_expect(F & R3DF_KF_FLIP, 0)) {
                             if (s & (int)k->fbS) s = ~s;
                             if (t & (int)k->fbT) t = ~t;
                             s = s < k->loS ? k->loS : s > k->hiS ? k->hiS : s;
@@ -163,14 +163,14 @@ R3DF_INLINE void kern_body(r3df_kspan *k, const uint32_t F) {
                     texel = (F & R3DF_KF_TEX8) ? lut[tex8[o]] : (F & R3DF_KF_TEX16) ? lut[tex16[o]] : tex32[o];
                 }
                 if (F & R3DF_KF_WHITE) col = texel;
-                else if (F & R3DF_KF_DECAL) {
+                else if (__builtin_expect(F & R3DF_KF_DECAL, 0)) {
                     uint32_t a = (texel >> 18) & 0x3F;
                     uint32_t r = (((texel >> 0) & 0x3F) * a + ((vc >> 0) & 0x3F) * (63 - a)) >> 6;
                     uint32_t g = (((texel >> 6) & 0x3F) * a + ((vc >> 6) & 0x3F) * (63 - a)) >> 6;
                     uint32_t b = (((texel >> 12) & 0x3F) * a + ((vc >> 12) & 0x3F) * (63 - a)) >> 6;
                     col = (vc & 0xFC0000) | (b << 12) | (g << 6) | r;
                 }
-                else if (F & (R3DF_KF_TOON | R3DF_KF_HIGHL)) {
+                else if (__builtin_expect(F & (R3DF_KF_TOON | R3DF_KF_HIGHL), 0)) {
                     uint32_t toon = r3df_toon6[(vc & 0x3F) >> 1];
                     uint32_t a = ((((texel >> 18) & 0x3F) + 1) * (((vc >> 18) & 0x3F) + 1) - 1) >> 6;
                     if (F & R3DF_KF_HIGHL) {
@@ -184,7 +184,7 @@ R3DF_INLINE void kern_body(r3df_kspan *k, const uint32_t F) {
                 }
                 else col = modulate(texel, vc);
             }
-            else if (F & (R3DF_KF_TOON | R3DF_KF_HIGHL)) {
+            else if (__builtin_expect(F & (R3DF_KF_TOON | R3DF_KF_HIGHL), 0)) {
                 uint32_t toon = r3df_toon6[(vc & 0x3F) >> 1];
                 if (F & R3DF_KF_HIGHL) {
                     uint32_t r = (vc & 0x3F) + (toon & 0x3F); if (r > 63) r = 63;
@@ -197,15 +197,15 @@ R3DF_INLINE void kern_body(r3df_kspan *k, const uint32_t F) {
             else col = vc;
 
             uint32_t a6 = col >> 18;
-            if (!a6) goto next;
-            if (a6 == 0x3F) {
-                if (onlyTrans) goto next;
+            if (__builtin_expect(!a6, 0)) goto next;
+            if (__builtin_expect(a6 == 0x3F, 1)) {
+                if (__builtin_expect(onlyTrans, 0)) goto next;
                 *fb = R3DF_BIT(26) | col;
                 *dp = d;
                 *at = (idx - e0 < eN) ? k->attrI : k->attr; /* drawPolygon keeps bits 6-11 (translucent ID): unread
                                                              * while bit 12 is clear */
             }
-            else if (F & (R3DF_KF_TRANS | R3DF_KF_SHADOW)) {
+            else if (__builtin_expect(F & (R3DF_KF_TRANS | R3DF_KF_SHADOW), 0)) {
                 if (onlyTrans && !(F & R3DF_KF_BLEND)) goto next;
                 uint32_t a = *at;
                 if (!(a & 0x1000) || ((a >> 6) & 0x3F) != polyId) {
@@ -218,16 +218,16 @@ R3DF_INLINE void kern_body(r3df_kspan *k, const uint32_t F) {
         }
     next:
         idx++;
-        if (F & R3DF_KF_PERSP) {
+        if (__builtin_expect(F & R3DF_KF_PERSP, 1)) {
             /* next pixel: jump by the last increment m, then correct (the increment changes slowly); not after the
              * last pixel (a span's state is not continued: r3df_draw_span sets up every segment) */
             if (!(F & R3DF_KF_WBUF)) D += dD;
-            if (F & R3DF_KF_DIV) { q++; continue; }
-            if (n == 1) continue;
+            if (__builtin_expect(F & R3DF_KF_DIV, 0)) { q++; continue; }
+            if (__builtin_expect(n == 1, 0)) continue;
             den += dden; rem += cc;
             rem -= m * den; q += m; cc -= m * dden;
-            if (rem >= den) { do { q++; m++; rem -= den; cc -= dden; } while (rem >= den && den > 0); }
-            else if (rem < 0) { do { q--; m--; rem += den; cc += dden; } while (rem < 0 && den > 0); }
+            if (__builtin_expect(rem >= den, 0)) { do { q++; m++; rem -= den; cc -= dden; } while (rem >= den && den > 0); }
+            else if (__builtin_expect(rem < 0, 0)) { do { q--; m--; rem += den; cc += dden; } while (rem < 0 && den > 0); }
         }
         else {
             D += dD;
@@ -240,7 +240,10 @@ R3DF_INLINE void kern_body(r3df_kspan *k, const uint32_t F) {
     k->D = D; k->S = S; k->T = T; k->R = R; k->G = G; k->B = B;
 }
 
-/* the generic kernel: flags at run time (every class, the rare ones only through here) */
+/* the generic kernel: flags at run time (every class, the rare ones only through here).
+ * Skip PGO instrumentation so rare untextured fallback spans in PGO training scenes do not
+ * override the static hot-path hints above for textured 32-bit/generic scenes. */
+__attribute__((no_profile_instrument_function))
 void r3df_k_generic(r3df_kspan *k) { R3DF_CNT(kntGen = 1u << 30); kern_body(k, k->flags); R3DF_CNT(kntGen = 0); }
 
 /* ---- two-pass kernels for the textured classes (what the game classes run) ---------------------------------------
@@ -647,7 +650,7 @@ const uint32_t r3df_ktab_flags[R3DF_KB_COUNT] = { F_WHITE, F_MOD, F_GOUR, F_TRAN
 
 void r3df_k_flat_c(r3df_kspan *k) { kern_body(k, 0); }
 void r3df_k_mask_c(r3df_kspan *k) { kern_body(k, R3DF_KF_MASK); }
-void r3df_k_shadow_c(r3df_kspan *k) { R3DF_ROOM(160, k); kern_body(k, R3DF_KF_SHADOW | R3DF_KF_BLEND); }
+void r3df_k_shadow_c(r3df_kspan *k) { kern_body(k, R3DF_KF_SHADOW | R3DF_KF_BLEND); }
 /* perspective spans of the untextured classes: W depth from the factor; W-buffered only (Z-buffered polygons use
  * the generic kernel there) */
 void r3df_k_flat_pw_c(r3df_kspan *k) { kern_body(k, R3DF_KF_PERSP | R3DF_KF_WBUF); }

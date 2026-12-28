@@ -74,11 +74,9 @@
      * is last in .rodata, .data and .bss too */
     *(.palextx)
     *r3dx_*.o(.palext .text .text.*)
-    /* EXP-0118: the new code is ten pages. .rodata, .data, .bss and the heap move on by 2 MB at a time, so that the TLB sees
-     * them as before: its 32 sets are taken by the number of the 4 KB or 64 KB page, and a megabyte the SRAM mover maps
-     * (hot .bss, the Core) is split in such pages, so what else lies in it costs entries too. Ten pages on, or 32, some
-     * hot blocks of the heap come to lie in a split megabyte: mkds-boot then has 4 times the TLB misses and loses
-     * 0.6 ms at equal instructions. Only here, as above */
+    /* EXP-0118: keep the model binary's .rodata/.data/.bss/heap at the same mod-2MB offset as main
+     * (main had 0x9000 after nds_cold_end) so adding new .text does not shift the QEMU brk heap into a
+     * 4 KB-split SRAM TLB megabyte. Model harness only; cold_tail_tns.ld is unaffected. */
     . = nds_cold_end + 0x9000 + ((MAX(., nds_cold_end + 0x9000) - nds_cold_end - 0x9000 + 0x1FFFFF) & ~0x1FFFFF);
 }
 .rodata : {

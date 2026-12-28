@@ -384,7 +384,7 @@ def census(run, memlog):
         k = bisect.bisect_right(dstart, a) - 1
         if k >= 0 and a < dsyms[k][1]:
             n = dsyms[k][2]
-            if n == 'ringB':
+            if n in ('ringB', 'r3df_ringmem'):
                 return 'ringB (packed jobs, spans, profiles, LUT copies)'
             if n == 'arena_shim_heap':
                 return 'heap %03x MB' % (a >> 20)

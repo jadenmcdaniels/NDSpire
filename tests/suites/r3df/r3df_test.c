@@ -568,6 +568,7 @@ static void spl_tests(void) {
         else if (why == 4) { k0s.onlyTrans = 1; mine = 0; }
         else if (why == 5) { k0s.dsh = 16; k0s.dsk = R3DF_DSK(16); k0s.dlsh = 0; mine = 0; }
         else if (why == 6) { k0s.dsh = k0s.dsk = 8; k0s.dlsh = 12; mine = 0; }
+        else if (why == 7 && w0 < 0x7FFF && w0 + (int)k0s.dD < 0x7FFF) { k0s.dsh = k0s.dsk = 8; k0s.dlsh = 16; mine = 0; }
         if (trans && w16) mine = 0; /* (no loop: the two-pass kernels) */
         const int n = (int)k0s.n, x0 = rr(0, 256 - n), sr = (int)k0s.dsh - 8, far = rnd() & 1, w1 = w0 + (int)k0s.dD;
         const int32_t lo = (w0 < w1 ? w0 : w1) >> sr << k0s.dlsh, hi = (((w0 > w1 ? w0 : w1) >> sr) + 1) << k0s.dlsh;
@@ -731,9 +732,12 @@ static void sides_tests(void) {
         prof++;
     }
     /* a row's tokens, its masks and whether a pixel is untouched */
+    extern unsigned r3df_pal_pack_lcd_flat_arm(const uint32_t *, uint32_t *, uint32_t *, uint32_t *, uint32_t *, const uint16_t *);
+    static uint16_t test_lut[1024];
+    for (int i = 0; i < 1024; i++) test_lut[i] = (uint16_t)((i * 37 + 13) ^ (i << 7));
     int kbad = 0;
     for (int rep = 0; rep < 3000; rep++) {
-        static uint32_t z[256], ta[130], tb[128];
+        static uint32_t z[256], ta[130], tb[128], fa[130], fb[128];
         const int kind = rep % 5;
         for (int i = 0; i < 256; i++) {
             z[i] = kind == 0 ? rnd() & 0x7FFFFFFF : kind == 1 ? rnd() : kind == 2 ? rnd() & 0xFFFFF1FF : 0xFFFFF000u | (rnd() & 0x7FF);
@@ -742,14 +746,21 @@ static void sides_tests(void) {
         }
         uint32_t na = 5, ea = 5, nb = 0, eb = 0, any = 0;
         memset(ta, 0x33, sizeof ta);
+        memset(fa, 0x44, sizeof fa);
         for (int i = 0; i < 256; i++) {
             if (z[i] & 512) nb |= 1u << (i >> 3);
             if (z[i] & 1024) eb |= 1u << (i >> 3);
             any |= z[i] >= 0xFFFFF800u;
-            if (!(i & 1)) tb[i / 2] = z[i] & 1023; else tb[i / 2] |= (z[i] & 1023) << 16;
+            uint32_t t = z[i] & 1023;
+            if (!(i & 1)) { tb[i / 2] = t; fb[i / 2] = test_lut[t]; }
+            else { tb[i / 2] |= t << 16; fb[i / 2] |= (uint32_t)test_lut[t] << 16; }
         }
         const unsigned got = r3df_pal_pack_arm(z, ta, &na, &ea);
         if (!got != !any || na != nb || ea != eb || memcmp(ta, tb, sizeof tb) || ta[128] != 0x33333333) kbad++;
+        na = 7; ea = 7; memset(ta, 0x33, sizeof ta);
+        const unsigned gotf = r3df_pal_pack_lcd_flat_arm(z, ta, &na, &ea, fa, test_lut);
+        if (!gotf != !any || na != nb || ea != eb || memcmp(ta, tb, sizeof tb) || memcmp(fa, fb, sizeof fb) ||
+            ta[128] != 0x33333333 || fa[128] != 0x44444444) kbad++;
     }
     printf("  r3df sides: %d depth profiles, %d differ; 3000 token rows, %d differ\n", prof, pbad, kbad);
     CHECK(pbad == 0 && kbad == 0);

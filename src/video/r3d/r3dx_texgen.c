@@ -23,7 +23,7 @@ uint32_t r3df_texknown[2];
 static uint32_t epoch, lastChange;
 
 /* the banks from vramA on: A-D 128 KB, E 64 KB, F and G 16 KB (Memory; interp_glue.cpp asserts it) */
-TG_FN static void slots_now(const r3d_ctx *c) {
+TG_FN void r3df_slots_now(const r3d_ctx *c) {
     const uint32_t e = epoch + 1;
     for (int s = 0; s < 10; s++) {
         const uint8_t *const p = s < 4 ? c->tex3D[s] : c->pal3D[s - 4];
@@ -96,10 +96,9 @@ TG_FN uint32_t r3df_known_hash(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e)
 }
 
 TG_FN void r3df_tex_frame_open(const r3d_ctx *c) {
-    slots_now(c);
+    r3df_slots_now(c);
     r3df_tex_frame_begin(c->out);
 }
 TG_FN int r3df_same_textures_now(const r3d_ctx *c) {
-    slots_now(c);
     return r3df_same_textures(c);
 }

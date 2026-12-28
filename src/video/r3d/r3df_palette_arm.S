@@ -465,7 +465,7 @@ r3df_palette_band_arm:
     mov     ip, ip, lsr #11
     cmp     ip, r2, lsr #8
     bls     .Lgskip
-    mla     ip, lr, r4, r6
+    mla     ip, r4, lr, r6
     mla     lr, r5, lr, r7
     and     ip, r8, ip, lsr #16
     and     lr, r9, lr, lsr #16
@@ -563,9 +563,9 @@ r3df_pal_q:
     blo     .Lq_steep
     mov     r0, r0, lsr #24             @ m: 256 / width
 .Lq_start:
-    mul     r7, r0, r3
+    mul     r7, r3, r0
     add     r5, r8, r3
-    mul     r9, r0, r5
+    mul     r9, r5, r0
     mov     r7, r7, lsl #1              @ 2 m dx
     sub     r5, r6, r9                  @ delta
     mov     r9, #0                      @ q
@@ -956,14 +956,15 @@ r3df_pal_tquad_arm:
     beq     .Ltq_solid
     ldr     ip, [sp, #TQ_ID]
     orr     lr, ip, lr, lsl #6              @ key = (c << 6) | id
-    ldr     ip, [r8, r11, lsl #3]           @ palWork->mix[2*t] (source)
-    cmp     ip, lr
-    bne     .Ltq_miss
     add     ip, r8, r11, lsl #3
-    ldr     lr, [ip, #4]                    @ palWork->mix[2*t+1] (dest, same line)
+    ldr     r11, [ip]                       @ palWork->mix[2*t] (source)
+    cmp     r11, lr
+    bne     .Ltq_miss
+    ldr     lr, [ip, #4]                    @ palWork->mix[2*t+1] (dest)
 .Ltq_blend_wr:
     ldr     ip, [r0, #-4]
-    sub     ip, ip, r11
+    bic     ip, ip, #0x300
+    bic     ip, ip, #0x0ff
     orr     ip, ip, lr
     str     ip, [r0, #-4]
 .Ltq_next:
@@ -972,7 +973,9 @@ r3df_pal_tquad_arm:
     b       .Ltq_next_row
 .Ltq_miss:
     push    {r0-r3}
-    mov     r0, r11
+    ldr     r0, [r0, #-4]
+    mov     r0, r0, lsl #22
+    mov     r0, r0, lsr #22
     mov     r1, lr
     bl      r3df_pal_blend
     mov     lr, r0
@@ -1031,27 +1034,23 @@ r3df_pal_tquad_arm:
     .size r3df_pal_tquad_arm, . - r3df_pal_tquad_arm
 
     @ Translucent general jobs (FLAG_TRANS, no TILE/FLIP/GOUR/MOD).
-    @ The factors come from r3df_pal_q; hits interleaved palWork->mix and
-    @ palWork->solid caches inline.
-    .equ TG_FRAME, 332
-    .equ TG_J, 0
-    .equ TG_Y, 4
-    .equ TG_LIM, 8
-    .equ TG_B, 12
-    .equ TG_ID, 16
-    .equ TG_PW, 20
-    .equ TG_P0, 24
-    .equ TG_SPAN, 28
-    .equ TG_ZP, 32
-    .equ TG_CAP, 36
-    .equ TG_Q, 76                    @ the factors, a byte a pixel
-    .equ TG_SL, 48
-    .equ TG_DS, 52
-    .equ TG_TL, 56
-    .equ TG_DT, 60
-    .equ TG_MS, 64
-    .equ TG_MT, 68
-    .equ TG_SH, 72
+    @ Factors from r3df_pal_q; S, T, masks and ID stay in registers (like .Lgpx),
+    @ eliminating per-pixel stack reloads. Linear-W or >64K textures -> C.
+    .equ TG_TMP, 0                          @ 2 words: saved r4, r5 during blend/solid
+    .equ TG_J, 8
+    .equ TG_Y, 12
+    .equ TG_LIM, 16
+    .equ TG_B, 20
+    .equ TG_MIX, 24                         @ palWork->mix
+    .equ TG_P0, 28
+    .equ TG_SPAN, 32
+    .equ TG_ZP, 36
+    .equ TG_CAP, 40
+    .equ TG_SH, 44
+    .equ TG_MS, 48
+    .equ TG_M9, 52                          @ (id << 16) | (mt << sh)
+    .equ TG_Q, 56                           @ the factors, a byte a pixel
+    .equ TG_FRAME, 316                      @ 316 + 36 (pushed) = 352 (8-byte aligned)
     .section .palext,"ax",%progbits
     .global r3df_pal_tgen_arm
     .type r3df_pal_tgen_arm, %function
@@ -1059,22 +1058,28 @@ r3df_pal_tquad_arm:
 r3df_pal_tgen_arm:
     push    {r4-r11, lr}
     sub     sp, sp, #TG_FRAME
-    stmia   sp, {r0-r3}
+    add     ip, sp, #TG_J
+    stmia   ip, {r0-r3}
     ldr     r4, [r0, #JOB_FL]
     ldr     r5, [r3, #BAND_COLOUR]          @ palWork
-    and     r4, r4, #63
-    str     r4, [sp, #TG_ID]
-    str     r5, [sp, #TG_PW]
+    ldr     r6, [r0, #JOB_MASK]
+    and     r4, r4, #63                     @ id
+    add     r5, r5, #PAL_MIX
+    str     r5, [sp, #TG_MIX]
     ldr     r10, [r0, #JOB_TEX]
     ldr     r11, [r0, #JOB_LUT]
-    ldr     r6, [r0, #JOB_MASK]
-    mov     r4, r6, lsl #22
-    mov     r4, r4, lsr #22                 @ ms
-    mov     r5, r6, lsl #12
-    mov     r5, r5, lsr #22                 @ mt
+    mov     r7, r6, lsl #22
+    mov     r7, r7, lsr #22                 @ ms
+    mov     r8, r6, lsl #12
+    mov     r8, r8, lsr #22                 @ mt
     mov     r6, r6, lsr #20                 @ sh
-    add     ip, sp, #TG_MS
-    stmia   ip, {r4-r6}
+    mov     r8, r8, lsl r6                  @ mt << sh
+    cmp     r8, #65536
+    bhs     .Ltg_c_all                      @ > 64K texels -> C
+    orr     r9, r8, r4, lsl #16             @ (id << 16) | (mt << sh)
+    str     r6, [sp, #TG_SH]
+    str     r7, [sp, #TG_MS]
+    str     r9, [sp, #TG_M9]
 .Ltg_row:
     cmp     r1, r2
     bge     .Ltg_done
@@ -1107,9 +1112,7 @@ r3df_pal_tgen_arm:
     ldr     r0, [r0, #JOB_RCP]
     add     ip, sp, #TG_Q
     bl      r3df_pal_q
-    ldr     r8, [sp, #TG_PW]
     ldr     r0, [sp, #TG_ZP]
-    add     r8, r8, #PAL_MIX
     ldr     r1, [sp, #TG_CAP]
     ldr     r3, [sp, #TG_B]
     ldrh    r6, [r4, #SPAN_E0]
@@ -1121,97 +1124,120 @@ r3df_pal_tgen_arm:
     movlt   ip, #0
     mov     ip, ip, lsl #2
     str     ip, [sp, #TG_SPAN]
-    ldr     r3, [r3, #BAND_BIAS]
-    ldrsh   r5, [r4, #SPAN_S0]
-    ldrsh   r6, [r4, #SPAN_S1]
-    ldrsh   r7, [r4, #SPAN_T0]
-    ldrsh   r9, [r4, #SPAN_T1]
-    sub     r6, r6, r5                      @ ds
-    sub     r9, r9, r7                      @ dt
-    mov     r5, r5, lsl #8                  @ sl
-    mov     r7, r7, lsl #8                  @ tl
-    add     ip, sp, #TG_SL
-    stmia   ip, {r5-r7, r9}
+    ldr     r8, [sp, #TG_MS]
+    ldr     r9, [sp, #TG_M9]
+    sub     r1, r1, #1
+    add     r8, r8, r1, lsl #16             @ (cap - 1) << 16 | ms
+    ldr     lr, [sp, #TG_SH]
+    ldr     ip, [r3, #BAND_BIAS]
     ldr     r2, [r4, #SPAN_Z]
-    add     r2, r2, r3                      @ z + bias
     ldr     r3, [r4, #SPAN_DZ]
-    add     r4, sp, #TG_Q                   @ the factors
+    add     r2, r2, ip                      @ z + bias
+    ldrsh   r6, [r4, #SPAN_S0]
+    ldrsh   r5, [r4, #SPAN_S1]
+    ldrsh   r7, [r4, #SPAN_T0]
+    ldrsh   ip, [r4, #SPAN_T1]
+    sub     r4, r5, r6                      @ ds
+    sub     r5, ip, r7                      @ dt
+    mov     r4, r4, lsl #4                  @ ds << 4
+    mov     r5, r5, lsl #4
+    mov     r5, r5, lsl lr                  @ dt << (4 + sh)
+    mov     r6, r6, lsl #12                 @ sl << 12
+    mov     r7, r7, lsl #12
+    mov     r7, r7, lsl lr                  @ tl << (12 + sh)
+    add     r1, sp, #TG_Q
 .Ltg_px:
     ldr     ip, [r0], #4
-    ldrb    r7, [r4], #1                    @ q
-    mov     lr, r2, lsr #8
-    cmp     lr, ip, lsr #11
-    bhs     .Ltg_skip
-    add     ip, sp, #TG_SL
-    ldmia   ip, {r5, r6, r9, lr}            @ sl, ds, tl, dt
-    mla     r5, r7, r6, r5
-    mla     r9, r7, lr, r9
-    add     ip, sp, #TG_MS
-    ldmia   ip, {r6, r7, lr}                @ ms, mt, sh
-    and     r5, r6, r5, asr #12
-    and     r9, r7, r9, asr #12
-    add     r5, r5, r9, lsl lr
-    ldrb    r5, [r10, r5]                   @ ix
-    ldr     r6, [r0, #-4]                   @ old_z (L1 hit, fills ldrb slot 1)
-    mov     r7, r6, lsl #22
-    mov     r7, r7, lsr #22                 @ t = old_z & 1023 (fills ldrb slot 2)
-    ldr     r5, [r11, r5, lsl #2]           @ c = lut[ix]
-    movs    ip, r5, lsr #18
+    ldrb    lr, [r1], #1                    @ q (0..255)
+    mov     ip, ip, lsr #11
+    cmp     ip, r2, lsr #8
+    bls     .Ltg_skip
+    mla     ip, r4, lr, r6                  @ S (Rs = lr -> 2 cyc)
+    mla     lr, r5, lr, r7                  @ T (Rs = lr -> 2 cyc)
+    and     ip, r8, ip, lsr #16
+    and     lr, r9, lr, lsr #16
+    add     lr, lr, ip
+    ldrb    ip, [r10, lr]                   @ ix
+    ldr     ip, [r11, ip, lsl #2]           @ c = lut[ix]
+    movs    lr, ip, lsr #18
     beq     .Ltg_skip
-    cmp     ip, #63
+    stmia   sp, {r4, r5}
+    cmp     lr, #63
     beq     .Ltg_solid
-    ldr     ip, [sp, #TG_ID]
-    orr     r9, ip, r5, lsl #6              @ key = (c << 6) | id
-    add     ip, r8, r7, lsl #3
-    ldmia   ip, {ip, lr}                    @ ip = source[t], lr = dest[t] (1 line)
-    cmp     ip, r9
+    ldr     r4, [r0, #-4]                   @ old_z (L1 hit)
+    ldr     r5, [sp, #TG_MIX]
+    mov     lr, r4, lsl #22
+    mov     lr, lr, lsr #22                 @ t = old_z & 1023
+    add     r5, r5, lr, lsl #3
+    mov     lr, r9, lsr #16                 @ id
+    orr     ip, lr, ip, lsl #6              @ key = (c << 6) | id
+    ldmia   r5, {r5, lr}                    @ source[t], dest[t]
+    cmp     r5, ip
     bne     .Ltg_miss
 .Ltg_blend_wr:
-    sub     r6, r6, r7
-    orr     r6, r6, lr
-    str     r6, [r0, #-4]
+    mov     r5, r4, lsl #22
+    sub     r4, r4, r5, lsr #22
+    orr     r4, r4, lr
+    str     r4, [r0, #-4]
+    ldmia   sp, {r4, r5}
 .Ltg_skip:
     add     r2, r2, r3
-    subs    r1, r1, #1
-    bne     .Ltg_px
+    subs    r8, r8, #65536
+    bhs     .Ltg_px
     b       .Ltg_next_row
 .Ltg_miss:
     push    {r0-r3}
-    mov     r0, r7
-    mov     r1, r9
+    mov     r0, r4, lsl #22
+    mov     r0, r0, lsr #22
+    mov     r1, ip
     bl      r3df_pal_blend
     mov     lr, r0
     pop     {r0-r3}
     b       .Ltg_blend_wr
 .Ltg_solid:
-    ldr     r6, .Ltg_hash
-    ldr     r7, [sp, #TG_ID]
-    mul     r6, r5, r6
-    orr     r9, r7, r5, lsl #6              @ key = (c << 6) | id
-    sub     ip, r8, #(PAL_MIX - PAL_SOLID)  @ palWork->solid
-    mov     r6, r6, lsr #26
-    add     ip, ip, r6, lsl #3
-    ldmia   ip, {r6, r7}                    @ r6 = key, r7 = result (1 line)
-    cmp     r6, r9
+    ldr     r4, .Ltg_hash
+    mov     r5, r9, lsr #16                 @ id
+    mul     r4, ip, r4
+    orr     lr, r5, ip, lsl #6              @ key = (c << 6) | id
+    ldr     r5, [sp, #TG_MIX]
+    mov     r4, r4, lsr #26
+    sub     r5, r5, #(PAL_MIX - PAL_SOLID)
+    add     r5, r5, r4, lsl #3
+    ldmia   r5, {r4, r5}                    @ key, result
+    cmp     r4, lr
     bne     .Ltg_solid_miss
 .Ltg_solid_ok:
     mov     ip, r2, lsr #8
-    ldr     r6, [sp, #TG_P0]
-    ldr     r9, [sp, #TG_SPAN]
-    sub     r6, r0, r6
-    orr     r7, r7, ip, lsl #11
-    cmp     r6, r9
-    orrhs   r7, r7, #1024
-    str     r7, [r0, #-4]
+    ldr     r4, [sp, #TG_P0]
+    ldr     lr, [sp, #TG_SPAN]
+    sub     r4, r0, r4
+    orr     r5, r5, ip, lsl #11
+    cmp     r4, lr
+    orrhs   r5, r5, #1024
+    str     r5, [r0, #-4]
+    ldmia   sp, {r4, r5}
     b       .Ltg_skip
 .Ltg_solid_miss:
     push    {r0-r3}
-    mov     r0, r5
-    ldr     r1, [sp, #(TG_ID + 16)]
+    mov     r0, ip
+    mov     r1, r9, lsr #16
     bl      r3df_pal_solid_miss
-    mov     r7, r0
+    mov     r5, r0
     pop     {r0-r3}
     b       .Ltg_solid_ok
+.Ltg_c_all:
+    cmp     r1, r2
+    bge     .Ltg_done
+    str     r1, [sp, #TG_Y]
+    and     ip, r1, #(BAND_LINES-1)
+    ldr     r2, [r3, ip, lsl #2]
+    ldrh    ip, [r0, #JOB_TOP]
+    sub     r1, r1, ip
+    bl      r3df_pal_general
+    add     ip, sp, #TG_J
+    ldmia   ip, {r0-r3}
+    add     r1, r1, #1
+    b       .Ltg_c_all
 .Ltg_c_fallback:
     ldr     r0, [sp, #TG_J]
     ldr     r1, [sp, #TG_Y]
@@ -1222,10 +1248,8 @@ r3df_pal_tgen_arm:
     sub     r1, r1, ip                      @ row = y - top
     bl      r3df_pal_general
 .Ltg_next_row:
-    ldr     r0, [sp, #TG_J]
-    ldr     r1, [sp, #TG_Y]
-    ldr     r2, [sp, #TG_LIM]
-    ldr     r3, [sp, #TG_B]
+    add     ip, sp, #TG_J
+    ldmia   ip, {r0-r3}
     add     r1, r1, #1
     b       .Ltg_row
 .Ltg_done:
@@ -1236,27 +1260,22 @@ r3df_pal_tgen_arm:
     .size r3df_pal_tgen_arm, . - r3df_pal_tgen_arm
 
     @ Opaque clamped/mirrored general jobs (FLAG_FLIP, no TILE/TRANS/GOUR/MOD).
-    @ Skips LUT lookup entirely and evaluates scan_coord inline from mode bits
-    @ packed in r2>>16: bit 0=repS, 1=flipS, 2=repT, 3=flipT. Linear-W -> C.
-    .equ TF_FRAME, 332
-    .equ TF_J, 0
-    .equ TF_Y, 4
-    .equ TF_LIM, 8
-    .equ TF_B, 12
-    .equ TF_MODE, 16
-    .equ TF_HOLE, 20                @ hole limit
-    .equ TF_P0, 24
-    .equ TF_SPAN, 28
-    .equ TF_ZP, 32
-    .equ TF_CAP, 36
-    .equ TF_Q, 76                    @ the factors, a byte a pixel
-    .equ TF_SL, 48
-    .equ TF_DS, 52
-    .equ TF_TL, 56
-    .equ TF_DT, 60
-    .equ TF_MS, 64
-    .equ TF_MT, 68
-    .equ TF_SH, 72
+    @ Evaluates scan_coord inline from mode bits packed in r2>>16:
+    @ bit 0=repS, 1=flipS, 2=repT, 3=flipT. S, T, masks in registers; edges
+    @ peeled into runs (like .Lgpx). Linear-W -> C.
+    .equ TF_TMP, 0                          @ 2 words: saved r4, r5
+    .equ TF_J, 8
+    .equ TF_Y, 12
+    .equ TF_LIM, 16
+    .equ TF_B, 20
+    .equ TF_MSH, 24                         @ (sh << 4) | mode
+    .equ TF_MS, 28
+    .equ TF_M9, 32                          @ (hole << 16) | mt
+    .equ TF_ZP, 36
+    .equ TF_CAP, 40
+    .equ TF_NEXT, 44                        @ remaining runs: n2 | (n3 << 16)
+    .equ TF_Q, 48                           @ the factors, a byte a pixel
+    .equ TF_FRAME, 308                      @ 308 + 36 = 344 (8-byte aligned)
     .section .palext,"ax",%progbits
     .global r3df_pal_flip_arm
     .type r3df_pal_flip_arm, %function
@@ -1267,21 +1286,23 @@ r3df_pal_flip_arm:
     mov     r4, r2, lsr #16                 @ mode
     mov     r2, r2, lsl #16
     mov     r2, r2, lsr #16                 @ limit
-    stmia   sp, {r0-r3}
-    str     r4, [sp, #TF_MODE]
+    add     ip, sp, #TF_J
+    stmia   ip, {r0-r3}
     ldr     r9, [r0, #JOB_FL]
-    HOLE_LIMIT r8, r9
-    str     r8, [sp, #TF_HOLE]
     mov     r11, r9, lsr #TOKEN_SHIFT
     ldr     r10, [r0, #JOB_TEX]
     ldr     r6, [r0, #JOB_MASK]
-    mov     r4, r6, lsl #22
-    mov     r4, r4, lsr #22                 @ ms
-    mov     r5, r6, lsl #12
-    mov     r5, r5, lsr #22                 @ mt
+    mov     r5, r6, lsl #22
+    mov     r5, r5, lsr #22                 @ ms
+    mov     r7, r6, lsl #12
+    mov     r7, r7, lsr #22                 @ mt
     mov     r6, r6, lsr #20                 @ sh
-    add     ip, sp, #TF_MS
-    stmia   ip, {r4-r6}
+    orr     r4, r4, r6, lsl #4              @ (sh << 4) | mode
+    tst     r9, #FLAG_HOLE
+    orrne   r7, r7, #65536                  @ (hole << 16) | mt
+    str     r4, [sp, #TF_MSH]
+    str     r5, [sp, #TF_MS]
+    str     r7, [sp, #TF_M9]
 .Ltf_row:
     cmp     r1, r2
     bge     .Ltf_done
@@ -1314,96 +1335,115 @@ r3df_pal_flip_arm:
     ldr     r0, [r0, #JOB_RCP]
     add     ip, sp, #TF_Q
     bl      r3df_pal_q
-    ldr     r8, [sp, #TF_HOLE]
     ldr     r0, [sp, #TF_ZP]
-    ldr     r1, [sp, #TF_CAP]
+    ldr     ip, [sp, #TF_CAP]
     ldr     r3, [sp, #TF_B]
-    ldrh    r6, [r4, #SPAN_E0]
-    ldrh    r7, [r4, #SPAN_E1]
-    add     ip, r0, r6, lsl #2
-    add     ip, ip, #4
-    str     ip, [sp, #TF_P0]
-    subs    ip, r7, r6
-    movlt   ip, #0
-    mov     ip, ip, lsl #2
-    str     ip, [sp, #TF_SPAN]
-    ldr     r3, [r3, #BAND_BIAS]
-    ldrsh   r5, [r4, #SPAN_S0]
-    ldrsh   r6, [r4, #SPAN_S1]
-    ldrsh   r7, [r4, #SPAN_T0]
-    ldrsh   r9, [r4, #SPAN_T1]
-    sub     r6, r6, r5                      @ ds
-    sub     r9, r9, r7                      @ dt
-    mov     r5, r5, lsl #8                  @ sl
-    mov     r7, r7, lsl #8                  @ tl
-    add     ip, sp, #TF_SL
-    stmia   ip, {r5-r7, r9}
+    ldr     r1, [r4, #SPAN_E0]              @ e0 | (e1 << 16)
+    mov     lr, r1, lsr #16
+    mov     r1, r1, lsl #16
+    cmp     ip, r1, lsr #16
+    movhs   r1, r1, lsr #16
+    movlo   r1, ip                          @ left edge run
+    cmp     lr, ip
+    movhi   lr, ip
+    cmp     lr, r1
+    movlo   lr, r1
+    sub     ip, ip, lr                      @ right edge run
+    sub     lr, lr, r1                      @ interior run
+    orr     lr, lr, ip, lsl #16
+    str     lr, [sp, #TF_NEXT]
+    ldr     r8, [sp, #TF_MS]
+    ldr     r9, [sp, #TF_M9]
+    orr     r11, r11, #1024
+    sub     r8, r8, #65536
+    ldr     ip, [r3, #BAND_BIAS]
     ldr     r2, [r4, #SPAN_Z]
-    add     r2, r2, r3                      @ z + bias
     ldr     r3, [r4, #SPAN_DZ]
-    add     r4, sp, #TF_Q                   @ the factors
+    add     r2, r2, ip                      @ z + bias
+    ldrsh   r6, [r4, #SPAN_S0]
+    ldrsh   r5, [r4, #SPAN_S1]
+    ldrsh   r7, [r4, #SPAN_T0]
+    ldrsh   ip, [r4, #SPAN_T1]
+    sub     r4, r5, r6                      @ ds
+    sub     r5, ip, r7                      @ dt
+    mov     r6, r6, lsl #8                  @ sl << 8
+    mov     r7, r7, lsl #8                  @ tl << 8
+    cmp     r1, #0
+    add     r8, r8, r1, lsl #16
+    add     r1, sp, #TF_Q
+    beq     .Ltf_run
 .Ltf_px:
     ldr     ip, [r0], #4
-    ldrb    r7, [r4], #1                    @ q
-    mov     lr, r2, lsr #8
-    cmp     lr, ip, lsr #11
-    bhs     .Ltf_skip
-    add     ip, sp, #TF_SL
-    ldmia   ip, {r5, r6, r9, lr}            @ sl, ds, tl, dt
-    mla     r5, r7, r6, r5
-    mla     r9, r7, lr, r9
-    add     ip, sp, #TF_MS
-    ldmia   ip, {r6, r7}                    @ ms, mt
-    mov     r5, r5, asr #12                 @ tx (signed)
-    mov     r9, r9, asr #12                 @ ty (signed)
-    ldr     ip, [sp, #TF_MODE]
+    ldrb    lr, [r1], #1                    @ q (0..255)
+    mov     ip, ip, lsr #11
+    cmp     ip, r2, lsr #8
+    bls     .Ltf_skip
+    mla     ip, r4, lr, r6                  @ sl<<8 + ds*q (Rs=lr -> 2 cyc)
+    mla     lr, r5, lr, r7                  @ tl<<8 + dt*q (Rs=lr -> 2 cyc)
+    stmia   sp, {r4, r5}
+    mov     r4, ip, asr #12                 @ tx (signed)
+    mov     r5, lr, asr #12                 @ ty (signed)
+    ldr     ip, [sp, #TF_MSH]
+    mov     lr, r8, lsl #16
+    mov     lr, lr, lsr #16                 @ ms
     tst     ip, #1                          @ repeatS?
     bne     .Ltf_rep_s
-    cmp     r5, #0
-    movlt   r5, #0
-    cmp     r5, r6
-    movgt   r5, r6
+    cmp     r4, #0
+    movlt   r4, #0
+    cmp     r4, lr
+    movgt   r4, lr
     b       .Ltf_do_t
 .Ltf_rep_s:
     tst     ip, #2                          @ flipS?
-    addne   lr, r6, #1
-    tstne   r5, lr
-    mvnne   r5, r5
-    and     r5, r5, r6
+    beq     1f
+    add     lr, lr, #1
+    tst     r4, lr
+    mvnne   r4, r4
+    sub     lr, lr, #1
+1:  and     r4, r4, lr
 .Ltf_do_t:
+    mov     lr, r9, lsl #16
+    mov     lr, lr, lsr #16                 @ mt
     tst     ip, #4                          @ repeatT?
     bne     .Ltf_rep_t
-    cmp     r9, #0
-    movlt   r9, #0
-    cmp     r9, r7
-    movgt   r9, r7
+    cmp     r5, #0
+    movlt   r5, #0
+    cmp     r5, lr
+    movgt   r5, lr
     b       .Ltf_tex
 .Ltf_rep_t:
     tst     ip, #8                          @ flipT?
-    addne   lr, r7, #1
-    tstne   r9, lr
-    mvnne   r9, r9
-    and     r9, r9, r7
+    beq     2f
+    add     lr, lr, #1
+    tst     r5, lr
+    mvnne   r5, r5
+    sub     lr, lr, #1
+2:  and     r5, r5, lr
 .Ltf_tex:
-    ldr     lr, [sp, #TF_SH]
-    add     r5, r5, r9, lsl lr
-    ldrb    r5, [r10, r5]                   @ ix
-    ldr     r6, [sp, #TF_P0]
-    ldr     r7, [sp, #TF_SPAN]
-    cmp     r5, r8
-    ble     .Ltf_skip
-    sub     r6, r0, r6
+    mov     ip, ip, lsr #4                  @ sh
+    add     r4, r4, r5, lsl ip
+    ldrb    ip, [r10, r4]                   @ ix
+    ldmia   sp, {r4, r5}
     mov     lr, r2, lsr #8
-    add     r5, r5, r11
-    cmp     r6, r7
-    orrhs   r5, r5, #1024
-    orr     r5, r5, lr, lsl #11
-    str     r5, [r0, #-4]
+    cmp     ip, r9, lsr #16
+    addhs   ip, ip, r11
+    orrhs   ip, ip, lr, lsl #11
+    strhs   ip, [r0, #-4]
 .Ltf_skip:
     add     r2, r2, r3
-    subs    r1, r1, #1
-    bne     .Ltf_px
-    b       .Ltf_next_row
+    subs    r8, r8, #65536
+    bhs     .Ltf_px
+.Ltf_run:
+    ldr     lr, [sp, #TF_NEXT]
+    eor     r11, r11, #1024
+    cmp     lr, #0
+    mov     ip, lr, lsr #16
+    beq     .Ltf_next_row
+    str     ip, [sp, #TF_NEXT]
+    movs    ip, lr, lsl #16
+    beq     .Ltf_run
+    add     r8, r8, ip
+    b       .Ltf_px
 .Ltf_c_fallback:
     ldr     r0, [sp, #TF_J]
     ldr     r1, [sp, #TF_Y]
@@ -1414,17 +1454,15 @@ r3df_pal_flip_arm:
     sub     r1, r1, ip
     bl      r3df_pal_general
 .Ltf_next_row:
-    ldr     r0, [sp, #TF_J]
-    ldr     r1, [sp, #TF_Y]
-    ldr     r2, [sp, #TF_LIM]
-    ldr     r3, [sp, #TF_B]
+    bic     r11, r11, #1024
+    add     ip, sp, #TF_J
+    ldmia   ip, {r0-r3}
     add     r1, r1, #1
     b       .Ltf_row
 .Ltf_done:
     add     sp, sp, #TF_FRAME
     pop     {r4-r11, pc}
     .size r3df_pal_flip_arm, . - r3df_pal_flip_arm
-    .org    .Lpalext + 2676         @ (what these had before EXP-0118: the code behind keeps its place; more goes to .palextx)
 
     @ The packed scan's set-up (r3dx_sides.c): r2 rows (1..SIDE_ROWS, all of
     @ one edge) of the left (r3 = 0) or the right side (1) into the records
@@ -1508,7 +1546,8 @@ r3df_side_rows_arm:
     str     r3, [r0, #EDGE_XPOS]
 
     @ The factors: 512 pos (w0 >> 1) / ((w1 >> 1) (len - pos) + wa pos).
-    @ The upper-endpoint reciprocal needs two corrections at most.
+    @ The upper-endpoint reciprocal needs two corrections at most; leaves the
+    @ exact remainder in \b.
     .macro SIDE_DIV q, n, d, rec, a, b
     clz     \a, \d
     mov     \b, \d, lsl \a
@@ -1521,9 +1560,10 @@ r3df_side_rows_arm:
     mul     \b, \q, \d
     sub     \b, \n, \b
     cmp     \b, \d
-    addhs   \q, \q, #1
     subhs   \b, \b, \d
+    addhs   \q, \q, #1
     cmp     \b, \d
+    subhs   \b, \b, \d
     addhs   \q, \q, #1
     .endm
     ldr     r2, [sp, #SR_N]
@@ -1533,18 +1573,107 @@ r3df_side_rows_arm:
     ldr     r5, [r0, #EDGE_W0]
     ldr     r6, [r0, #(EDGE_W0 + 4)]
     ldr     r7, [r0, #EDGE_WA]
-    mov     r5, r5, lsr #1
-    mov     r6, r6, lsr #1
-    mov     r5, r5, lsl #9              @ the numerator's step
-    sub     r7, r7, r6                  @ the denominator's
-    mul     r8, r6, r10
+    movs    r5, r5, lsr #1
+    add     r1, sp, #SR_LIST
+    beq     .Lsr_fzero                  @ w0 < 2: every factor is 0
+    mov     r6, r6, lsr #1              @ B
+    cmp     r6, r7
+    movlo   lr, r6
+    movhs   lr, r7                      @ min(B, wa)
+    mov     r5, r5, lsl #9              @ dn = (w0 >> 1) << 9
+    subs    r7, r7, r6                  @ dx = wa - B
+    mov     ip, r7
+    rsblt   ip, r7, #0                  @ |dx|
+    mul     r8, r6, r10                 @ B * len
+    cmp     r2, #3
+    cmphs   lr, ip                      @ n >= 3 and min(B, wa) >= |dx|?
+    blo     .Lsr_fdiv
+    @ Stepped factors (exact, no division per row): q, rem, den, delta, m.
+    cmp     r3, #0
+    beq     .Lsr_fstep0
+    mla     r8, r7, r3, r8              @ den(t)
+    mul     r9, r5, r3                  @ num(t)
+    ldr     r4, .Lsr_rec
+    SIDE_DIV ip, r9, r8, r4, r6, r3     @ ip = q(t), r3 = rem(t)
+    mov     r9, ip
+    mov     r4, r3
+    b       .Lsr_finit
+.Lsr_fstep0:
+    mov     r9, #0
+    mov     r4, #0
+.Lsr_finit:
+    strh    r9, [r1], #2
+    sub     r2, r2, #1
+    mov     r3, r7                      @ dx
+    mov     r7, r11, lsr #23            @ m = floor(512 / len)
+    mul     lr, r3, r9                  @ q * dx
+    sub     r5, r5, lr                  @ dn - q * dx
+    add     ip, r8, r3                  @ den + dx
+    mul     lr, ip, r7                  @ m * (den + dx)
+    mul     r6, r3, r7                  @ m * dx
+    sub     r5, r5, lr                  @ delta = dn - q*dx - m*(den + dx)
+    mov     r6, r6, lsl #1              @ 2 * m * dx
+.Lsr_fstep:
+    add     r8, r8, r3
+    add     r4, r4, r5
+    sub     r5, r5, r6
+    add     r9, r9, r7
+    cmp     r4, r8
+    bhs     .Lsr_ffix
+.Lsr_fput:
+    subs    r2, r2, #1
+    strh    r9, [r1], #2
+    bne     .Lsr_fstep
+    b       .Lsr_values
+.Lsr_ffix:
+    cmp     r4, #0
+    blt     .Lsr_fless
+.Lsr_fmore:
+    sub     r4, r4, r8
+    add     r9, r9, #1
+    sub     r5, r5, r3
+    cmp     r4, r8
+    bge     .Lsr_fm_more
+    add     ip, r4, r5
+    sub     ip, ip, r8
+    cmp     ip, r3
+    blt     .Lsr_fput
+.Lsr_fm_more:
+    sub     r5, r5, r8
+    sub     r5, r5, r3
+    add     r6, r6, r3, lsl #1
+    add     r7, r7, #1
+    cmp     r4, r8
+    bge     .Lsr_fmore
+    b       .Lsr_fput
+.Lsr_fless:
+    adds    r4, r4, r8
+    sub     r9, r9, #1
+    add     r5, r5, r3
+    bmi     .Lsr_fm_less
+    adds    ip, r4, r5
+    bpl     .Lsr_fput
+.Lsr_fm_less:
+    add     r5, r5, r8
+    add     r5, r5, r3
+    sub     r6, r6, r3, lsl #1
+    sub     r7, r7, #1
+    cmp     r4, #0
+    blt     .Lsr_fless
+    b       .Lsr_fput
+.Lsr_fzero:
+    mov     ip, #0
+1:  subs    r2, r2, #1
+    strh    ip, [r1], #2
+    bne     1b
+    b       .Lsr_values
+.Lsr_fdiv:
     mla     r8, r7, r3, r8              @ the denominator
     mul     r9, r5, r3                  @ the numerator
-    add     r1, sp, #SR_LIST
     ldr     r4, .Lsr_rec
     cmp     r9, #0
     bne     4f
-3:  mov     ip, #0                      @ position 0, or W below 2
+3:  mov     ip, #0                      @ position 0
     subs    r2, r2, #1
     strh    ip, [r1], #2
     beq     .Lsr_values
@@ -1582,9 +1711,9 @@ r3df_side_rows_arm:
     add     r1, sp, #SR_LIST
 5:  ldrh    r3, [r1], #2
     subs    r2, r2, #1
-    mla     r10, r3, r6, r4
-    mla     r11, r3, r7, r5
-    mla     ip, r3, r8, r9
+    mla     r10, r6, r3, r4
+    mla     r11, r7, r3, r5
+    mla     ip, r8, r3, r9
     stmia   r0, {r10, r11, ip}
     add     r0, r0, #SIDE_REC
     bne     5b
@@ -1685,77 +1814,155 @@ r3df_side_rows_arm:
     @ A tile's depth profile (r3df_scan_profile): r2 rows at r0, each
     @ Z << 8 | (W a multiple of 128) and the vertical factor. r1 the edge:
     @ w0, w1, len, wa and div made, u and b its upper and lower vertex.
+    @ Two register-only passes: stepped factors into curve[k].f, then Z + W flag.
     .global r3df_scan_curve_arm
     .type r3df_scan_curve_arm, %function
     .balign 32
 r3df_scan_curve_arm:
     push    {r4-r11, lr}
-    sub     sp, sp, #20
+    push    {r0-r2}
+    @ Pass 1: factors into curve[k].f (r0 + 4, stride 8)
+    ldr     r10, [r1, #EDGE_LEN]
+    ldr     r11, [r1, #EDGE_RCP]
+    ldr     r5, [r1, #EDGE_W0]
+    ldr     r6, [r1, #(EDGE_W0 + 4)]
+    ldr     r7, [r1, #EDGE_WA]
+    add     r1, r0, #4
+    mov     r9, #0
+    str     r9, [r1], #8                @ row 0: factor 0
+    subs    r2, r2, #1
+    beq     .Lcv_pass2
+    movs    r5, r5, lsr #1
+    beq     .Lcv_fzero
+    mov     r6, r6, lsr #1              @ B
+    cmp     r6, r7
+    movlo   lr, r6
+    movhs   lr, r7                      @ min(B, wa)
+    mov     r5, r5, lsl #9              @ dn
+    subs    r7, r7, r6                  @ dx = wa - B
+    mov     ip, r7
+    rsblt   ip, r7, #0
+    mul     r8, r6, r10                 @ den(0) = B * len
+    cmp     r2, #2
+    cmphs   lr, ip
+    blo     .Lcv_fdiv
+    @ Stepped factors: r1 out, r2 count, r3 dx, r4 rem, r5 delta, r6 2*m*dx, r7 m, r8 den, r9 q
+    mov     r3, r7
+    mov     r4, #0
+    mov     r7, r11, lsr #23            @ m = floor(512 / len)
+    add     ip, r8, r3                  @ den + dx
+    mul     lr, ip, r7                  @ m * (den + dx)
+    mul     r6, r3, r7                  @ m * dx
+    sub     r5, r5, lr                  @ delta = dn - m * (den + dx)
+    mov     r6, r6, lsl #1              @ 2 * m * dx
+.Lcv_fstep:
+    add     r8, r8, r3
+    add     r4, r4, r5
+    sub     r5, r5, r6
+    add     r9, r9, r7
+    cmp     r4, r8
+    bhs     .Lcv_ffix
+.Lcv_fput:
+    subs    r2, r2, #1
+    str     r9, [r1], #8
+    bne     .Lcv_fstep
+    b       .Lcv_pass2
+.Lcv_ffix:
+    cmp     r4, #0
+    blt     .Lcv_fless
+.Lcv_fmore:
+    sub     r4, r4, r8
+    add     r9, r9, #1
+    sub     r5, r5, r3
+    cmp     r4, r8
+    bge     .Lcv_fm_more
+    add     ip, r4, r5
+    sub     ip, ip, r8
+    cmp     ip, r3
+    blt     .Lcv_fput
+.Lcv_fm_more:
+    sub     r5, r5, r8
+    sub     r5, r5, r3
+    add     r6, r6, r3, lsl #1
+    add     r7, r7, #1
+    cmp     r4, r8
+    bge     .Lcv_fmore
+    b       .Lcv_fput
+.Lcv_fless:
+    adds    r4, r4, r8
+    sub     r9, r9, #1
+    add     r5, r5, r3
+    bmi     .Lcv_fm_less
+    adds    ip, r4, r5
+    bpl     .Lcv_fput
+.Lcv_fm_less:
+    add     r5, r5, r8
+    add     r5, r5, r3
+    sub     r6, r6, r3, lsl #1
+    sub     r7, r7, #1
+    cmp     r4, #0
+    blt     .Lcv_fless
+    b       .Lcv_fput
+.Lcv_fzero:
+    str     r9, [r1], #8
+    subs    r2, r2, #1
+    bne     .Lcv_fzero
+    b       .Lcv_pass2
+.Lcv_fdiv:
+    ldr     r4, .Lsr_rec
+    add     r8, r8, r7
+    mov     r9, r5
+1:  SIDE_DIV ip, r9, r8, r4, r6, r3
+    subs    r2, r2, #1
+    str     ip, [r1], #8
+    add     r8, r8, r7
+    add     r9, r9, r5
+    bne     1b
+.Lcv_pass2:
+    pop     {r0, r1, r3}                @ r0 curve, r1 e, r3 n
     ldr     r6, [r1, #EDGE_U]
     ldr     r7, [r1, #EDGE_B]
     ldr     r10, [r1, #EDGE_LEN]
     ldr     r11, [r1, #EDGE_RCP]
-    ldr     r4, [r6, #VERTEX_Z]
+    ldr     r2, [r6, #VERTEX_Z]         @ Z of row 0
     ldr     r5, [r7, #VERTEX_Z]
-    @ the depth's step: quotient (r5) and remainder (r4), rising or falling
-    mov     r3, r4                      @ Z of row 0
-    subs    r9, r5, r4
+    subs    r9, r5, r2
     mov     r7, #0
     rsblt   r9, r9, #0
     mvnlt   r7, #0
-    umull   ip, r5, r9, r11
-    mul     ip, r5, r10
-    sub     r4, r9, ip
-    cmp     r4, r10
-    subhs   r4, r4, r10
-    addhs   r5, r5, #1
+    umull   ip, r4, r9, r11             @ r4 = z_q
+    mul     ip, r4, r10
+    sub     r5, r9, ip                  @ r5 = z_r
+    cmp     r5, r10
+    subhs   r5, r5, r10
+    addhs   r4, r4, #1
     cmp     r7, #0
-    beq     1f
-    rsb     r5, r5, #0
-    cmp     r4, #0
-    subne   r5, r5, #1
-    rsbne   r4, r4, r10
-1:  stmia   sp, {r4, r5, r10}           @ step's remainder and quotient, len
-    ldr     r5, [r1, #EDGE_W0]
-    ldr     r6, [r1, #(EDGE_W0 + 4)]
-    ldr     r7, [r1, #EDGE_WA]
-    sub     r11, r6, r5                 @ w1 - w0
-    mov     r1, r5, lsl #9
-    str     r1, [sp, #12]               @ w0 << 9
-    mov     r5, r5, lsr #1
-    mov     r6, r6, lsr #1
-    mul     r8, r6, r10                 @ the denominator
-    mov     r5, r5, lsl #9              @ the numerator's step
-    sub     r7, r7, r6                  @ the denominator's
-    mov     r9, #0                      @ the numerator
-    mov     r6, #0                      @ the depth's remainder
-    str     r2, [sp, #16]
-2:  @ r0 out, r3 Z, r5 r9 numerator, r6 remainder, r7 r8 denominator
-    cmp     r9, #0
-    mov     ip, #0
-    beq     3f
-    ldr     r4, .Lsr_rec
-    SIDE_DIV ip, r9, r8, r4, r1, r2
-3:  ldr     r1, [sp, #12]
-    mov     r10, r3, lsl #8
-    mla     r1, r11, ip, r1             @ W << 9
-    ldmia   sp, {r2, r4, lr}
-    tst     r1, #0xFE00
-    orreq   r10, r10, #1
-    str     r10, [r0], #4
-    str     ip, [r0], #4
-    add     r3, r3, r4
-    add     r6, r6, r2
-    cmp     r6, lr
-    subhs   r6, r6, lr
-    addhs   r3, r3, #1
-    ldr     r2, [sp, #16]
-    add     r8, r8, r7
-    add     r9, r9, r5
-    subs    r2, r2, #1
-    str     r2, [sp, #16]
-    bne     2b
-    add     sp, sp, #20
+    beq     2f
+    rsb     r4, r4, #0
+    cmp     r5, #0
+    subne   r4, r4, #1
+    rsbne   r5, r5, r10
+2:  ldr     r7, [r1, #EDGE_W0]
+    ldr     r8, [r1, #(EDGE_W0 + 4)]
+    sub     r8, r8, r7                  @ w1 - w0
+    mov     r7, r7, lsl #9              @ w0 << 9
+    mov     r1, r3                      @ count
+    mov     r3, #0                      @ z_rem
+    mov     r6, r10                     @ len
+.Lcv_z:
+    ldr     r9, [r0, #4]                @ f (L1 hit)
+    mov     ip, r2, lsl #8
+    mla     lr, r8, r9, r7              @ W << 9 (Rs = r9 in 0..512)
+    add     r2, r2, r4
+    add     r3, r3, r5
+    cmp     r3, r6
+    subhs   r3, r3, r6
+    addhs   r2, r2, #1
+    tst     lr, #0xFE00
+    orreq   ip, ip, #1
+    str     ip, [r0], #8
+    subs    r1, r1, #1
+    bne     .Lcv_z
     pop     {r4-r11, pc}
     .size r3df_scan_curve_arm, . - r3df_scan_curve_arm
 
@@ -1822,9 +2029,6 @@ r3df_side_merge_arm:
     umull   ip, r7, r11, r8
     mul     ip, r7, r10
     sub     r8, r8, ip
-    cmp     r8, r10
-    addhs   r7, r7, #1
-    subhs   r8, r8, r10
     cmp     r8, r10
     addhs   r7, r7, #1
     cmp     r9, #0

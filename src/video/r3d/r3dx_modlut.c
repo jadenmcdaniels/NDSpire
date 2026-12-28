@@ -27,6 +27,11 @@ ML_FN void r3df_mod_lut_c(uint32_t *dst, const uint32_t *src, uint32_t c, uint32
 }
 
 ML_FN void r3df_mod_lut(const uint32_t *src, uint32_t c, uint32_t n) {
-    mod_lut(r3df_ml.w, src, c, n);
+#if defined(__arm__)
+    if (r3df_use_asm) r3df_mod_lut_arm(r3df_ml.w, src, c, n);
+    else r3df_mod_lut_c(r3df_ml.w, src, c, n);
+#else
+    r3df_mod_lut_c(r3df_ml.w, src, c, n);
+#endif
     r3df_ml.src = src; r3df_ml.col = c; r3df_ml.frame = r3df_st.frames; r3df_ml.n = (uint16_t)n;
 }

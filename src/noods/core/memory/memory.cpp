@@ -2390,7 +2390,8 @@ void Memory::writeVramCnt(int index, uint8_t value) {
     if (newv == (oldv & masks[index])) return;
     if (g2dDue) g2dFlushAll(core, G2D_FL_MAP);
     uint8_t m = vramCnt2dMask(index, oldv) | vramCnt2dMask(index, newv);
-    vramCnt[index] = newv; nds_vram_gen[index]++; NDS_VRAMCNT_ROOM(index);
+    vramCnt[index] = newv;
+    nds_vram_gen[index]++;
     uint8_t from = oldv & 0x87, to = newv & 0x87;
     if (nds_vram_fast && index < 4 && vramSlotsValid && !core->gbaMode &&
         ((from == 0x80 && to == 0x83) || (from == 0x83 && to == 0x80)) && vramOutsideTcm(core->cp15))

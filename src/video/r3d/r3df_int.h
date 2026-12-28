@@ -4,12 +4,6 @@
 #include "r3df.h"
 
 #define R3DF_INLINE static inline __attribute__((always_inline))
-/* EXP-0118: n bytes behind a function's code, what the unit's functions lost to it: the code after the unit keeps its place */
-#if defined(__arm__)
-#define R3DF_ROOM(n, v) __asm__(".subsection 1\n.space " #n "\n.previous" : "+r"(v)) /* (v: any live one. No volatile: the profile) */
-#else
-#define R3DF_ROOM(n, v) ((void)0)
-#endif
 /* EXP-0118: new code of the profiled units: behind all that was there (cold_tail_*.ld .palextx) */
 #if defined(__arm__)
 #define R3DF_PALEXTX __attribute__((noinline, section(".palextx")))
@@ -58,6 +52,7 @@ extern int strip_tex_dirty;
 
 void r3df_tex_frame_begin(const r3df_out *output);
 void r3df_tex_frame_open(const r3d_ctx *c); /* r3dx_texgen.c: the slots' changes, then r3df_tex_frame_begin */
+void r3df_slots_now(const r3d_ctx *c);
 uint32_t r3df_known_hash(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e);
 int r3df_tex_reset_happened(void);
 /* A perspective span whose factor is divided at every pixel, as NooDS does (R3DF_KF_DIV): W * width from 2^25 on (W: the
@@ -71,7 +66,7 @@ struct r3df_poly;
 void r3df_kspan_poly_ref(const struct r3df_poly *P, r3df_kspan *k);
 #if defined(__arm__)
 void r3df_kspan_poly_arm(const struct r3df_poly *P, r3df_kspan *k);
-#define r3df_kspan_poly(P, k) r3df_kspan_poly_arm(P, k)
+#define r3df_kspan_poly(P, k) (r3df_use_asm ? r3df_kspan_poly_arm(P, k) : r3df_kspan_poly_ref(P, k))
 #endif
 const r3df_tex *r3df_tex_get(const r3d_ctx *c, const r3d_poly *p);
 const r3df_tex *r3df_tex_overflow(void);
@@ -190,7 +185,7 @@ void r3df_frame_open(const r3d_ctx *c);
 /* r3dx_rows.c: the rows cleared as the drawn ranges grow. lines: the lines of the band from L0 on whose words outside their
  * drawn range are still the last frame's, in the ring from d0 to d1; out: the frame's output state */
 #if defined(__arm__)
-extern struct r3df_lz { uint32_t ccol, cdep, cat, lines; int L0; r3df_out *out; uint16_t d0[32], d1[32]; } r3df_lz;
+extern struct r3df_lz { uint32_t ccol, cdep, cat, lines; int L0; r3df_out *out; _Alignas(4) uint16_t d0[32], d1[32]; } r3df_lz;
 void r3df_prep_rows(int L0, uint32_t lm, uint32_t ccol, int32_t cdep, uint32_t cat, int walker);
 void r3df_band_poly_rows(const struct r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
 void r3df_finish_rows(const r3d_ctx *c, int line, int haveUp);
@@ -227,6 +222,9 @@ _Static_assert(sizeof(void *) != 4 || sizeof r3df_vcu + sizeof r3df_edges + size
 /* a colour table modulated by a flat polygon's colour (r3dx_modlut.c): w made from src with col this frame (n words) */
 extern struct r3df_modlut { const uint32_t *src; uint32_t col, frame; uint16_t n; uint32_t w[256]; } r3df_ml;
 void r3df_mod_lut(const uint32_t *src, uint32_t c, uint32_t n);
+#if defined(__arm__)
+void r3df_mod_lut_arm(uint32_t *dst, const uint32_t *src, uint32_t colour, uint32_t n);
+#endif
 /* line l's colour row: the ring's or, in a direct frame, fb[0]'s (r3df_raster.c) */
 #define COLP(l) ((uint32_t *)((uintptr_t)DEPR(l) + (uintptr_t)coLine[l]))
 /* the two-pass kernels' list: a pixel that passed the depth test, u the factor or the index, then its texel (r3df_span.c) */

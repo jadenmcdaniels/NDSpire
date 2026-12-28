@@ -23,11 +23,17 @@ struct R3dxVram {
 };
 
 extern "C" VR_FN int r3dx_frame(const r3d_ctx *c, int polyCount, int firstLine) {
+    const struct r3df_vram prev = r3df_vram;
     R3dxVram::of(c);
-    return r3df_frame(c, polyCount, firstLine);
+    const int r = r3df_frame(c, polyCount, firstLine);
+    r3df_vram = prev;
+    return r;
 }
 
 extern "C" VR_FN int r3dx_same_textures(const r3d_ctx *c) {
+    const struct r3df_vram prev = r3df_vram;
     R3dxVram::of(c);
-    return r3df_same_textures_now(c);
+    const int r = r3df_same_textures_now(c);
+    r3df_vram = prev;
+    return r;
 }

@@ -16,10 +16,7 @@
 static FILE *scanTrace;
 #endif
 
-/* (scan_curve_key: r3df_scan_job.h, EXP-0118; lines
- *
- *  kept)
- */
+/* scan_curve_key: defined in r3df_scan_job.h */
 typedef struct __attribute__((may_alias)) {
     const uint32_t *lut;
     uint32_t mod;
@@ -479,12 +476,7 @@ R3DF_INLINE uint32_t scan_z_step(int delta, unsigned width) {
 /* One side of a flat polygon: the edges from the top vertex down to the
  * bottom in one direction, a row at a time. r3df_scan_edge starts the
  * next edge with height > 0 as the one-side walk did. */
-/* (scan_edge: r3df_scan_job.h, as r3dx_sides.c makes the spans of the ARM build
- * with the kernels of r3df_palette_arm.S, EXP-0118; r3df_scan_sides below is
- * the reference, and what runs without the assembler kernels. Its lines are
- * kept in number: the profile of this unit names functions by their lines.)
- *
- */
+/* scan_edge: defined in r3df_scan_job.h (shared with r3dx_sides.c and r3df_palette_arm.S). */
 
 R3DF_INLINE const r3d_vertex *scan_vertex(const r3d_poly *a, const r3d_vertex *v, int k) {
     return v + (a->crossed && (k == 2 || k == 3) ? k^1 : k);
@@ -1023,8 +1015,13 @@ static __attribute__((noinline)) int r3df_scan_frame(const r3d_ctx *c, uint32_t 
                 scan_lut_key *key = m->colors + ((((uintptr_t)j->lut >> 3) ^ (p->color * 2654435761u >> 26)) & 63);
                 if (key->lut != j->lut || key->mod != p->color) {
                     if ((size_t)(end - cursor) < ln) return 0;
+#if defined(__arm__)
+                    if (r3df_use_asm) r3df_mod_lut_arm(cursor, j->lut, p->color, ln);
+                    else { r3df_mod_lut(j->lut, p->color, ln); memcpy(cursor, modLut, ln * sizeof(uint32_t)); }
+#else
                     r3df_mod_lut(j->lut, p->color, ln);
                     memcpy(cursor, modLut, ln * sizeof(uint32_t));
+#endif
                     *key = (scan_lut_key){ j->lut, p->color, cursor };
                     cursor += ln;
                 }

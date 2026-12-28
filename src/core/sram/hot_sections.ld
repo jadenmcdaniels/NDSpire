@@ -255,8 +255,7 @@
     *(.text.r3df_scan_slow)
     *(.text.r3df_fill_words_arm)
     *(.text.r3df_scan_band_arm)
-    /* EXP-0118: a rasteriser function that grew went into the room of ones that shrank or left. What is not the
-     * rasteriser's lies where it did, by these pins (none skips a page: MAX) */
+    /* EXP-0118: keep non-rasterizer warm functions at their EXP-0115 page offsets */
     *(.text.r3df_p1_w8_arm)
     *(.text.r3df_p1_w4_arm)
     . = MAX(., ALIGN(0x1000) - 0x8c8);
@@ -480,7 +479,6 @@
     *(.text._ZN5Gpu3D13writeMtxScaleEjj)
     *(.text.r3df_scan_profile)
     *(.text.r3df_finish_direct)
-    . = . + 0x9c4;   /* EXP-0118: r3df_w3_line_c was here (.palextx now) */
     *(.text.g2d_f_ext565)
     *(.text._ZN5Gpu3D15runCommandsSkipEv)
     *(.text.cond_close.part.0)
@@ -632,6 +630,7 @@
     . = ALIGN(0x1000);
     *(.text.r3df_pal_uniform_arm)
     *(.text.r3df_pal_pack_arm)
+    *(.text.r3df_pal_pack_lcd_flat_arm)
     *(.text.r3df_pal_edge_arm)
     *(.text.r3df_pal_frame.constprop.0)
     *(.text.r3df_pal_quad)
@@ -641,12 +640,12 @@
     *(.text.r3df_pal_intern)
     *(.text.r3df_pal_build.constprop.0)
     /* EXP-0113's direct output (r3df_lcd.h): the band's loop, its edge marking and the row kernels, in call order. */
-    *(.text.r3df_pal_lcd_band.constprop.0)
+    *(.text.r3df_pal_lcd_band .text.r3df_pal_lcd_band.*)
     *(.text.r3df_pal_edge_lcd_arm)
     *(.text.r3df_lcd_rows_flat_arm)
     *(.text.r3df_lcd_rows_arm)
     *(.text.r3df_lcd_tokens_flat_arm)
     *(.text.r3df_lcd_tokens_arm)
-    /* the rest of the text too */
-    . = ALIGN(0x1000) - 0x1000 + 0xd7c >= . ? ALIGN(0x1000) - 0x1000 + 0xd7c : ALIGN(0x1000) + 0xd7c;
+    /* the rest of the text too (0xd78: keeps g2d_layered's hot loop off byte-0 cache-line boundaries) */
+    . = ALIGN(0x1000) - 0x1000 + 0xd78 >= . ? ALIGN(0x1000) - 0x1000 + 0xd78 : ALIGN(0x1000) + 0xd78;
 }

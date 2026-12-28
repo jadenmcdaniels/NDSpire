@@ -150,14 +150,13 @@ r3df_pal_edge_arm:
     @ W1.3 (EXP-0113, r3df_lcd.h): the same, each edge pixel also into the output. Three more arguments.
     .macro LCD_MARK
     @ The edge colour of the pixel into the output too: ip twice its column, r9 its token.
-    ldr     lr, [sp, #52]             @ halfwords from a pixel to the next
+    ldr     lr, [sp, #56]             @ token to RGB565
+    add     lr, lr, r9, lsl #1
+    ldrh    r9, [lr]                  @ RGB565 (issued early to hide LDRH latency)
+    ldr     lr, [sp, #52]             @ halfwords from a pixel to the next (1 on turn=0 -> 1 cyc mul)
     mul     lr, ip, lr
     ldr     ip, [sp, #48]             @ this row's first pixel
-    add     lr, lr, ip
-    ldr     ip, [sp, #56]             @ token to RGB565
-    add     ip, ip, r9, lsl #1
-    ldrh    r9, [ip]
-    strh    r9, [lr]
+    strh    r9, [ip, lr]
     .endm
     .section .text.r3df_pal_edge_lcd_arm,"ax",%progbits
     .global r3df_pal_edge_lcd_arm
@@ -237,3 +236,91 @@ r3df_pal_edge_lcd_arm:
     bne     .Lxgroup
     pop     {r4-r11,pc}
     .size r3df_pal_edge_lcd_arm, . - r3df_pal_edge_lcd_arm
+
+    @ Fused token pack + flat RGB565 emit (turn=0): reads each SRAM depth row once instead of twice.
+    @ unsigned r3df_pal_pack_lcd_flat_arm(const uint32_t *z, uint32_t *out, uint32_t *nz, uint32_t *ed,
+    @                                     uint32_t *lcd, const uint16_t *lut)
+    .section .text.r3df_pal_pack_lcd_flat_arm,"ax",%progbits
+    .global r3df_pal_pack_lcd_flat_arm
+    .type r3df_pal_pack_lcd_flat_arm, %function
+    .balign 32
+r3df_pal_pack_lcd_flat_arm:
+    push    {r2-r11, lr}
+    mov     r2, #0
+    push    {r2}                      @ [sp]=any, [sp+4]=nz_ptr, [sp+8]=ed_ptr, [sp+48]=lcd, [sp+52]=lut
+    ldr     r2, [sp, #48]             @ lcd
+    ldr     r3, [sp, #52]             @ lut (2 KB SRAM)
+    mov     r8, #0                    @ nz_mask
+    mov     r9, #0x80000000           @ ed_mask + 32-group sentinel
+    mov     r11, #0x800
+    sub     r11, r11, #2              @ 0x7FE (10-bit mask << 1)
+.Lplf:
+    ldmia   r0!, {r4-r7}
+    orr     r10, r4, r5
+    orr     r10, r10, r6
+    orr     r10, r10, r7
+    and     r4, r11, r4, lsl #1
+    and     r5, r11, r5, lsl #1
+    and     r6, r11, r6, lsl #1
+    and     r7, r11, r7, lsl #1
+    mov     ip, r4, lsr #1
+    mov     lr, r6, lsr #1
+    orr     ip, ip, r5, lsl #15
+    orr     lr, lr, r7, lsl #15
+    ldrh    r4, [r3, r4]
+    ldrh    r5, [r3, r5]
+    ldrh    r6, [r3, r6]
+    ldrh    r7, [r3, r7]
+    stmia   r1!, {ip, lr}
+    orr     r4, r4, r5, lsl #16
+    orr     r6, r6, r7, lsl #16
+    stmia   r2!, {r4, r6}
+    ldmia   r0!, {r4-r7}
+    orr     r10, r10, r4
+    orr     r10, r10, r5
+    orr     r10, r10, r6
+    orr     r10, r10, r7
+    and     r4, r11, r4, lsl #1
+    and     r5, r11, r5, lsl #1
+    and     r6, r11, r6, lsl #1
+    and     r7, r11, r7, lsl #1
+    mov     ip, r4, lsr #1
+    mov     lr, r6, lsr #1
+    orr     ip, ip, r5, lsl #15
+    orr     lr, lr, r7, lsl #15
+    ldrh    r4, [r3, r4]
+    ldrh    r5, [r3, r5]
+    ldrh    r6, [r3, r6]
+    ldrh    r7, [r3, r7]
+    stmia   r1!, {ip, lr}
+    movs    ip, r10, lsl #23          @ C: bit 9 (nz)
+    mov     r8, r8, rrx
+    orr     r4, r4, r5, lsl #16
+    orr     r6, r6, r7, lsl #16
+    stmia   r2!, {r4, r6}
+    cmp     r10, #0
+    bmi     .Lplf_far
+.Lplf_near:
+    movs    ip, r10, lsl #22          @ C: bit 10 (ed)
+    movs    r9, r9, rrx
+    bcc     .Lplf
+    pop     {r0, r4, r5}
+    str     r8, [r4]
+    str     r9, [r5]
+    pop     {r4-r11, pc}
+.Lplf_far:
+    sub     ip, r0, #32
+    ldmia   ip!, {r4-r7}
+    cmn     r4, #2048
+    cmnlo   r5, #2048
+    cmnlo   r6, #2048
+    cmnlo   r7, #2048
+    ldmialo ip, {r4-r7}
+    cmnlo   r4, #2048
+    cmnlo   r5, #2048
+    cmnlo   r6, #2048
+    cmnlo   r7, #2048
+    movhs   r4, #1
+    strhs   r4, [sp]
+    b       .Lplf_near
+    .size r3df_pal_pack_lcd_flat_arm, . - r3df_pal_pack_lcd_flat_arm

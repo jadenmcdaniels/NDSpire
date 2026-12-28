@@ -154,7 +154,7 @@ def main():
                 continue
             a, n = int(p[0], 16), int(p[1])
             name, off = data_of(a)
-            if name == 'ringB':
+            if name in ('ringB', 'r3df_ringmem'):
                 o = off % 3104
                 name = 'ringB.col' if o < 1024 else 'ringB.dep' if o < 2048 else 'ringB.att' if o < 3072 else 'ringB.pad'
                 # r3d5: a pass in line mode draws in slot 0 and keeps its span records in slots 2.. (--lines)

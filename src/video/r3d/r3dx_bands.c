@@ -2,6 +2,7 @@
  * profiled module: a change of its control flow or of a function's line would cost the module its profile
  * (docs/ROADMAP.md). Once a frame or once a band, out of line in .palext. */
 #include <stddef.h>
+#include <string.h>
 #include "r3df_int.h"
 
 #if defined(__arm__)
@@ -58,8 +59,12 @@ BD_FN void r3df_frame_open(const r3d_ctx *c) {
     if (blend && edge && !fog) df = DF_DIRECT | DF_SCAN | DF_EDGECOV;
     else if (blend && fogKeeps) df = DF_DIRECT;
     r3df_dframe = df;
+    static int edgesDirty;
     r3df_edges.on = edge && !(df & DF_EDGECOV);
-    if (r3df_edges.on) { r3df_noedge = *c; r3df_noedge.disp3DCnt = d3 & ~R3DF_BIT(5); }
+    if (r3df_edges.on) {
+        if (edgesDirty) { memset(r3df_edges.m, 0, sizeof r3df_edges.m); edgesDirty = 0; }
+        r3df_noedge = *c; r3df_noedge.disp3DCnt = d3 & ~R3DF_BIT(5);
+    } else if (edge) edgesDirty = 1;
     r3df_dcov = opaque ? 3 : 0;
     /* (a W depth is at most 0xFFFF << 8: nearer than a clear plane at 0xFFFFFF) */
     const int solid = df == DF_DIRECT && !opaque && r3df_direct && c->clearDepth == 0x7FFF;
@@ -83,7 +88,7 @@ void r3df_fog_line_ref(const r3d_ctx *c, int line, int x0, int x1); /* r3df_rast
 struct r3df_fogk { uint32_t ra, gb; int32_t off; uint32_t k; const uint8_t *tbl; };
 _Static_assert(sizeof(struct r3df_fogk) == 20 && offsetof(struct r3df_fogk, off) == 8 && offsetof(struct r3df_fogk, tbl) == 16, "r3df_fog_line_arm");
 uint32_t r3df_fog_line_arm(const int32_t *dp, intptr_t co, int n, const struct r3df_fogk *f); /* r3dx_spl_arm.S */
-extern intptr_t r3df_coLine[192]; /* r3df_raster.c */
+extern intptr_t r3df_coLine[193]; /* r3df_raster.c */
 #endif
 BD_FN void r3df_fog_row(const r3d_ctx *c, int line, int x0, int x1) {
     if (!(r3df_solid.fog >> (line >> 3) & 1)) { r3df_dcov = r3df_solid.cov; return; }

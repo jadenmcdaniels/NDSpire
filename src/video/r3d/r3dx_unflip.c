@@ -87,7 +87,7 @@ UF_FN static void unflip_end(r3df_kspan *k, r3df_kernel_fn plain, r3df_kernel_fn
 #define UFW_RAW(k, over) 0
 #define UFW_CLEAR(k) (void)0
 #endif
-#define UFW_LOOPS(k) ((r3df_cuts & R3DF_CUT_WPASS) && (k)->dsh == 8 && !((k)->dlsh & 3) && (k)->dlsh <= 8 && \
+#define UFW_LOOPS(k) (r3df_use_asm && (r3df_cuts & R3DF_CUT_WPASS) && (k)->dsh == 8 && !((k)->dlsh & 3) && (k)->dlsh <= 8 && \
     (k)->dden == -(int32_t)(k)->dD && (k)->e0 <= (k)->e1 && !(k)->onlyTrans)
 #define UFW(bits) \
     UF1(r3df_u_white_##bits##p_f, r3df_k_white_##bits##p, r3df_k_white_##bits##p_f) \
