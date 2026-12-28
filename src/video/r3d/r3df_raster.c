@@ -3495,7 +3495,7 @@ int r3df_test_walk3_white(const r3d_ctx *c, int count, const uint8_t *tex8, cons
                 r3df_cuts = pass ? cuts | R3DF_CUT_WPASS : cuts & ~R3DF_CUT_WPASS;
                 for (int l = a; l < b; l++) {
                     RINGL(l) = before[l - a];
-                    lnR[l].lo = 255; lnR[l].hi1 = 0; stClear[l] = (uint8_t)((l * 7 + i) & 1);
+                    lnR[l].lo = i >> 5 & 1 ? 0 : 255; lnR[l].hi1 = i >> 5 & 1 ? 255 : 0; stClear[l] = (uint8_t)((l * 7 + i) & 1);
                     memset(row[l - a], 0x5A, sizeof row[0]);
                     coLine[l] = own ? (intptr_t)(row[l - a] + 2) - (intptr_t)RINGL(l).dep : -1024;
                 }
