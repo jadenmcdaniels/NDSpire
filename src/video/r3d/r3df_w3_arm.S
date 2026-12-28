@@ -196,7 +196,7 @@
 @ int r3df_w3_lines_arm(w3a *c): the lines c->l .. c->le - 1 of a W-buffered polygon (one pair of sides), each a
 @ perspective span through c->kernP. Returns the line it stopped at: c->le, the sides stepped to it (not at c->lb,
 @ where nobody needs them); or a line it does not make (the sides cross, a linear span, a span r3df_draw_span draws:
-@ W 0 at both ends, W * width >= 2^23, a translucent span clipped by a hidden edge pixel), the sides at that line and
+@ W 0 at both ends, R3DF_WIDE, a translucent span clipped by a hidden edge pixel), the sides at that line and
 @ nothing of it written.
 @ r4 c, r6 the line, r7 the bits, r8 the line's depth row; a line's: r0 n, r1 va, r2 k0 = va - x1, r3 W, r9 wl, r10 wr,
 @ lr the factors, left | right << 16
@@ -299,7 +299,7 @@ r3df_w3_lines_arm:
     ldr     r12, [r4, #W3_S1 + S_W0 + 4]
     smlawb  r9, r10, lr, r9         @ wl
     smlawt  r10, r12, lr, r11       @ wr
-    @ a perspective span: not equal W with bits 0-6 clear (a linear span; W 0 at both ends), max W * W < 2^23
+    @ a perspective span: not equal W with bits 0-6 clear (a linear span; W 0 at both ends), not R3DF_WIDE
     cmp     r9, r10
     movhs   r12, r9
     movlo   r12, r10
@@ -307,7 +307,8 @@ r3df_w3_lines_arm:
 .Lpersp:
     mul     r11, r12, r3
     cmp     r11, #0x800000
-    bhs     .Lw3out
+    bhs     .Lwide
+.Lnarrow:
     @ the line is made: the stencil group rule, then nothing more without a pixel
 .Lstencil:
     tst     r7, #PF_MASK
@@ -590,6 +591,11 @@ r3df_w3_lines_arm:
 .Lequal:
     tst     r9, #0x7F
     bne     .Lpersp
+    b       .Lw3out
+    @ W * width from 2^23 on: a span from its side on all the same (R3DF_WIDE: W has 16 bits, W 9)
+.Lwide:
+    cmp     r2, #0
+    beq     .Lnarrow
     b       .Lw3out
     @ a translucent span clipped: r3df_draw_span's
 .Ltransnc:

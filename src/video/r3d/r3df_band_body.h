@@ -140,10 +140,10 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                      * interior range */
                     const uint32_t we0 = (uint32_t)sv[0].w[i], we1 = (uint32_t)sv[1].w[i];
                     const uint32_t W = x4 + 1 - x1, mx = we0 > we1 ? we0 : we1;
-                    /* the incremental factor needs max W * width < 2^23 (m * den in 31 bits); wider spans divide per
+                    /* the incremental factor needs max W * width in its bounds (R3DF_WIDE); wider spans divide per
                      * pixel (r3df_draw_span) */
                     const int32_t w0s = (int32_t)we0, w1s = (int32_t)we1;
-                    const int wide = (uint64_t)mx * W >= (1u << 23);
+                    const int wide = R3DF_WIDE(mx, W, !edgeMark & !allTrans & ((int)x1e > (int)x1));
                     int va = (int)x1, vb = x4 + 1 < 256 ? (int)x4 + 1 : 256;
                     const int xend = vb;
                     if (!edgeMark && !allTrans) { if ((int)x1e > va) va = (int)x1e; if ((int)x4e < vb) vb = (int)x4e; }

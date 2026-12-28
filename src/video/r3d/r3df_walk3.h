@@ -403,13 +403,13 @@ R3DF_INLINE void w3_line(const w3ctx *c, w3side *S, int l, const int how) {
     const uint32_t we0 = (uint32_t)vl[0], we1 = (uint32_t)vr[0];
     const uint32_t W = x4 + 1 - x1, mx = we0 > we1 ? we0 : we1;
     const int32_t w0s = (int32_t)we0, w1s = (int32_t)we1;
-    const int wide = (uint64_t)mx * W >= (1u << 23);
+    const int wide = R3DF_WIDE(mx, W, !c->edgeMark & !c->allTrans & ((int)x1e > (int)x1));
     int va = (int)x1, vb = x4 + 1 < 256 ? (int)x4 + 1 : 256;
     const int xend = vb;
     if (!c->edgeMark && !c->allTrans) { if ((int)x1e > va) va = (int)x1e; if ((int)x4e < vb) vb = (int)x4e; }
     const int lin = we0 == we1 && !(we0 & 0x7F);
     if (!(!c->trans || c->allTrans || (va == (int)x1 && vb == xend)) || (!lin && (!(w0s | w1s) || wide))) {
-        /* a translucent span a hidden edge pixel clips, W 0 at both ends, or W * width >= 2^23: r3df_draw_span's */
+        /* a translucent span a hidden edge pixel clips, W 0 at both ends, or R3DF_WIDE: r3df_draw_span's */
         R3DF_CNT(w3Back[5] += 1);
         espan e;
         W3_ESPAN(e);

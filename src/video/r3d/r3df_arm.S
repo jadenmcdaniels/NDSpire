@@ -250,10 +250,13 @@ r3df_p1_trim_arm:
     add     r9, r0, #K_Q
     ldmia   r9, {r3-r6, r10}        @ q r den c dden
     mla     r6, r3, r10, r6         @ 256 w0 = c + q dden
-    mla     r4, r3, r5, r4          @ the numerator, q den + r
-    mla     r4, r7, r6, r4          @ at the new first pixel
+    umull   r12, r8, r3, r5         @ the numerator, q den + r (at most 256 den, den below 2^25: R3DF_WIDE)
+    adds    r12, r12, r4
+    adc     r8, r8, #0
+    umlal   r12, r8, r7, r6         @ at the new first pixel
     mla     r5, r7, r10, r5         @ and the denominator
-    mov     r4, r4, lsr #8
+    mov     r4, r12, lsr #8
+    orr     r4, r4, r8, lsl #24
     rsb     r8, r5, #0
     mov     r3, #0
     .rept   8

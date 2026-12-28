@@ -1658,10 +1658,10 @@ static __attribute__((noinline)) void r3df_draw_span(const r3df_poly *P, int lin
     int32_t w0s = 0, w1s = 0, wide = 0;
     if (persp) {
         uint32_t w0 = (uint32_t)e->we[0], w1 = (uint32_t)e->we[1], mx = w0 > w1 ? w0 : w1;
-        /* the incremental factor needs den < 2^23 (m * den in 31 bits, m <= 256); wider spans divide per pixel
+        /* the incremental factor needs den in its bounds (R3DF_WIDE); wider spans divide per pixel
          * as NooDS does (R3DF_KF_DIV, generic kernel) */
         w0s = (int32_t)w0; w1s = (int32_t)w1;
-        wide = (uint64_t)mx * W >= (1u << 23);
+        wide = R3DF_WIDE(mx, W, (p->alpha == 0) | (!(d3 >> 5 & 1) & ((e->x1e > x1) | (e->x4e < xend))));
         if (w0s == 0 && w1s == 0) persp = 0;
     }
     /* values at x1 and steps (linear) or deltas (perspective): S/T texel << 16, colour 6-bit << 15, D depth << 8 */
@@ -1957,7 +1957,7 @@ R3DF_INLINE void small_run(const r3df_poly *P, int la, int lb, uint32_t d3, r3df
         const int lin = we0 == we1 && !(we0 & 0x7F);
         const int horizontal = l == P->top || l == P->bot - 1;
         if (cross || !fastOK || (transClip && (va != (int)x1 || vb != xend)) ||
-            (!lin && (!(w0s | w1s) || (uint64_t)mx * W >= (1u << 23)))) {
+            (!lin && (!(w0s | w1s) || R3DF_WIDE(mx, W, va != (int)x1)))) {
             /* the band walker's r3df_draw_span lines (a line whose sides cross: the reference walk's span, as here) */
             e.x1 = (int)x1; e.x2 = (int)x2; e.x3 = (int)x3; e.x4 = (int)x4 + 1; e.x1e = (int)x1e; e.x4e = (int)x4e;
             e.horizontal = horizontal;
@@ -2565,7 +2565,7 @@ static void ww_count(const r3df_poly *P, int la, int lb, uint32_t d3) {
             const uint32_t we0 = (uint32_t)sv[0].w[0], we1 = (uint32_t)sv[1].w[0], W = x4 + 1 - x1, mx = we0 > we1 ? we0 : we1;
             const int lspan = we0 == we1 && !(we0 & 0x7F);
             if (lspan) c |= WWC_LSPAN;
-            else if (!(we0 | we1) || (uint64_t)mx * W >= (1u << 23)) c |= WWC_WIDE;
+            else if (!(we0 | we1) || R3DF_WIDE(mx, W, va != (int)x1)) c |= WWC_WIDE;
             if (polygon->alpha == 0 || (c & WWC_WIDE) || (P->trans && !allTrans && (c & WWC_HIDE))) c |= WWC_DRAW;
             px = vb > va ? (uint32_t)(vb - va) : 0;
         }

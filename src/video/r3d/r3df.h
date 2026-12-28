@@ -220,7 +220,7 @@ typedef struct r3df_kspan {
 #define R3DF_KF_TEX16   0x20000  /* 16-bit indices (4x4 with many palette sets) */
 #define R3DF_KF_FLIP    0x40000  /* flip and clamp: s = ~s where s & fbS (repeat with flip), then s clamped to [loS, hiS]
                                     * (clamping axes; INT32_MIN/MAX on repeating ones), then the masks */
-#define R3DF_KF_DIV     0x80000  /* perspective spans with max W * width >= 2^23: the factor divided per pixel as NooDS
+#define R3DF_KF_DIV     0x80000  /* perspective spans that are R3DF_WIDE (r3df_int.h): the factor divided per pixel as NooDS
                                     * does (q = x - x1, den = width, c / dden = the edge W values; generic kernel only) */
 #define R3DF_KF_OPAQUETEX 0x100000 /* decoded texture has no alpha-0 entries in its LUT (skips per-pixel alpha test) */
 #define R3DF_KF_NOEND   0x200000 /* caller discards stepped end-state k->q/r/den/c/m/D after kernel return */

@@ -1814,6 +1814,71 @@ static int gen_walk_polys(r3d_poly *wp, r3d_vertex *wv, uint32_t *kf, int small,
     return np;
 }
 
+/* EXP-0118: spans with W * width between 2^23 and 2^25: every kernel for perspective W spans, which step the factor,
+ * against the generic one dividing it at every pixel (R3DF_KF_DIV): all classes and texel sizes, mirrored textures, W of any
+ * two sizes, 1 to 511 pixels wide of which 256 at most are drawn, over depths that hide none, some, or runs at the ends
+ * (r3df_p1_trim_arm) */
+static void wide_tests(void) {
+    static uint32_t pa[3 * 256 + 8], pb[3 * 256 + 8], lut[2][256];
+    static uint8_t t8[64 * 64], st[256];
+    static uint16_t t16[64 * 64];
+    static const uint32_t kf[R3DF_KB_COUNT] = { [R3DF_KB_WHITE] = R3DF_KF_WHITE, [R3DF_KB_MOD] = 0, [R3DF_KB_GOUR] = R3DF_KF_GOUR,
+        [R3DF_KB_TRANS] = R3DF_KF_TRANS | R3DF_KF_BLEND, [R3DF_KB_TRANS_ND] = R3DF_KF_TRANS | R3DF_KF_BLEND | R3DF_KF_NEWD };
+    long spans = 0, wide = 0, drawn = 0, bad = 0, worst = 0;
+    for (int i = 0; i < 256; i++) { /* (an opaque class's texels have alpha 0 or 63) */
+        lut[0][i] = (rnd() & 0x3FFFF) | (rnd() % 4 ? 0xFC0000 : 0);
+        lut[1][i] = (rnd() & 0x3FFFF) | (rnd() % 3 ? (rnd() & 63) << 18 : 0xFC0000);
+    }
+    for (int i = 0; i < 64 * 64; i++) { t8[i] = (uint8_t)rnd(); t16[i] = (uint16_t)(rnd() & 255); }
+    r3df_poly P; r3d_poly p;
+    memset(&P, 0, sizeof P); memset(&p, 0, sizeof p); P.p = &p;
+    for (int rep = 0; rep < 60000; rep++) {
+        const int K = rnd() % 4 ? rr(128, 511) : rr(1, 511), n = K < 256 ? K : 256, kb = (int)(rnd() % R3DF_KB_COUNT), w16 = rnd() & 1, fl = rnd() & 1;
+        uint32_t w0 = rnd() % 4 ? rr(0x4000, 0xFFFF) : 1 + (rnd() & 0xFFFF) % (1u << rr(1, 16)), w1 = rnd() % 4 ? rr(0x4000, 0xFFFF) : 1 + (rnd() & 0xFFFF) % (1u << rr(1, 16));
+        if (w0 > 0xFFFF) w0 = 0xFFFF; if (w1 > 0xFFFF) w1 = 0xFFFF;
+        if (rnd() % 32 == 0) w1 = w0;
+        if (rnd() % 64 == 0) w1 = 0; /* (the factor is 256 but for the first pixel) */
+        r3df_kspan a, b;
+        memset(&a, 0, sizeof a);
+        a.S = rr(-30000, 30000) << 12; a.dS = rr(-30000, 30000) << 4; a.T = rr(-30000, 30000) << 12; a.dT = rr(-30000, 30000) << 4;
+        a.R = rr(0, 504) << 12; a.G = rr(0, 504) << 12; a.B = rr(0, 504) << 12;
+        a.dR = (rr(0, 504) - (a.R >> 12)) * 16; a.dG = (rr(0, 504) - (a.G >> 12)) * 16; a.dB = (rr(0, 504) - (a.B >> 12)) * 16;
+        a.D = w0 << 8; a.dD = w1 - w0; a.n = (uint32_t)n; a.st = st;
+        a.tex8 = w16 ? 0 : t8; a.tex16 = w16 ? t16 : 0; a.lut = lut[kb >= R3DF_KB_TRANS]; a.maskS = a.maskT = 63; a.shT = 6;
+        a.fbS = fl && rnd() % 2 ? 64 : 0; a.fbT = fl && rnd() % 2 ? 64 : 0;
+        a.loS = a.loT = INT32_MIN; a.hiS = a.hiT = INT32_MAX;
+        if (fl && !a.fbS && rnd() % 2) { a.loS = 0; a.hiS = 63; }
+        a.color = kb == R3DF_KB_WHITE ? 0xFFFFFF : rnd() & 0xFFFFFF; if (!(a.color >> 18)) a.color |= 1u << 18;
+        if (kb < R3DF_KB_TRANS) a.color |= 0xFC0000;
+        a.polyId = rnd() & 63; a.attr = a.attrI = a.polyId; a.fogBit = (rnd() & 1) << 13 | 0x20000; a.attr |= 0x4000;
+        a.e0 = rnd() & 1 ? 0 : rr(0, n); a.e1 = a.e0 ? rr(a.e0, n) : n;
+        a.dsh = 8; a.dlsh = (uint32_t)(rnd() % 3) * 4; a.poly = &P; a.co = 1024 * 4 / 2; /* depth, attributes, colours */
+        a.flags = kf[kb] | (w16 ? R3DF_KF_TEX16 : R3DF_KF_TEX8) | (fl ? R3DF_KF_FLIP : 0) | R3DF_KF_WBUF | R3DF_KF_PERSP | R3DF_KF_NOEND;
+        b = a;
+        a.q = 0; a.den = K; a.c = (int32_t)w0; a.dden = (int32_t)w1; a.flags |= R3DF_KF_DIV;
+        if (w0 == w1) { b.den = K; b.c = 256; }
+        else { b.den = (int32_t)(w1 * (uint32_t)K); b.c = (int32_t)(w0 << 8); b.dden = (int32_t)(w0 - w1); }
+        b.m = 256 / K;
+        const int hide = rnd() % 4;
+        const int32_t mid = (int32_t)(((w0 + w1) / 2) << a.dlsh);
+        for (int i = 0; i < 256; i++) {
+            pa[i] = hide == 0 ? 0xFFFFFF : hide == 1 ? rnd() & 0xFFFFFF : hide == 2 ? (uint32_t)mid : (i < n / 3 || i > n - n / 4) ? 0 : 0xFFFFFF;
+            pa[256 + i] = (rnd() & 0x3F) | (rnd() % 3 ? 0 : 0x1000 | (rnd() & 63) << 6) | (rnd() & 1) << 13; pa[512 + i] = (rnd() & 0xFFFFFF) | 1u << 26;
+        }
+        memcpy(pa + 768, "behind the planes, 32 bytes long", 32); memcpy(pb, pa, sizeof pa);
+        uint32_t before = 0; for (int i = 0; i < 256; i++) before += pa[512 + i];
+        a.dp = (int32_t *)pa; b.dp = (int32_t *)pb;
+        r3df_k_generic(&a);
+        r3df_ktab[kb][w16][2][fl](&b);
+        spans++; const uint64_t den = (uint64_t)(w0 > w1 ? w0 : w1) * (uint32_t)K; wide += den >= 1u << 23; if ((long)(den >> 10) > worst) worst = (long)(den >> 10);
+        uint32_t after = 0; for (int i = 0; i < 256; i++) after += pa[512 + i]; drawn += after != before;
+        if (memcmp(pa, pb, sizeof pa) && bad++ < 4) printf("  r3df wide: span %d (kernel %d %d %d, W %u to %u, %d pixels, depths %d) differs\n", rep, kb, w16, fl, w0, w1, K, hide);
+    }
+    printf("  r3df wide: %ld W spans stepped and divided, %ld with W * width from 2^23 on (up to %ld * 2^10), %ld drew; %ld differ\n", spans, wide, worst, drawn, bad);
+    CHECK(bad == 0);
+    CHECK(wide > spans / 3 && worst > 32000 && drawn > spans / 3);
+}
+
 static void walk3_tests(void) {
     static r3d_poly wp[2048];
     static r3d_vertex wv[2048 * 8];
@@ -3838,6 +3903,7 @@ void suite_run(void) {
         spl_tests();
         texgen_tests();
         setup_tests(); modlut_tests();
+        wide_tests();
 #if defined(__arm__)
         texel_tests();
         gour_tests();
