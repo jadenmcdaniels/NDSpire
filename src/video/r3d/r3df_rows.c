@@ -34,12 +34,19 @@ static void fill_outside(uint32_t *d, uint32_t v, int a, int b, int x, int y) {
     if (s < b) r3df_fill_words_arm(d + s, v, b - s);
 }
 
+typedef uint32_t __attribute__((may_alias)) word;
+#define LN_NONE_W 0x00FF00FFu /* LN_NONE; a covered line's lo 0, hi1 255 in the high half: 0xFF00 */
+_Static_assert(offsetof(lnrange, b1) == 0 && offsetof(lnrange, lo) == 2 && offsetof(lnrange, hi1) == 3 && sizeof(lnrange) == 4, "lnrange");
+
 /* the clear plane's words outside the drawn ranges of the band's lines in m (bit l & 31) */
 RW_FN void r3df_rows_clear(uint32_t m) {
+    const word *const rn = (const word *)&r3df_lnR[r3df_lz.L0];
     m &= r3df_lz.lines;
     r3df_lz.lines &= ~m;
-    for (; m; m &= m - 1) {
-        const int i = __builtin_ctz(m), l = r3df_lz.L0 + i;
+    for (int i = 0; m; i++, m >>= 1) {
+        /* a line covered whole: nothing (a direct frame's r3df_finish_direct sets its output range) */
+        if (!(m & 1) || rn[i] >> 16 == 0xFF00) continue;
+        const int l = r3df_lz.L0 + i;
         const lnrange r = r3df_lnR[l];
         const int x = r.lo <= r.hi1 ? r.lo : 256, y = r.lo <= r.hi1 ? r.hi1 + 1 : 256; /* (nothing drawn: all before x) */
         const int a = r3df_lz.d0[i], b = r3df_lz.d1[i];
@@ -57,6 +64,13 @@ RW_FN void r3df_rows_clear(uint32_t m) {
     }
 }
 
+/* the clear plane's words under a span: r3df_u_white_*w_f's, when it can not use the loops that write every pixel */
+RW_FN void r3df_span_clear(const r3df_kspan *k) {
+    r3df_fill_words_arm((uint32_t *)k->dp, r3df_lz.cdep, (int)k->n);
+    r3df_fill_words_arm((uint32_t *)k->dp + 256, r3df_lz.cat, (int)k->n);
+    r3df_fill_words_arm((uint32_t *)((uintptr_t)k->dp + (uintptr_t)k->co), r3df_lz.ccol, (int)k->n);
+}
+
 /* r3df_prep_band, in its place: walker 1 in the general walker's sparse frames */
 RW_FN void r3df_prep_rows(int L0, uint32_t lm, uint32_t ccol, int32_t cdep, uint32_t cat, int walker) {
     if (!walker || !r3df_use_asm || !(r3df_cuts & R3DF_CUT_ROWS)) {
@@ -68,28 +82,39 @@ RW_FN void r3df_prep_rows(int L0, uint32_t lm, uint32_t ccol, int32_t cdep, uint
     r3df_cuts |= R3DF_CUT_LAZY;
     r3df_lz.ccol = ccol; r3df_lz.cdep = (uint32_t)cdep; r3df_lz.cat = cat;
     r3df_lz.lines = lm; r3df_lz.L0 = L0;
-    for (int i = 0; i < 32; i++) r3df_lnR[L0 + i] = LN_NONE;
-    r3df_out *const o = r3df_lz.out;
-    for (; lm; lm &= lm - 1) {
-        const int i = __builtin_ctz(lm), l = L0 + i, s = l & 63;
-        r3df_lz.d0[i] = r3df_rglo_ref[s]; r3df_lz.d1[i] = r3df_rghi_ref[s];
-        if (r3df_coline_ref[l] != -1024) { /* the output's row: not the clear colour in [lo, hi) */
-            if (!o->keyOk[l] || o->key[l] != ccol) { o->lo[l] = 0; o->hi[l] = 256; }
-            o->keyOk[l] = 1; o->key[l] = ccol;
+    const int s0 = L0 & 63;
+    word *const rn = (word *)&r3df_lnR[L0];
+    const word *const g0 = (const word *)&r3df_rglo_ref[s0], *const g1 = (const word *)&r3df_rghi_ref[s0];
+    word *const d0 = (word *)r3df_lz.d0, *const d1 = (word *)r3df_lz.d1;
+    for (int i = 0; i < 32; i += 4) { rn[i] = LN_NONE_W; rn[i + 1] = LN_NONE_W; rn[i + 2] = LN_NONE_W; rn[i + 3] = LN_NONE_W; }
+    for (int i = 0; i < 16; i += 2) { d0[i] = g0[i]; d0[i + 1] = g0[i + 1]; d1[i] = g1[i]; d1[i + 1] = g1[i + 1]; }
+    if (r3df_coline_ref[L0] != -1024) { /* (a direct frame's lines all are) the output's row: not the clear colour in [lo, hi) */
+        r3df_out *const o = r3df_lz.out;
+        for (uint32_t m = lm, l = (uint32_t)L0; m; l++, m >>= 1) {
+            if (!(m & 1)) continue;
+            if (o->key[l] != ccol || !o->keyOk[l]) { o->lo[l] = 0; o->hi[l] = 256; o->keyOk[l] = 1; o->key[l] = ccol; }
         }
+    }
+    const word *const sd = (const word *)&r3df_stdirty_ref[s0];
+    const uint32_t dirty = sd[0] | sd[1] | sd[2] | sd[3] | sd[4] | sd[5] | sd[6] | sd[7];
+    if (!dirty && lm == ~0u) { word *const sc = (word *)&r3df_stclear_ref[L0]; for (int i = 0; i < 8; i++) sc[i] = 0; return; }
+    for (; lm; lm &= lm - 1) {
+        const int i = __builtin_ctz(lm), s = s0 + i;
         if (r3df_stdirty_ref[s]) { memset(r3df_st_ref[s], 0, 256); r3df_stdirty_ref[s] = 0; }
-        r3df_stclear_ref[l] = 0;
+        r3df_stclear_ref[L0 + i] = 0;
     }
 }
 
 /* the walkers' other ways to draw (r3df_raster.c's functions behind the names of their calls): their lines first */
-#define LINES(la, lb) (((lb) - (la) == 32 ? 0u : 1u << ((lb) - (la))) - 1u) << ((la) & 31)
+#define LINES(la, lb) (r3df_lz.lines & ((((lb) - (la) == 32 ? 0u : 1u << ((lb) - (la))) - 1u) << ((la) & 31)))
 RW_FN int r3df_w3_band_rows(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k) {
-    if (r3df_lz.lines) r3df_rows_clear(LINES(la, lb));
+    const uint32_t m = LINES(la, lb);
+    if (m) r3df_rows_clear(m);
     return r3df_w3_band_ref(P, la, lb, d3, k);
 }
 RW_FN void r3df_band_poly_rows(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k) {
-    if (r3df_lz.lines) r3df_rows_clear(LINES(la, lb));
+    const uint32_t m = LINES(la, lb);
+    if (m) r3df_rows_clear(m);
     r3df_band_poly_ref(P, la, lb, d3, k);
 }
 /* and the band's end */

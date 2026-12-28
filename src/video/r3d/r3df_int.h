@@ -147,6 +147,7 @@ void r3df_band_poly_rows(const struct r3df_poly *P, int la, int lb, uint32_t d3,
 void r3df_finish_rows(const r3d_ctx *c, int line, int haveUp);
 void r3df_copy_rows(const r3d_ctx *c, int L0);
 void r3df_rows_clear(uint32_t m);
+void r3df_span_clear(const r3df_kspan *k);
 /* (r3df_raster.c's) */
 void r3df_prep_band_ref(int L0, uint32_t lm, uint32_t ccol, int32_t cdep, uint32_t cat);
 int r3df_w3_band_ref(const struct r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);

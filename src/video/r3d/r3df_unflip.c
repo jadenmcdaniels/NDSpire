@@ -78,15 +78,27 @@ UF_FN static void unflip_end(r3df_kspan *k, r3df_kernel_fn plain, r3df_kernel_fn
     UF1(r3df_u_##cls##_16p_f, r3df_k_##cls##_16p, r3df_k_##cls##_16p_f) \
     UF1(r3df_u_##cls##_16w_f, w##_16w, r3df_k_##cls##_16w_f)
 /* (the white class's: over the clear plane, k->over, its loops without a depth test) */
+#if defined(__arm__)
+/* a span of an opaque texture over the clear plane has rows that were not cleared (R3DF_CUT_LAZY, r3df_w3_arm.S PF_FULL):
+ * cleared here unless r3df_spwc_white*_arm's loops write every pixel (its SPWCHECK) */
+#define UFW_RAW(k, over) ((over) && ((k)->flags & R3DF_KF_OPAQUETEX) && (r3df_cuts & R3DF_CUT_LAZY))
+#define UFW_CLEAR(k) r3df_span_clear(k)
+#else
+#define UFW_RAW(k, over) 0
+#define UFW_CLEAR(k) (void)0
+#endif
+#define UFW_LOOPS(k) ((r3df_cuts & R3DF_CUT_WPASS) && (k)->dsh == 8 && !((k)->dlsh & 3) && (k)->dlsh <= 8 && \
+    (k)->dden == -(int32_t)(k)->dD && (k)->e0 <= (k)->e1 && !(k)->onlyTrans)
 #define UFW(bits) \
     UF1(r3df_u_white_##bits##p_f, r3df_k_white_##bits##p, r3df_k_white_##bits##p_f) \
     UF_FN void r3df_u_white_##bits##w_f(r3df_kspan *k) { \
         const uint32_t over = k->over; \
         k->over = 0; \
+        if (UFW_RAW(k, over) && (k->n < UF_MIN || !(k->flags & R3DF_KF_NOEND) || !UFW_LOOPS(k))) UFW_CLEAR(k); \
         if (k->n < UF_MIN) { r3df_k_white_##bits##w_f(k); return; } \
         const int32_t u1 = k->c + (k->q - 256) * k->dden > 0 ? 255 : 256; \
         if (!(k->flags & R3DF_KF_NOEND)) unflip_end(k, r3df_kw_white_##bits##w, r3df_k_white_##bits##w_f, u1); \
-        else if (!r3df_unflip(k, u1)) r3df_k_white_##bits##w_f(k); \
+        else if (!r3df_unflip(k, u1)) { if (UFW_RAW(k, over) && UFW_LOOPS(k)) UFW_CLEAR(k); r3df_k_white_##bits##w_f(k); } \
         else if (over) r3df_cw_white_##bits##w(k); \
         else r3df_kw_white_##bits##w(k); \
     }

@@ -873,7 +873,11 @@ r3df_w3_lines_arm:
     beq     .Lw3line
     cmp     r0, r1
     cmpne   r0, r2
-    orreq   r7, r7, #PF_OVER
+    bne     .Lw3line
+    ldr     r3, [r5, #K_FLAGS]
+    orr     r7, r7, #PF_OVER
+    tst     r3, #KF_OPAQUETEX       @ (r3df_u_white_*w_f clears the span when it does not write it whole)
+    orrne   r7, r7, #PF_FULL
     b       .Lw3line
     .balign 4
 90: .word   r3df_spw_white8_arm
