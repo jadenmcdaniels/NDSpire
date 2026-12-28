@@ -2124,7 +2124,7 @@ static __attribute__((noinline)) uint32_t r3df_edge_mark(const r3d_ctx *c, int l
     }
     int midEnd = xb > 252 ? 252 : xb;
     if (xa < midEnd)
-        acc |= r3df_edge_mark_arm(at + xa, atU + xa, atD + xa, edge6, (midEnd - xa) | xa << 16, (intptr_t)fb - (intptr_t)at);
+        acc |= r3df_edge_mark_arm(at + xa, atU + xa, atD + xa, edge6, midEnd - xa, (intptr_t)fb - (intptr_t)at);
     if (xb > 252 && midEnd < xb) {
         int start = xa > 252 ? xa : 252;
         const uint32_t g = at[252] | at[253] | at[254] | at[255];
@@ -3566,3 +3566,5 @@ int r3df_frame_setup_ref(const r3d_ctx *c, int count, int resetAt) __attribute__
 void r3df_classify_ref(r3df_poly *P, const r3d_ctx *c) __attribute__((alias("r3df_classify")));
 /* (r3df_bands.c ring_place) */
 extern int r3df_ringkey_ref __attribute__((alias("ringKeyOk")));
+extern uint8_t r3df_lnhas_ref[192 + BAND] __attribute__((alias("lnHas")));
+extern uint32_t r3df_edge6_ref[8] __attribute__((alias("edge6")));

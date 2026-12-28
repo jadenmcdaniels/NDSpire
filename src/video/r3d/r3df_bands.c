@@ -29,8 +29,9 @@ _Static_assert(sizeof(void *) != 4 || (offsetof(struct r3df_solid, fb) == 4 && o
     "r3df_cov_arm's offsets");
 uint32_t r3df_dframe, r3df_dcov;
 struct r3df_solid r3df_solid;
-struct r3df_edges r3df_edges = { .lm = ~0u };
-_Static_assert(offsetof(struct r3df_edges, lm) == 0 && offsetof(struct r3df_edges, m) == 8, "r3df_edge_mark_arm, r3df_w3_arm.S EDGEMARK");
+struct r3df_edges r3df_edges;
+r3d_ctx r3df_noedge;
+_Static_assert(offsetof(struct r3df_edges, m) == 4, "r3df_w3_arm.S");
 /* Where the line ring starts: a pixel's depth word is written, then its colour word, in a direct frame the output's. The
  * SDRAM has four banks of 2 KB rows, and a word in another row of the bank of the word before waits for it: 25 cycles
  * (tools/calib/measured_timings.txt rowgap, EXP-0100). Line l + 1's block is three blocks (9,312 bytes: 1 KB and 96 bytes
@@ -57,6 +58,7 @@ BD_FN void r3df_frame_open(const r3d_ctx *c) {
     else if (blend && fogKeeps) df = DF_DIRECT;
     r3df_dframe = df;
     r3df_edges.on = edge && !(df & DF_EDGECOV);
+    if (r3df_edges.on) { r3df_noedge = *c; r3df_noedge.disp3DCnt = d3 & ~R3DF_BIT(5); }
     r3df_dcov = opaque ? 3 : 0;
     /* (a W depth is at most 0xFFFF << 8: nearer than a clear plane at 0xFFFFFF) */
     const int solid = df == DF_DIRECT && !opaque && r3df_direct && c->clearDepth == 0x7FFF;

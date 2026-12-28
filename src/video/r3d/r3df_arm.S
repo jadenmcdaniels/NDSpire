@@ -948,10 +948,29 @@ r3df_trans8_eqw_flatzt_arm:
 @ from the attribute word (-2048 in the ring, the output row in a direct frame: rfin). Returns the OR of the
 @ attribute words (a direct frame's coverage, r3df_raster.c r3df_finish_direct).
 @ r0 at, r1 atU, r2 atD, r3 edge6, [sp,#36] count -> r8, [sp,#40] fbOff -> r11, r10 the OR, r9 p
-@ (EXP-0118) count's high half is x, and r3df_edges.lm (r3df_int.h) the line's units of 8 pixels that can hold an edge
-@ word: where it is not ~0 the others are passed over unread, a cache line of attribute words each, and the OR is not made
-@ the four pixels from r9 on (r0 their end)
-    .macro EDGEPX
+    .section .text.r3df_edge_mark_arm,"ax",%progbits
+    .global r3df_edge_mark_arm
+    .type r3df_edge_mark_arm, %function
+    .balign 32
+r3df_edge_mark_arm:
+    push    {r4-r11, lr}
+    ldr     r8, [sp, #36]           @ count (9 regs pushed = 36 bytes)
+    ldr     r11, [sp, #40]          @ fbOff
+    mov     r10, #0
+1:  ldmia   r0!, {r4, r5, r6, r7}
+    orr     r12, r4, r5
+    orr     lr, r6, r7
+    orr     r12, r12, lr
+    orr     r10, r10, r12
+    tst     r12, #0x4000
+    bne     2f
+    add     r1, r1, #16
+    add     r2, r2, #16
+    subs    r8, r8, #4
+    bgt     1b
+    mov     r0, r10
+    pop     {r4-r11, pc}
+2:  sub     r9, r0, #16             @ p = &at[x4]
 3:  ldr     r4, [r9]
     tst     r4, #0x4000
     beq     5f
@@ -998,101 +1017,101 @@ r3df_trans8_eqw_flatzt_arm:
     add     r2, r2, #4
     cmp     r9, r0
     bne     3b
-    .endm
-    .section .text.r3df_edge_mark_arm,"ax",%progbits
-    .global r3df_edge_mark_arm
-    .type r3df_edge_mark_arm, %function
-    .balign 32
-r3df_edge_mark_arm:
-    push    {r4-r11, lr}
-    ldr     r8, [sp, #36]           @ count (9 regs pushed = 36 bytes)
-    ldr     r9, 8f
-    ldr     r11, [sp, #40]          @ fbOff
-    ldr     r9, [r9]
-    mov     r12, r8, lsr #16
-    bic     r8, r8, r12, lsl #16
-    mov     r10, #0
-    cmn     r9, #1
-    bne     .Lunits
-1:  ldmia   r0!, {r4, r5, r6, r7}
-    orr     r12, r4, r5
-    orr     lr, r6, r7
-    orr     r12, r12, lr
-    orr     r10, r10, r12
-    tst     r12, #0x4000
-    bne     2f
-    add     r1, r1, #16
-    add     r2, r2, #16
     subs    r8, r8, #4
     bgt     1b
     mov     r0, r10
     pop     {r4-r11, pc}
-2:  sub     r9, r0, #16             @ p = &at[x4]
-    EDGEPX
-    subs    r8, r8, #4
-    bgt     1b
-    mov     r0, r10
-    pop     {r4-r11, pc}
-
-    @ by units: r10 those from r0's on, r8 the pixels left of this one; the end of the pixels on the stack
-.Lunits:
-    add     lr, r0, r8, lsl #2
-    str     lr, [sp, #36]
-    mov     r4, r12, lsr #3
-    movs    r10, r9, lsr r4
-    beq     .Lunone
-    mov     r8, #8
-    tst     r12, #4
-    beq     .Lufind
-    mov     r8, #4                  @ the first unit's second half
-    tst     r10, #1
-    bne     .Lunit
-    mov     r10, r10, lsr #1
-    add     r0, r0, #16
-    add     r1, r1, #16
-    add     r2, r2, #16
-.Lunext:
-    mov     r8, #8
-    cmp     r10, #0
-    beq     .Lunone
-.Lufind:
-    rsb     r9, r10, #0             @ the next one marked
-    and     r9, r9, r10
-    clz     r9, r9
-    rsb     r9, r9, #31
-    mov     r10, r10, lsr r9
-    add     r0, r0, r9, lsl #5
-    add     r1, r1, r9, lsl #5
-    add     r2, r2, r9, lsl #5
-.Lunit:
-    mov     r10, r10, lsr #1
-    ldr     r12, [sp, #36]
-    subs    r12, r12, r0
-    ble     .Lunone
-    cmp     r12, #32
-    movlt   r8, r12, lsr #2
-1:  ldmia   r0!, {r4, r5, r6, r7}
-    orr     r12, r4, r5
-    orr     lr, r6, r7
-    orr     r12, r12, lr
-    tst     r12, #0x4000
-    bne     2f
-    add     r1, r1, #16
-    add     r2, r2, #16
-    subs    r8, r8, #4
-    bgt     1b
-    b       .Lunext
-2:  sub     r9, r0, #16
-    EDGEPX
-    subs    r8, r8, #4
-    bgt     1b
-    b       .Lunext
-.Lunone:
-    mov     r0, #0
-    pop     {r4-r11, pc}
-    .balign 4
-8:  .word   r3df_edges
     .size r3df_edge_mark_arm, . - r3df_edge_mark_arm
+
+@ ---------------------------------------------------------------------------------------------------------------
+@ void r3df_edge_units_arm(const uint32_t *at, intptr_t dU, intptr_t dD, const uint32_t *edge6, uint32_t m, intptr_t fbOff)
+@ (EXP-0118) The same marks, of a line's units of 8 pixels in m (bit x >> 3) alone: a cache line of attribute words each,
+@ and the others are never read. dU, dD: from at to the attribute words of the lines above and below, less 4. (Pixels 0
+@ and 255 have a neighbour outside the line: r3df_rows.c does them and takes their bit 14 off first.)
+@ r0 the unit's end, r1 dU, r2 dD, r3 edge6, r10 m, r11 fbOff - 4, r9 the next pixel, r8 at
+    .section .palext,"ax",%progbits
+    .global r3df_edge_units_arm
+    .type r3df_edge_units_arm, %function
+    .balign 32
+r3df_edge_units_arm:
+    push    {r4-r11, lr}
+    ldr     r10, [sp, #36]
+    ldr     r11, [sp, #40]
+    mov     r8, r0
+    sub     r11, r11, #4
+1:  clz     r4, r10                 @ from the right
+    rsb     r4, r4, #31
+    mov     r5, #1
+    bic     r10, r10, r5, lsl r4
+    add     r9, r8, r4, lsl #5
+    add     r0, r9, #16
+    ldmia   r9, {r4, r5, r6, r7}
+    orr     r4, r4, r5
+    orr     r6, r6, r7
+    orr     r4, r4, r6
+    tst     r4, #0x4000
+    bne     3f
+2:  tst     r0, #31                 @ the second half (at is a multiple of 32: r0 one: it was)
+    beq     6f
+    mov     r9, r0
+    add     r0, r0, #16
+    ldmia   r9, {r4, r5, r6, r7}
+    orr     r4, r4, r5
+    orr     r6, r6, r7
+    orr     r4, r4, r6
+    tst     r4, #0x4000
+    beq     6f
+3:  ldr     r4, [r9], #4
+    tst     r4, #0x4000
+    bne     5f
+4:  cmp     r9, r0
+    bne     3b
+    b       2b
+5:  and     r5, r4, #0x3F           @ id
+    ldr     r6, [r9, #-8]           @ at[x - 1]
+    ldr     r7, [r9]                @ at[x + 1]
+    ldr     r12, [r9, r1]           @ atU[x]
+    ldr     lr, [r9, r2]            @ atD[x]
+    eor     r6, r6, r5
+    eor     r7, r7, r5
+    eor     r12, r12, r5
+    eor     lr, lr, r5
+    orr     r4, r6, r7
+    orr     r4, r4, r12
+    orr     r4, r4, lr
+    tst     r4, #0x3F
+    beq     4b                      @ the polygon's own on all four sides
+    ldr     r4, [r9, #-1028]        @ d = dp[x]
+    tst     r6, #0x3F
+    beq     51f
+    ldr     r6, [r9, #-1032]        @ dp[x - 1]
+    cmp     r4, r6
+    blt     54f
+51: tst     r7, #0x3F
+    beq     52f
+    ldr     r7, [r9, #-1024]        @ dp[x + 1]
+    cmp     r4, r7
+    blt     54f
+52: tst     r12, #0x3F
+    beq     53f
+    add     r12, r9, r1
+    ldr     r12, [r12, #-1024]      @ dpU[x]
+    cmp     r4, r12
+    blt     54f
+53: tst     lr, #0x3F
+    beq     4b
+    add     lr, r9, r2
+    ldr     lr, [lr, #-1024]        @ dpD[x]
+    cmp     r4, lr
+    bge     4b
+54: mov     r7, r5, lsr #3
+    ldr     r7, [r3, r7, lsl #2]
+    str     r7, [r9, r11]           @ fb[x] = edge6[id >> 3]
+    b       4b
+6:  cmp     r10, #0
+    bne     1b
+    pop     {r4-r11, pc}
+    .size r3df_edge_units_arm, . - r3df_edge_units_arm
 
 @ ---------------------------------------------------------------------------------------------------------------
 @ void r3df_fill_words_arm(uint32_t *dst, uint32_t val, int n)

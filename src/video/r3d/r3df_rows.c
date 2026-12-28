@@ -16,7 +16,7 @@
 #define RW_FN __attribute__((noinline, section(".palext")))
 
 typedef struct ring_line { uint32_t col[256]; int32_t dep[256]; uint32_t att[256]; uint32_t pad[8]; } ring_line;
-_Static_assert(sizeof(ring_line) == 3104, "lblk (r3df_raster.c)");
+_Static_assert(sizeof(ring_line) == 3104 && offsetof(ring_line, att) == 2048 && offsetof(struct r3df_clrrow, at) == 1024, "lblk (r3df_raster.c), r3df_edge_units_arm");
 extern uint8_t r3df_st_ref[64][256], r3df_stdirty_ref[64], r3df_stclear_ref[192];
 extern uint16_t r3df_rglo_ref[64], r3df_rghi_ref[64];
 extern intptr_t r3df_coline_ref[193];
@@ -70,16 +70,49 @@ RW_FN void r3df_span_clear(const r3df_kspan *k) {
     r3df_fill_words_arm((uint32_t *)((uintptr_t)k->dp + (uintptr_t)k->co), r3df_lz.ccol, (int)k->n);
 }
 
-/* a band's units of edge words (r3df_int.h r3df_edges) */
-static inline void edge_units(int la, int lb, uint32_t v) {
-    if (r3df_edges.on) for (int l = la; l < lb && l < 192; l++) r3df_edges.m[l] = v;
+/* a polygon-band that the general walker's assembler does not draw: its units of edge words (r3df_int.h r3df_edges), those
+ * from the polygon's leftmost vertex to its rightmost, and a pixel more on each side. With a vertex off the left of the
+ * screen a side can run past the vertices (its x is an unsigned number to the hardware): all */
+static void edge_poly(const r3df_poly *P, int la, int lb) {
+    if (!r3df_edges.on || !(r3df_cuts & R3DF_CUT_LAZY)) return;
+    const r3d_vertex *v = P->ctx->verts + P->p->vertices;
+    uint32_t lo = ~0u, hi = 0;
+    for (int i = P->p->size; i--; v++) { const uint32_t x = (uint32_t)v->x; if (x < lo) lo = x; if (x > hi) hi = x; }
+    uint32_t m = ~0u;
+    if (hi < 512) m = (2u << (hi > 254 ? 31 : (hi + 1) >> 3)) - (1u << (lo > 255 ? 31 : lo ? (lo - 1) >> 3 : 0));
+    for (int l = la; l < lb; l++) r3df_edges.m[l] |= m;
+}
+
+/* the edge pass of a line with its units (r3df_raster.c r3df_edge_mark) */
+void r3df_edge_units_arm(uint32_t *at, intptr_t dU, intptr_t dD, const uint32_t *edge6, uint32_t m, intptr_t fbOff);
+extern uint8_t r3df_lnhas_ref[];
+extern uint32_t r3df_edge6_ref[8];
+#define RL(l) (&((ring_line *)r3df_ringp)[((l) * 3) & 63])
+/* pixel x (0 or 255): the neighbour outside the line is the clear plane, like clrRow's */
+static void edge_end(ring_line *R, const uint32_t *atU, const uint32_t *atD, uint32_t *fb, int x) {
+    const uint32_t a = R->att[x], id = a & 0x3F;
+    if (!(a & 0x4000)) return;
+    R->att[x] = a & ~0x4000u;
+    const int xi = x ? 254 : 1;
+    const int32_t d = R->dep[x];
+    const uint32_t *const cl = r3df_clrrow_ref.at;
+#define EDGE_AT(p) (((p)[0] & 0x3F) != id && d < ((const int32_t *)(p))[-256])
+    if (EDGE_AT(&R->att[xi]) || EDGE_AT(cl) || EDGE_AT(atU + x) || EDGE_AT(atD + x)) fb[x] = r3df_edge6_ref[id >> 3];
+}
+RW_FN static void edge_line(int line, int haveUp, uint32_t m) {
+    ring_line *const R = RL(line);
+    const uint32_t *const atU = line > 0 && haveUp && r3df_lnhas_ref[line - 1] ? RL(line - 1)->att : r3df_clrrow_ref.at;
+    const uint32_t *const atD = line < 191 && r3df_lnhas_ref[line + 1] ? RL(line + 1)->att : r3df_clrrow_ref.at;
+    uint32_t *const fb = (uint32_t *)((uintptr_t)R->dep + (uintptr_t)r3df_coline_ref[line]);
+    if (m & 1) edge_end(R, atU, atD, fb, 0);
+    if (m >> 31) edge_end(R, atU, atD, fb, 255);
+    r3df_edge_units_arm(R->att, (intptr_t)atU - (intptr_t)R->att - 4, (intptr_t)atD - (intptr_t)R->att - 4, r3df_edge6_ref, m,
+        (intptr_t)fb - (intptr_t)R->att);
 }
 
 /* r3df_prep_band, in its place: walker 1 in the general walker's sparse frames */
 RW_FN void r3df_prep_rows(int L0, uint32_t lm, uint32_t ccol, int32_t cdep, uint32_t cat, int walker) {
-    const int lazy = walker && r3df_use_asm && (r3df_cuts & R3DF_CUT_ROWS);
-    edge_units(L0, L0 + 32, lazy ? 0 : ~0u);
-    if (!lazy) {
+    if (!walker || !r3df_use_asm || !(r3df_cuts & R3DF_CUT_ROWS)) {
         r3df_cuts &= ~R3DF_CUT_LAZY;
         r3df_lz.lines = 0;
         r3df_prep_band_ref(L0, lm, ccol, cdep, cat);
@@ -116,19 +149,24 @@ RW_FN void r3df_prep_rows(int L0, uint32_t lm, uint32_t ccol, int32_t cdep, uint
 RW_FN int r3df_w3_band_rows(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k) {
     const uint32_t m = LINES(la, lb);
     if (m) r3df_rows_clear(m);
-    edge_units(la, lb, ~0u);
+    edge_poly(P, la, lb);
     return r3df_w3_band_ref(P, la, lb, d3, k);
 }
 RW_FN void r3df_band_poly_rows(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k) {
     const uint32_t m = LINES(la, lb);
     if (m) r3df_rows_clear(m);
-    edge_units(la, lb, ~0u);
+    edge_poly(P, la, lb);
     r3df_band_poly_ref(P, la, lb, d3, k);
 }
 /* and the band's end */
 RW_FN void r3df_finish_rows(const r3d_ctx *c, int line, int haveUp) {
     if (r3df_lz.lines) r3df_rows_clear(~0u);
-    r3df_edges.lm = r3df_edges.on ? r3df_edges.m[line] : ~0u;
+    if (r3df_edges.on && (r3df_cuts & R3DF_CUT_LAZY)) {
+        const uint32_t m = r3df_edges.m[line];
+        r3df_edges.m[line] = 0;
+        if (m && r3df_lnhas_ref[line]) edge_line(line, haveUp, m); /* (a line without a pixel drawn has no words) */
+        c = &r3df_noedge;
+    }
     r3df_finish_line_ref(c, line, haveUp);
 }
 RW_FN void r3df_copy_rows(const r3d_ctx *c, int L0) {
