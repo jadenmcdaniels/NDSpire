@@ -23,7 +23,7 @@ typedef struct r3df_tex {
     uint8_t kind, shT, opaque;
     uint16_t nsets;        /* 4x4: the palette sets' words (their 8 palette bytes are what the hash covers) */
     uint16_t lutN;         /* IDX8: reachable LUT entry count (4, 16, 256, or 4*nsets/ncol for 4x4) */
-    const uint8_t *rowFlags; /* bit 0: single colour; bit 1: all texels opaque; bits 2-7: the same texels this many rows before */
+    const uint8_t *rowFlags; /* bit 0: single colour; bit 1: all texels opaque */
     const uint16_t *sets;
     void *data;            /* uint8_t[] (IDX8), uint16_t[] (IDX16: 4x4 with more than 64 palette sets) or uint32_t[]
                             * (RAW32), sizeS * sizeT texels, row-major */
@@ -47,7 +47,6 @@ extern int strip_tex_dirty;
 void r3df_tex_frame_begin(const r3df_out *output);
 void r3df_tex_frame_open(const r3d_ctx *c); /* r3df_texgen.c: the slots' changes, then r3df_tex_frame_begin */
 uint32_t r3df_known_hash(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e);
-uint32_t r3df_first_hash(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e); /* the same after a decode: the rows' distances */
 int r3df_tex_reset_happened(void);
 const r3df_tex *r3df_tex_get(const r3d_ctx *c, const r3d_poly *p);
 const r3df_tex *r3df_tex_overflow(void);
