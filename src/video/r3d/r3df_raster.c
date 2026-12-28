@@ -2420,7 +2420,7 @@ static void r3df_classify(r3df_poly *P, const r3d_ctx *c) {
         (P->color & 0x3FFFF) == 0x3FFFF)
         f |= R3DF_KF_WHITE;
     if (P->tex && P->tex->opaque) f |= R3DF_KF_OPAQUETEX;
-    P->kflags = f; NOTE_ROWS(P, p, f);
+    P->kflags = f; r3df_solid.fog |= FOG_ROWS(P, p);
 
     /* the kernel */
     const uint32_t special = R3DF_KF_EQUAL | R3DF_KF_WRAPX | R3DF_KF_UNCACHED | R3DF_KF_TEX32 | R3DF_KF_DECAL |
@@ -2704,7 +2704,7 @@ static __attribute__((noinline)) void r3df_prep_band(int L0, uint32_t lm, uint32
             const int n = b - a;
             if (!direct) fill_words(COLR(l) + a, ccol, n);
             fill_words((uint32_t *)(DEPR(l) + a), (uint32_t)cdep, n);
-            fill_words(ATTR(l) + a, cat, n & (int)AT_NEED(l));
+            fill_words(ATTR(l) + a, cat, n);
         }
         if (direct) {
             /* the colour: fb[0]'s row to the clear colour (where it is not already) */
@@ -3020,7 +3020,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
             cntDrawn = 0;
         }
 #endif
-        r3df_prep_rows(L0, lm, ccol, cdep, cat);
+        r3df_prep_band(L0, lm, ccol, cdep, cat);
         /* (a frame without a stepping walker has its own loop: no test per polygon-band, rfin) */
         if (!(w2on | w3on)) for (int k = 0; k < nActive; k++) {
             r3df_poly *P = &pf[PIDX(active[k])];
@@ -3546,5 +3546,3 @@ _Static_assert(offsetof(w3side, x) == 0 && offsetof(w3side, hideL) == 120 && off
 #endif
 /* (r3df_bands.c r3df_fog_row) */
 void r3df_fog_line_ref(const r3d_ctx *c, int line, int x0, int x1) __attribute__((alias("r3df_fog_line")));
-extern uint16_t r3df_rg_lo[RING] __attribute__((alias("rgLo"))), r3df_rg_hi[RING] __attribute__((alias("rgHi")));
-void r3df_prep_band_ref(int L0, uint32_t lm, uint32_t ccol, int32_t cdep, uint32_t cat) __attribute__((alias("r3df_prep_band")));

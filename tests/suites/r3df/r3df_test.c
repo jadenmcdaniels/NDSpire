@@ -3358,59 +3358,7 @@ static void suite_scenes(void) {
     CHECK(fog_bad == 0);
 }
 
-/* EXP-0118: attribute words cleared on every line and only where something reads them (R3DF_CUT_ATTR): two runs of the same
- * frames, one after the other through the ring without a reset, give the same words. Translucent polygons (often of one
- * ID), shadows and mask volumes on some rows, fog on some, edge marking in one frame of eight, sparse frames and not */
-static void attr_rows_tests(void) {
-    enum { FR = 900 };
-    static uint32_t h[2][FR];
-    const uint32_t seed = rng;
-    uint64_t rows = 0, unread = 0, stale = 0, bad = 0;
-    for (int on = 0; on < 2; on++) {
-        rng = seed;
-        if (on) r3df_cuts |= R3DF_CUT_ATTR; else r3df_cuts &= ~R3DF_CUT_ATTR;
-        r3d_test_reset(env);
-        for (int n = 0; n < FR; n++) {
-            regs_default();
-            const int run = n / 7;
-            R.clear = 0x3F000000u * (run & 1) | (uint32_t)(run % 3 ? 31 : rr(0, 1) * 9) << 16 | (run % 11 == 5 ? 0x8000 : 0) | 0x1234;
-            R.clearD = 0x7FFF;
-            R.d3 = (uint16_t)(0x0009 | (n % 8 == 3 ? 0x20 : 0) | (run % 3 == 1 ? 0x80 | (rr(0, 15) << 8) : 0));
-            R.fogC = rnd() & 0x001F7FFF; R.fogO = rnd() & 0x7FFF;
-            const int np = rr(1, 40), top = rr(-20, 180), few = rnd() & 1;
-            for (int k = 0; k < np; k++) convex(rr(-20, 275), few ? top + rr(0, 40) : rr(-20, 211), rr(2, 60), rr(3, 8));
-            for (int k = 0; k < npoly; k++) {
-                if (rnd() & 1) rand_attrs(&polys[k]);
-                polys[k].alpha = rnd() % 4 == 0 ? (uint8_t)rr(1, 62) : 63;
-                if (rnd() % 4 == 0) polys[k].id = 5;
-                polys[k].fog = rnd() % 6 == 0;
-            }
-            r3df_sparse = n % 9 != 4;
-            r3d_test_scene(env, polys, npoly, verts, tex, pal);
-            r3d_test_regs(env, R.d3, R.edge, R.clear, R.clearD, R.fogC, R.fogO, R.fogT, R.toon);
-            const uint32_t *a, *b;
-            r3d_test_draw(env, &a, &b);
-            uint32_t v = 2166136261u;
-            for (int i = 0; i < 256 * 192; i++) v = (v ^ b[i]) * 16777619u;
-            h[on][n] = v;
-            if (on) {
-                for (int l = 0; l < 192; l += 8) { rows++; unread += !AT_NEED(l); }
-                for (int i = 0; i < 64; i++) stale += r3df_at_stale[i] != 0;
-                if (h[0][n] != v && bad++ < 4) printf("  r3df attribute rows: frame %d differs\n", n);
-            }
-            npoly = nvert = 0;
-        }
-    }
-    r3df_sparse = 1;
-    r3d_test_reset(env);
-    printf("  r3df attribute rows: %d frames twice, %llu of %llu rows not read, %llu slots left stale, %llu frames differ\n", FR,
-        (unsigned long long)unread, (unsigned long long)rows, (unsigned long long)stale, (unsigned long long)bad);
-    CHECK(bad == 0);
-    CHECK(unread > 2000 && stale > 2000);
-}
-
 static void suite_lines(void) {
-    attr_rows_tests();
     scenes_sparse(1200, 0);
     printf("  r3df sparse: %llu frames (%llu with a re-render), %llu lines read as gpu.cpp reads them: %llu uniform, %llu differ from the"
         " full path, %llu with a wrong uniform flag\n", (unsigned long long)sp_frames, (unsigned long long)sp_rerender,
