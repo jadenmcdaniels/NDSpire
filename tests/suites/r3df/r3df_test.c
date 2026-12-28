@@ -3919,8 +3919,73 @@ static void switch_tests(void) {
     CHECK(far > FR / 2);
 }
 
+/* EXP-0118: edge marking over the units of eight pixels that hold a marked word (r3df_rows.c edge_poly, r3df_w3_arm.S) and
+ * over whole lines (R3DF_CUT_ROWS off): the same words. Polygons at both ends of the lines, many with vertices off the
+ * screen; half of them of the kinds the C walkers draw (depth equal, crossed sides, shadows, Z-buffered) */
+static void edge_frames(void) {
+    enum { FR = 500 };
+    static uint32_t h[2][FR];
+    const uint32_t seed = rng; const int was = r3df_cuts;
+    long bad = 0, left = 0, marked = 0;
+    static uint32_t plain[256 * 192];
+    for (int on = 0; on < 2; on++) {
+        rng = seed;
+        r3df_cuts = on ? was | R3DF_CUT_ROWS : was & ~R3DF_CUT_ROWS;
+        r3d_test_reset(env);
+        for (int n = 0; n < FR; n++) {
+            regs_default();
+            R.clear = 0x3F1F0000u | 0x1234; R.clearD = 0x7FFF;
+            R.d3 = n % 4 == 3 ? 0x0029 : n % 4 == 2 ? 0x00A9 : 0x0021; /* (units: without blending, or with fog; else the whole line for the coverage) */
+            R.fogC = 0x001F0000 | (rnd() & 0x7FFF); R.fogO = rnd() & 0x7FFF;
+            for (int i = 0; i < 8; i++) R.edge[i] = (uint16_t)(rnd() & 0x7FFF);
+            const int np = rr(1, 10), y = rr(10, 170);
+            for (int k = 0; k < np; k++) convex(rnd() & 1 ? rr(-30, 50) : rnd() & 1 ? rr(210, 285) : rr(0, 255), y + rr(-15, 15), rr(3, 70), rr(3, 6));
+            if (n & 1) for (int k = rr(1, 3); k--;) { /* upright ones: a side at the first or last pixels, long level edges off the screen */
+                const int right = rnd() & 1, x = rnd() & 1 ? rr(1, 3) : rr(8, 120), z = rr(0x1000, 0xFFFFFF), w = rr(0x1000, 0xFFFF), yq = y + rr(-15, 15);
+                const int zz[4] = { z, z, z, z }, ww[4] = { w, w, w, w }, st[4] = { 0, 0, 0, 0 };
+                quad(right ? 256 - x : rnd() & 3 ? 0 : -rr(1, 40), yq, right ? 256 + (rnd() & 3 ? 0 : rr(1, 40)) : x, yq + rr(3, 20), zz, ww, st, st, 0);
+            }
+            for (int k = 0; k < npoly; k++) {
+                r3d_poly *q = &polys[k];
+                q->alpha = rnd() % 5 == 0 ? (uint8_t)rr(1, 62) : 63; q->id = (uint8_t)(rnd() & 1 ? 63 : rnd() & 63); /* (63: the clear plane's) */ q->mode = rnd() % 10 == 0 ? 3 : 0;
+                q->wBuffer = rnd() % 8 != 0; q->depthTestEqual = rnd() % 3 == 0; q->crossed = q->size == 4 && rnd() % 3 == 0;
+                int neg = 0; for (int i = 0; i < q->size; i++) neg |= verts[q->vertices + i].x < 0;
+                left += on && neg && (q->depthTestEqual || q->crossed);
+            }
+            if (n % 5 == 0) { /* a strip of the clear plane's ID at the first or last pixel, before a farther polygon: only the pixel beside it differs */
+                const int right = rnd() & 1, wd = rr(1, 2), st[4] = { 0, 0, 0, 0 };
+                for (int k = 0; k < 2; k++) {
+                    const int w = k ? 0x1000 : 0x8000, ww[4] = { w, w, w, w }, zz[4] = { w << 8, w << 8, w << 8, w << 8 }, x = k ? wd : 40;
+                    r3d_poly *q = quad(right ? 256 - x : 0, y - 8, right ? 256 : x, y + 8, zz, ww, st, st, 0);
+                    q->alpha = 63; q->mode = 0; q->id = k ? 63 : 9; q->wBuffer = 1; q->textureFmt = 0;
+                }
+            }
+            r3d_test_scene(env, polys, npoly, verts, tex, pal);
+            const uint32_t *a, *b;
+            if (on && n % 7 == 0) {
+                r3d_test_regs(env, R.d3 & ~0x20, R.edge, R.clear, R.clearD, R.fogC, R.fogO, R.fogT, R.toon);
+                r3d_test_draw(env, &a, &b); memcpy(plain, b, sizeof plain); r3d_test_reset(env);
+            }
+            r3d_test_regs(env, R.d3, R.edge, R.clear, R.clearD, R.fogC, R.fogO, R.fogT, R.toon);
+            r3d_test_draw(env, &a, &b);
+            if (on && n % 7 == 0) for (int i = 0; i < 256 * 192; i++) marked += plain[i] != b[i];
+            uint32_t v = 2166136261u;
+            for (int i = 0; i < 256 * 192; i++) v = (v ^ b[i]) * 16777619u;
+            h[on][n] = v;
+            if (on && h[0][n] != v && bad++ < 4) printf("  r3df edges: frame %d differs\n", n);
+            npoly = nvert = 0;
+        }
+    }
+    r3df_cuts = was;
+    r3d_test_reset(env);
+    printf("  r3df edges: %d frames by units and by lines, %ld polygons of the C walkers with a vertex off the left, %ld pixels marked in every seventh frame; %ld differ\n",
+        FR, left, marked, bad);
+    CHECK(bad == 0 && left > 100 && marked > 5000);
+}
+
 static void suite_lines(void) {
     switch_tests();
+    edge_frames();
     scenes_sparse(1200, 0);
     printf("  r3df sparse: %llu frames (%llu with a re-render), %llu lines read as gpu.cpp reads them: %llu uniform, %llu differ from the"
         " full path, %llu with a wrong uniform flag\n", (unsigned long long)sp_frames, (unsigned long long)sp_rerender,
