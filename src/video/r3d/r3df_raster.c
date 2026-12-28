@@ -72,7 +72,7 @@ static uint32_t frameU;     /* the word of the frame's uniform lines */
  * nothing is copied. The ring's colour words are then out of step with rgLo / rgHi: the next frame through the ring
  * clears every slot it uses */
 int r3df_direct = 1;
-int r3df_cuts = ~(R3DF_CUT_ORDER | R3DF_CUT_SOLID); /* (r3df.h R3DF_CUT_*) */
+int r3df_cuts = ~(R3DF_CUT_ORDER | R3DF_CUT_SOLID | R3DF_CUT_FAR); /* (r3df.h R3DF_CUT_*) */
 static int direct;              /* the frame's mode */
 static intptr_t coLine[193];    /* per line: the colour word's distance in bytes from the depth word (COLP, r3df_int.h) */
 static int coMode;              /* what coLine holds: 1 the ring's, 2 direct into coFb's rows, 0 nothing yet */
@@ -3540,7 +3540,7 @@ _Static_assert(offsetof(w3side, x) == 0 && offsetof(w3side, hideL) == 120 && off
     W3_D1 == 128 && offsetof(r3df_poly, cls) == 18 && offsetof(r3df_poly, flat) == 19 && offsetof(r3df_poly, trans) == 21 &&
     offsetof(r3df_poly, kernP) == 32 && offsetof(r3df_poly, color) == 36 && offsetof(r3d_poly, clockwise) == 24 &&
     offsetof(r3d_poly, mode) == 25 && offsetof(r3d_poly, alpha) == 26 && offsetof(r3df_kspan, color) == 136 &&
-    R3DF_CLS_TEX_FLAT == 1 && R3DF_KB_WHITE == 0 && (R3DF_CUT_WPASS | R3DF_CUT_SOLID) == 0x42 && R3DF_W3_NOXMAJ == 0x40 &&
+    R3DF_CLS_TEX_FLAT == 1 && R3DF_KB_WHITE == 0 && (R3DF_CUT_WPASS | R3DF_CUT_SOLID | R3DF_CUT_FAR) == 0x62 && R3DF_W3_NOXMAJ == 0x40 &&
     R3DF_KF_ANYTEX == 0x28003 && (R3DF_KF_WHITE | R3DF_KF_EQUAL | R3DF_KF_UNCACHED | R3DF_KF_DECAL | R3DF_KF_TOON | R3DF_KF_HIGHL) == 0xC4E0,
     "r3df_w3_poly_arm's offsets and bits (r3df_w3_set_arm.S)");
 #endif

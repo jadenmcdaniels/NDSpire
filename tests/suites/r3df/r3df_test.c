@@ -168,7 +168,8 @@ static void sparse_frame(const char *name, int wv, uint32_t wc) {
  * and by b with 1 (frames with edge marking, blending and no fog straight into fb[0]), read as gpu.cpp reads it
  * (sparse_frame's order, re-renders included): every line's words, uniform flag and coverage (r3df_out.cov, what
  * g2d decides a line's 3D blending from) equal. sp: r3df_sparse for both. Frames follow each other without a reset
- * (the ring's colour left stale by a direct frame, the rows' keys) */
+ * (the ring's colour left stale by a direct frame, the rows' keys). And the ring's frames without R3DF_CUT_CLEAR: every
+ * white W span through the loops with a depth test */
 static void *envD;
 static uint64_t dr_frames, dr_direct, dr_lines, dr_diff, dr_flag, dr_cov;
 static int dr_printed;
@@ -184,7 +185,7 @@ static void direct_frame(const char *name, int wv, uint32_t wc, int sp) {
         if (L < 192) {
             uint32_t f0 = r3df_st.frames;
             int dir = 0;
-            r3df_direct = 0; r3d_test_draw_line(envD, 0, L);
+            r3df_direct = 0; r3df_cuts &= ~R3DF_CUT_CLEAR; r3d_test_draw_line(envD, 0, L); r3df_cuts |= R3DF_CUT_CLEAR;
             if (r3df_st.frames != f0) oa = r3df_test_last_out(&dir);
             f0 = r3df_st.frames;
             r3df_direct = 1; r3d_test_draw_line(envD, 1, L);
@@ -3358,7 +3359,61 @@ static void suite_scenes(void) {
     CHECK(fog_bad == 0);
 }
 
+/* EXP-0118: the switches R3DF_CUT_CLEAR and R3DF_CUT_FOG off and on: two runs of the same frames, one after the other through
+ * the ring without a reset, give the same words. Large W-buffered white polygons first, so that many spans lie on nothing
+ * drawn yet, then translucent polygons, shadows and mask volumes, fog, edge marking in one frame of eight, clear planes at
+ * other depths, sparse frames and not */
+static void switch_tests(void) {
+    enum { FR = 900 };
+    static uint32_t h[2][FR];
+    const uint32_t seed = rng;
+    uint64_t bad = 0, far = 0;
+    for (int on = 0; on < 2; on++) {
+        rng = seed;
+        if (on) r3df_cuts |= (R3DF_CUT_CLEAR | R3DF_CUT_FOG); else r3df_cuts &= ~(R3DF_CUT_CLEAR | R3DF_CUT_FOG);
+        r3d_test_reset(env);
+        for (int n = 0; n < FR; n++) {
+            regs_default();
+            const int run = n / 7;
+            R.clear = 0x3F000000u * (run & 1) | (uint32_t)(run % 3 ? 31 : rr(0, 1) * 9) << 16 | (run % 11 == 5 ? 0x8000 : 0) | 0x1234;
+            R.clearD = run % 6 == 4 ? rnd() & 0x7FFF : 0x7FFF;
+            R.d3 = (uint16_t)(0x0009 | (n % 8 == 3 ? 0x20 : 0) | (run % 3 == 1 ? 0x80 | (rr(0, 15) << 8) : 0));
+            R.fogC = rnd() & 0x001F7FFF; R.fogO = rnd() & 0x7FFF;
+            const int np = rr(1, 40), top = rr(-20, 180), few = rnd() & 1;
+            for (int k = 0; k < np; k++) convex(rr(-20, 275), few ? top + rr(0, 40) : rr(-20, 211), rr(2, 60), rr(3, 8));
+            for (int k = 0; k < npoly; k++) {
+                if (rnd() & 1) rand_attrs(&polys[k]);
+                polys[k].alpha = rnd() % 4 == 0 ? (uint8_t)rr(1, 62) : 63;
+                if (rnd() % 4 == 0) polys[k].id = 5;
+                polys[k].fog = rnd() % 6 == 0;
+                polys[k].wBuffer = n % 5 != 0;
+                if (k < np / 2) { polys[k].alpha = 63; polys[k].mode = 0; }
+            }
+            r3df_sparse = n % 9 != 4;
+            r3d_test_scene(env, polys, npoly, verts, tex, pal);
+            r3d_test_regs(env, R.d3, R.edge, R.clear, R.clearD, R.fogC, R.fogO, R.fogT, R.toon);
+            const uint32_t *a, *b;
+            r3d_test_draw(env, &a, &b);
+            uint32_t v = 2166136261u;
+            for (int i = 0; i < 256 * 192; i++) v = (v ^ b[i]) * 16777619u;
+            h[on][n] = v;
+            if (on) {
+                far += (r3df_cuts & R3DF_CUT_FAR) != 0;
+                if (h[0][n] != v && bad++ < 4) printf("  r3df switches: frame %d differs\n", n);
+            }
+            npoly = nvert = 0;
+        }
+    }
+    r3df_sparse = 1;
+    r3d_test_reset(env);
+    printf("  r3df switches: %d frames twice, %llu over a clear plane behind everything, %llu differ\n", FR, (unsigned long long)far,
+        (unsigned long long)bad);
+    CHECK(bad == 0);
+    CHECK(far > FR / 2);
+}
+
 static void suite_lines(void) {
+    switch_tests();
     scenes_sparse(1200, 0);
     printf("  r3df sparse: %llu frames (%llu with a re-render), %llu lines read as gpu.cpp reads them: %llu uniform, %llu differ from the"
         " full path, %llu with a wrong uniform flag\n", (unsigned long long)sp_frames, (unsigned long long)sp_rerender,

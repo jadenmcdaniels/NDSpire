@@ -80,6 +80,7 @@
     .equ R_FLINE, 0x8000
     .equ PF_CLIP, 0x10000
     .equ PF_SPW, 0x20000
+    .equ PF_FAR, 0x200000           @ the clear plane is behind everything (R3DF_CUT_FAR)
     .equ PF_SOLID, 0x400000         @ record where the line is opaque (R3DF_CUT_SOLID)
 @ the frame: r3df_spw_arm.S's (0 .. 55), then this file's
     .equ F_CO, 12
@@ -101,7 +102,9 @@
     .equ F_MT, 92                   @ .Lmtab
     .equ F_COB, 96                  @ line l's colour offset (coLine): F_COB + l F_DCO, the band's rows being even
     .equ F_DCO, 100
-    .equ F_SIZE, 104
+    .equ F_LOOPS, 104               @ the polygon's loops: [0] any span, [1] one over the clear plane (the same: none)
+    .equ F_LN, 112                  @ the line's drawn range before the span
+    .equ F_SIZE, 120
 
 @ a stepped value at \base (v r R K d0 d1): r += R; a carry (r >= 0): r -= K, v += d1; else v += d0 (W2_STEP);
 @ \xmaj: an X-major side's value at the line is the last next-line value
@@ -314,6 +317,7 @@ r3df_w3_lines_arm:
     sub     r5, r5, #1              @ the last pixel
     ldr     r11, [r12, r6, lsl #2]!
     cmp     r5, r11, lsr #24
+    str     r11, [sp, #F_LN]
     strbhi  r5, [r12, #3]
     mov     r11, r11, lsl #8
     cmp     r1, r11, lsr #24
@@ -326,8 +330,23 @@ r3df_w3_lines_arm:
 
     @ a white polygon's span into the loop's registers (r3df_spw_arm.S SPWSETUP): r1 count | maskS, r2 rem, r3 den,
     @ r4 delta, r5 dW, r6 m dW, r7 Dacc, r8 Sacc, r9 m dS, r10 Tsc, r11 m dTsc
+    @ (the loop: nothing drawn on its pixels yet, that is none on the line, lo 255 and hi1 0, or the span right or left
+    @ of them all)
+    ldr     r11, [sp, #F_LN]
     str     r6, [sp, #F_L]
     str     r8, [sp, #F_DPR]
+    mov     r12, r11, lsr #16
+    cmp     r12, #0xFF
+    beq     .Lwclear
+    cmp     r1, r12, lsr #8         @ first > hi1
+    bhi     .Lwclear
+    and     r12, r12, #0xFF
+    add     r5, r1, r0
+    cmp     r12, r5                 @ lo > last
+    bhs     .Lwclear
+    ldr     r5, [sp, #F_LOOPS]
+.Lwloop:
+    str     r5, [sp, #F_LOOP]
     ldr     r11, [sp, #F_COB]
     ldr     r5, [sp, #F_DCO]
     ldr     r12, [sp, #F_MS]
@@ -713,6 +732,10 @@ r3df_w3_lines_arm:
     mov     r1, r12
     b       .Lwseg
 
+.Lwclear:
+    ldr     r5, [sp, #F_LOOPS + 4]
+    b       .Lwloop
+
     @ the pixels r1 .. r5 are opaque from here on: the ends proved so far grow by a span that touches them (a at most 255
     @ and b1 at least 0: the whole line is a 255, b1 0)
 .Lsolid:
@@ -768,11 +791,20 @@ r3df_w3_lines_arm:
     cmp     r10, #8
     cmpls   r12, #8                 @ (dlsh <= 8: then dsh == 8)
     bne     8f
+    ldr     r1, 96f
+    cmp     r0, r2
     ldr     r3, [r5, #K_FLAGS]
+    addeq   r1, r1, #24
     ldr     r12, [r5, #K_SHT]
     tst     r3, #KF_OPAQUETEX
     addne   r11, r11, #12
-    ldr     r11, [r11, r10]         @ the loop
+    addne   r1, r1, #12
+    ldr     r11, [r11, r10]         @ the loops
+    tst     r7, #PF_FAR
+    ldrne   r1, [r1, r10]
+    moveq   r1, r11
+    str     r11, [sp, #F_LOOPS]
+    str     r1, [sp, #F_LOOPS + 4]
     ldr     r3, [r5, #K_MASKT]
     ldr     r10, [r5, #K_MASKS]
     cmp     r0, r2                  @ 16-bit indices
@@ -789,7 +821,6 @@ r3df_w3_lines_arm:
     mvn     r0, #0
     str     r0, [sp, #F_NEXT]
     ldr     r0, 95f
-    str     r11, [sp, #F_LOOP]
     str     r0, [sp, #F_RET]
     sub     r10, r10, #1 << 17
     add     r12, r12, #4
@@ -807,6 +838,7 @@ r3df_w3_lines_arm:
 93: .word   r3df_spw1_loops
 94: .word   .Lmtab
 95: .word   .Lwret
+96: .word   r3df_spwc_loops
     @ rcp32[W] >> 24, W <= 256: 255 / W, 0 for W < 2 (the first guess of the factor's increment)
 .Lmtab:
     .byte   0, 0

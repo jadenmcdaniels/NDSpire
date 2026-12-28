@@ -22,7 +22,8 @@
 @ the segment's end or at the span's (EXP-0118).
 @
 @ r3df_spw<0|1>_loops (1: 16-bit indices): the loops, for a caller that makes the registers and the frame itself
-@ (r3df_w3_lines_arm: what the entry checks and most of the frame are the polygon's).
+@ (r3df_w3_lines_arm: what the entry checks and most of the frame are the polygon's); r3df_spwc_loops: the ones for spans
+@ over the clear plane (SPWCLEAR).
 
     .syntax unified
     .arm
@@ -173,6 +174,76 @@
     .endm
 
 @ the loop for one (index width, depth shift, opaque-texture) case, entered at \name
+    .macro SPWNEXT w16
+    ldr     r1, [sp, #28]
+    ldr     r12, [sp, #44]          @ the run's first pixel
+    cmp     r1, #0
+    blt     .Lspwend\w16
+    str     r0, [sp, #44]
+    cmp     r12, r0
+    blne    .Lspwfill\w16
+    ldr     r12, [sp, #32]
+    str     r12, [sp, #16]
+    ldr     r12, [sp, #36]
+    str     r12, [sp, #28]
+    ldr     r12, [sp, #40]
+    str     r12, [sp, #32]
+    mvn     r12, #0
+    str     r12, [sp, #36]
+    .endm
+    .macro SPWHOLE w16
+    ldr     r12, [sp, #44]
+    str     r0, [sp, #44]
+    sub     lr, r0, #4
+    cmp     r12, lr
+    blne    .Lspwfillp\w16
+    subs    r1, r1, #ONE
+    .endm
+    .macro SPWFIX
+    @ corrections of q by one: the increment was larger (rem >= den) or smaller (rem < 0). m itself changes only when
+    @ this pixel or the next one would need another (r3df_arm.S P1W: half as many corrections, EXP-0118)
+5:  ldr     r12, [sp, #20]          @ dS
+    ldr     lr, [sp, #24]           @ dTsc
+    cmp     r2, #0
+    blt     6f
+51: sub     r2, r2, r3              @ rem -= den
+    add     r4, r4, r5              @ delta -= dden
+    add     r7, r7, r5
+    add     r8, r8, r12
+    add     r10, r10, lr
+    cmp     r2, r3
+    bge     52f
+    add     lr, r2, r4
+    add     lr, lr, r5
+    cmp     lr, r3                  @ rem + delta >= den + dden: the next pixel's, too
+    blt     1b
+    ldr     lr, [sp, #24]
+52: sub     r4, r4, r3              @ m + 1: delta -= den + dden
+    add     r4, r4, r5
+    add     r6, r6, r5
+    add     r9, r9, r12
+    add     r11, r11, lr
+    cmp     r2, r3
+    bge     51b
+    b       1b
+6:  adds    r2, r2, r3              @ rem += den
+    sub     r4, r4, r5              @ delta += dden
+    sub     r7, r7, r5
+    sub     r8, r8, r12
+    sub     r10, r10, lr
+    bmi     62f
+    adds    lr, r2, r4              @ rem + delta < 0: the next pixel's, too
+    bpl     1b
+    ldr     lr, [sp, #24]
+62: add     r4, r4, r3              @ m - 1: delta += den + dden
+    sub     r4, r4, r5
+    sub     r6, r6, r5
+    sub     r9, r9, r12
+    sub     r11, r11, lr
+    cmp     r2, #0
+    blt     6b
+    b       1b
+    .endm
     .macro SPWLOOP name, w16, ws, opq
     @ the next pixel: the factor by the last increment, then corrected (r3df_arm.S P1W)
 4:  sub     r3, r3, r5              @ den += dden
@@ -219,74 +290,69 @@
     str     r12, [r0, lr]           @ the colour
     bpl     4b
     @ the segment's end: the next one, or the span's end
-9:  ldr     r1, [sp, #28]
-    ldr     r12, [sp, #44]          @ the run's first pixel
-    cmp     r1, #0
-    blt     .Lspwend\w16
-    str     r0, [sp, #44]
-    cmp     r12, r0
-    blne    .Lspwfill\w16
-    ldr     r12, [sp, #32]
-    str     r12, [sp, #16]
-    ldr     r12, [sp, #36]
-    str     r12, [sp, #28]
-    ldr     r12, [sp, #40]
-    str     r12, [sp, #32]
-    mvn     r12, #0
-    str     r12, [sp, #36]
+9:  SPWNEXT \w16
     b       4b
     @ not drawn: the run before this pixel ends
-3:  ldr     r12, [sp, #44]
-    str     r0, [sp, #44]
-    sub     lr, r0, #4
-    cmp     r12, lr
-    blne    .Lspwfillp\w16
-    subs    r1, r1, #ONE
+3:  SPWHOLE \w16
     bpl     4b
     b       9b
-    @ corrections of q by one: the increment was larger (rem >= den) or smaller (rem < 0). m itself changes only when
-    @ this pixel or the next one would need another (r3df_arm.S P1W: half as many corrections, EXP-0118)
-5:  ldr     r12, [sp, #20]          @ dS
-    ldr     lr, [sp, #24]           @ dTsc
-    cmp     r2, #0
-    blt     6f
-51: sub     r2, r2, r3              @ rem -= den
-    add     r4, r4, r5              @ delta -= dden
-    add     r7, r7, r5
-    add     r8, r8, r12
-    add     r10, r10, lr
+    SPWFIX
+    .endm
+    @ the same for a span over pixels nothing was drawn on (EXP-0118: outside the line's drawn range, over a clear plane at
+    @ 0xFFFFFF): nearer than what is there, whatever its depth, so the old depth is not read (a data-cache miss every
+    @ eight pixels) and no pixel is hidden
+    .macro SPWCLEAR name, w16, ws, opq
+    .balign 32
+4:  sub     r3, r3, r5
+    add     r2, r2, r4
+    add     r4, r4, r6, lsl #1
+    add     r7, r7, r6
+    add     r8, r8, r9
+    add     r10, r10, r11
     cmp     r2, r3
-    bge     52f
-    add     lr, r2, r4
-    add     lr, lr, r5
-    cmp     lr, r3                  @ rem + delta >= den + dden: the next pixel's, too
-    blt     1b
-    ldr     lr, [sp, #24]
-52: sub     r4, r4, r3              @ m + 1: delta -= den + dden
-    add     r4, r4, r5
-    add     r6, r6, r5
-    add     r9, r9, r12
-    add     r11, r11, lr
-    cmp     r2, r3
-    bge     51b
-    b       1b
-6:  adds    r2, r2, r3              @ rem += den
-    sub     r4, r4, r5              @ delta += dden
-    sub     r7, r7, r5
-    sub     r8, r8, r12
-    sub     r10, r10, lr
-    bmi     62f
-    adds    lr, r2, r4              @ rem + delta < 0: the next pixel's, too
-    bpl     1b
-    ldr     lr, [sp, #24]
-62: add     r4, r4, r3              @ m - 1: delta += den + dden
-    sub     r4, r4, r5
-    sub     r6, r6, r5
-    sub     r9, r9, r12
-    sub     r11, r11, lr
-    cmp     r2, #0
-    blt     6b
-    b       1b
+    bhs     5f
+\name:
+1:  .if \opq
+    SPWDEPTH lr, \ws
+    str     lr, [r0], #4
+    .else
+    add     r0, r0, #4
+    .endif
+    ldmia   sp, {r12, lr}           @ maskTsh, tex
+    and     r12, r12, r10, lsr #(16 - \w16)
+    add     lr, lr, r12
+    and     r12, r1, r8, lsr #(16 - \w16)
+    .if \w16
+    ldrh    r12, [lr, r12]
+    .else
+    ldrb    r12, [lr, r12]
+    .endif
+    ldr     lr, [sp, #8]            @ lut
+    .if \opq
+    subs    r1, r1, #ONE
+    .endif
+    ldr     r12, [lr, r12, lsl #2]
+    .if !\opq
+    SPWDEPTH lr, \ws
+    tst     r12, #0xFC0000
+    beq     3f
+    str     lr, [r0, #-4]
+    .endif
+    ldr     lr, [sp, #12]           @ co - 4
+    .if !\opq
+    subs    r1, r1, #ONE
+    .endif
+    orr     r12, r12, #0x4000000
+    str     r12, [r0, lr]
+    bpl     4b
+9:  SPWNEXT \w16
+    b       4b
+    .if !\opq
+3:  SPWHOLE \w16
+    bpl     4b
+    b       9b
+    .endif
+    SPWFIX
     .endm
 
 @ the entry: the checks (spw_ok and r3df_use_asm), then the loop for dlsh and the texture
@@ -396,3 +462,22 @@ r3df_spw\w16\()_loops:               @ [opaque texture][dlsh / 4]
 
     SPWENTRY r3df_spw_white8_arm, 0, r3df_k_white_8w
     SPWENTRY r3df_spw_white16_arm, 1, r3df_k_white_16w
+
+    .section .palext,"ax",%progbits
+    .global r3df_spwc_loops
+    .balign 4
+r3df_spwc_loops:                    @ [16-bit indices][opaque texture][dlsh / 4]
+    .word   .Lspwc0_0_0, .Lspwc0_0_4, .Lspwc0_0_8, .Lspwc0_1_0, .Lspwc0_1_4, .Lspwc0_1_8
+    .word   .Lspwc1_0_0, .Lspwc1_0_4, .Lspwc1_0_8, .Lspwc1_1_0, .Lspwc1_1_4, .Lspwc1_1_8
+    SPWCLEAR .Lspwc0_1_0, 0, 0, 1
+    SPWCLEAR .Lspwc0_1_4, 0, 4, 1
+    SPWCLEAR .Lspwc0_1_8, 0, 8, 1
+    SPWCLEAR .Lspwc0_0_0, 0, 0, 0
+    SPWCLEAR .Lspwc0_0_4, 0, 4, 0
+    SPWCLEAR .Lspwc0_0_8, 0, 8, 0
+    SPWCLEAR .Lspwc1_1_0, 1, 0, 1
+    SPWCLEAR .Lspwc1_1_4, 1, 4, 1
+    SPWCLEAR .Lspwc1_1_8, 1, 8, 1
+    SPWCLEAR .Lspwc1_0_0, 1, 0, 0
+    SPWCLEAR .Lspwc1_0_4, 1, 4, 0
+    SPWCLEAR .Lspwc1_0_8, 1, 8, 0

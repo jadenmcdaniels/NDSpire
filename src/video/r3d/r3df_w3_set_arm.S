@@ -98,7 +98,7 @@
     .equ KF_NOWHITE1, 0x4E0         @ WHITE EQUAL UNCACHED DECAL TOON HIGHL, in two halves
     .equ KF_NOWHITE2, 0xC000
     .equ CLS_TEX_FLAT, 1
-    .equ CUTS_PF, 0x42              @ R3DF_CUT_WPASS | R3DF_CUT_SOLID
+    .equ CUTS_PF, 0x62              @ R3DF_CUT_WPASS | R3DF_CUT_SOLID | R3DF_CUT_FAR
     .equ W3_NOXMAJ, 0x40
     .equ LINE_BYTES, 3104
 
