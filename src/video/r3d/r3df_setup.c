@@ -65,6 +65,84 @@ static int outside(const r3d_poly *p, const r3d_vertex *v) {
     return (!p->repeatS && (s0 | s1) < 0) || (!p->repeatT && (t0 | t1) < 0);
 }
 
+/* the pass over the list: r3df_setup_loop_arm (r3df_w3_set_arm.S), which knows the offsets below, or setup_loop */
+struct setup_state {
+    const r3d_poly *polys; const r3d_vertex *verts;
+    uint16_t *transEnd, *active; r3df_poly *out;     /* the next one's place in each */
+    int16_t *lineRun; uint16_t *bandCount;           /* (from [1] on) */
+    int32_t share; uint32_t walker;                  /* ~0: P is one of the assembler walker's, whose lines are counted */
+    material last;                                   /* what P's texture and class were made for */
+    r3df_poly P;
+    const r3d_ctx *c; int uses;
+};
+#if defined(__arm__)
+void r3df_setup_loop_arm(struct setup_state *s, int count, int pass);
+#define SU(field, at) _Static_assert(offsetof(struct setup_state, field) == at, "r3df_setup_loop_arm: " #field)
+SU(polys, 0); SU(verts, 4); SU(transEnd, 8); SU(active, 12); SU(out, 16); SU(lineRun, 20); SU(bandCount, 24); SU(share, 28);
+SU(walker, 32); SU(last.tex, 36); SU(last.misc, 52); SU(last.tone, 56); SU(P, 60);
+_Static_assert(offsetof(r3df_poly, p) == 0 && offsetof(r3df_poly, tex) == 4 && offsetof(r3df_poly, ctx) == 8 && offsetof(r3df_poly, idx) == 12 &&
+    offsetof(r3df_poly, top) == 14 && offsetof(r3df_poly, bot) == 16 && offsetof(r3df_poly, cls) == 18 && offsetof(r3df_poly, flat) == 19 &&
+    offsetof(r3df_poly, white) == 20 && offsetof(r3df_poly, kflags) == 24 && offsetof(r3df_poly, kern) == 28 && offsetof(r3df_poly, kernP) == 32 &&
+    offsetof(r3df_poly, color) == 36 && sizeof(r3df_poly) == 40, "r3df_setup_loop_arm: r3df_poly");
+_Static_assert(offsetof(r3d_poly, size) == 20 && sizeof(r3d_vertex) == 24 && offsetof(r3d_vertex, y) == 4 && offsetof(r3d_vertex, color) == 20 &&
+    offsetof(struct r3df_solid, fog) == 12, "r3df_setup_loop_arm: r3d_poly, r3d_vertex, r3df_solid");
+#endif
+
+/* P (its polygon, lines and colour are made) gets its texture and class; 0 when none of its lines is on the screen */
+SU_FN int r3df_setup_material(struct setup_state *s, uint32_t tone) {
+    r3df_poly *const P = &s->P;
+    const r3d_poly *const p = P->p;
+    const int top = P->top, bot = P->bot, seen = bot > 0 && top < 192;
+    if (seen && same_material(&s->last, p, tone) &&
+        ((p->repeatS && p->repeatT) || !p->textureFmt || (p->repeatS && p->flipS) || (p->repeatT && p->flipT) ||
+         outside(p, s->verts + p->vertices) == ((P->kflags & R3DF_KF_FLIP) != 0)))
+        r3df_solid.fog |= FOG_ROWS(P, p);
+    else {
+        P->tex = 0;
+        if (p->textureFmt && seen) {
+            P->tex = r3df_tex_get(s->c, p);
+            if (!P->tex) s->uses |= R3DF_USES_UNCACHED;
+        }
+        r3df_classify_ref(P, s->c);
+        s->walker = w2_asm_flags(P->kflags) ? ~0u : 0;
+        if (!seen || P->cls == R3DF_CLS_SPECIAL || p->mode == 3) s->last.tone = ~0u;
+    }
+    if (p->mode == 2) s->uses |= R3DF_USES_TOON;
+    if (seen && bot > top) return 1;
+    P->top = 192;
+    return 0;
+}
+#if !defined(__arm__)
+static void setup_loop(struct setup_state *s, int count, int pass) {
+    r3df_poly *const P = &s->P;
+    for (int j = 0; j < count; j++) {
+        const int i = pass ? r3df_byband_ref[j] : j;
+        const r3d_poly *p = &s->polys[i];
+        if (!pass && (p->alpha < 0x3F || p->textureFmt == 1 || p->textureFmt == 6)) { *s->transEnd++ = (uint16_t)i; continue; }
+        const r3d_vertex *v = s->verts + p->vertices;
+        const uint32_t c0 = v[0].color;
+        int top = 192 * 2, bot = 0, flat = 1;
+        for (int k = 0, e = p->size; k < e; k++) {
+            const int y = v[k].y;
+            if (y < top) top = y;
+            if (y > bot) bot = y;
+            flat &= v[k].color == c0;
+        }
+        if (top == bot) bot++;
+        P->p = p; P->idx = (uint16_t)i; P->top = (int16_t)top; P->bot = (int16_t)bot; P->flat = (uint8_t)flat;
+        P->color = ((uint32_t)(p->alpha ? p->alpha : 0x3F) << 18) | (c0 & 0x3FFFF);
+        const int seen = r3df_setup_material(s, flat ? (c0 & 0x3FFFF) == 0x3FFFF ? 3 : 1 : 0);
+        *s->active = PL_NONE;
+        if (seen) {
+            const int t = P->top < 0 ? 0 : P->top, b = P->bot < 192 ? P->bot : 192;
+            s->bandCount[t >> 5]++; *s->active = PL_OF(t, P->bot); s->lineRun[t]++; s->lineRun[b]--;
+            s->share += (int32_t)((uint32_t)(b - t) & s->walker);
+        }
+        s->active++; *s->out++ = *P;
+    }
+}
+#endif
+
 SU_FN int r3df_frame_setup_1p(const r3d_ctx *c, int count, int resetAt) {
     if (resetAt >= 0) return r3df_frame_setup_ref(c, count, resetAt);
     const uint32_t d3 = c->disp3DCnt;
@@ -75,70 +153,29 @@ SU_FN int r3df_frame_setup_1p(const r3d_ctx *c, int count, int resetAt) {
             for (int x = 0; x < 256; x++) { r3df_clrrow_ref.at[x] = cid; r3df_clrrow_ref.dp[x] = cdepth; }
     }
     r3df_highlight = d3 & R3DF_BIT(1);
-    uint16_t *const transIdx = r3df_byband_ref; /* (the translucent ones: byBand itself is made at the end) */
     uint16_t *const active = r3df_active_ref, *const bandCount = r3df_bandcount_ref;
     int16_t *const lineRun = r3df_linerun_ref;
     uint32_t why0[8];
-    int n = 0, nt = 0, uses = 0;
-    int32_t share = 0;
     memcpy(why0, r3df_st.specialWhy, sizeof why0);
     memset(bandCount, 0, 49 * sizeof *bandCount);
     memset(lineRun, 0, 194 * sizeof *lineRun);
-    r3df_poly P;
-    material last = { .tone = ~0u };
-    P.ctx = c; P.w2 = 0;
-    for (int pass = 0; pass < 2; pass++) {
-        const int m = pass ? nt : count;
-        for (int j = 0; j < m; j++) {
-            const int i = pass ? transIdx[j] : j;
-            const r3d_poly *p = &c->polys[i];
-            if (!pass && (p->alpha < 0x3F || p->textureFmt == 1 || p->textureFmt == 6)) { transIdx[nt++] = (uint16_t)i; continue; }
-            P.p = p; P.idx = (uint16_t)i;
-            const r3d_vertex *v = c->verts + p->vertices;
-            const uint32_t c0 = v[0].color;
-            int top = 192 * 2, bot = 0, flat = 1;
-            for (int k = 0, e = p->size; k < e; k++) {
-                const int y = v[k].y;
-                if (y < top) top = y;
-                if (y > bot) bot = y;
-                flat &= v[k].color == c0;
-            }
-            if (top == bot) bot++;
-            P.top = (int16_t)top; P.bot = (int16_t)bot; P.flat = (uint8_t)flat;
-            P.color = ((uint32_t)(p->alpha ? p->alpha : 0x3F) << 18) | (c0 & 0x3FFFF);
-            top = P.top; bot = P.bot;
-            const int seen = bot > 0 && top < 192;
-            if (seen && same_material(&last, p, flat ? (c0 & 0x3FFFF) == 0x3FFFF ? 3 : 1 : 0) &&
-                ((p->repeatS && p->repeatT) || !p->textureFmt || (p->repeatS && p->flipS) || (p->repeatT && p->flipT) ||
-                 outside(p, v) == ((P.kflags & R3DF_KF_FLIP) != 0)))
-                r3df_solid.fog |= FOG_ROWS(&P, p);
-            else {
-                P.tex = 0;
-                if (p->textureFmt && seen) {
-                    P.tex = r3df_tex_get(c, p);
-                    if (!P.tex) uses |= R3DF_USES_UNCACHED;
-                }
-                r3df_classify_ref(&P, c);
-                if (!seen || P.cls == R3DF_CLS_SPECIAL || p->mode == 3) last.tone = ~0u;
-            }
-            if (p->mode == 2) uses |= R3DF_USES_TOON;
-            const int t = top < 0 ? 0 : top;
-            active[n] = PL_NONE;
-            if (t >= 192 || bot <= 0 || bot <= t) P.top = 192;
-            else {
-                const int b = bot < 192 ? bot : 192;
-                bandCount[(t >> 5) + 1]++; active[n] = PL_OF(t, bot); lineRun[t]++; lineRun[b]--;
-                if (w2_asm_flags(P.kflags)) share += b - t;
-            }
-            r3df_pf_ref[n++] = P;
-        }
-    }
+    /* the opaque ones, then the translucent ones (byBand holds their numbers till then: it is made at the end) */
+    struct setup_state s = { .polys = c->polys, .verts = c->verts, .transEnd = r3df_byband_ref, .active = active, .out = r3df_pf_ref,
+        .lineRun = lineRun, .bandCount = bandCount + 1, .last = { .tone = ~0u }, .P = { .ctx = c }, .c = c };
+#if defined(__arm__)
+    r3df_setup_loop_arm(&s, count, 0);
+    r3df_setup_loop_arm(&s, (int)(s.transEnd - r3df_byband_ref), 1);
+#else
+    setup_loop(&s, count, 0);
+    setup_loop(&s, (int)(s.transEnd - r3df_byband_ref), 1);
+#endif
+    const int n = (int)(s.out - r3df_pf_ref), uses = s.uses;
     if (r3df_setup_pass_end(lineRun)) { /* the store was emptied on the way: all again, with the textures it has now */
         memcpy(r3df_st.specialWhy, why0, sizeof why0);
         return r3df_frame_setup_ref(c, count, INT_MAX); /* (its second attempt at once: no polygon INT_MAX) */
     }
     r3df_st.polys += (uint32_t)n;
-    r3df_framepolys_ref = n; r3df_frameuses_ref = uses; r3df_w2share_ref = share;
+    r3df_framepolys_ref = n; r3df_frameuses_ref = uses; r3df_w2share_ref = s.share;
     if (uses & R3DF_USES_TOON) for (int i = 0; i < 32; i++) r3df_toon6[i] = rgba5to6(c->toonTable[i]);
 
     /* counting sort by first band */

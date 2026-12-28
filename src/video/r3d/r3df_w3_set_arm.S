@@ -824,3 +824,249 @@ r3df_kspan_poly_arm:
     sub     r8, r8, #1
     b       2b
     .size r3df_kspan_poly_arm, . - r3df_kspan_poly_arm
+
+@ void r3df_setup_loop_arm(struct setup_state *s, int count, int pass): the frame's polygons in one pass (r3df_setup.c
+@ setup_loop): each one's lines, colour and record, the frame's counts. pass 0: the opaque ones of the list, the others'
+@ numbers go to s->transEnd; pass 1: those, the first count of r3df_byband_ref. A polygon of the last one's material (the
+@ words of r3df_setup.c same_material, one colour or several, white or not) that is on the screen and in a texture without
+@ clamped axes takes texture and class from s->P; r3df_setup_material makes any other's there.
+@ r11 s, r10 the polygon, r0-r7 its words, r9 its number (| top << 16), r8 the vertex
+    .equ SU_POLYS, 0
+    .equ SU_VERTS, 4
+    .equ SU_TRANS, 8
+    .equ SU_ACTIVE, 12
+    .equ SU_OUT, 16
+    .equ SU_LINERUN, 20
+    .equ SU_BANDS, 24
+    .equ SU_SHARE, 28
+    .equ SU_WALKER, 32
+    .equ SU_LAST, 36                @ tex[4] misc tone
+    .equ SU_P, 60                   @ r3df_poly
+    .equ SL_CUR, 0                  @ at sp: the next polygon, or its number's place in pass 1; the end; the pass
+    .equ SL_END, 4
+    .equ SL_PASS, 8
+    .global r3df_setup_loop_arm
+    .type r3df_setup_loop_arm, %function
+    .balign 32
+r3df_setup_loop_arm:
+    push    {r4-r11, lr}
+    sub     sp, sp, #12             @ (sp a multiple of 8 at the call)
+    mov     r11, r0
+    cmp     r2, #0
+    ldreq   r3, [r0, #SU_POLYS]
+    ldrne   r3, .Lsl_byband
+    addeq   r1, r3, r1, lsl #5
+    addne   r1, r3, r1, lsl #1
+    str     r2, [sp, #SL_PASS]
+    str     r3, [sp, #SL_CUR]
+    str     r1, [sp, #SL_END]
+.Lsl_next:
+    ldr     r8, [sp, #SL_PASS]
+    ldr     r10, [sp, #SL_CUR]
+    ldr     r12, [sp, #SL_END]
+    ldr     lr, [r11, #SU_POLYS]
+    cmp     r10, r12
+    beq     .Lsl_done
+    cmp     r8, #0
+    bne     .Lsl_second
+    sub     r9, r10, lr
+    add     r12, r10, #32
+    mov     r9, r9, lsr #5
+    str     r12, [sp, #SL_CUR]
+    ldmia   r10, {r0-r7}
+    and     r12, r6, #0xFF0000      @ alpha below 63 or a translucent format: the second pass
+    and     lr, r3, #0xFF
+    cmp     r12, #0x3F0000
+    blo     .Lsl_trans
+    cmp     lr, #1
+    cmpne   lr, #6
+    beq     .Lsl_trans
+.Lsl_poly:
+    ldr     r8, [r11, #SU_LAST]
+    ldr     r12, [r11, #SU_LAST + 4]
+    ldr     lr, [r11, #SU_LAST + 8]
+    eor     r0, r0, r8
+    eor     r1, r1, r12
+    ldr     r8, [r11, #SU_LAST + 12]
+    orr     r0, r0, r1
+    eor     r2, r2, lr
+    orr     r0, r0, r2
+    eor     r8, r8, r3
+    orr     r0, r0, r8
+    mov     r1, r4, lsl #16         @ flipT, transparent0
+    and     r2, r5, #0xFF0000
+    ldr     r8, [r11, #SU_LAST + 16]
+    orr     r1, r1, r2, lsl #9      @ wBuffer
+    mov     r2, r6, lsl #8
+    orr     r1, r1, r2, lsr #16     @ mode, alpha
+    mov     r2, r7, lsl #16
+    orr     r1, r1, r2, lsr #2      @ transNewDepth, depthTestEqual
+    eor     r1, r1, r8
+    orr     r0, r0, r1              @ 0: the last one's material but for the colours
+    ldr     r8, [r11, #SU_VERTS]
+    mov     r12, r4, lsr #16
+    add     r12, r12, r12, lsl #1
+    add     r8, r8, r12, lsl #3
+    ldr     lr, [r8, #20]           @ the first vertex's colour
+    mov     r1, #384                @ top
+    mov     r2, #0                  @ bot
+    mov     r12, #0                 @ not 0: more than one colour
+    ands    r5, r5, #0xFF
+    beq     2f
+1:  ldr     r4, [r8, #4]
+    add     r8, r8, #24
+    cmp     r4, r1
+    movlt   r1, r4
+    cmp     r4, r2
+    movgt   r2, r4
+    ldr     r4, [r8, #(20 - 24)]
+    subs    r5, r5, #1
+    eor     r4, r4, lr
+    orr     r12, r12, r4
+    bne     1b
+2:  cmp     r1, r2
+    addeq   r2, r2, #1
+    mov     r1, r1, lsl #16
+    mov     r2, r2, lsl #16
+    orr     r9, r9, r1              @ the record's idx and top
+    mov     r1, r1, asr #16
+    mov     r2, r2, asr #16
+    bic     lr, lr, #0xFF000000
+    bic     lr, lr, #0xFC0000
+    add     r4, lr, #1
+    mov     r5, #1
+    mov     r4, r4, lsr #18         @ 1: white
+    cmp     r12, #0
+    addeq   r5, r5, r4, lsl #1
+    movne   r5, #0                  @ the tone
+    ldr     r4, [r11, #SU_LAST + 20]
+    ands    r6, r6, #0xFF0000
+    moveq   r6, #0x3F0000
+    orr     lr, lr, r6, lsl #2      @ the record's colour
+    eor     r4, r4, r5
+    orrs    r0, r0, r4
+    bne     .Lsl_other
+    tst     r3, #0xFF
+    beq     3f
+    tst     r3, #0x100
+    tstne   r3, #0x10000
+    beq     .Lsl_other              @ a clamped axis: the class is the coordinates', too
+3:  rsbs    r4, r1, #191
+    cmpge   r2, #1
+    blt     .Lsl_other              @ off the screen
+    cmp     r2, r1
+    ble     .Lsl_other              @ (lines past 16 bits)
+    @ the record: the last one's but for the polygon, its number, lines and colour
+    ldr     r12, [r11, #SU_OUT]
+    add     r0, r11, #SU_P + 4
+    ldmia   r0, {r3, r4}            @ tex ctx
+    ldr     r5, [r11, #SU_P + 16]
+    str     r10, [r12], #4
+    stmia   r12!, {r3, r4, r9}
+    mov     r3, r5, lsr #16         @ class, flat
+    add     r0, r11, #SU_P + 20
+    orr     r3, r2, r3, lsl #16
+    ldmia   r0, {r4, r5, r6, r8}
+    bic     r1, r1, r1, asr #31     @ the first line on the screen
+    stmia   r12!, {r3, r4, r5, r6, r8, lr}
+    tst     r7, #0xFF0000
+    str     r12, [r11, #SU_OUT]
+    bne     .Lsl_fog
+.Lsl_count:                         @ r1 the first line, r2 the end
+    ldr     r0, [r11, #SU_BANDS]
+    mov     r3, r1, lsr #5
+    mov     r5, r3, lsl #1
+    ldrh    r4, [r0, r5]
+    ldr     r12, [r11, #SU_ACTIVE]
+    sub     r6, r2, #1
+    add     r4, r4, #1
+    strh    r4, [r0, r5]
+    mov     r6, r6, lsr #5
+    orr     r6, r6, r3, lsl #12     @ PL_OF
+    strh    r6, [r12], #2
+    str     r12, [r11, #SU_ACTIVE]
+    ldr     r0, [r11, #SU_LINERUN]
+    mov     r3, r1, lsl #1
+    cmp     r2, #192
+    ldrh    r4, [r0, r3]
+    movgt   r2, #192
+    mov     r5, r2, lsl #1
+    add     r4, r4, #1
+    strh    r4, [r0, r3]
+    ldrh    r4, [r0, r5]
+    ldr     r3, [r11, #SU_WALKER]
+    sub     r2, r2, r1
+    sub     r4, r4, #1
+    strh    r4, [r0, r5]
+    ldr     r4, [r11, #SU_SHARE]
+    and     r2, r2, r3
+    add     r4, r4, r2
+    str     r4, [r11, #SU_SHARE]
+    b       .Lsl_next
+.Lsl_fog:                           @ FOG_ROWS
+    ldr     r0, .Lsl_solid
+    cmp     r2, #192
+    movlt   r3, r2
+    movge   r3, #192
+    sub     r3, r3, #1
+    mov     r3, r3, lsr #3
+    mov     r4, #2
+    mov     r4, r4, lsl r3
+    mov     r5, r1, lsr #3
+    mov     r6, #1
+    sub     r4, r4, r6, lsl r5
+    ldr     r5, [r0, #12]
+    orr     r5, r5, r4
+    str     r5, [r0, #12]
+    b       .Lsl_count
+.Lsl_second:
+    ldrh    r9, [r10], #2
+    str     r10, [sp, #SL_CUR]
+    add     r10, lr, r9, lsl #5
+    ldmia   r10, {r0-r7}
+    b       .Lsl_poly
+.Lsl_trans:
+    ldr     r8, [r11, #SU_TRANS]
+    strh    r9, [r8], #2
+    str     r8, [r11, #SU_TRANS]
+    b       .Lsl_next
+.Lsl_other:                         @ s->P made here but for texture and class
+    str     r10, [r11, #SU_P]
+    str     r9, [r11, #SU_P + 12]
+    add     r3, r11, #SU_P
+    strh    r2, [r3, #16]
+    cmp     r5, #0
+    movne   r4, #1
+    moveq   r4, #0
+    strb    r4, [r3, #19]
+    str     lr, [r3, #36]
+    mov     r0, r11
+    mov     r1, r5
+    bl      r3df_setup_material
+    mov     r9, r0
+    ldr     r12, [r11, #SU_OUT]
+    add     lr, r11, #SU_P
+    ldmia   lr!, {r0-r7}
+    stmia   r12!, {r0-r7}
+    ldmia   lr, {r5, r6}
+    stmia   r12!, {r5, r6}
+    str     r12, [r11, #SU_OUT]
+    cmp     r9, #0
+    mov     r1, r3, asr #16
+    mov     r2, r4, lsl #16
+    bic     r1, r1, r1, asr #31
+    mov     r2, r2, asr #16
+    bne     .Lsl_count
+    ldr     r12, [r11, #SU_ACTIVE]
+    mvn     r4, #0
+    strh    r4, [r12], #2           @ PL_NONE
+    str     r12, [r11, #SU_ACTIVE]
+    b       .Lsl_next
+.Lsl_done:
+    add     sp, sp, #12
+    pop     {r4-r11, pc}
+.Lsl_byband:
+    .word   r3df_byband_ref
+.Lsl_solid:
+    .word   r3df_solid
+    .size r3df_setup_loop_arm, . - r3df_setup_loop_arm
