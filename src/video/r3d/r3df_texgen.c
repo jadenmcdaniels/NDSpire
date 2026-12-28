@@ -8,6 +8,7 @@
  * count is not what it was gets the new epoch, and a texture none of whose slots has a later epoch than its last hash
  * has the hash it had. A slot that points outside the banks (the tests' own memory) is new every time, and a texture whose
  * bytes run past the end of a slot (r3df_hash_pal_range reads on) is hashed every time, as before. */
+#include <string.h>
 #include "r3df_int.h"
 
 #if defined(__arm__)
@@ -102,4 +103,22 @@ TG_FN void r3df_tex_frame_open(const r3d_ctx *c) {
 TG_FN int r3df_same_textures_now(const r3d_ctx *c) {
     slots_now(c);
     return r3df_same_textures(c);
+}
+
+/* a new entry's hash, and its rows' distances to the first row with the same texels (rowFlags bits 2-7, EXP-0095's repeated
+ * rows): the palette loops fetch the first one, whose cache lines the rows before have loaded */
+TG_FN uint32_t r3df_first_hash(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e) {
+    if (e->kind == R3DF_TEX_IDX8 && e->rowFlags) {
+        uint8_t *const f = (uint8_t *)(uintptr_t)e->rowFlags;
+        const uint8_t *const t = e->data;
+        const int w = p->sizeS;
+        for (int y = 1; y < p->sizeT; y++) for (int d = 1; d <= y && d < 64; d++) {
+            const int o = y - d;
+            if (t[o * w] != t[y * w] || memcmp(t + o * w, t + y * w, (size_t)w)) continue;
+            const int more = d + (f[o] >> 2); /* (that row's own) */
+            f[y] = (uint8_t)((f[y] & 3) | (more < 64 ? more : d) << 2);
+            break;
+        }
+    }
+    return r3df_known_hash(c, p, e);
 }

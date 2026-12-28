@@ -475,7 +475,7 @@ const r3df_tex *r3df_tex_get(const r3d_ctx *c, const r3d_poly *p) {
             e->rowFlags = flags;
         }
     }
-    e->hash = r3df_known_hash(c, p, e);
+    e->hash = r3df_first_hash(c, p, e);
     e->frame = curFrame;
     r3df_st.texDecodes++;
     r3df_st.arenaUsed = arenaUsed;

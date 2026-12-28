@@ -102,12 +102,13 @@ r3df_palette_band_arm:
     tst     r7, #FLAG_COLUMN
     bne     .Lcolumn
     and     r1, r3, r1, lsr #4
-    add     r10, r10, r1, lsl lr
     @ Classify the wrapped row before computing S. Unclassified rows use
     @ the same interpolation and sampling as before.
     ldr     r3, [r0, #JOB_ROWS]
     cmp     r3, #0
     ldrbne  r3, [r3, r1]
+    sub     r1, r1, r3, lsr #2      @ the first row with these texels
+    add     r10, r10, r1, lsl lr
     tst     r3, #1
     bne     .Luniform
     @ An opaque row of a cutout texture cannot sample the hole.
@@ -815,10 +816,11 @@ r3df_pal_tquad_arm:
     tst     r5, #FLAG_COLUMN
     bne     .Ltq_col
     and     r1, r3, r1, lsr #4              @ ty = (tl >> 4) & mt
-    add     r10, r10, r1, lsl lr            @ texture row
     ldr     r3, [r0, #JOB_ROWS]
     cmp     r3, #0
     ldrbne  r3, [r3, r1]
+    sub     r1, r1, r3, lsr #2              @ the first row with these texels
+    add     r10, r10, r1, lsl lr            @ texture row
     tst     r3, #1
     beq     .Ltq_nonuni
     ldrb    r6, [r10]
