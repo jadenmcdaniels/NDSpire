@@ -29,7 +29,23 @@ _Static_assert(sizeof(void *) != 4 || (offsetof(struct r3df_solid, fb) == 4 && o
     "r3df_cov_arm's offsets");
 uint32_t r3df_dframe, r3df_dcov;
 struct r3df_solid r3df_solid;
+/* Where the line ring starts: a pixel's depth word is written, then its colour word, in a direct frame the output's. The
+ * SDRAM has four banks of 2 KB rows, and a word in another row of the bank of the word before waits for it: 25 cycles
+ * (tools/calib/measured_timings.txt rowgap, EXP-0100). Line l + 1's block is three blocks (9,312 bytes: 1 KB and 96 bytes
+ * past a multiple of 8 KB) after line l's and the output's row 1 KB after, so the distance between them modulo the
+ * 8 KB of the four banks drifts by 96 bytes a line and comes back when the ring wraps: with the ring's first block 1 to
+ * 2 KB past the output's first row no depth or attribute word is ever in the bank of its colour word. (In order, 3,104
+ * bytes a line, a quarter of the pixels were, wherever the two lay: 2 ms a frame on mkds) */
+static const uint32_t *ringFor;
+BD_FN static void ring_place(const uint32_t *fb) {
+    ringFor = fb;
+    const uint32_t at = (uint32_t)((uintptr_t)r3df_ringmem - (uintptr_t)fb) & 8191;
+    r3df_ringp = r3df_ringmem + (at >= 1024 && at <= 2048 ? 0 : ((1024 - at) & 8191 & ~31u) + (at & 31 ? 32 : 0));
+    r3df_ringkey_ref = 0; /* (every line's words again) */
+}
+
 BD_FN void r3df_frame_open(const r3d_ctx *c) {
+    if (c->fb[0] != ringFor) ring_place(c->fb[0]);
     r3df_lcd_end(0);
     const uint32_t d3 = c->disp3DCnt, cc = c->clearColor;
     const int edge = d3 >> 5 & 1, blend = d3 >> 3 & 1, fog = d3 >> 7 & 1;

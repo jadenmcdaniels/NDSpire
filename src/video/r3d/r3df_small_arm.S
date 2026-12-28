@@ -331,10 +331,13 @@ r3df_small_lines_arm:
     str     r9, [r5, #(KS_ATTR + 12)]
     @ where the pixels go
     ldr     ip, .Lsm_ring
-    and     r0, r11, #63
+    add     r0, r11, r11, lsl #1    @ RINGL
+    ldr     ip, [ip]
+    and     r0, r0, #63
     mov     r6, #LINE_BYTES & 0xFF
     orr     r6, r6, #LINE_BYTES & 0xFF00
     mla     r6, r0, r6, ip
+    and     r0, r11, #63
     ldr     r8, .Lsm_st
     ldr     r9, .Lsm_coline
     add     r8, r8, r0, lsl #8
@@ -756,10 +759,13 @@ r3df_small_lines_arm:
     str     r6, [lr, #(KS_FLAGS + 4)]
     sub     r5, r5, r4
     ldr     ip, .Lsm_ring
-    and     r0, r11, #63
+    add     r0, r11, r11, lsl #1    @ RINGL
+    ldr     ip, [ip]
+    and     r0, r0, #63
     mov     r6, #LINE_BYTES & 0xFF
     orr     r6, r6, #LINE_BYTES & 0xFF00
     mla     r6, r0, r6, ip
+    and     r0, r11, #63
     ldr     r8, .Lsm_st
     ldr     r9, .Lsm_coline
     add     r8, r8, r0, lsl #8
@@ -799,7 +805,7 @@ r3df_small_lines_arm:
 .Lsm_lnr:
     .word   r3df_lnR
 .Lsm_ring:
-    .word   r3df_ring_ref
+    .word   r3df_ringp
 .Lsm_st:
     .word   r3df_st_ref
 .Lsm_coline:

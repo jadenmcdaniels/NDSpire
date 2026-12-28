@@ -236,6 +236,9 @@ r3df_w3_lines_arm:
     add     r12, r12, r6, lsl #2
     ldmia   r12, {r2, r3}           @ (the entry after the band's last line is read too, and not used)
     sub     r3, r3, r2
+    cmp     r3, #0x18000            @ (the ring's end between the two)
+    subge   r3, r3, #0x30000
+    subge   r3, r3, #0x800
     mul     r1, r6, r3
     str     r3, [sp, #F_DCO]
     sub     r2, r2, r1
@@ -422,7 +425,13 @@ r3df_w3_lines_arm:
     add     r6, r6, #1
     cmp     r6, r0
     beq     .Lw3out                 @ the polygon-band's end
-    add     r8, r8, #3104
+    add     r1, r6, r6, lsl #1      @ the ring's next line: three blocks on, or round its end
+    add     r8, r8, #9216
+    and     r1, r1, #63
+    add     r8, r8, #96
+    cmp     r1, #3
+    blo     .Lw3wrap
+.Lw3wrapped:
     @ the sides to the next line (w3_side_step)
     W3STEP  r4, L_XMAJ
     tst     r7, #L_FSTEP
@@ -899,6 +908,19 @@ r3df_w3_lines_arm:
     .endr
     .balign 4
     .size r3df_w3_lines_arm, .-r3df_w3_lines_arm
+
+    @ the line ring's end: 64 blocks of 3,104 bytes back; a direct frame's colour rows go on, their offset with them
+    .section .palext,"ax",%progbits
+.Lw3wrap:
+    ldr     r1, [sp, #F_DCO]
+    sub     r8, r8, #0x30000
+    sub     r8, r8, #0x800
+    cmp     r1, #0
+    ldrne   r1, [sp, #F_COB]
+    addne   r1, r1, #0x30000
+    addne   r1, r1, #0x800
+    strne   r1, [sp, #F_COB]
+    b       .Lw3wrapped
 
     @ (R3DF_CUT_LAZY) the pixels the range takes in are cleared: from the old one to the span and the span's own ones
     @ outside it, but not those of a span wholly outside it whose loop writes them all (PF_FULL)

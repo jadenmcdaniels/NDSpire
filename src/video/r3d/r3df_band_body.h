@@ -201,7 +201,7 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                                 const int32_t s0 = sv[0].s[i], s1 = sv[1].s[i];
                                 k->S = s0 << 12; k->dS = (s1 - s0) << 4; k->T = sv[0].t[i] << 12;
                                 k->e0 = e0; k->e1 = e1; k->n = kn;
-                                k->dp = ringB[slot].dep + va; k->co = coLine[l];
+                                k->dp = RINGL(slot).dep + va; k->co = coLine[l];
                                 k->D = D;
                                 k->q = q; k->r = r; k->den = den;
                                 k->flags = kflagsP | R3DF_KF_NOEND;
@@ -242,7 +242,7 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                             k->B = sv[0].b[i] << 12; k->dB = (sv[1].b[i] - sv[0].b[i]) << 4;
                         }
                         k->e0 = e0; k->e1 = e1; k->n = kn;
-                        k->dp = ringB[slot].dep + va; k->st = stR[slot] + va; k->co = coLine[l];
+                        k->dp = RINGL(slot).dep + va; k->st = stR[slot] + va; k->co = coLine[l];
                         k->D = D; k->dD = dD;
                         k->q = q; k->r = r; k->den = den; k->dden = dden; k->m = m;
                         k->c = cc;
@@ -303,7 +303,7 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                         }
                         else { k->R = k->G = k->B = 0; k->dR = k->dG = k->dB = 0; }
                         k->e0 = e0; k->e1 = e1; k->n = kn;
-                        k->dp = ringB[RSLOT(l)].dep + va; k->st = stR[RSLOT(l)] + va; k->co = coLine[l];
+                        k->dp = RINGL(l).dep + va; k->st = stR[RSLOT(l)] + va; k->co = coLine[l];
                         k->flags = (kflagsP & ~R3DF_KF_PERSP) | R3DF_KF_NOEND;
                         k->onlyTrans = 0; k->attrI = kattrI; k->attr = kattr;
                         OCC_CALL(kernL(k), P, k, l, !k->dD);

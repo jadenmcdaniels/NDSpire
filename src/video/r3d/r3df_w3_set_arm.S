@@ -342,7 +342,9 @@ r3df_w3_poly_arm:
     str     r0, [sp, #W3_PF]
     str     r11, [sp, #W3_L]
     ldr     r3, .Lwp_ring
-    and     r1, r11, #63
+    add     r1, r11, r11, lsl #1    @ RINGL
+    ldr     r3, [r3]
+    and     r1, r1, #63
     mov     r2, #LINE_BYTES & 0xFF
     orr     r2, r2, #LINE_BYTES & 0xFF00
     mla     r3, r1, r2, r3
@@ -692,7 +694,7 @@ r3df_w3_poly_arm:
 .Lwp_rcp:
     .word   r3df_rcp32_ref
 .Lwp_ring:
-    .word   r3df_ring_ref
+    .word   r3df_ringp
 .Lwp_ktabw:
     .word   r3df_ktab
 .Lwp_recip:

@@ -28,21 +28,21 @@ uint32_t r3df_highlight;
 
 /* bands of 32 lines: each polygon is set up once per band it touches (MKDS's polygons are ~6 lines tall), against
  * the D-cache locality of shorter bands; measured 4 / 8 / 16 / 32 / 64 (DEVNOTES stage 3). The ring holds the band
- * and the two lines above it (the finish pass of the previous band's last line reads the line above it); 64 lines
- * (192 KB) instead of 34 because the power of two measured 2.4% fewer model cycles on MKDS */
+ * and the two lines above it (the last line's finish reads them); 64 lines (192 KB), not 34: 2.4% fewer cycles on MKDS */
 #define BAND 32
 #define RING 64
 #define RSLOT(l) ((uint32_t)(l) & (RING - 1))
 /* one block per line of the ring: colour staging (copied to the output line when the line is finished), depth and
  * attributes at fixed offsets from each other, so a kernel walks one pointer (depth) and reaches the colour at
- * -1 KB and the attributes at +1 KB. Trailing 32-byte pad shifts consecutive lines by 33 sets mod 64 (coprime to
- * ARM926's 8 KB 4-way D-cache 64 sets) so l-1, l, l+1 avoid 4-way set thrashing in edge_mark and kernels. */
-typedef struct lblk { uint32_t col[256]; int32_t dep[256]; uint32_t att[256]; uint32_t pad[8]; } lblk;
-static _Alignas(32) lblk ringB[RING];
+ * -1 KB and the attributes at +1 KB. The 32-byte pad: lines l-1, l, l+1 at other sets of the 64 of the D-cache. RINGL: line
+ * l's block, 3 further than line l-1's, and where the ring starts (r3df_bands.c ring_place): the SDRAM's banks (EXP-0118) */
+typedef struct lblk { uint32_t col[256]; int32_t dep[256]; uint32_t att[256]; uint32_t pad[8]; } lblk; _Alignas(32) uint8_t r3df_ringmem[RING * sizeof(lblk) + R3DF_RING_SLACK]; void *r3df_ringp = r3df_ringmem;
+#define ringB (*(lblk (*)[RING])r3df_ringp)
 static uint8_t stR[RING][256];
-#define COLR(l) (ringB[RSLOT(l)].col)
-#define DEPR(l) (ringB[RSLOT(l)].dep)
-#define ATTR(l) (ringB[RSLOT(l)].att)
+#define RINGL(l) ringB[((uint32_t)(l) * 3u) & (RING - 1)]
+#define COLR(l) (RINGL(l).col)
+#define DEPR(l) (RINGL(l).dep)
+#define ATTR(l) (RINGL(l).att)
 static uint8_t stClear[192];
 /* r3d4 (DEVNOTES "3D drawing when little is drawn"): what a frame costs follows what it draws.
  *   - ring slot s holds the clear values (ringCol / ringDep / ringAtt) in its colour, depth and attribute words
@@ -628,7 +628,7 @@ static void occ_before(const r3df_kspan *k) {
 static void occ_after(const r3df_poly *P, const r3df_kspan *k, int line, int flatz) {
     if (walkTest || walkCap || line < 0 || line >= 192) return;
     const uint32_t *dp = (const uint32_t *)k->dp, *cp = (const uint32_t *)((const uint8_t *)k->dp + k->co);
-    const int x0 = (int)((const int32_t *)k->dp - ringB[RSLOT(line)].dep), c = P->cls, opaque = !P->trans;
+    const int x0 = (int)((const int32_t *)k->dp - RINGL(line).dep), c = P->cls, opaque = !P->trans;
     for (int i = 0; i < (int)k->n; i++)
         if ((k->attrI & 0x4000) || i < k->e0 || i >= k->e1) occEdgeMask[line] |= 1u << ((x0 + i) >> 3);
     for (uint32_t i = 0; i < k->n; i++) {
@@ -746,7 +746,7 @@ static void spn_before(const r3df_poly *P, const r3df_kspan *k, int line) {
     }
     spUsed[line] = 1;
     const int32_t *dp = k->dp;
-    const int x0 = (int)(dp - ringB[RSLOT(line)].dep), n = (int)k->n;
+    const int x0 = (int)(dp - RINGL(line).dep), n = (int)k->n;
     const int why0 = spn_why(P, k, 0), why = spn_why(P, k, (spMode & 2) != 0);
     spn.calls++; spn.px += (uint64_t)n; spn.why[why0]++; spn.whyPx[why0] += (uint64_t)n;
     for (int x = x0; x < x0 + n; x++)
@@ -816,7 +816,7 @@ static void spn_after(const r3df_kspan *k, int line) {
     if (spnKind < 0) return;
     const int32_t *dp = k->dp, *cp = (const int32_t *)((const uint8_t *)k->dp + k->co);
     const uint32_t *at = (const uint32_t *)dp + 256;
-    const int x0 = (int)(dp - ringB[RSLOT(line)].dep), n = (int)k->n;
+    const int x0 = (int)(dp - RINGL(line).dep), n = (int)k->n;
     for (int x = x0; x < x0 + n; x++) {
         const int i = x - x0;
         if (spnKind != 1) {
@@ -1101,7 +1101,7 @@ typedef struct w2a {
     int32_t top, botm1;      /* the polygon's first and last lines: all edge */
     uint32_t fl;             /* W2F_* */
     lnrange *lnbase;         /* lnR */
-    int32_t *dprow;          /* ringB[RSLOT(l)].dep */
+    int32_t *dprow;          /* RINGL(l).dep */
     uint8_t *stbase;         /* stR[0] */
     const uint32_t *rcp;     /* rcp32 */
     const uint16_t *eqwq;    /* r3df_eqw_q */
@@ -1293,7 +1293,7 @@ R3DF_INLINE int w2_run(const r3df_poly *P, int la, const int lb, uint32_t d3, r3
         if (how == 2) {
             if (!asmSeg) return l;
             for (int i = l; i < le; i++) stClear[i] = 0;
-            A.l = l; A.le = le; A.dprow = ringB[RSLOT(l)].dep; A.dsc = dsc;
+            A.l = l; A.le = le; A.dprow = RINGL(l).dep; A.dsc = dsc;
             A.fl = (shared ? W2F_SHARED : S[1].mode ? 0 : W2F_LINR) | (S[0].mode ? 0 : W2F_LINL) | (bc.direct ? 0 : W2F_NODIRECT);
             const int l0 = l;
             l = r3df_w2_lines_arm(&A);
@@ -1358,7 +1358,7 @@ R3DF_INLINE int w2_run(const r3df_poly *P, int la, const int lb, uint32_t d3, r3
                             if (bc.direct && !dD && tl == tr && e0 <= e1) {
                                 k->S = sl << 12; k->dS = (sr - sl) << 4; k->T = tl << 12;
                                 k->e0 = e0; k->e1 = e1; k->n = kn;
-                                k->dp = ringB[slot].dep + va; k->co = coLine[l];
+                                k->dp = RINGL(slot).dep + va; k->co = coLine[l];
                                 k->D = D;
                                 k->q = 0; k->r = 0; k->den = den;
                                 k->flags = kflagsP | R3DF_KF_NOEND;
@@ -1377,7 +1377,7 @@ R3DF_INLINE int w2_run(const r3df_poly *P, int la, const int lb, uint32_t d3, r3
                         const int32_t m = W < 2 ? 0 : (int32_t)(rcp32[W] >> 24); /* (W <= 512) */
                         if (tex) { k->S = sl << 12; k->dS = (sr - sl) << 4; k->T = tl << 12; k->dT = (tr - tl) << 4; }
                         k->e0 = e0; k->e1 = e1; k->n = kn;
-                        k->dp = ringB[slot].dep + va; k->st = stR[slot] + va; k->co = coLine[l];
+                        k->dp = RINGL(slot).dep + va; k->st = stR[slot] + va; k->co = coLine[l];
                         k->D = D; k->dD = dD;
                         k->q = 0; k->r = 0; k->den = den; k->dden = dden; k->m = m;
                         k->c = cc;
@@ -1401,7 +1401,7 @@ R3DF_INLINE int w2_run(const r3df_poly *P, int la, const int lb, uint32_t d3, r3
                         else { k->S = k->T = 0; k->dS = k->dT = 0; }
                         k->R = k->G = k->B = 0; k->dR = k->dG = k->dB = 0;
                         k->e0 = e0; k->e1 = e1; k->n = kn;
-                        k->dp = ringB[slot].dep + va; k->st = stR[slot] + va; k->co = coLine[l];
+                        k->dp = RINGL(slot).dep + va; k->st = stR[slot] + va; k->co = coLine[l];
                         k->flags = (kflagsP & ~R3DF_KF_PERSP) | R3DF_KF_NOEND;
                         k->onlyTrans = 0; k->attrI = kattrI; k->attr = kattr;
                         R3DF_CNT(r3df_st.w2Lines[2]++);
@@ -1681,7 +1681,7 @@ static __attribute__((noinline)) void r3df_draw_span(const r3df_poly *P, int lin
         if (GOUR) { dR = ceil_step(e->re[1] - e->re[0], rw, 12); dG = ceil_step(e->ge[1] - e->ge[0], rw, 12); dB = ceil_step(e->be[1] - e->be[0], rw, 12); }
     }
     const int slot = (int)RSLOT(line);
-    int32_t *dp = ringB[slot].dep; uint8_t *st = stR[slot];
+    int32_t *dp = RINGL(slot).dep; uint8_t *st = stR[slot];
     const r3df_kernel_fn fn = !persp ? P->kern : wide ? r3df_k_generic : P->kernP;
     k->flags = kf | (persp ? R3DF_KF_PERSP : 0) | (persp && wide ? R3DF_KF_DIV : 0) | R3DF_KF_NOEND;
     const uint32_t attrBase = ((uint32_t)p->fog << 13) | p->id;
@@ -1984,7 +1984,7 @@ R3DF_INLINE void small_run(const r3df_poly *P, int la, int lb, uint32_t d3, r3df
         }
         const int slot = (int)RSLOT(l);
         k->e0 = e0; k->e1 = e1; k->n = kn;
-        k->dp = ringB[slot].dep + va; k->co = coLine[l];
+        k->dp = RINGL(slot).dep + va; k->co = coLine[l];
         k->attrI = kattrI; k->attr = kattr;
         /* the span's width as an exact reciprocal (rcp_make without its inline division) */
         rcp rw; rw.d = W; rw.m = W < 2 ? 0 : W <= 512 ? rcp32[W] : r3df_udiv(0xFFFFFFFFu, W);
@@ -3482,10 +3482,10 @@ int r3df_test_walk3_white(const r3d_ctx *c, int count, const uint8_t *tex8, cons
             for (int pass = 0; pass < 2; pass++) {
                 r3df_cuts = pass ? cuts | R3DF_CUT_WPASS : cuts & ~R3DF_CUT_WPASS;
                 for (int l = a; l < b; l++) {
-                    ringB[RSLOT(l)] = before[l - a];
+                    RINGL(l) = before[l - a];
                     lnR[l].lo = 255; lnR[l].hi1 = 0; stClear[l] = (uint8_t)((l * 7 + i) & 1);
                     memset(row[l - a], 0x5A, sizeof row[0]);
-                    coLine[l] = own ? (intptr_t)(row[l - a] + 2) - (intptr_t)ringB[RSLOT(l)].dep : -1024;
+                    coLine[l] = own ? (intptr_t)(row[l - a] + 2) - (intptr_t)RINGL(l).dep : -1024;
                 }
                 r3df_kspan_poly(&P, &ks);
                 int lw = a;
@@ -3496,16 +3496,16 @@ int r3df_test_walk3_white(const r3d_ctx *c, int count, const uint8_t *tex8, cons
                     lw = r3df_w3_band(&P, a, b, c->disp3DCnt, &ks);
                 }
                 if (lw < b) r3df_band_poly(&P, lw, b, c->disp3DCnt, &ks);
-                for (int l = a; l < b; l++) if (!edge) for (int x = 0; x < 256; x++) ringB[RSLOT(l)].att[x] &= ~0x4000u;
+                for (int l = a; l < b; l++) if (!edge) for (int x = 0; x < 256; x++) RINGL(l).att[x] &= ~0x4000u;
                 if (!pass) {
-                    for (int l = a; l < b; l++) ref[l - a] = ringB[RSLOT(l)];
+                    for (int l = a; l < b; l++) ref[l - a] = RINGL(l);
                     memcpy(rowRef, row, sizeof row); memcpy(lnA, lnR + a, (size_t)n * sizeof lnA[0]); memcpy(stA, stClear + a, (size_t)n);
                 }
             }
             r3df_cuts = cuts;
             int d = memcmp(rowRef, row, sizeof row) || memcmp(lnA, lnR + a, (size_t)n * sizeof lnA[0]) || memcmp(stA, stClear + a, (size_t)n);
             for (int l = a; l < b; l++) {
-                d |= memcmp(&ref[l - a], &ringB[RSLOT(l)], sizeof ref[0]) != 0;
+                d |= memcmp(&ref[l - a], &RINGL(l), sizeof ref[0]) != 0;
                 if (made) { made[1]++; for (int x = 0; x < 256; x++) made[0] += ref[l - a].dep[x] != before[l - a].dep[x]; }
             }
             if (d && bad++ < 4) fprintf(stderr, "r3df_test_walk3_white poly %d (16-bit %d opaque %d own row %d edge %d) lines %d-%d differ\n", i, w16, opaque, own, edge, a, b);
@@ -3524,7 +3524,6 @@ const scan_curve *r3df_scan_profile_ref(scan_mem *m, uint32_t **cursor, uint32_t
     const r3d_vertex *b, int w0, int w1, int h, int isolated) __attribute__((alias("r3df_scan_profile")));
 /* the small polygons' lines and the tables they write to, for r3df_small.c and r3df_small_arm.S */
 void r3df_small_poly_ref(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k) __attribute__((alias("r3df_small_poly")));
-extern lblk r3df_ring_ref[RING] __attribute__((alias("ringB")));
 extern uint8_t r3df_st_ref[RING][256] __attribute__((alias("stR")));
 extern uint8_t r3df_stclear_ref[192] __attribute__((alias("stClear")));
 extern intptr_t r3df_coline_ref[193] __attribute__((alias("coLine")));
@@ -3565,3 +3564,5 @@ extern int r3df_framepolys_ref __attribute__((alias("framePolys"))), r3df_frameu
 extern int32_t r3df_w2share_ref __attribute__((alias("w2Share")));
 int r3df_frame_setup_ref(const r3d_ctx *c, int count, int resetAt) __attribute__((alias("r3df_frame_setup")));
 void r3df_classify_ref(r3df_poly *P, const r3d_ctx *c) __attribute__((alias("r3df_classify")));
+/* (r3df_bands.c ring_place) */
+extern int r3df_ringkey_ref __attribute__((alias("ringKeyOk")));

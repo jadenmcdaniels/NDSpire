@@ -118,6 +118,12 @@ extern int32_t r3df_w2share_ref;
 #define DF_SCAN (R3DF_CUT_SCAN | R3DF_CUT_FUSE) /* the packed path may take the frame */
 #define DF_EDGECOV R3DF_BIT(0)                /* a direct frame whose edge pass makes the lines' coverage */
 extern uint32_t r3df_dframe;
+/* the line ring's memory and where it starts in it (r3df_bands.c ring_place) */
+#define R3DF_RING_SLACK 7168
+extern uint8_t r3df_ringmem[];
+#define RING_MEM ((lblk *)(void *)r3df_ringmem) /* the packed path's scratch, wherever the ring starts */
+extern void *r3df_ringp;
+extern int r3df_ringkey_ref;
 extern uint32_t r3df_dcov; /* a direct frame's lines' coverage (r3df_out.cov) where the row need not be read: 3 for the
                             * whole frame, or the line's from its attribute words (r3df_fog_line); else 0 */
 /* a line's drawn range, pixels lo .. hi1 (none: lo 255, hi1 0), and, in the frames with R3DF_CUT_SOLID, what is proved

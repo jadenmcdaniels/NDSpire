@@ -17,7 +17,6 @@
 
 typedef struct ring_line { uint32_t col[256]; int32_t dep[256]; uint32_t att[256]; uint32_t pad[8]; } ring_line;
 _Static_assert(sizeof(ring_line) == 3104, "lblk (r3df_raster.c)");
-extern ring_line r3df_ring_ref[64];
 extern uint8_t r3df_st_ref[64][256], r3df_stdirty_ref[64], r3df_stclear_ref[192];
 extern uint16_t r3df_rglo_ref[64], r3df_rghi_ref[64];
 extern intptr_t r3df_coline_ref[193];
@@ -50,7 +49,7 @@ RW_FN void r3df_rows_clear(uint32_t m) {
         const lnrange r = r3df_lnR[l];
         const int x = r.lo <= r.hi1 ? r.lo : 256, y = r.lo <= r.hi1 ? r.hi1 + 1 : 256; /* (nothing drawn: all before x) */
         const int a = r3df_lz.d0[i], b = r3df_lz.d1[i];
-        ring_line *const R = &r3df_ring_ref[l & 63];
+        ring_line *const R = &((ring_line *)r3df_ringp)[(l * 3) & 63];
         if (a < x || y < b) {
             fill_outside((uint32_t *)R->dep, r3df_lz.cdep, a, b, x, y);
             fill_outside(R->att, r3df_lz.cat, a, b, x, y);

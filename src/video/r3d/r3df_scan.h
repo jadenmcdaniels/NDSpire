@@ -929,10 +929,10 @@ __attribute__((optimize("O2")))
 static __attribute__((noinline)) int r3df_scan_frame(const r3d_ctx *c, uint32_t cc, int32_t cd, uint32_t ca, int raw) {
     if ((cc & 0xFC0000u) && (cc & 0xFC0000u) != 0xFC0000u) return 0;
     const uint32_t clear = ((uint32_t)cd << 8) | SCAN_CLEAR | (ca & 63);
-    scan_mem *m = (scan_mem *)(void *)ringB;
-    _Static_assert(sizeof(*m) < sizeof(ringB), "room for line data");
+    scan_mem *m = (scan_mem *)(void *)RING_MEM;
+    _Static_assert(sizeof(*m) < sizeof(lblk[RING]), "room for line data");
     uint32_t *cursor = (uint32_t *)(void *)(m + 1);
-    uint32_t *end = (uint32_t *)(void *)(ringB + RING);
+    uint32_t *end = (uint32_t *)(void *)(RING_MEM + RING);
     ringKeyOk = 0;
     /* EXP-0116: a frame drawn from the projected list has no pf: with pf's first pages on-chip its jobs go there (jobs[]
      * keeps its room in ringB, so the scratch budget and every fallback stay the same). frame_setup writes pf from

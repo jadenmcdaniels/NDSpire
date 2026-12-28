@@ -39,7 +39,7 @@ SU_FN int r3df_frame_setup_1p(const r3d_ctx *c, int count, int resetAt) {
             for (int x = 0; x < 256; x++) { r3df_clrrow_ref.at[x] = cid; r3df_clrrow_ref.dp[x] = cdepth; }
     }
     r3df_highlight = d3 & R3DF_BIT(1);
-    static uint16_t transIdx[2048];
+    uint16_t *const transIdx = r3df_byband_ref; /* (the translucent ones: byBand itself is made at the end) */
     uint16_t *const active = r3df_active_ref, *const bandCount = r3df_bandcount_ref;
     int16_t *const lineRun = r3df_linerun_ref;
     uint32_t why0[8];

@@ -2220,7 +2220,13 @@ r3df_w2_lines_arm:
     str     r3, [r5, #K_FLAGS]
     @ the next line (the sides are stepped past the band's last line too: nothing reads them then)
 8:  add     r6, r6, #1
-    add     r8, r8, #3104
+    add     r0, r6, r6, lsl #1      @ the ring's next line (r3df_raster.c RINGL): three blocks on, or round its end
+    and     r0, r0, #63
+    cmp     r0, #3
+    add     r8, r8, #9216
+    add     r8, r8, #96
+    sublo   r8, r8, #0x30000
+    sublo   r8, r8, #0x800
     W2STEP  r4
     add     r9, r4, #W2_R
     W2STEP  r9

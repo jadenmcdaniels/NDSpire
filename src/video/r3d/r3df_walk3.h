@@ -62,7 +62,7 @@ typedef struct w3a {
     int32_t top, botm1;          /* the polygon's first and last lines: all edge */
     uint32_t pf;                 /* W3P_* */
     lnrange *lnbase;             /* lnR */
-    int32_t *dprow;              /* ringB[RSLOT(l)].dep */
+    int32_t *dprow;              /* RINGL(l).dep */
     uint8_t *stbase;             /* stR[0] */
     int32_t lb;                  /* the end of the polygon-band: the sides are not stepped to it */
     uint32_t flags;              /* kflagsP | R3DF_KF_NOEND */
@@ -469,7 +469,7 @@ R3DF_INLINE void w3_line(const w3ctx *c, w3side *S, int l, const int how) {
                 const int32_t s0 = vl[1], s1 = vr[1];
                 k->S = s0 << 12; k->dS = (s1 - s0) << 4; k->T = vl[2] << 12;
                 k->e0 = e0; k->e1 = e1; k->n = kn;
-                k->dp = ringB[slot].dep + va; k->co = coLine[l];
+                k->dp = RINGL(slot).dep + va; k->co = coLine[l];
                 k->D = D;
                 k->q = q; k->r = r; k->den = den;
                 k->flags = kflagsP | R3DF_KF_NOEND;
@@ -501,7 +501,7 @@ R3DF_INLINE void w3_line(const w3ctx *c, w3side *S, int l, const int how) {
             k->B = vl[5] << 12; k->dB = (vr[5] - vl[5]) << 4;
         }
         k->e0 = e0; k->e1 = e1; k->n = kn;
-        k->dp = ringB[slot].dep + va; k->st = stR[slot] + va; k->co = coLine[l];
+        k->dp = RINGL(slot).dep + va; k->st = stR[slot] + va; k->co = coLine[l];
         k->D = D; k->dD = dD;
         k->q = q; k->r = r; k->den = den; k->dden = dden; k->m = m;
         k->c = cc;
@@ -526,7 +526,7 @@ R3DF_INLINE void w3_line(const w3ctx *c, w3side *S, int l, const int how) {
         k->S = v0[1]; k->dS = d[1]; k->T = v0[2]; k->dT = d[2];
         k->R = v0[3]; k->dR = d[3]; k->G = v0[4]; k->dG = d[4]; k->B = v0[5]; k->dB = d[5];
         k->e0 = e0; k->e1 = e1; k->n = kn;
-        k->dp = ringB[slot].dep + va; k->st = stR[slot] + va; k->co = coLine[l];
+        k->dp = RINGL(slot).dep + va; k->st = stR[slot] + va; k->co = coLine[l];
         k->flags = (kflagsP & ~R3DF_KF_PERSP) | R3DF_KF_NOEND;
         k->onlyTrans = 0; k->attrI = kattrI; k->attr = kattr;
         OCC_CALL(c->bc.kernL(k), P, k, l, !k->dD);
@@ -609,7 +609,7 @@ R3DF_INLINE int w3_run(const r3df_poly *P, int la, const int lb, uint32_t d3, r3
         for (;;) {
 #if W2_ASM
             if (asmOK) {
-                A.l = l; A.le = le; A.dprow = ringB[RSLOT(l)].dep;
+                A.l = l; A.le = le; A.dprow = RINGL(l).dep;
                 l = r3df_w3_lines_arm(&A);
 #if W3_C
                 if (how & W3H_CAP) w3AsmMade += l - A.l;
