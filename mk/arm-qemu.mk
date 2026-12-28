@@ -57,10 +57,10 @@ $(BUILD)/arm-qemu/shim/arena_shim_test.o: $(SHIM_DIR)/arena_shim.c
 CS_WRAP_OBJ := $(ARM_OBJ)/src/core/sram/core_stack_wrap.o
 # Issue #11: LAYOUT_SEED=N (N > 0) links the same objects in another order, a shuffle seeded with N, for the bench's
 # noise band (tools/speed/noise_band.sh): what moves is what the ordering file leaves to the default script, so the
-# same source gets another code and data placement. The cold SND objects stay last (Makefile SND_COLD_SRCS). Empty or
+# same source gets another code and data placement. The cold SND objects and r3dx_* stay last (Makefile SND_COLD_SRCS, R3DX_SRCS). Empty or
 # 0: the normal order. The program is relinked when the seed changes (build/arm-qemu/layout.txt).
 LAYOUT_SEED ?=
-ARM_COLD_OBJS := $(filter $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(SND_COLD_SRCS) $(JIT_TPL_SRCS) src/core/jit/jit_tpl_arm.S)),$(ARM_OBJS))
+ARM_COLD_OBJS := $(filter $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(SND_COLD_SRCS) $(JIT_TPL_SRCS) $(R3DX_SRCS) $(R3DX_ARM_ASM) src/core/jit/jit_tpl_arm.S)),$(ARM_OBJS))
 ifneq ($(filter-out 0,$(LAYOUT_SEED)),)
 ifneq ($(shell echo '$(LAYOUT_SEED)' | grep -Ex '[0-9]+'),$(LAYOUT_SEED))
 $(error LAYOUT_SEED must be a non-negative integer)

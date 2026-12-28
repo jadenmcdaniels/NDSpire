@@ -1,4 +1,4 @@
-/* r3df_rows.c (EXP-0118): the rows of a band made ready to draw as the lines' drawn ranges grow, not before (the general
+/* r3dx_rows.c (EXP-0118): the rows of a band made ready to draw as the lines' drawn ranges grow, not before (the general
  * walker's sparse frames, R3DF_CUT_ROWS).
  *
  * r3df_prep_band sets a line's depth, attribute and colour words to the clear plane's, 3 KB a line, and the first
@@ -19,7 +19,7 @@ typedef struct ring_line { uint32_t col[256]; int32_t dep[256]; uint32_t att[256
 _Static_assert(sizeof(ring_line) == 3104 && offsetof(ring_line, att) == 2048 && offsetof(struct r3df_clrrow, at) == 1024, "lblk (r3df_raster.c), r3df_edge_units_arm");
 extern uint8_t r3df_st_ref[64][256], r3df_stdirty_ref[64], r3df_stclear_ref[192];
 extern uint16_t r3df_rglo_ref[64], r3df_rghi_ref[64];
-extern intptr_t r3df_coline_ref[193];
+extern intptr_t r3df_coline_ref[192];
 void r3df_fill_words_arm(uint32_t *dst, uint32_t val, int n);
 
 struct r3df_lz r3df_lz; /* (ccol cdep cat: r3df_w3_arm.S .Lrows) */
@@ -34,7 +34,7 @@ static void fill_outside(uint32_t *d, uint32_t v, int a, int b, int x, int y) {
 }
 
 typedef uint32_t __attribute__((may_alias)) word;
-#define LN_NONE_W 0x00FF00FFu /* LN_NONE; a covered line's lo 0, hi1 255 in the high half: 0xFF00 */
+/* (a covered line's lo 0, hi1 255 in the high half of its range's word: 0xFF00) */
 _Static_assert(offsetof(lnrange, b1) == 0 && offsetof(lnrange, lo) == 2 && offsetof(lnrange, hi1) == 3 && sizeof(lnrange) == 4, "lnrange");
 
 /* the clear plane's words outside the drawn ranges of the band's lines in m (bit l & 31) */

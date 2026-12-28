@@ -6,7 +6,7 @@
 @ r3df_small_poly's lines (r3df_raster.c small_run: the same bounds, clipping, values and kernel calls) for a Z-buffered
 @ polygon whose vertices all have one W, a multiple of 256 after the W-shift: every side and every span is linear, and
 @ what small_run asks a line at a time is known at the start. NSMB's screens are drawn so, 1.5 lines a polygon and most
-@ lines one pixel. Returns 1, or 0 with nothing written: another polygon (r3df_small.c gives it to small_run).
+@ lines one pixel. Returns 1, or 0 with nothing written: another polygon (r3dx_small.c gives it to small_run).
 @
 @ The bounds. With k = line - a.y, a Y-major side's ilin / ilinrev of x << 6, >> 6, is a.x + floor(|dx| k / dy), or
 @ a.x - 1 - floor(..) towards the left. An X-major side's 2x at j lines from its left end is floor(2 |dx| j / dy),
@@ -45,7 +45,7 @@
     .equ SF_KERN, SF_K + 4
     .equ SF_FLAGS, SF_K + 8
 
-    @ features (r3df_small.c)
+    @ features (r3dx_small.c)
     .equ SMF_EDGE, 1                @ edge marking: hidden edges are drawn
     .equ SMF_TRANS, 2               @ translucent pixels possible
     .equ SMF_ALLTRANS, 4            @ every pixel translucent and blended: hidden edges are drawn

@@ -1,5 +1,5 @@
 /* The polygon-bands of the frames without a stepping walker (NSMB's; EXP-0118): a flat-on polygon, its vertices all at
- * one W, by r3df_small_lines_arm (r3df_small_arm.S), every other one by r3df_small_poly (r3df_raster.c, the reference:
+ * one W, by r3df_small_lines_arm (r3dx_small_arm.S), every other one by r3df_small_poly (r3df_raster.c, the reference:
  * small_run up to R3DF_SMALL_LINES lines, else the band walker). Out of line in .palext. */
 #include <stddef.h>
 #include "r3df_int.h"

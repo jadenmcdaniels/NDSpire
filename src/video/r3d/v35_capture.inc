@@ -15,7 +15,7 @@ typedef struct {
 } OverlayTile;
 _Static_assert(sizeof(OverlayTile) == 40, "tile layout");
 
-static uint32_t ovlLut[7][256];
+#define ovlLut r3df_ovl_lut
 static const r3df_tex *ovlTexture;
 static Overlay *ovlRecord;
 static int ovlRejected;

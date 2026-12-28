@@ -11,8 +11,7 @@ scan_span *r3df_side_merge_arm(const uint32_t *rec, scan_span *sp, int sel, cons
 
 /* the edges are walked as r3df_scan_sides does, but one side's rows are made before the other's: a polygon that is
  * refused is refused either way, whatever its spans hold then */
-__attribute__((noinline, section(".palext"))) int r3df_scan_sides_fast(scan_span *sp, const r3df_poly *p, int single,
-    const uint32_t *rcp32) {
+__attribute__((noinline, section(".palext"))) int r3df_scan_sides_fast(scan_span *sp, const r3df_poly *p, int single) {
     if (!r3df_use_asm) return r3df_scan_sides_ref(sp, p, single);
     const r3d_poly *a = p->p;
     const r3d_vertex *v = p->ctx->verts + a->vertices, *top = NULL;
@@ -45,7 +44,7 @@ __attribute__((noinline, section(".palext"))) int r3df_scan_sides_fast(scan_span
                 row += m;
             }
         }
-        sp = r3df_side_merge_arm(rec, sp, (part - 1) << 1 | (single != 0), rcp32);
+        sp = r3df_side_merge_arm(rec, sp, (part - 1) << 1 | (single != 0), r3df_rcp32_ref);
         if (!sp) return 0;
     }
     return 1;
@@ -58,11 +57,9 @@ void r3df_scan_curve_arm(scan_curve *curve, const scan_edge *e, int n);
  * isolated tile replaces a general job: it reserves that job's span space and leaves the cache alone, so that a later
  * job cannot change the batch's fallback decision. (The profile takes just the words it needs: the stored views count
  * what is left, v35_view.inc.) */
-__attribute__((noinline, section(".palext"))) const scan_curve *r3df_scan_profile_fast(scan_curve_key *curves,
-    uint32_t **cursor, uint32_t *end, const r3d_vertex *l, const r3d_vertex *b, int w0, int w1, uint32_t h_isolated,
-    const uint32_t *rcp32) {
-    const int h = (int)(h_isolated >> 1), isolated = h_isolated & 1;
-    scan_curve_key *key = &curves[(uint32_t)(w0 * 37 + w1 * 13 + h) & 63];
+__attribute__((noinline, section(".palext"))) const scan_curve *r3df_scan_profile_fast(uint32_t **cursor,
+    uint32_t *end, const r3d_vertex *l, const r3d_vertex *b, int w0, int w1, int h, int isolated) {
+    scan_curve_key *key = &SCAN_CURVES[(uint32_t)(w0 * 37 + w1 * 13 + h) & 63];
     if (!isolated && key->ptr && key->z0 == l->z && key->z1 == b->z && key->w0 == w0 && key->w1 == w1 && key->h == h)
         return key->ptr;
     const int words = h * (int)((isolated ? sizeof(scan_span) : sizeof(scan_curve)) / 4);
@@ -75,7 +72,7 @@ __attribute__((noinline, section(".palext"))) const scan_curve *r3df_scan_profil
     scan_edge e;
     e.u = l; e.b = b; e.w0 = w0; e.w1 = w1; e.len = h;
     e.wa = ((uint32_t)w0 >> 1) + ((w0 & 1) && !(w1 & 1));
-    e.div.d = (uint32_t)h; e.div.m = rcp32[h];
+    e.div.d = (uint32_t)h; e.div.m = r3df_rcp32_ref[h];
     r3df_scan_curve_arm(curve, &e, h);
     return curve;
 }

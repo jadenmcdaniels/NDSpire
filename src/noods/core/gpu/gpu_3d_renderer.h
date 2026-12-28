@@ -93,7 +93,7 @@ public:
         bumpFrameGen();
     }
     // tests/suites/r3d (extern "C" wrappers r3d_test_* at the end of gpu_3d_renderer.cpp)
-    friend struct V2DPaletteTest;
+    friend struct V2DPaletteTest; friend struct R3dxVram; // (r3dx_vram.cpp)
     friend void r3d_test_reset(void *h);
     friend void r3d_test_write_clear(void *h, int which, uint32_t value);
     static int testFrame(Gpu3DRenderer *a, Gpu3DRenderer *b, char *msg, int msgLen);

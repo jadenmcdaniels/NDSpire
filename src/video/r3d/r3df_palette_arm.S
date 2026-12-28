@@ -672,6 +672,7 @@ r3df_pal_q:
     @ rounded up, with twelve fraction bits (ceil_step). r1 the pixels, r4
     @ the span, r5 its width, two or more.
     .section .palext,"ax",%progbits
+.Lpalext:
     .balign 4
 .Lglinear:
     add     ip, sp, #L_Q
@@ -1423,8 +1424,9 @@ r3df_pal_flip_arm:
     add     sp, sp, #TF_FRAME
     pop     {r4-r11, pc}
     .size r3df_pal_flip_arm, . - r3df_pal_flip_arm
+    .org    .Lpalext + 2676         @ (what these had before EXP-0118: the code behind keeps its place; more goes to .palextx)
 
-    @ The packed scan's set-up (r3df_sides.c): r2 rows (1..SIDE_ROWS, all of
+    @ The packed scan's set-up (r3dx_sides.c): r2 rows (1..SIDE_ROWS, all of
     @ one edge) of the left (r3 = 0) or the right side (1) into the records
     @ at r1. A record is a row's:
     @   +0 left, +8 right:   first | last << 16, Z | (vertical edge) << 31
@@ -1437,7 +1439,7 @@ r3df_pal_flip_arm:
     .equ SR_N, 36
     .equ SR_OUT1, 40
     .equ SR_FRAME, 44
-    .section .palext,"ax",%progbits
+    .section .palextx,"ax",%progbits
     .global r3df_side_rows_arm
     .type r3df_side_rows_arm, %function
     .balign 32

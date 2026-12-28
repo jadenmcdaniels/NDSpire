@@ -1,4 +1,4 @@
-/* r3df_bands.c (EXP-0118): parts of the frame driver (r3df_raster.c r3df_frame, r3df_frame_setup) that are not in the
+/* r3dx_bands.c (EXP-0118): parts of the frame driver (r3df_raster.c r3df_frame, r3df_frame_setup) that are not in the
  * profiled module: a change of its control flow or of a function's line would cost the module its profile
  * (docs/ROADMAP.md). Once a frame or once a band, out of line in .palext. */
 #include <stddef.h>
@@ -28,9 +28,6 @@
 _Static_assert(sizeof(void *) != 4 || (offsetof(struct r3df_solid, fb) == 4 && offsetof(struct r3df_solid, clear0) == 8),
     "r3df_cov_arm's offsets");
 uint32_t r3df_dframe, r3df_dcov;
-struct r3df_solid r3df_solid;
-struct r3df_edges r3df_edges;
-r3d_ctx r3df_noedge;
 _Static_assert(offsetof(struct r3df_edges, m) == 4, "r3df_w3_arm.S");
 /* Where the line ring starts: a pixel's depth word is written, then its colour word, in a direct frame the output's. The
  * SDRAM has four banks of 2 KB rows, and a word in another row of the bank of the word before waits for it: 25 cycles
@@ -40,6 +37,10 @@ _Static_assert(offsetof(struct r3df_edges, m) == 4, "r3df_w3_arm.S");
  * 2 KB past the output's first row no depth or attribute word is ever in the bank of its colour word. (In order, 3,104
  * bytes a line, a quarter of the pixels were, wherever the two lay: 2 ms a frame on mkds) */
 static const uint32_t *ringFor;
+void *r3df_ringp = r3df_ringmem;
+/* v35_capture.inc's tables, 7 x 1 KB: here because the ring's slack is as large, and r3df_raster.c's data keeps its size */
+uint32_t r3df_ovl_lut[7][256];
+_Static_assert(sizeof r3df_ovl_lut == R3DF_RING_SLACK, "r3df_raster.c's .bss");
 BD_FN static void ring_place(const uint32_t *fb) {
     ringFor = fb;
     const uint32_t at = (uint32_t)((uintptr_t)r3df_ringmem - (uintptr_t)fb) & 8191;
@@ -81,8 +82,8 @@ void r3df_fog_line_ref(const r3d_ctx *c, int line, int x0, int x1); /* r3df_rast
 #if defined(__arm__)
 struct r3df_fogk { uint32_t ra, gb; int32_t off; uint32_t k; const uint8_t *tbl; };
 _Static_assert(sizeof(struct r3df_fogk) == 20 && offsetof(struct r3df_fogk, off) == 8 && offsetof(struct r3df_fogk, tbl) == 16, "r3df_fog_line_arm");
-uint32_t r3df_fog_line_arm(const int32_t *dp, intptr_t co, int n, const struct r3df_fogk *f); /* r3df_spl_arm.S */
-extern intptr_t r3df_coLine[193]; /* r3df_raster.c */
+uint32_t r3df_fog_line_arm(const int32_t *dp, intptr_t co, int n, const struct r3df_fogk *f); /* r3dx_spl_arm.S */
+extern intptr_t r3df_coLine[192]; /* r3df_raster.c */
 #endif
 BD_FN void r3df_fog_row(const r3d_ctx *c, int line, int x0, int x1) {
     if (!(r3df_solid.fog >> (line >> 3) & 1)) { r3df_dcov = r3df_solid.cov; return; }
@@ -103,7 +104,6 @@ BD_FN void r3df_fog_row(const r3d_ctx *c, int line, int x0, int x1) {
 
 /* r3df_int.h. In place: range k ends at a line >= 2k - 1, so r[2k + 1] is written after r[0 .. 2k - 1] were read and,
  * with the counts one entry behind (c), never before r[2k] and r[2k + 1] were */
-int32_t r3df_polylines;
 BD_FN int r3df_setup_pass_end(int16_t r[194]) {
     int n = 0, in = 0, top = 0;
     int32_t sum = 0;

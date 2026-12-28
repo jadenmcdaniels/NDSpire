@@ -1,4 +1,4 @@
-/* r3df_setup.c (EXP-0118): the frame's polygon list in one pass.
+/* r3dx_setup.c (EXP-0118): the frame's polygon list in one pass.
  *
  * r3df_frame_setup (r3df_raster.c) reads every polygon twice: its line range and colour from the vertices, then its
  * texture and class. A polygon is 36 bytes of the geometry engine's and 40 of the renderer's; after a thousand others both
@@ -65,7 +65,8 @@ static int outside(const r3d_poly *p, const r3d_vertex *v) {
     return (!p->repeatS && (s0 | s1) < 0) || (!p->repeatT && (t0 | t1) < 0);
 }
 
-/* the pass over the list: r3df_setup_loop_arm (r3df_w3_set_arm.S), which knows the offsets below, or setup_loop */
+int16_t r3df_linerun[194]; /* (r3df_setup_pass_end) */
+/* the pass over the list: r3df_setup_loop_arm (r3dx_w3_set_arm.S), which knows the offsets below, or setup_loop */
 struct setup_state {
     const r3d_poly *polys; const r3d_vertex *verts;
     uint16_t *transEnd, *active; r3df_poly *out;     /* the next one's place in each */
@@ -154,7 +155,7 @@ SU_FN int r3df_frame_setup_1p(const r3d_ctx *c, int count, int resetAt) {
     }
     r3df_highlight = d3 & R3DF_BIT(1);
     uint16_t *const active = r3df_active_ref, *const bandCount = r3df_bandcount_ref;
-    int16_t *const lineRun = r3df_linerun_ref;
+    int16_t *const lineRun = r3df_linerun;
     uint32_t why0[8];
     memcpy(why0, r3df_st.specialWhy, sizeof why0);
     memset(bandCount, 0, 49 * sizeof *bandCount);

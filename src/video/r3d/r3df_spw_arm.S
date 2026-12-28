@@ -466,7 +466,7 @@ r3df_spw\w16\()_loops:               @ [opaque texture][dlsh / 4]
     SPWENTRY r3df_spw_white8_arm, 0, r3df_k_white_8w
     SPWENTRY r3df_spw_white16_arm, 1, r3df_k_white_16w
 
-    .section .palext,"ax",%progbits
+    .section .palextx,"ax",%progbits
     .global r3df_spwc_loops
     .balign 4
 r3df_spwc_loops:                    @ [16-bit indices][opaque texture][dlsh / 4]

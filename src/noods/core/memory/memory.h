@@ -22,7 +22,7 @@
 #include <cstdint>
 #include "../defines.h"
 #include "../../../video/geom/geom_g3probe.h"
-extern "C" uint32_t nds_vram_gen[9]; // VRAMCNT_A-I: writes that changed the bank's mapping (r3df_texgen.c)
+#include "../../../video/r3d/r3dx_vram.h"
 class Core;
 #ifdef NDS_CPU_BLOCK
 // nds4nspire M3a block interpreter hooks (src/core/cpu/interp_glue.cpp): a store into a host page that holds decoded

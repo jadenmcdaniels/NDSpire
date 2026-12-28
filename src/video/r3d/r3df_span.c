@@ -410,7 +410,7 @@ R3DF_INLINE void k2_body(r3df_kspan *k, const uint32_t F) {
 #if defined(__arm__)
     /* the ARM passes where there is one (r3df_arm.S), else the C ones */
     k2item *end = 0;
-    if (r3df_use_asm && (F & R3DF_KF_PERSP) && (k->dsh | 4) == 12) { /* (12 with dlsh 0 only: r3df_p1_w0_arm) */
+    if (r3df_use_asm && (F & R3DF_KF_PERSP) && k->dsk == 8) { /* (dsh 8 or 12; 12 with dlsh 0 only: r3df_p1_w0_arm) */
         if (F & R3DF_KF_WBUF) {
             if (k->dlsh == 0) end = r3df_p1_w0_arm(k, r3df_k2list);
             else if (k->dlsh == 4) end = r3df_p1_w4_arm(k, r3df_k2list);
@@ -628,7 +628,7 @@ KT(transnd, F_TRANS_ND)
 #define KROW(pre, c) { { { pre##c##_8l, pre##c##_8l_f }, { pre##c##_8p, pre##c##_8p_f }, { pre##c##_8w, pre##c##_8w_f } }, \
                        { { pre##c##_16l, pre##c##_16l_f }, { pre##c##_16p, pre##c##_16p_f }, { pre##c##_16w, pre##c##_16w_f } } }
 /* the white class's W spans without flip: one pass where spw_ok holds (dec11 wpass); names: r3df_int.h.
- * r3df_ktab's flip column (KROWU, KROWW) is r3df_unflip.c's: perspective spans that cross no texture edge go to the plain
+ * r3df_ktab's flip column (KROWU, KROWW) is r3dx_unflip.c's: perspective spans that cross no texture edge go to the plain
  * kernels (EXP-0118), the others to the flip kernels above. (Keep the functions here on their lines: the profile) */
 #if !defined(__arm__)
 
@@ -647,7 +647,7 @@ const uint32_t r3df_ktab_flags[R3DF_KB_COUNT] = { F_WHITE, F_MOD, F_GOUR, F_TRAN
 
 void r3df_k_flat_c(r3df_kspan *k) { kern_body(k, 0); }
 void r3df_k_mask_c(r3df_kspan *k) { kern_body(k, R3DF_KF_MASK); }
-void r3df_k_shadow_c(r3df_kspan *k) { kern_body(k, R3DF_KF_SHADOW | R3DF_KF_BLEND); }
+void r3df_k_shadow_c(r3df_kspan *k) { R3DF_ROOM(160, k); kern_body(k, R3DF_KF_SHADOW | R3DF_KF_BLEND); }
 /* perspective spans of the untextured classes: W depth from the factor; W-buffered only (Z-buffered polygons use
  * the generic kernel there) */
 void r3df_k_flat_pw_c(r3df_kspan *k) { kern_body(k, R3DF_KF_PERSP | R3DF_KF_WBUF); }
@@ -699,7 +699,7 @@ static void shadow_pass2(r3df_kspan *k, int cnt) {
 #endif
 void r3df_k_shadow_pw_c(r3df_kspan *k) {
 #if defined(__arm__)
-    if (r3df_use_asm && (k->dsh | 4) == 12 && (k->dlsh == 0 || k->dlsh == 4 || k->dlsh == 8)) {
+    if (r3df_use_asm && k->dsk == 8 && (k->dlsh == 0 || k->dlsh == 4 || k->dlsh == 8)) {
         k2item *end = k->dlsh == 0 ? r3df_p1_w0_arm(k, r3df_k2list) : k->dlsh == 4 ? r3df_p1_w4_arm(k, r3df_k2list) : r3df_p1_w8_arm(k, r3df_k2list);
         int cnt = (int)(end - r3df_k2list);
         if (cnt) shadow_pass2(k, cnt);

@@ -1,4 +1,4 @@
-@ r3df_spl_arm.S (EXP-0118): the perspective W-buffered spans of the textured classes that are not white, ARMv5TE, ARM
+@ r3dx_spl_arm.S (EXP-0118): the perspective W-buffered spans of the textured classes that are not white, ARMv5TE, ARM
 @ state, aligned accesses only. The two-pass kernels (r3df_span.c k2_body) went over such a span three times: the factor
 @ and the depth test into a list of {u, p, d} (r3df_p1_w<ws>_arm), the texels into the list (r3df_p2a_*), the colours
 @ (r3df_p2b_*). Here the first two are one loop, with S, T and the depth stepped along the factor as in r3df_spw_arm.S,
@@ -246,7 +246,7 @@
     SPLSETUP 1
 
     @ the entry: the checks, then the set-up with the loop of the depth shift; after the loop the colours (r3df_p2b_*)
-    @ and, where the span has edge pixels, their attribute (r3df_vcol.c)
+    @ and, where the span has edge pixels, their attribute (r3dx_vcol.c)
     .macro SPLENTRY name, w16, tr, p2b, edges, fallback
     .global \name
     .type \name, %function

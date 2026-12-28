@@ -130,12 +130,15 @@ typedef struct __attribute__((may_alias)) {
 /* r3df_raster.c's (static there, as its profile knows them) */
 int r3df_scan_edge_ref(scan_edge *e, const r3d_poly *a, int n);
 int r3df_scan_sides_ref(scan_span *sp, const r3df_poly *p, int single);
-int r3df_scan_sides_fast(scan_span *sp, const r3df_poly *p, int single, const uint32_t *rcp32); /* r3df_sides.c */
-#define SCAN_SIDES(sp, p, single) r3df_scan_sides_fast(sp, p, single, rcp32)
-const scan_curve *r3df_scan_profile_fast(scan_curve_key *curves, uint32_t **cursor, uint32_t *end, const r3d_vertex *l,
-    const r3d_vertex *b, int w0, int w1, uint32_t h_isolated, const uint32_t *rcp32);
-#define SCAN_PROFILE(m, cursor, end, l, b, w0, w1, h, isolated) \
-    r3df_scan_profile_fast((m)->curves, cursor, end, l, b, w0, w1, (uint32_t)(h) << 1 | ((isolated) != 0), rcp32)
+/* r3dx_sides.c (the arguments r3df_scan.h's functions get there: the callers keep their size) */
+int r3df_scan_sides_fast(scan_span *sp, const r3df_poly *p, int single);
+#define SCAN_SIDES(sp, p, single) r3df_scan_sides_fast(sp, p, single)
+const scan_curve *r3df_scan_profile_fast(uint32_t **cursor, uint32_t *end, const r3d_vertex *l, const r3d_vertex *b, int w0,
+    int w1, int h, int isolated);
+#define SCAN_PROFILE(m, cursor, end, l, b, w0, w1, h, isolated) r3df_scan_profile_fast(cursor, end, l, b, w0, w1, h, isolated)
+extern uint32_t r3df_rcp32_ref[513]; /* 0xFFFFFFFF / d */
+#define SCAN_CURVES ((scan_curve_key *)(void *)(r3df_ringmem + SCAN_CURVES_AT)) /* the frame's scan_mem.curves */
+#define SCAN_CURVES_AT 29232
 #else
 #define SCAN_PROFILE(m, cursor, end, l, b, w0, w1, h, isolated) r3df_scan_profile(m, cursor, end, l, b, w0, w1, h, isolated)
 #define SCAN_SIDES(sp, p, single) r3df_scan_sides(sp, p, single)

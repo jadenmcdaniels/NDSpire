@@ -82,7 +82,7 @@
     .equ PF_CLIP, 0x10000
     .equ PF_SPW, 0x20000
     .equ PF_FAR, 0x200000           @ the clear plane is behind everything (R3DF_CUT_FAR)
-    .equ PF_LAZY, 0x800000          @ rows are cleared as the drawn range grows (R3DF_CUT_LAZY, r3df_rows.c)
+    .equ PF_LAZY, 0x800000          @ rows are cleared as the drawn range grows (R3DF_CUT_LAZY, r3dx_rows.c)
     .equ PF_FULL, 0x2000000         @ the polygon's loop over the clear plane writes every pixel
     .equ PF_OVER, 0x1000000         @ PF_FAR, and the kernel is the white one of mirrored textures: it wants K_OVER
     .equ PF_SOLID, 0x400000         @ record where the line is opaque (R3DF_CUT_SOLID)
@@ -944,7 +944,7 @@ r3df_w3_lines_arm:
     .size r3df_w3_lines_arm, .-r3df_w3_lines_arm
 
     @ the units of a wide span (r11): without those between its edges, except on the polygon's first and last lines
-    .section .palext,"ax",%progbits
+    .section .palextx,"ax",%progbits
     .macro  EDGEWIDE done, m, a, b, t
     ldr     \a, [r4, #W3_TOP]
     ldr     \b, [r4, #W3_BOTM1]
@@ -989,7 +989,7 @@ r3df_w3_lines_arm:
 89: .word   r3df_edges + 4
 
     @ the line ring's end: 64 blocks of 3,104 bytes back; a direct frame's colour rows go on, their offset with them
-    .section .palext,"ax",%progbits
+    .section .palextx,"ax",%progbits
 .Lw3wrap:
     ldr     r1, [sp, #F_DCO]
     sub     r8, r8, #0x30000
@@ -1003,7 +1003,7 @@ r3df_w3_lines_arm:
 
     @ (R3DF_CUT_LAZY) the pixels the range takes in are cleared: from the old one to the span and the span's own ones
     @ outside it, but not those of a span wholly outside it whose loop writes them all (PF_FULL)
-    .section .palext,"ax",%progbits
+    .section .palextx,"ax",%progbits
     .balign 32
 .Lrows:
     push    {r0-r3, r5, r11, r12, lr}
@@ -1076,7 +1076,7 @@ r3df_w3_lines_arm:
 @ was there: up to 8 of them, else and for shadows the line is C's. (EXP-0118: 167 lines a frame on nsmb-map, 84 on
 @ sm64ds, 2,300 cycles each)
 @ in .Lspan's registers: r0 the span's end, r1 its first pixel, r9 x1, lr the end of what is on the screen, r3 the width
-    .section .palext,"ax",%progbits
+    .section .palextx,"ax",%progbits
     .balign 32
 .Lclipped:
     ldr     r5, 87f
@@ -1155,7 +1155,7 @@ r3df_w3_clip_arm:
 @ at its start is taken off. (EXP-0118: a hidden pixel costs the loop 28 cycles; of its 11,500 a frame on zeldaph this
 @ takes 4,600, of 12,300 on nsmb-map 2,500: the others are nearer than their own pixel only, not than the span's nearest.)
 @ r12 the smaller W, r11 dlsh; r0 pixels, r1 the first, r2 k0; r5 r6 r8 r11 r12 go
-    .section .palext,"ax",%progbits
+    .section .palextx,"ax",%progbits
     .balign 32
 .Lwtrim:
     push    {r7, r9}

@@ -249,15 +249,17 @@
     *(.text.r3df_tex_reset_happened)
     *(.text.r3df_p2b_white_arm)
     *(.text.r3df_p1_w0_arm)
-    *(.text.r3df_p1_w4_arm)
     *(.text.r3df_p2a_o16_arm)
+    *(.text.r3df_p2a_o8f_arm)
     *(.text.g2d_row565_arm)
     *(.text.r3df_scan_slow)
     *(.text.r3df_fill_words_arm)
     *(.text.r3df_scan_band_arm)
+    /* EXP-0118: a rasteriser function that grew went into the room of ones that shrank or left. What is not the
+     * rasteriser's lies where it did, by these pins (none skips a page: MAX) */
     *(.text.r3df_p1_w8_arm)
-    *(.text.r3df_p2a_o8f_arm)
-    *(.text.r3df_copy_cov_arm)
+    *(.text.r3df_p1_w4_arm)
+    . = MAX(., ALIGN(0x1000) - 0x8c8);
     *(.text._ZN5Gpu3D11texCoordCmdEj)
     *(.text.r3df_scan_finish)
     *(.text.r3df_p2b_mod_arm)
@@ -266,24 +268,29 @@
     *(.text.r3df_w3_band_arm)
     *(.text.r3df_w2_step_init)
     *(.text.r3df_w3_side_make_w)
+    *(.text.r3df_copy_cov_arm)
     . = ALIGN(0x1000) - 0x1000 + 0x5ac >= . ? ALIGN(0x1000) - 0x1000 + 0x5ac : ALIGN(0x1000) + 0x5ac;
     *(.text._ZN5Gpu3D14lightVectorCmdEj)
     *(.text.r3df_scan_opaque)
     *(.text.r3df_udiv)
     *(.text.r3df_p2a_t8f_arm)
-    *(.text.r3df_build_mod_lut)
+    *(.text.r3df_p2a_o8_arm)
+    *(.text.r3df_copy_band)
+    . = MAX(., ALIGN(0x1000) - 0x418);
     *(.text.r3df_scan_edge)
     *(.text.r3df_scan_level)
     *(.text.r3df_frame_setup)
-    *(.text.r3df_p2a_o8_arm)
     *(.text.r3df_palette_band_arm)
-    *(.text.r3df_classify.isra.0)
+    *(.text.r3df_classify)
     *(.text.r3df_source_hash)
-    *(.text.r3df_scan_profile.constprop.0)
+    *(.text.r3df_prep_band)
+    . = MAX(., ALIGN(0x1000) - 0xaa8);
     *(.text.memcmp)
     *(.text._ZN6Memory12onVideoWriteEbj)
     *(.text.r3df_p2b_trans_arm)
+    . = MAX(., ALIGN(0x1000) - 0x640);
     *(.text.r3df_p2a_o16f_arm)
+    . = MAX(., ALIGN(0x1000) - 0x528);
     *(.text.r3df_scan_sides)
     *(.text.r3df_tex_frame_begin)
     *(.text.r3df_scan_quad)
@@ -314,7 +321,8 @@
     *(.text.geom_skim_stream)
     *(.text._ZN5Gpu3D9skimEnterEv.part.0)
     *(.text.r3df_finish_line)
-    *(.text.r3df_out_drawn.isra.0)
+    *(.text.r3df_w2_mask)
+    . = MAX(., ALIGN(0x1000) - 0x850);
     *(.text._ZN3Gpu14batchIdleLinesEjjRj)
     *(.text._ZN10EventQueue6removeE9SchedTask.isra.0)
     *(.text._ZN6Memory13writeFallbackIjEEvbjT_)
@@ -322,10 +330,12 @@
     *(.text._Z16blk_on_vram_slotP4Coreijj)
     *(.text.interp_tlb_clear)
     *(.text._ZN11Interpreter11getOpcode16Ev)
-    *(.text.r3df_prep_band)
+    *(.text.r3df_out_drawn.isra.0)
     *(.text.r3df_scan_general)
     *(.text._localeconv_r)
+    . = MAX(., ALIGN(0x1000) - 0x630);
     *(.text.r3df_tex_get)
+    . = MAX(., ALIGN(0x1000) - 0xde4);
     *(.text.codes)
     *(.text._ZN10EventQueue12insertSortedERK10SchedEvent)
     *(.text.__sfvwrite_r)
@@ -382,7 +392,7 @@
     *(.text.an_decode_thumb)
     *(.text.thumb_class)
     *(.text.thumb_to_arm)
-    *(.text.r3df_w2_mask)
+    . = MAX(., ALIGN(0x1000) - 0x980);
     *(.text.jit_heat_end)
     *(.text.jit_kill_copy)
     *(.text.emit_addi.constprop.0)
@@ -468,7 +478,9 @@
     *(.text.emit_bx)
     *(.text.emit_indirect)
     *(.text._ZN5Gpu3D13writeMtxScaleEjj)
-    *(.text.r3df_w3_line_c)
+    *(.text.r3df_scan_profile)
+    *(.text.r3df_finish_direct)
+    . = . + 0x9c4;   /* EXP-0118: r3df_w3_line_c was here (.palextx now) */
     *(.text.g2d_f_ext565)
     *(.text._ZN5Gpu3D15runCommandsSkipEv)
     *(.text.cond_close.part.0)
@@ -615,6 +627,7 @@
     *(.text.__wrap_localtime)
     /* Keep the shadow fallback here, then group indexed finish and setup on a cache way boundary. */
     *(.text.r3df_k_shadow_pw_c)
+    . = MAX(., ALIGN(0x1000) - 0xac0);
     *(.text.interp_scan_block .text.jit_head .text.jit_head.*)   /* EXP-0102: in the room before the next boundary */
     . = ALIGN(0x1000);
     *(.text.r3df_pal_uniform_arm)

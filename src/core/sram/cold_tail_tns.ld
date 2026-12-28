@@ -3,13 +3,13 @@
        objects (Makefile SND_COLD_SRCS) by the script's own rules in its order, then the cold objects, padded to whole
        4 KB pages (text, and read-only plus initialised data); their bss last in .bss. Makefile appends this file to
        hot_sections.ld into build/gen/hot_sections_tns.ld. */
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.text)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(.text)
     KEEP(*(.text.crtn))
     KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))
     KEEP(*(.init_array))
     KEEP(*(.fini_array))
     KEEP(*(SORT_BY_INIT_PRIORITY(REVERSE(.fini_array.*))))
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.text.*)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(.text.*)
     /* perf/layout: the cold block, and so .rodata, .data and .bss after it, starts at a fixed offset in its 4 KB page
        whatever the code before it weighs (0x26c: master 6e0b3bf's own offset in this link), so that a change of
        code layout does not move the data's cache sets with it (DEVNOTES "Code layout", perf/layout) */
@@ -54,22 +54,28 @@
     nds_cold_end = .;
     /* EXP-0115: .palext (24 KB since W1.2's C++ fallbacks) is past the block's spare room: whole pages after it, as in
        cold_tail_arm.ld, so that the block keeps its fixed 60 KB (tools/calib/pgo.py checks it) */
-    *(.palext)
+    EXCLUDE_FILE(*r3dx_*.o) *(.palext)
     *(.coldend)   /* EXP-0117: the NitroSDK templates (src/core/jit/jit_tpl_arm.S) */
+    /* EXP-0118: the rasteriser's new code, behind all that main had: .palextx, and r3dx_* (Makefile R3DX_SRCS), whose data
+     * is last in .rodata, .data and .bss too */
+    *(.palextx)
+    *r3dx_*.o(.palext .text .text.*)
     . = nds_cold_end + ((. - nds_cold_end + 0xFFF) & ~0xFFF);
 }
 .data : {
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.rodata*)
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o *geom_arm.o) *(.data*)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(.rodata*)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *geom_arm.o) *(.data*)
     *geom_arm.o(.data*)
     nds_cold_ro_begin = .;
     *snd_drv.o(.rodata* .data*) *snd_hle.o(.rodata* .data*) *snd_shadow.o(.rodata* .data*)
+    *r3dx_*.o(.rodata* .data*)
     . = nds_cold_ro_begin + ((. - nds_cold_ro_begin + 0xFFF) & ~0xFFF);
 }
 .bss : {
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.bss*)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(.bss*)
     nds_cold_bss_begin = .;
     *snd_drv.o(.bss*)
     *snd_hle.o(.bss*) *snd_shadow.o(.bss*)
+    *r3dx_*.o(.bss*)
     . = nds_cold_bss_begin + ((. - nds_cold_bss_begin + 0xFFF) & ~0xFFF);
 }

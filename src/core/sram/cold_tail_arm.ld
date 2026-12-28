@@ -6,11 +6,11 @@
        everything after it keeps its offset in a page (the caches' sets). Their read-only data comes last in .rodata
        (padded the same way), their data and bss last in .data and .bss. Cold objects have no unwind tables
        (Makefile): .ARM.exidx is the base's. */
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.text.unlikely .text.*_unlikely .text.unlikely.*)
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.text.exit .text.exit.*)
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.text.startup .text.startup.*)
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.text.hot .text.hot.*)
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.text .stub .text.* .gnu.linkonce.t.*)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(.text.unlikely .text.*_unlikely .text.unlikely.*)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(.text.exit .text.exit.*)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(.text.startup .text.startup.*)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(.text.hot .text.hot.*)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(.text .stub .text.* .gnu.linkonce.t.*)
     *(.glue_7t) *(.glue_7) *(.vfp11_veneer) *(.v4_bx)
     /* perf/layout: the cold block, and so .rodata, .data and .bss after it, starts at a fixed offset in its 4 KB page
        whatever the code before it weighs (0x664: master 6e0b3bf's own offset in this link), so that a change of
@@ -63,31 +63,41 @@
     /* EXP-0102: scan_join.h NDS_COLD_FN. The calculator's link and arm-pgo's (mk/arm-pgo.mk) have it in the block's
      * spare room, so that nothing else moves; without the profile the block is too full for it */
     *(.jitcold)
-    *(.palext)
+    EXCLUDE_FILE(*r3dx_*.o) *(.palext)
     /* EXP-0117: the NitroSDK templates (src/core/jit/jit_tpl_arm.S). Three pages, though two would do: where the heap
      * begins decides which of its pages share a set of the TLB. Two pages on, some hot ones of cvdos do, and it loses
      * 0.4 ms, as main does with two pages of nothing. Only here: on the calculator the heap is where the OS puts it */
     nds_tpl_begin = .;
     *(.coldend)
     . = MAX(., nds_tpl_begin + 0x2800);
-    . = nds_cold_end + ((. - nds_cold_end + 0xFFF) & ~0xFFF);
+    /* EXP-0118: the rasteriser's new code, behind all that main had: .palextx, and r3dx_* (Makefile R3DX_SRCS), whose data
+     * is last in .rodata, .data and .bss too */
+    *(.palextx)
+    *r3dx_*.o(.palext .text .text.*)
+    /* EXP-0118: .palext grew by ten pages. .rodata, .data, .bss and the heap move on by 32 pages at a time: the TLB has 32
+     * sets, so every page behind keeps its set (ten pages on, acww and mkds-boot lose 0.4 ms at equal instructions).
+     * Only here, as above */
+    . = nds_cold_end + 0x9000 + ((MAX(., nds_cold_end + 0x9000) - nds_cold_end - 0x9000 + 0x1FFFF) & ~0x1FFFF);
 }
 .rodata : {
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.rodata .rodata.* .gnu.linkonce.r.*)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(.rodata .rodata.* .gnu.linkonce.r.*)
     nds_cold_ro_begin = .;
     *snd_drv.o(.rodata .rodata.*) *snd_hle.o(.rodata .rodata.*) *snd_shadow.o(.rodata .rodata.*)
+    *r3dx_*.o(.rodata .rodata.*)
     . = nds_cold_ro_begin + ((. - nds_cold_ro_begin + 0xFFF) & ~0xFFF);
 }
 .data : {
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o *geom_arm.o) *(.data .data.* .gnu.linkonce.d.*)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *geom_arm.o) *(.data .data.* .gnu.linkonce.d.*)
     *geom_arm.o(.data .data.*)
     *snd_drv.o(.data .data.*) *snd_hle.o(.data .data.*) *snd_shadow.o(.data .data.*)
+    *r3dx_*.o(.data .data.*)
 }
 .bss : {
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.bss .bss.* .gnu.linkonce.b.*)
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(COMMON)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(.bss .bss.* .gnu.linkonce.b.*)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(COMMON)
     nds_cold_bss_begin = .;
     *snd_drv.o(.bss .bss.* COMMON)
     *snd_hle.o(.bss .bss.* COMMON) *snd_shadow.o(.bss .bss.* COMMON)
+    *r3dx_*.o(.bss .bss.* COMMON)
     . = nds_cold_bss_begin + ((. - nds_cold_bss_begin + 0xFFF) & ~0xFFF);
 }

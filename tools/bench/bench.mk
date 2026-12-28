@@ -11,7 +11,7 @@ $(BUILD)/bench/g2d_bench.elf: tools/bench/g2d_bench.c $(wildcard src/video/*.c s
 	    $(wildcard src/video/*.c src/video/*.S) $(TEST_SHIMS) $(ARM_LDFLAGS) -o $@
 # tools/r3dbench: the 3D rasteriser on dumped frames (DEVNOTES "3D rasteriser (r3d)")
 R3D_BENCH_DEFS ?=
-R3D_BENCH_SRCS := tools/r3dbench/r3dbench.c $(sort $(wildcard src/video/r3d/r3d_*.c src/video/r3d/r3df_*.c src/video/r3d/r3df_*.S))
+R3D_BENCH_SRCS := tools/r3dbench/r3dbench.c $(sort $(wildcard src/video/r3d/r3d_*.c src/video/r3d/r3df_*.c src/video/r3d/r3dx_*.c src/video/r3d/r3df_*.S src/video/r3d/r3dx_*.S))
 $(BUILD)/r3dbench/r3dbench.elf: $(R3D_BENCH_SRCS) $(wildcard src/video/r3d/*.h) $(SHIMS)
 	@mkdir -p $(dir $@)
 	$(ARM_CC) $(ARM_CFLAGS) $(R3D_BENCH_DEFS) -g -std=gnu11 -Wall -Wno-unused-parameter -Isrc/video/r3d $(R3D_BENCH_SRCS) $(SHIMS) $(ARM_LDFLAGS) -o $@

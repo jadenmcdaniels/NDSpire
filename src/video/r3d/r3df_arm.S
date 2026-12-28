@@ -73,7 +73,7 @@
     .section .text.\name,"ax",%progbits
     .global \name
     .else
-    .section .palext,"ax",%progbits
+    .section .palextx,"ax",%progbits
     .endif
     .type \name, %function
     .balign 32
@@ -186,7 +186,7 @@
 @ stays); with none left, P1W's return. Only where nobody reads the span's end state (R3DF_KF_NOEND). The span's nearest
 @ depth (r12) is at one of its ends, as 0 <= q <= 256.
 @ The factor of pixel k0 of a span is 256 w0 k0 / den, so both numerators here are multiples of 256, and w0 k0 <= den.
-    .section .palext,"ax",%progbits
+    .section .palextx,"ax",%progbits
     .global r3df_p1_trim_arm
     .type r3df_p1_trim_arm, %function
     .balign 32
@@ -1027,9 +1027,9 @@ r3df_edge_mark_arm:
 @ void r3df_edge_units_arm(const uint32_t *at, intptr_t dU, intptr_t dD, const uint32_t *edge6, uint32_t m, intptr_t fbOff)
 @ (EXP-0118) The same marks, of a line's units of 8 pixels in m (bit x >> 3) alone: a cache line of attribute words each,
 @ and the others are never read. dU, dD: from at to the attribute words of the lines above and below, less 4. (Pixels 0
-@ and 255 have a neighbour outside the line: r3df_rows.c does them and takes their bit 14 off first.)
+@ and 255 have a neighbour outside the line: r3dx_rows.c does them and takes their bit 14 off first.)
 @ r0 the unit's end, r1 dU, r2 dD, r3 edge6, r10 m, r11 fbOff - 4, r9 the next pixel, r8 at
-    .section .palext,"ax",%progbits
+    .section .palextx,"ax",%progbits
     .global r3df_edge_units_arm
     .type r3df_edge_units_arm, %function
     .balign 32
@@ -1211,7 +1211,7 @@ r3df_copy_cov_arm:
 @ answer) without a copy: r3df_dcov when that is known; 1 for less than a line over a clear plane of alpha 0; 3 for a
 @ line the walker proved opaque, and else the words it did not prove are read (r3df_solid). Out of line: the copy's code
 @ stays put
-    .section .palext,"ax",%progbits
+    .section .palextx,"ax",%progbits
     .global r3df_cov_arm
     .type r3df_cov_arm, %function
     .balign 32
@@ -1551,6 +1551,7 @@ r3df_cov_arm:
     P2A r3df_p2a_t16_arm, 1, 1
     P2AF r3df_p2a_t8f_arm, 0, 1
     P2AF r3df_p2a_t16f_arm, 1, 1
+    .space  68                      @ (EXP-0118: what the two unlisted loops, this one and transnd, lost: the code behind keeps its place)
 
 @ void r3df_p2b_white_arm(const r3df_kspan *k, const k2item *it, int count): items {u, p, texel}
     .section .text.r3df_p2b_white_arm,"ax",%progbits
@@ -1697,7 +1698,7 @@ r3df_p2b_gour_arm:
 @ interpolation c, then t (c + 1) + c in two multiplications, red and blue in their places in one word (12-bit products
 @ at bits 0 and 12), green in the other. Entered from r3df_p2b_gour_arm, with its frame.
 @ r0 item, r1 attrI, r2 C, r9 dC, r3 0x3F03F, r8 co, r10 0xFC0FC0, r11 bit 26 | alpha 63, r4 u / c, r5 p, r6 texel, r7 / r12
-    .section .palext,"ax",%progbits
+    .section .palextx,"ax",%progbits
     .type r3df_p2b_grey, %function
     .balign 32
 r3df_p2b_grey:
@@ -1878,9 +1879,10 @@ r3df_p2b_grey:
 
     P2BTRANS r3df_p2b_trans_arm, 0
     P2BTRANS r3df_p2b_transnd_arm, 1
+    .space  296                     @ (as r3df_p2a_t16f_arm)
 
 @ ---------------------------------------------------------------------------------------------------------------
-@ The vertex colours of the classes without a pass of their own (r3df_vcol.c, EXP-0118): the texel of every item
+@ The vertex colours of the classes without a pass of their own (r3dx_vcol.c, EXP-0118): the texel of every item
 @ {texel, p, d} is replaced by the pixel's colour, which r3df_p2b_trans[nd]_arm then writes or blends.
 @ void r3df_vc_u_arm(const k2item *it, int count, int32_t *us): the items' u kept for them (count > 0)
 @ void r3df_vc_<gour|toon>_arm(const r3df_kspan *k, k2item *it, int count, const int32_t *us)
@@ -1888,7 +1890,7 @@ r3df_p2b_grey:
 @   toon: by the toon table's colour for the red (R + dR u) >> 15, >> 1
 @   the alpha both by the polygon's: (ta (ca + 1) + ca) >> 6
 @ r0 item, r1 end, r2 R, r3 dR, r4 texel, r5 u, r6 / r7 / lr scratch, r8 G, r9 dG, r10 B, r11 dB, r12 us; [sp] ca + 1
-    .section .palext,"ax",%progbits
+    .section .palextx,"ax",%progbits
     .global r3df_vc_u_arm
     .type r3df_vc_u_arm, %function
     .balign 32

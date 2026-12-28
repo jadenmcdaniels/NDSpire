@@ -1,4 +1,4 @@
-@ r3df_w3_set_arm.S: the general stepping walker's polygon set-up (EXP-0118): the vertex walk, the sides and the segment
+@ r3dx_w3_set_arm.S: the general stepping walker's polygon set-up (EXP-0118): the vertex walk, the sides and the segment
 @ loop around r3df_w3_lines_arm. ARMv5TE, ARM state, aligned accesses only. C reference: w3_run (W3H_ASM) and
 @ w3_side_body in r3df_walk3.h; offsets: the static assert at the end of r3df_raster.c.
 @
@@ -717,7 +717,7 @@ r3df_w3_poly_arm:
     .equ KS_TEX8, 84                @ tex8 tex16 tex32 lut maskS maskT shT fbS fbT loS hiS loT hiT color
     .equ KS_POLYID, 156             @ polyId fogBit dsh dlsh
     .equ KS_POLY, 180               @ poly rowFlags
-    .equ KS_OVER, 192
+    .equ KS_OVER, 192               @ over dsk
     .section .palext,"ax",%progbits
     .global r3df_kspan_poly_arm
     .type r3df_kspan_poly_arm, %function
@@ -788,6 +788,9 @@ r3df_kspan_poly_arm:
     rsbmi   r9, r4, #8
 3:  add     r12, r1, #KS_POLYID
     stmia   r12, {r7-r10}
+    and     r9, r9, #16             @ R3DF_DSK
+    orr     r9, r9, #8
+    str     r9, [r1, #(KS_OVER + 4)]
     mov     r2, #0
     mov     r3, #0
     mov     r4, #0
@@ -825,10 +828,10 @@ r3df_kspan_poly_arm:
     b       2b
     .size r3df_kspan_poly_arm, . - r3df_kspan_poly_arm
 
-@ void r3df_setup_loop_arm(struct setup_state *s, int count, int pass): the frame's polygons in one pass (r3df_setup.c
+@ void r3df_setup_loop_arm(struct setup_state *s, int count, int pass): the frame's polygons in one pass (r3dx_setup.c
 @ setup_loop): each one's lines, colour and record, the frame's counts. pass 0: the opaque ones of the list, the others'
 @ numbers go to s->transEnd; pass 1: those, the first count of r3df_byband_ref. A polygon of the last one's material (the
-@ words of r3df_setup.c same_material, one colour or several, white or not) that is on the screen and in a texture without
+@ words of r3dx_setup.c same_material, one colour or several, white or not) that is on the screen and in a texture without
 @ clamped axes takes texture and class from s->P; r3df_setup_material makes any other's there.
 @ r11 s, r10 the polygon, r0-r7 its words, r9 its number (| top << 16), r8 the vertex
     .equ SU_POLYS, 0

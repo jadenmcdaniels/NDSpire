@@ -1,4 +1,4 @@
-/* r3df_modlut.c (EXP-0118): colour tables with a flat polygon's colour modulated in (r3df_raster.c r3df_kspan_poly,
+/* r3dx_modlut.c (EXP-0118): colour tables with a flat polygon's colour modulated in (r3df_raster.c r3df_kspan_poly,
  * r3df_scan.h), so that its spans run on the kernels that do not modulate. */
 #include "r3df_int.h"
 
@@ -8,7 +8,6 @@
 #define ML_FN __attribute__((noinline))
 #endif
 
-struct r3df_modlut r3df_ml;
 
 #if defined(__arm__)
 void r3df_mod_lut_arm(uint32_t *dst, const uint32_t *src, uint32_t colour, uint32_t n);

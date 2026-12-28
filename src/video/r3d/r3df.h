@@ -47,7 +47,6 @@ typedef struct r3df_stats {
     uint32_t specialWhy[8];               /* special-class polygons by reason: equal, wrap, uncached, tex32, decal, toon, highlight */
     uint32_t linesPoly;                   /* lines inside the line range of at least one polygon (summed over batches) */
     uint32_t linesDrawn;                  /* lines where a kernel was given at least one pixel */
-    uint32_t texKnown, texKnownWrong;     /* textures not hashed again (r3df_texgen.c); r3dwatch=1 on the PC: that had changed */
 } r3df_stats;
 extern r3df_stats r3df_st;
 
@@ -128,9 +127,9 @@ extern int r3df_cuts;
 #define R3DF_CUT_SCAN 0x4  /* dense indexed Z scenes, r3df_scan.h, r3dcuts=3 to compare */
 #define R3DF_CUT_BIAS 0x1  /* item 2: r3df_p1_z_eqw_arm's remainder kept biased (rem - den) */
 #define R3DF_CUT_SOLID 0x40 /* not a switch: r3df_frame_open's, the frames in which lines are proved opaque (EXP-0118) */
-#define R3DF_CUT_ROWS 0x400 /* rows cleared as the drawn ranges grow (r3df_rows.c, EXP-0118) */
+#define R3DF_CUT_ROWS 0x400 /* rows cleared as the drawn ranges grow (r3dx_rows.c, EXP-0118) */
 #define R3DF_CUT_LAZY 0x80 /* not a switch: r3df_prep_rows's, the bands of R3DF_CUT_ROWS where it does */
-#define R3DF_CUT_FOG 0x200   /* the fog pass only on the lines of polygons with fog (r3df_bands.c, EXP-0118) */
+#define R3DF_CUT_FOG 0x200   /* the fog pass only on the lines of polygons with fog (r3dx_bands.c, EXP-0118) */
 #define R3DF_CUT_CLEAR 0x100 /* white W spans outside a line's drawn range without a depth test (r3df_spw_arm.S SPWCLEAR, EXP-0118) */
 #define R3DF_CUT_FAR 0x20  /* not a switch: r3df_frame_open's, the frames of R3DF_CUT_CLEAR whose clear plane is behind everything */
 #define R3DF_CUT_WPASS 0x2 /* dec11 wpass: the white W-buffered textured spans (8/16-bit indices, no flip) in one pass
@@ -147,10 +146,13 @@ void *r3df_rows(void);
 /* Rasterise the frame described by c (lists, registers, slots; c->fb[0] receives the colour words exactly as
  * Gpu3DRenderer::framebuffer[0] holds them) from band (firstLine / 4) down to line 191, finish passes included */
 int r3df_frame(const r3d_ctx *c, int polyCount, int firstLine); /* returns R3DF_USES_* */
-int r3df_same_textures(const r3d_ctx *c); int r3df_same_textures_now(const r3d_ctx *c); /* (_now: r3df_texgen.c) */
-/* Memory's VRAM banks (vramA on) and their mapping changes by bank (nds_vram_gen), or 0: r3df_texgen.c. Not in r3d_ctx: that
+int r3df_same_textures(const r3d_ctx *c); int r3df_same_textures_now(const r3d_ctx *c); /* (_now: r3dx_texgen.c) */
+/* r3df_frame and r3df_same_textures_now for a Gpu3DRenderer's own r3d_ctx (r3dx_vram.cpp) */
+int r3dx_frame(const r3d_ctx *c, int polyCount, int firstLine); int r3dx_same_textures(const r3d_ctx *c);
+/* Memory's VRAM banks (vramA on) and their mapping changes by bank (nds_vram_gen), or 0: r3dx_texgen.c. Not in r3d_ctx: that
  * is a member of Core, and every member behind it would move (its code, too) */
 extern struct r3df_vram { const uint8_t *banks; const uint32_t *gen; } r3df_vram;
+extern uint32_t r3df_texknown[2]; /* textures not hashed again; r3dwatch=1 on the PC: those that had changed */
 #define R3DF_USES_UNCACHED 2
 #define R3DF_USES_TOON 1 /* a toon/highlight polygon was drawn: the toon table matters */
 /* nds_r3d_watch: called at the frame's last 3D line; compares the frame's texture sources with the batch's */
@@ -196,8 +198,11 @@ typedef struct r3df_kspan {
     /* (rfin) the colour word of a pixel: co bytes from its depth word. -1024 (the ring's colour plane, lblk) or, in a
      * frame drawn straight into the output (r3df_direct), the distance from the line's depth row to its fb[0] row */
     intptr_t co;
-    uint32_t over; /* 1: a span over the clear plane (R3DF_CUT_CLEAR), for r3df_u_white_*w_f, which zeroes it (r3df_unflip.c) */
+    uint32_t over; /* 1: a span over the clear plane (R3DF_CUT_CLEAR), for r3df_u_white_*w_f, which zeroes it (r3dx_unflip.c) */
+    uint32_t dsk;  /* 8: a dsh the assembler W kernels take, 8 or 12 (and more than 8 else): R3DF_DSK. The kernels' own test (r3df_span.c)
+                    * stays the comparison with 8 that their profile and size are from */
 } r3df_kspan;
+#define R3DF_DSK(dsh) (8u | ((dsh) & 16u))
 
 /* generic kernel flags */
 #define R3DF_KF_TEX8    0x0001

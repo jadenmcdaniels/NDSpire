@@ -535,7 +535,7 @@ R3DF_INLINE void w3_line(const w3ctx *c, w3side *S, int l, const int how) {
 
 #if W2_ASM
 /* (the assembler's polygons: a line it does not make, by the C body; and the tests' recording instance) */
-static __attribute__((noinline)) void r3df_w3_line_c(const w3ctx *c, w3side *S, int l) { w3_line(c, S, l, W3H_ASM); }
+static R3DF_PALEXTX void r3df_w3_line_c(const w3ctx *c, w3side *S, int l) { w3_line(c, S, l, W3H_ASM); }
 #if W3_C
 static __attribute__((noinline)) void r3df_w3_line_c_cap(const w3ctx *c, w3side *S, int l) { w3_line(c, S, l, W3H_ASM | W3H_CAP); }
 #endif

@@ -1,4 +1,4 @@
-/* r3df_texgen.c (EXP-0118): a texture's source is hashed again only when it can have changed.
+/* r3dx_texgen.c (EXP-0118): a texture's source is hashed again only when it can have changed.
  *
  * r3df_tex_get checked every texture of a frame by hashing its texels and palette (mkds: 1.5 ms a frame, most of it cache
  * misses). A VRAM bank that is a texture or palette slot is in no memory map of either CPU, so its bytes change only
@@ -19,7 +19,7 @@
 uint32_t r3df_source_hash_ref(const r3d_ctx *c, const r3d_poly *p, const r3df_tex *e); /* r3df_tex.c r3df_source_hash */
 
 struct r3df_vram r3df_vram;
-static struct { const uint8_t *p; uint32_t gen, epoch; } slots[10]; /* texture 0-3, palette 0-5 */
+uint32_t r3df_texknown[2];
 static uint32_t epoch, lastChange;
 
 /* the banks from vramA on: A-D 128 KB, E 64 KB, F and G 16 KB (Memory; interp_glue.cpp asserts it) */
@@ -30,19 +30,19 @@ TG_FN static void slots_now(const r3d_ctx *c) {
         uint32_t gen = 0;
         if (p) {
             const uintptr_t at = (uintptr_t)p - (uintptr_t)r3df_vram.banks;
-            if (!r3df_vram.gen || at >= 0x98000) { slots[s].p = 0; slots[s].epoch = epoch = lastChange = e; slots[s].gen = 1; continue; }
+            if (!r3df_vram.gen || at >= 0x98000) { r3df_slots[s].p = 0; r3df_slots[s].epoch = epoch = lastChange = e; r3df_slots[s].gen = 1; continue; }
             gen = r3df_vram.gen[at < 0x80000 ? at >> 17 : at < 0x90000 ? 4 : at < 0x94000 ? 5 : 6];
         }
-        if (slots[s].p == p && slots[s].gen == gen) continue;
-        slots[s].p = p; slots[s].gen = gen; slots[s].epoch = epoch = lastChange = e;
+        if (r3df_slots[s].p == p && r3df_slots[s].gen == gen) continue;
+        r3df_slots[s].p = p; r3df_slots[s].gen = gen; r3df_slots[s].epoch = epoch = lastChange = e;
     }
 }
 
 /* the hash the slots say is still true; r3dwatch=1 on the PC takes it again and counts the untrue ones */
 static uint32_t still(const r3d_ctx *c, const r3d_poly *p, const r3df_tex *e) {
-    r3df_st.texKnown++;
+    r3df_texknown[0]++;
 #if !defined(__arm__)
-    if (nds_r3d_watch && r3df_source_hash_ref(c, p, e) != e->hash) r3df_st.texKnownWrong++;
+    if (nds_r3d_watch && r3df_source_hash_ref(c, p, e) != e->hash) r3df_texknown[1]++;
 #else
     (void)c; (void)p;
 #endif
@@ -85,7 +85,7 @@ TG_FN uint32_t r3df_known_hash(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e)
         if (e->epoch >= lastChange) return still(c, p, e);
         uint32_t m = e->slots & 0x3FF;
         int s = 0;
-        while (m && !((m & 1) && slots[s].epoch > e->epoch)) { m >>= 1; s++; }
+        while (m && !((m & 1) && r3df_slots[s].epoch > e->epoch)) { m >>= 1; s++; }
         if (!m) { e->epoch = epoch; return still(c, p, e); }
     }
     const uint32_t h = r3df_source_hash_ref(c, p, e);

@@ -1,4 +1,4 @@
-/* r3df_vcol.c (EXP-0118): the perspective W spans of two textured classes that had the generic kernel only, 200 to 310
+/* r3dx_vcol.c (EXP-0118): the perspective W spans of two textured classes that had the generic kernel only, 200 to 310
  * cycles a pixel: Gouraud colours on a translucent polygon (zeldaph's and sm64ds's light, smoke and shadows) and toon
  * shading (zeldaph's characters). They are the two-pass kernels' passes with the colour in between:
  *   the factor and the depth test (r3df_p1_w<ws>_arm), the texels (r3df_p2a_t*), the vertex colour or the toon table's
@@ -30,12 +30,12 @@ _Static_assert(offsetof(r3df_kspan, S) == 0 && offsetof(r3df_kspan, T) == 4 && o
     offsetof(r3df_kspan, lut) == 96 && offsetof(r3df_kspan, maskS) == 100 && offsetof(r3df_kspan, maskT) == 104 && offsetof(r3df_kspan, shT) == 108 &&
     offsetof(r3df_kspan, attr) == 140 && offsetof(r3df_kspan, attrI) == 144 && offsetof(r3df_kspan, dsh) == 164 && offsetof(r3df_kspan, dlsh) == 168 &&
     offsetof(r3df_kspan, flags) == 172 && offsetof(r3df_kspan, onlyTrans) == 176 && R3DF_KF_NOEND == 0x200000,
-    "r3df_spl_arm.S's offsets and flag");
+    "r3dx_spl_arm.S's offsets and flag");
 
-static int32_t vcU[257];
+#define vcU r3df_vcu
 
 /* the edge bit on the edge pixels written opaque; the items are in pixel order, so only runs at both ends are edge pixels.
- * _t: k2_body's rule for translucent classes: they hold the item's depth and are not translucent. _o (r3df_spl_arm.S):
+ * _t: k2_body's rule for translucent classes: they hold the item's depth and are not translucent. _o (r3dx_spl_arm.S):
  * every item was written */
 __attribute__((noinline, section(".palext"))) void r3df_edges_t(const r3df_kspan *k, int cnt) {
     const int n = (int)k->n, e0 = k->e0 < 0 ? 0 : k->e0 > n ? n : k->e0, e1 = k->e1 < 0 ? 0 : k->e1 > n ? n : k->e1;
@@ -60,7 +60,7 @@ __attribute__((noinline, section(".palext"))) void r3df_k_vcol_w(r3df_kspan *k) 
     const uint32_t not = R3DF_KF_EQUAL | R3DF_KF_WRAPX | R3DF_KF_UNCACHED | R3DF_KF_TEX32 | R3DF_KF_DECAL | R3DF_KF_HIGHL |
         R3DF_KF_MASK | R3DF_KF_SHADOW | R3DF_KF_DIV | R3DF_KF_WHITE;
     if ((F & (must | not)) != must || !(F & (R3DF_KF_TEX8 | R3DF_KF_TEX16)) || !(F & (R3DF_KF_TOON | R3DF_KF_GOUR)) ||
-        (F & (R3DF_KF_TRANS | R3DF_KF_BLEND)) == R3DF_KF_TRANS || k->onlyTrans || (k->dsh | 4) != 12 || k->dlsh > 8 || (k->dlsh & 3) ||
+        (F & (R3DF_KF_TRANS | R3DF_KF_BLEND)) == R3DF_KF_TRANS || k->onlyTrans || k->dsk != 8 || k->dlsh > 8 || (k->dlsh & 3) ||
         !r3df_use_asm) { r3df_k_generic(k); return; }
     int flip = (F & R3DF_KF_FLIP) != 0;
     if (flip && k->n >= 4) flip = !r3df_unflip(k, k->c + (k->q - 256) * k->dden > 0 ? 255 : 256);

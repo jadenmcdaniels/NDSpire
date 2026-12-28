@@ -479,7 +479,7 @@ R3DF_INLINE uint32_t scan_z_step(int delta, unsigned width) {
 /* One side of a flat polygon: the edges from the top vertex down to the
  * bottom in one direction, a row at a time. r3df_scan_edge starts the
  * next edge with height > 0 as the one-side walk did. */
-/* (scan_edge: r3df_scan_job.h, as r3df_sides.c makes the spans of the ARM build
+/* (scan_edge: r3df_scan_job.h, as r3dx_sides.c makes the spans of the ARM build
  * with the kernels of r3df_palette_arm.S, EXP-0118; r3df_scan_sides below is
  * the reference, and what runs without the assembler kernels. Its lines are
  * kept in number: the profile of this unit names functions by their lines.)

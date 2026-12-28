@@ -4,6 +4,18 @@
 #include "r3df.h"
 
 #define R3DF_INLINE static inline __attribute__((always_inline))
+/* EXP-0118: n bytes behind a function's code, what the unit's functions lost to it: the code after the unit keeps its place */
+#if defined(__arm__)
+#define R3DF_ROOM(n, v) __asm__(".subsection 1\n.space " #n "\n.previous" : "+r"(v)) /* (v: any live one. No volatile: the profile) */
+#else
+#define R3DF_ROOM(n, v) ((void)0)
+#endif
+/* EXP-0118: new code of the profiled units: behind all that was there (cold_tail_*.ld .palextx) */
+#if defined(__arm__)
+#define R3DF_PALEXTX __attribute__((noinline, section(".palextx")))
+#else
+#define R3DF_PALEXTX __attribute__((noinline))
+#endif
 #define R3DF_BIT(i) (1U << (i))
 /* per-span and per-pixel counters: PC builds (r3dstats=1); compiled out of the ARM builds the bench measures */
 #if !defined(__arm__) || defined(R3DF_COUNT)
@@ -28,7 +40,7 @@ typedef struct r3df_tex {
     void *data;            /* uint8_t[] (IDX8), uint16_t[] (IDX16: 4x4 with more than 64 palette sets) or uint32_t[]
                             * (RAW32), sizeS * sizeT texels, row-major */
     const uint32_t *lut;   /* IDX8: 256 RGBA6 words; IDX16: 4 per palette set */
-    uint32_t slots, epoch;   /* r3df_texgen.c: the VRAM slots its hash reads, and when it was last known to hold */
+    uint32_t slots, epoch;   /* r3dx_texgen.c: the VRAM slots its hash reads, and when it was last known to hold */
 } r3df_tex;
 
 #define R3DF_TEX_ENTRIES 512
@@ -45,7 +57,7 @@ extern int strip_tex_dirty;
 #endif
 
 void r3df_tex_frame_begin(const r3df_out *output);
-void r3df_tex_frame_open(const r3d_ctx *c); /* r3df_texgen.c: the slots' changes, then r3df_tex_frame_begin */
+void r3df_tex_frame_open(const r3d_ctx *c); /* r3dx_texgen.c: the slots' changes, then r3df_tex_frame_begin */
 uint32_t r3df_known_hash(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e);
 int r3df_tex_reset_happened(void);
 /* A perspective span whose factor is divided at every pixel, as NooDS does (R3DF_KF_DIV): W * width from 2^25 on (W: the
@@ -54,7 +66,7 @@ int r3df_tex_reset_happened(void);
  * increment m had m den at most that, so rem stays within den + 512 W, below 2^26. The first pixel's numerator, 256 W times
  * the up to 255 pixels left of it, is an unsigned 32-bit number */
 #define R3DF_WIDE(W, width) ((uint64_t)(W) * (width) >= (1u << 25))
-/* r3df_raster.c: the constant fields of a polygon's spans; the calls go to r3df_w3_set_arm.S's (EXP-0118) */
+/* r3df_raster.c: the constant fields of a polygon's spans; the calls go to r3dx_w3_set_arm.S's (EXP-0118) */
 struct r3df_poly;
 void r3df_kspan_poly_ref(const struct r3df_poly *P, r3df_kspan *k);
 #if defined(__arm__)
@@ -106,14 +118,14 @@ int32_t r3df_trans8_eqw_flatzt_arm(const r3df_kspan *k, int32_t stepQ, int32_t s
 #define PL_OF(t, bot) (uint16_t)((uint32_t)((t) >> 5) << 12 | (uint32_t)((bot) - 1) >> 5) /* 0 <= t < 192, t < bot < 2^15 */
 #define PL_FIRST(e) ((e) >> 12)
 #define PL_LAST(e) ((e) & 0xFFF)
-/* the end of a pass of the set-up over the polygons (r3df_bands.c): r3df_tex_reset_happened's answer, and the frame's
+/* the end of a pass of the set-up over the polygons (r3dx_bands.c): r3df_tex_reset_happened's answer, and the frame's
  * line ranges from r[l], the polygons that start at line l less those that end there (l <= 192): r[0] the number of
  * ranges, r[2k] and r[2k + 1] range k's first line and the line after its last (k from 1), in line order;
  * r3df_polylines the sum of the polygons' heights. (One call in place of another: GCC counts the calls of a profiled
  * function in its control flow) */
 extern int32_t r3df_polylines;
 int r3df_setup_pass_end(int16_t r[194]);
-/* the set-up in one pass (r3df_setup.c), and r3df_raster.c's functions and lists for it */
+/* the set-up in one pass (r3dx_setup.c), and r3df_raster.c's functions and lists for it */
 int r3df_frame_setup_1p(const r3d_ctx *c, int count, int resetAt);
 int r3df_frame_setup_ref(const r3d_ctx *c, int count, int resetAt);
 void r3df_classify_ref(r3df_poly *P, const r3d_ctx *c);
@@ -121,25 +133,26 @@ struct r3df_clrrow { int32_t dp[256]; uint32_t at[256]; };
 extern struct r3df_clrrow r3df_clrrow_ref;
 extern r3df_poly r3df_pf_ref[2048];
 extern uint16_t r3df_byband_ref[2048], r3df_active_ref[2048], r3df_bandcount_ref[49];
-extern int16_t r3df_linerun_ref[194];
+extern int16_t r3df_linerun[194]; /* (r3dx_setup.c) */
 extern int r3df_framepolys_ref, r3df_frameuses_ref;
 extern int32_t r3df_w2share_ref;
-/* how the frame is drawn (r3df_bands.c r3df_frame_open, once a frame): the DF_* bits. r3df_frame's tests are its
+/* how the frame is drawn (r3dx_bands.c r3df_frame_open, once a frame): the DF_* bits. r3df_frame's tests are its
  * profile's, so a bit sits where the DISP3DCNT or r3df_cuts bit it stands for did */
 #define DF_DIRECT (R3DF_BIT(5) | R3DF_BIT(3)) /* the colour straight into fb[0]'s rows */
 #define DF_SCAN (R3DF_CUT_SCAN | R3DF_CUT_FUSE) /* the packed path may take the frame */
 #define DF_EDGECOV R3DF_BIT(0)                /* a direct frame whose edge pass makes the lines' coverage */
 extern uint32_t r3df_dframe;
 /* edge marking (EXP-0118): m[line] the units of 8 pixels that can hold an edge word (bit x >> 3), made in the bands with
- * R3DF_CUT_LAZY by the general walker (r3df_w3_arm.S .Lkedge) and for all else that draws there by r3df_rows.c, whose
+ * R3DF_CUT_LAZY by the general walker (r3df_w3_arm.S .Lkedge) and for all else that draws there by r3dx_rows.c, whose
  * edge pass reads by them. on: a frame with edge marking whose edge pass does not make the coverage */
 extern struct r3df_edges { uint32_t on, m[192]; } r3df_edges;
 extern r3d_ctx r3df_noedge; /* and that frame's registers with the edge marking off */
-/* the line ring's memory and where it starts in it (r3df_bands.c ring_place) */
+/* the line ring's memory and where it starts in it (r3dx_bands.c ring_place) */
 #define R3DF_RING_SLACK 7168
 extern uint8_t r3df_ringmem[];
 #define RING_MEM ((lblk *)(void *)r3df_ringmem) /* the packed path's scratch, wherever the ring starts */
 extern void *r3df_ringp;
+extern uint32_t r3df_ovl_lut[7][256];
 extern int r3df_ringkey_ref;
 extern uint32_t r3df_dcov; /* a direct frame's lines' coverage (r3df_out.cov) where the row need not be read: 3 for the
                             * whole frame, or the line's from its attribute words (r3df_fog_line); else 0 */
@@ -148,13 +161,14 @@ extern uint32_t r3df_dcov; /* a direct frame's lines' coverage (r3df_out.cov) wh
  * One word: a walker updates all of it with one load */
 typedef struct lnrange { uint8_t b1, a, lo, hi1; } lnrange;
 #define LN_NONE (lnrange){ 255, 0, 255, 0 }
+#define LN_NONE_W 0x00FF00FFu /* its word */
 #define lnR r3df_lnR
 extern lnrange lnR[];
-/* a polygon-band in the frames without a stepping walker (r3df_small.c, EXP-0118; r3df_small_poly elsewhere) */
+/* a polygon-band in the frames without a stepping walker (r3dx_small.c, EXP-0118; r3df_small_poly elsewhere) */
 #if defined(__arm__)
 void r3df_small_poly_fast(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
 #define SMALL_POLY r3df_small_poly_fast
-/* a W-buffered polygon in the general walker's frames (r3df_w3_set_arm.S, EXP-0118; r3df_w3_band_arm its reference) */
+/* a W-buffered polygon in the general walker's frames (r3dx_w3_set_arm.S, EXP-0118; r3df_w3_band_arm its reference) */
 int r3df_w3_poly_arm(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
 #define W3_BAND r3df_w3_poly_arm
 #else
@@ -165,7 +179,7 @@ int r3df_w3_poly_arm(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan
  * fog: the rows of eight lines where a pixel can have the fog bit (r3df_classify: a polygon with fog; all with a clear
  * plane that has it), cov: r3df_dcov on the others. */
 extern struct r3df_solid { const lnrange *ln; const uint32_t *fb; uint32_t clear0, fog, cov; } r3df_solid;
-void r3df_fog_row(const r3d_ctx *c, int line, int x0, int x1); /* r3df_bands.c: r3df_fog_line where there can be fog */
+void r3df_fog_row(const r3d_ctx *c, int line, int x0, int x1); /* r3dx_bands.c: r3df_fog_line where there can be fog */
 /* r3df_classify's word for r3df_solid.fog: the rows of the polygon's lines on the screen, clamped without a branch (the
  * function's profile) */
 #define LN_MIN0(v) ((v) & ~((v) >> 31))
@@ -173,7 +187,7 @@ void r3df_fog_row(const r3d_ctx *c, int line, int x0, int x1); /* r3df_bands.c: 
 #define LN_ROW(v) (LN_MIN0(LN_MAX191((int32_t)(v))) >> 3)
 #define FOG_ROWS(P, p) (((2u << LN_ROW((P)->bot - 1)) - (1u << LN_ROW((P)->top))) & (0u - (uint32_t)(p)->fog))
 void r3df_frame_open(const r3d_ctx *c);
-/* r3df_rows.c: the rows cleared as the drawn ranges grow. lines: the lines of the band from L0 on whose words outside their
+/* r3dx_rows.c: the rows cleared as the drawn ranges grow. lines: the lines of the band from L0 on whose words outside their
  * drawn range are still the last frame's, in the ring from d0 to d1; out: the frame's output state */
 #if defined(__arm__)
 extern struct r3df_lz { uint32_t ccol, cdep, cat, lines; int L0; r3df_out *out; uint16_t d0[32], d1[32]; } r3df_lz;
@@ -195,7 +209,22 @@ void r3df_copy_band_ref(const r3d_ctx *c, int L0);
 #define r3df_finish_rows r3df_finish_line
 #define r3df_copy_rows r3df_copy_band
 #endif
-/* a colour table modulated by a flat polygon's colour (r3df_modlut.c): w made from src with col this frame (n words) */
+/* The variables of the r3dx_* files that r3df_tex.c has the room for: its tables for 4x4 textures' colours are 2 KB smaller than
+ * their profile's version's, and a unit whose .bss keeps its size moves nothing behind it (EXP-0118: docs/experiments) */
+struct r3df_slot { const uint8_t *p; uint32_t gen, epoch; };
+extern struct r3df_slot r3df_slots[10]; /* texture 0-3, palette 0-5 (r3dx_texgen.c) */
+extern int32_t r3df_vcu[257];
+_Static_assert(sizeof(void *) != 4 || sizeof r3df_vcu + sizeof r3df_edges + sizeof r3df_noedge + sizeof r3df_slots + sizeof r3df_solid +
+    sizeof r3df_polylines == 2052, "r3df_tex.c's .bss");
+/* r3df_stats_print's last two counts, on the PC (the ARM builds' text and strings keep their size) */
+#if defined(__arm__)
+#define R3DF_KNOWN_FMT
+#define R3DF_KNOWN_ARGS
+#else
+#define R3DF_KNOWN_FMT " known=%u known_wrong=%u"
+#define R3DF_KNOWN_ARGS , r3df_texknown[0], r3df_texknown[1]
+#endif
+/* a colour table modulated by a flat polygon's colour (r3dx_modlut.c): w made from src with col this frame (n words) */
 extern struct r3df_modlut { const uint32_t *src; uint32_t col, frame; uint16_t n; uint32_t w[256]; } r3df_ml;
 void r3df_mod_lut(const uint32_t *src, uint32_t c, uint32_t n);
 /* line l's colour row: the ring's or, in a direct frame, fb[0]'s (r3df_raster.c) */
@@ -203,9 +232,9 @@ void r3df_mod_lut(const uint32_t *src, uint32_t c, uint32_t n);
 /* the two-pass kernels' list: a pixel that passed the depth test, u the factor or the index, then its texel (r3df_span.c) */
 typedef struct r3df_k2item { int32_t u; int32_t *p; int32_t d; } r3df_k2item;
 extern r3df_k2item r3df_k2list[257];
-int r3df_unflip(r3df_kspan *k, int32_t u1); /* r3df_unflip.c */
-void r3df_k_vcol_w(r3df_kspan *k);          /* r3df_vcol.c: perspective spans of the classes without a kernel */
-/* the kernels by name (r3df_span.c KT): r3df_unflip.c picks between a class's plain and mirrored / clamped ones, and
+int r3df_unflip(r3df_kspan *k, int32_t u1); /* r3dx_unflip.c */
+void r3df_k_vcol_w(r3df_kspan *k);          /* r3dx_vcol.c: perspective spans of the classes without a kernel */
+/* the kernels by name (r3df_span.c KT): r3dx_unflip.c picks between a class's plain and mirrored / clamped ones, and
  * its own (r3df_u_*) are r3df_ktab's flip column for perspective spans */
 #define R3DF_KNAMES1(c) void r3df_k_##c##_8l(r3df_kspan *), r3df_k_##c##_8l_f(r3df_kspan *), \
     r3df_k_##c##_8p(r3df_kspan *), r3df_k_##c##_8p_f(r3df_kspan *), r3df_u_##c##_8p_f(r3df_kspan *), \
@@ -228,7 +257,7 @@ void r3df_spwc_white16_arm(r3df_kspan *k);
 #define r3df_cw_white_8w r3df_kw_white_8w
 #define r3df_cw_white_16w r3df_kw_white_16w
 #endif
-/* the other textured classes' (r3df_spl_arm.S; the two-pass kernels elsewhere) */
+/* the other textured classes' (r3dx_spl_arm.S; the two-pass kernels elsewhere) */
 #if defined(__arm__)
 void r3df_s_mod_8w(r3df_kspan *k), r3df_s_mod_16w(r3df_kspan *k), r3df_s_gour_8w(r3df_kspan *k), r3df_s_gour_16w(r3df_kspan *k);
 void r3df_s_trans_8w(r3df_kspan *k), r3df_s_transnd_8w(r3df_kspan *k);

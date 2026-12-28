@@ -1,4 +1,4 @@
-/* r3df_unflip.c (EXP-0118): the mirrored / clamped textured spans that stay on one side of every texture edge, drawn
+/* r3dx_unflip.c (EXP-0118): the mirrored / clamped textured spans that stay on one side of every texture edge, drawn
  * by the plain kernels.
  *
  * The flip kernels (R3DF_KF_FLIP) mirror and clamp S and T at every pixel: six limits read from the stack and eight
@@ -36,7 +36,7 @@ R3DF_INLINE int unflip_axis(int32_t *v, int32_t *d, int32_t u1, int32_t lo, uint
     if (lo) { /* (INT32_MIN: the axis repeats; fb: its size when it is mirrored, else 0) */
         if (!fb) return 1;
         if ((a ^ b) & ~mask) return 0;
-        if (a & fb) { *v = (v0 | *d) & 15 ? ~v0 : ~v0 & ~15; *d = -*d; } /* (the fraction's low four bits stay 0: r3df_spl_arm.S) */
+        if (a & fb) { *v = (v0 | *d) & 15 ? ~v0 : ~v0 & ~15; *d = -*d; } /* (the fraction's low four bits stay 0: r3dx_spl_arm.S) */
         return 1;
     }
     if (!((a | b) & ~mask)) return 1;
