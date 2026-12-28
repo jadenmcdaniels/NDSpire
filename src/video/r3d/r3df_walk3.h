@@ -579,7 +579,7 @@ R3DF_INLINE int w3_run(const r3df_poly *P, int la, const int lb, uint32_t d3, r3
 #if W2_ASM
     /* the assembler's lines: a W-buffered polygon (r3df_w3_band_arm is called for no other) */
     const uint32_t pf = (tex ? W3P_TEX : 0) | (gour ? W3P_GOUR : 0) | (c.stencilGroup ? W3P_MASK : 0) |
-        (!c.edgeMark && !c.allTrans ? W3P_CLIP : 0) | (c.trans && !c.allTrans ? W3P_TRANSNC : 0) | (uint32_t)c.edgeMark << 7 | (polygon->mode + 1u & 4u) << 1 | (r3df_cuts & (R3DF_CUT_WPASS | R3DF_CUT_SOLID | R3DF_CUT_FAR | R3DF_CUT_LAZY)) << 16;
+        (!c.edgeMark && !c.allTrans ? W3P_CLIP : 0) | (c.trans && !c.allTrans ? W3P_TRANSNC : 0) | (uint32_t)c.edgeMark << 7 | ((polygon->mode + 1u) & 4u) << 1 | (r3df_cuts & (R3DF_CUT_WPASS | R3DF_CUT_SOLID | R3DF_CUT_FAR | R3DF_CUT_LAZY)) << 16;
     if (how & W3H_ASM) {
         A.k = k; A.top = c.top; A.botm1 = c.botm1; A.attrI = c.attrI; A.lnbase = lnR; A.stbase = stR[0]; A.lb = lb;
         A.flags = c.kflagsP | R3DF_KF_NOEND; A.kernP = c.bc.kernP; A.stclr = stClear; A.coline = coLine;
