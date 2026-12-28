@@ -246,7 +246,6 @@
     .endm
     .macro SPWLOOP name, w16, ws, opq
     @ the next pixel: the factor by the last increment, then corrected (r3df_arm.S P1W)
-    .balign 32
 4:  sub     r3, r3, r5              @ den += dden
     add     r2, r2, r4              @ rem += delta
     add     r4, r4, r6, lsl #1      @ delta -= 2 m dden
@@ -259,8 +258,7 @@
 1:  ldr     r12, [r0], #4           @ the old depth
     SPWDEPTH lr, \ws
     cmp     r12, lr
-    ble     \name\()h
-\name\()d:
+    ble     3f
     .if \opq
     str     lr, [r0, #-4]
     .endif
@@ -281,7 +279,7 @@
     .if !\opq
     SPWDEPTH lr, \ws
     tst     r12, #0xFC0000
-    beq     \name\()h                @ alpha 0: not drawn
+    beq     3f                      @ alpha 0: not drawn
     str     lr, [r0, #-4]
     .endif
     ldr     lr, [sp, #12]           @ co - 4
@@ -292,43 +290,13 @@
     str     r12, [r0, lr]           @ the colour
     bpl     4b
     @ the segment's end: the next one, or the span's end
-\name\()e:
-    SPWNEXT \w16
+9:  SPWNEXT \w16
     b       4b
-\name\()f:
+    @ not drawn: the run before this pixel ends
+3:  SPWHOLE \w16
+    bpl     4b
+    b       9b
     SPWFIX
-    .endm
-
-    @ (.palext) a pixel not drawn, and the ones after it: the run before it ends, and there is none until a pixel is nearer
-    @ than what is there. 17 cycles a pixel in place of 25 (EXP-0118: they come in runs, 9,800 a frame on nsmb-map)
-    .macro SPWHID name, w16, ws
-    .balign 32
-\name\()h:
-    ldr     r12, [sp, #44]
-    sub     lr, r0, #4
-    cmp     r12, lr
-    blne    .Lspwfillp\w16
-1:  subs    r1, r1, #ONE
-    bmi     2f
-    sub     r3, r3, r5
-    add     r2, r2, r4
-    add     r4, r4, r6, lsl #1
-    add     r7, r7, r6
-    add     r8, r8, r9
-    add     r10, r10, r11
-    cmp     r2, r3
-    bhs     3f
-    ldr     r12, [r0], #4
-    SPWDEPTH lr, \ws
-    cmp     r12, lr
-    ble     1b
-    sub     r12, r0, #4
-    str     r12, [sp, #44]
-    b       \name\()d
-2:  str     r0, [sp, #44]
-    b       \name\()e
-3:  str     r0, [sp, #44]
-    b       \name\()f
     .endm
     @ the same for a span over pixels nothing was drawn on (EXP-0118: outside the line's drawn range, over a clear plane at
     @ 0xFFFFFF): nearer than what is there, whatever its depth, so the old depth is not read (a data-cache miss every
@@ -420,7 +388,7 @@
     cmp     r2, #8
     bhi     90f
     .endm
-    .macro SPWENTRY name, w16, fallback, size
+    .macro SPWENTRY name, w16, fallback
     .section .text.\name,"ax",%progbits
     .global \name
     .type \name, %function
@@ -492,19 +460,11 @@ r3df_spw\w16\()_loops:               @ [opaque texture][dlsh / 4]
     SPWLOOP .Lspw\w16\()_0_0, \w16, 0, 0
     SPWLOOP .Lspw\w16\()_0_4, \w16, 4, 0
     SPWLOOP .Lspw\w16\()_0_8, \w16, 8, 0
-    .org    \name + \size           @ (its size in the hot stretch as before the loops were aligned)
     .size \name, . - \name
-    .section .palext,"ax",%progbits
-    SPWHID .Lspw\w16\()_1_0, \w16, 0
-    SPWHID .Lspw\w16\()_1_4, \w16, 4
-    SPWHID .Lspw\w16\()_1_8, \w16, 8
-    SPWHID .Lspw\w16\()_0_0, \w16, 0
-    SPWHID .Lspw\w16\()_0_4, \w16, 4
-    SPWHID .Lspw\w16\()_0_8, \w16, 8
     .endm
 
-    SPWENTRY r3df_spw_white8_arm, 0, r3df_k_white_8w, 2876
-    SPWENTRY r3df_spw_white16_arm, 1, r3df_k_white_16w, 2884
+    SPWENTRY r3df_spw_white8_arm, 0, r3df_k_white_8w
+    SPWENTRY r3df_spw_white16_arm, 1, r3df_k_white_16w
 
     .section .palext,"ax",%progbits
     .global r3df_spwc_loops
