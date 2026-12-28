@@ -143,7 +143,7 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                     /* the incremental factor needs max W * width in its bounds (R3DF_WIDE); wider spans divide per
                      * pixel (r3df_draw_span) */
                     const int32_t w0s = (int32_t)we0, w1s = (int32_t)we1;
-                    const int wide = R3DF_WIDE(mx, W, !edgeMark & !allTrans & ((int)x1e > (int)x1));
+                    const int wide = R3DF_WIDE(mx, W);
                     int va = (int)x1, vb = x4 + 1 < 256 ? (int)x4 + 1 : 256;
                     const int xend = vb;
                     if (!edgeMark && !allTrans) { if ((int)x1e > va) va = (int)x1e; if ((int)x4e < vb) vb = (int)x4e; }
@@ -227,7 +227,7 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                             if (k0) {
                                 uint32_t a = (uint32_t)w0s * (uint32_t)k0;
                                 den = (int32_t)((uint32_t)w1s * (uint32_t)(W - (uint32_t)k0) + a);
-                                q = (int32_t)r3df_udiv(a << 8, (uint32_t)den); r = (int32_t)(a << 8) - q * den;
+                                q = (int32_t)r3df_udiv(a << 8, (uint32_t)den); r = (int32_t)((a << 8) - (uint32_t)q * (uint32_t)den);
                             }
                             cc = (w0s << 8) - q * dden;
                         }

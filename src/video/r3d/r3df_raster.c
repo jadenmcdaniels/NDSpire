@@ -1639,7 +1639,7 @@ R3DF_INLINE void r3df_span_state(r3df_kspan *k, int xa, int x1, int x4, int pers
     uint32_t a = (uint32_t)w0s * (uint32_t)k0;
     int32_t num = (int32_t)(a << 8), den = (int32_t)((uint32_t)w1s * (uint32_t)(x4 - xa) + a);
     int32_t q = 0, r = 0;
-    if (den > 0) { q = (int32_t)udiv32((uint32_t)num, (uint32_t)den); r = num - q * den; }
+    if (den > 0) { q = (int32_t)udiv32((uint32_t)num, (uint32_t)den); r = (int32_t)((uint32_t)num - (uint32_t)q * (uint32_t)den); }
     /* else x == x1 with w1 == 0: the factor is 0 there (x <= x1) */
     k->q = q; k->r = r; k->den = den; k->dden = dden;
     k->m = (int32_t)(((uint64_t)256 * rw.m) >> 32); /* the mean increment, 256 / width */
@@ -1661,7 +1661,7 @@ static __attribute__((noinline)) void r3df_draw_span(const r3df_poly *P, int lin
         /* the incremental factor needs den in its bounds (R3DF_WIDE); wider spans divide per pixel
          * as NooDS does (R3DF_KF_DIV, generic kernel) */
         w0s = (int32_t)w0; w1s = (int32_t)w1;
-        wide = R3DF_WIDE(mx, W, (p->alpha == 0) | (!(d3 >> 5 & 1) & ((e->x1e > x1) | (e->x4e < xend))));
+        wide = R3DF_WIDE(mx, W);
         if (w0s == 0 && w1s == 0) persp = 0;
     }
     /* values at x1 and steps (linear) or deltas (perspective): S/T texel << 16, colour 6-bit << 15, D depth << 8 */
@@ -1957,7 +1957,7 @@ R3DF_INLINE void small_run(const r3df_poly *P, int la, int lb, uint32_t d3, r3df
         const int lin = we0 == we1 && !(we0 & 0x7F);
         const int horizontal = l == P->top || l == P->bot - 1;
         if (cross || !fastOK || (transClip && (va != (int)x1 || vb != xend)) ||
-            (!lin && (!(w0s | w1s) || R3DF_WIDE(mx, W, va != (int)x1)))) {
+            (!lin && (!(w0s | w1s) || R3DF_WIDE(mx, W)))) {
             /* the band walker's r3df_draw_span lines (a line whose sides cross: the reference walk's span, as here) */
             e.x1 = (int)x1; e.x2 = (int)x2; e.x3 = (int)x3; e.x4 = (int)x4 + 1; e.x1e = (int)x1e; e.x4e = (int)x4e;
             e.horizontal = horizontal;
@@ -2032,7 +2032,7 @@ R3DF_INLINE void small_run(const r3df_poly *P, int la, int lb, uint32_t d3, r3df
                 if (k0) {
                     const uint32_t a = (uint32_t)w0s * (uint32_t)k0;
                     den = (int32_t)((uint32_t)w1s * (uint32_t)(W - (uint32_t)k0) + a);
-                    q = (int32_t)r3df_udiv(a << 8, (uint32_t)den); r = (int32_t)(a << 8) - q * den;
+                    q = (int32_t)r3df_udiv(a << 8, (uint32_t)den); r = (int32_t)((a << 8) - (uint32_t)q * (uint32_t)den);
                 }
                 cc = (w0s << 8) - q * dden;
             }
@@ -2565,7 +2565,7 @@ static void ww_count(const r3df_poly *P, int la, int lb, uint32_t d3) {
             const uint32_t we0 = (uint32_t)sv[0].w[0], we1 = (uint32_t)sv[1].w[0], W = x4 + 1 - x1, mx = we0 > we1 ? we0 : we1;
             const int lspan = we0 == we1 && !(we0 & 0x7F);
             if (lspan) c |= WWC_LSPAN;
-            else if (!(we0 | we1) || R3DF_WIDE(mx, W, va != (int)x1)) c |= WWC_WIDE;
+            else if (!(we0 | we1) || R3DF_WIDE(mx, W)) c |= WWC_WIDE;
             if (polygon->alpha == 0 || (c & WWC_WIDE) || (P->trans && !allTrans && (c & WWC_HIDE))) c |= WWC_DRAW;
             px = vb > va ? (uint32_t)(vb - va) : 0;
         }

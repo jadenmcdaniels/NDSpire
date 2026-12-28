@@ -49,11 +49,11 @@ void r3df_tex_frame_open(const r3d_ctx *c); /* r3df_texgen.c: the slots' changes
 uint32_t r3df_known_hash(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e);
 int r3df_tex_reset_happened(void);
 /* A perspective span whose factor is divided at every pixel, as NooDS does (R3DF_KF_DIV): W * width from 2^25 on (W: the
- * larger one), which 16-bit W never has. Stepped otherwise (EXP-0118): the numerator less the last factor's part of the
- * new denominator, rem + c - q dden, is at most den + 256 W, the last increment m had m den at most that, so rem stays
- * within den + 512 W. hid: the span starts to the right of its side; from 2^23 on then, as before for every span: the
- * first pixel's numerator W * pixels << 8 has 32 bits. (An expression without a branch: the callers' profiles) */
-#define R3DF_WIDE(W, width, hid) ((uint64_t)(W) * (width) >= (1u << 25) >> 2 * (hid))
+ * larger one), which 16-bit W on a span of up to 512 pixels never has; it was 2^23 (EXP-0118). Stepped otherwise: the
+ * numerator less the last factor's part of the new denominator, rem + c - q dden, is at most den + 256 W, the last
+ * increment m had m den at most that, so rem stays within den + 512 W, below 2^26. The first pixel's numerator, 256 W times
+ * the up to 255 pixels left of it, is an unsigned 32-bit number */
+#define R3DF_WIDE(W, width) ((uint64_t)(W) * (width) >= (1u << 25))
 /* r3df_raster.c: the constant fields of a polygon's spans; the calls go to r3df_w3_set_arm.S's (EXP-0118) */
 struct r3df_poly;
 void r3df_kspan_poly_ref(const struct r3df_poly *P, r3df_kspan *k);

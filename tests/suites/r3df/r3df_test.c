@@ -1816,7 +1816,7 @@ static int gen_walk_polys(r3d_poly *wp, r3d_vertex *wv, uint32_t *kf, int small,
 
 /* EXP-0118: spans with W * width between 2^23 and 2^25: every kernel for perspective W spans, which step the factor,
  * against the generic one dividing it at every pixel (R3DF_KF_DIV): all classes and texel sizes, mirrored textures, W of any
- * two sizes, 1 to 511 pixels wide of which 256 at most are drawn, over depths that hide none, some, or runs at the ends
+ * two sizes, 1 to 511 pixels wide of which 256 at most are drawn, from their side or a pixel further on, over depths that hide none, some, or runs at the ends
  * (r3df_p1_trim_arm) */
 static void wide_tests(void) {
     static uint32_t pa[3 * 256 + 8], pb[3 * 256 + 8], lut[2][256];
@@ -1833,7 +1833,7 @@ static void wide_tests(void) {
     r3df_poly P; r3d_poly p;
     memset(&P, 0, sizeof P); memset(&p, 0, sizeof p); P.p = &p;
     for (int rep = 0; rep < 60000; rep++) {
-        const int K = rnd() % 4 ? rr(128, 511) : rr(1, 511), n = K < 256 ? K : 256, kb = (int)(rnd() % R3DF_KB_COUNT), w16 = rnd() & 1, fl = rnd() & 1;
+        const int K = rnd() % 4 ? rr(128, 511) : rr(1, 511), k0 = rnd() & 1 ? 0 : rr(0, K < 256 ? K - 1 : 255), n = K - k0 < 256 - k0 ? K - k0 : 256 - k0, kb = (int)(rnd() % R3DF_KB_COUNT), w16 = rnd() & 1, fl = rnd() & 1;
         uint32_t w0 = rnd() % 4 ? rr(0x4000, 0xFFFF) : 1 + (rnd() & 0xFFFF) % (1u << rr(1, 16)), w1 = rnd() % 4 ? rr(0x4000, 0xFFFF) : 1 + (rnd() & 0xFFFF) % (1u << rr(1, 16));
         if (w0 > 0xFFFF) w0 = 0xFFFF; if (w1 > 0xFFFF) w1 = 0xFFFF;
         if (rnd() % 32 == 0) w1 = w0;
@@ -1855,9 +1855,13 @@ static void wide_tests(void) {
         a.dsh = 8; a.dlsh = (uint32_t)(rnd() % 3) * 4; a.poly = &P; a.co = 1024 * 4 / 2; /* depth, attributes, colours */
         a.flags = kf[kb] | (w16 ? R3DF_KF_TEX16 : R3DF_KF_TEX8) | (fl ? R3DF_KF_FLIP : 0) | R3DF_KF_WBUF | R3DF_KF_PERSP | R3DF_KF_NOEND;
         b = a;
-        a.q = 0; a.den = K; a.c = (int32_t)w0; a.dden = (int32_t)w1; a.flags |= R3DF_KF_DIV;
-        if (w0 == w1) { b.den = K; b.c = 256; }
-        else { b.den = (int32_t)(w1 * (uint32_t)K); b.c = (int32_t)(w0 << 8); b.dden = (int32_t)(w0 - w1); }
+        a.q = k0; a.den = K; a.c = (int32_t)w0; a.dden = (int32_t)w1; a.flags |= R3DF_KF_DIV;
+        if (w0 == w1) { b.den = K; b.c = 256; b.q = k0 * 256 / K; b.r = k0 * 256 % K; }
+        else {
+            const uint64_t num = (uint64_t)w0 * (uint32_t)k0 * 256, dn = (uint64_t)w1 * (uint32_t)(K - k0) + (uint64_t)w0 * (uint32_t)k0;
+            b.q = dn ? (int32_t)(num / dn) : 0; b.r = dn ? (int32_t)(num % dn) : 0;
+            b.den = (int32_t)dn; b.dden = (int32_t)(w0 - w1); b.c = (int32_t)(w0 << 8) - b.q * b.dden;
+        }
         b.m = 256 / K;
         const int hide = rnd() % 4;
         const int32_t mid = (int32_t)(((w0 + w1) / 2) << a.dlsh);
