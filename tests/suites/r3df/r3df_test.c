@@ -2046,7 +2046,10 @@ static void walk3_tests(void) {
     long white[2] = { 0, 0 }, badW = 0;
     for (int i = 0; i < 64 * 32; i++) { t8[i] = (uint8_t)rnd(); t16[i] = (uint16_t)(rnd() & 255); }
     for (int i = 0; i < 768; i++) tl[i] = (rnd() & 0x3FFFF) | (i >= 512 && rr(0, 1) ? rnd() % 63 << 18 : i >= 256 || rr(0, 3) ? 0xFC0000u : 0);
-    extern int r3df_use_asm;
+    extern int r3df_use_asm, r3df_cuts;
+    /* (no frame is open and the lines hold random depths: not what the last frame of the parts before knew of its clear plane) */
+    const int cuts = r3df_cuts;
+    r3df_cuts &= ~(R3DF_CUT_SOLID | R3DF_CUT_FAR | R3DF_CUT_LAZY);
     long cls[8] = { 0 }; /* polygon-lines generated: W, Gouraud, untextured, shadow, X-major side, translucent, crossed, one line */
     for (int batch = 0; batch < 200; batch++) {
         int np = gen_walk_polys(wp, wv, kf, 0, cls, &polyLines);
@@ -2085,6 +2088,7 @@ static void walk3_tests(void) {
 #else
     CHECK(made[1] > polyLines / 2);
 #endif
+    r3df_cuts = cuts;
 }
 
 /* perf/small-poly: the small-polygon path (r3df_small_poly) against the band walker (r3df_band_poly), every kernel call
