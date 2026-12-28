@@ -3485,6 +3485,11 @@ int r3df_test_walk3_white(const r3d_ctx *c, int count, const uint8_t *tex8, cons
                 seed = seed * 1664525u + 1013904223u;
                 before[l].col[x] = seed >> 6; before[l].dep[x] = (int32_t)(seed >> ((seed >> 5 & 3) ? 8 : 12)); before[l].att[x] = seed >> 15;
             }
+            /* (something nearer in front of the line's left part, or all of it) */
+            if (i >> 5 & 1) for (int l = 0; l < n; l++) {
+                seed = seed * 1664525u + 1013904223u;
+                for (int x = 0, e = (seed >> 9 & 7) ? (int)(seed >> 12 & 255) : 256; x < e; x++) before[l].dep[x] = (int32_t)(seed >> 30);
+            }
             r3df_kspan ks;
             for (int pass = 0; pass < 2; pass++) {
                 r3df_cuts = pass ? cuts | R3DF_CUT_WPASS : cuts & ~R3DF_CUT_WPASS;

@@ -109,6 +109,7 @@
     .equ F_DCO, 100
     .equ F_LOOPS, 104               @ the polygon's loops: [0] any span, [1] one over the clear plane (the same: none)
     .equ F_LN, 112                  @ the line's drawn range before the span
+    .equ F_DLSH, 116                @ a white polygon's dlsh
     .equ F_SIZE, 120
 
 @ a stepped value at \base (v r R K d0 d1): r += R; a carry (r >= 0): r -= K, v += d1; else v += d0 (W2_STEP);
@@ -350,6 +351,15 @@ r3df_w3_lines_arm:
     add     r5, r1, r0
     cmp     r12, r5                 @ lo > last
     bhs     .Lwclear
+    @ hidden by something nearer than the whole span (its nearest depth is at an end): from the first pixel on, .Lwtrim
+    cmp     r9, r10
+    movls   r12, r9
+    movhi   r12, r10
+    ldr     r11, [sp, #F_DLSH]
+    ldr     r5, [r8, r1, lsl #2]
+    cmp     r5, r12, lsl r11
+    ble     .Lwtrim
+.Lwdrawn:
     ldr     r5, [sp, #F_LOOPS]
 .Lwloop:
     str     r5, [sp, #F_LOOP]
@@ -742,10 +752,11 @@ r3df_w3_lines_arm:
     add     r5, r5, #1
     cmp     r8, r5
     bls     1f
-    sub     r5, r5, r1              @ e0
     sub     r8, r8, r1              @ e1 > e0
+    subs    r5, r5, r1              @ e0
+    ble     .Lwinside
     cmp     r5, r0
-    bge     1f
+    bge     .Lwalledge
     cmp     r8, r0
     movgt   r8, r0
     ldr     r12, [sp, #F_MS]
@@ -761,6 +772,7 @@ r3df_w3_lines_arm:
     str     r0, [sp, #F_NEXT + 8]
     str     r5, [sp, #F_NEXT + 12]
     b       .Lwseg
+.Lwalledge:
 1:  orr     r11, r11, #0x4000
     mvn     r0, #0
     str     r11, [sp, #F_ATTR]
@@ -893,6 +905,8 @@ r3df_w3_lines_arm:
     str     r7, [sp, #F_FL]
     str     r10, [sp, #F_MS]
     str     r12, [sp, #F_SH]
+    ldr     r10, [r5, #K_DLSH]
+    str     r10, [sp, #F_DLSH]
     b       .Lw3line
 8:  tst     r7, #PF_FAR
     ldr     r1, 97f
@@ -1136,3 +1150,61 @@ r3df_w3_clip_arm:
     add     sp, sp, #(8 * 16 + 4)
     pop     {r4-r11, pc}
     .size r3df_w3_clip_arm, . - r3df_w3_clip_arm
+
+@ A white span over drawn pixels whose first one is hidden by something nearer than the whole span: the run of such pixels
+@ at its start is taken off (EXP-0118: a quarter of these loops' pixels in nsmb-map and zeldaph, 28 cycles each, nearly all
+@ in runs from a span's start on). r12 the smaller W, r11 dlsh; r0 pixels, r1 the first, r2 k0; r5 r6 r8 r11 r12 go
+    .section .palext,"ax",%progbits
+    .balign 32
+.Lwtrim:
+    push    {r7, r9}
+    mov     r12, r12, lsl r11       @ the span's nearest depth
+    add     r11, r8, r1, lsl #2
+    mov     r5, r0
+1:  subs    r5, r5, #4
+    blt     2f
+    ldmia   r11!, {r6-r9}
+    cmp     r6, r12
+    cmple   r7, r12
+    cmple   r8, r12
+    cmple   r9, r12
+    ble     1b
+    sub     r11, r11, #16
+2:  adds    r5, r5, #4
+    beq     4f
+3:  ldr     r6, [r11], #4
+    cmp     r6, r12
+    bgt     5f
+    subs    r5, r5, #1
+    bne     3b
+4:  pop     {r7, r9}                @ all of it
+    ldr     r6, [sp, #F_L]
+    ldr     r8, [sp, #F_DPR]
+    b       .Lw3next
+5:  pop     {r7, r9}
+    sub     r11, r0, r5
+    ldr     r6, [sp, #F_L]
+    ldr     r8, [sp, #F_DPR]
+    cmp     r11, #3                 @ (a span that starts right of its side needs a factor: 45 cycles)
+    blo     .Lwdrawn
+    add     r1, r1, r11
+    add     r2, r2, r11
+    mov     r0, r5
+    b       .Lwdrawn
+    @ (edge marking) such a span without its left edge pixels: r5 e0 <= 0, r8 e1, r11 the attribute
+.Lwinside:
+    cmp     r8, #0
+    ble     .Lwalledge
+    cmp     r8, r0
+    movgt   r8, r0
+    ldr     r12, [sp, #F_MS]
+    sub     r0, r0, r8
+    orr     r5, r11, #0x4000
+    str     r11, [sp, #F_ATTR]
+    add     r1, r12, r8, lsl #17
+    add     r0, r12, r0, lsl #17    @ (none: negative)
+    mvn     r8, #0
+    str     r0, [sp, #F_NEXT]
+    str     r5, [sp, #F_NEXT + 4]
+    str     r8, [sp, #F_NEXT + 8]
+    b       .Lwseg
