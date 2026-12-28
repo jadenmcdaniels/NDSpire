@@ -1599,7 +1599,7 @@ static void r3df_kspan_poly(const r3df_poly *P, r3df_kspan *k) {
     else if (p->wBuffer) { k->dsh = 8u + (uint32_t)(-p->wShift); k->dlsh = 0; }
     else { k->dsh = 8; k->dlsh = 0; }
     k->S = k->T = k->R = k->G = k->B = 0; k->dS = k->dT = k->dR = k->dG = k->dB = 0; k->D = 0; k->dD = 0;
-    k->q = k->r = k->den = k->c = k->dden = k->m = 0;
+    k->q = k->r = k->den = k->c = k->dden = k->m = 0; k->over = 0;
 }
 
 /* the kernel's stepped state at pixel xa (the span's values at x1 moved on; the perspective factor's quotient,

@@ -77,7 +77,21 @@ UF_FN static void unflip_end(r3df_kspan *k, r3df_kernel_fn plain, r3df_kernel_fn
     UF1(r3df_u_##cls##_8w_f, w##_8w, r3df_k_##cls##_8w_f) \
     UF1(r3df_u_##cls##_16p_f, r3df_k_##cls##_16p, r3df_k_##cls##_16p_f) \
     UF1(r3df_u_##cls##_16w_f, w##_16w, r3df_k_##cls##_16w_f)
-UF(white, r3df_kw_white)
+/* (the white class's: over the clear plane, k->over, its loops without a depth test) */
+#define UFW(bits) \
+    UF1(r3df_u_white_##bits##p_f, r3df_k_white_##bits##p, r3df_k_white_##bits##p_f) \
+    UF_FN void r3df_u_white_##bits##w_f(r3df_kspan *k) { \
+        const uint32_t over = k->over; \
+        k->over = 0; \
+        if (k->n < UF_MIN) { r3df_k_white_##bits##w_f(k); return; } \
+        const int32_t u1 = k->c + (k->q - 256) * k->dden > 0 ? 255 : 256; \
+        if (!(k->flags & R3DF_KF_NOEND)) unflip_end(k, r3df_kw_white_##bits##w, r3df_k_white_##bits##w_f, u1); \
+        else if (!r3df_unflip(k, u1)) r3df_k_white_##bits##w_f(k); \
+        else if (over) r3df_cw_white_##bits##w(k); \
+        else r3df_kw_white_##bits##w(k); \
+    }
+UFW(8)
+UFW(16)
 UF(mod, r3df_s_mod)
 UF(gour, r3df_s_gour)
 UF(trans, r3df_s_trans)

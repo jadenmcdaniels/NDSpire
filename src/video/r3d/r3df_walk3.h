@@ -84,7 +84,7 @@ _Static_assert(sizeof(w3side) == 304 && offsetof(w3side, xp) == 24 && offsetof(w
     offsetof(r3df_kspan, S) == 0 && offsetof(r3df_kspan, dS) == 8 && offsetof(r3df_kspan, D) == 16 && offsetof(r3df_kspan, R) == 24 &&
     offsetof(r3df_kspan, dR) == 36 && offsetof(r3df_kspan, q) == 48 && offsetof(r3df_kspan, n) == 72 && offsetof(r3df_kspan, dp) == 76 &&
     offsetof(r3df_kspan, attr) == 140 && offsetof(r3df_kspan, e1) == 152 && offsetof(r3df_kspan, flags) == 172 &&
-    offsetof(r3df_kspan, co) == 188 && sizeof(lnrange) == 4 && !offsetof(lnrange, b1) && offsetof(lnrange, a) == 1 && offsetof(lnrange, lo) == 2 && offsetof(lnrange, hi1) == 3,
+    offsetof(r3df_kspan, co) == 188 && offsetof(r3df_kspan, over) == 192 && sizeof(lnrange) == 4 && !offsetof(lnrange, b1) && offsetof(lnrange, a) == 1 && offsetof(lnrange, lo) == 2 && offsetof(lnrange, hi1) == 3,
     "r3df_w3_lines_arm's offsets (r3df_w3_arm.S)");
 int r3df_w3_lines_arm(w3a *c);
 #endif

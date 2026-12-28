@@ -389,7 +389,7 @@ static void spw_tests(void) {
     extern int r3df_cuts;
     const int saveCuts = r3df_cuts;
     static uint32_t lb_c[768], cb_c[256];
-    long runs = 0, bad = 0, onePass = 0, eligible = 0, offTwoPass = 0, offRuns = 0;
+    long runs = 0, bad = 0, onePass = 0, eligible = 0, offTwoPass = 0, offRuns = 0, overRuns = 0, overBad = 0;
     for (int i = 0; i < 64 * 64; i++) { t8[i] = (uint8_t)rnd(); t16[i] = (uint16_t)(rnd() & 1023); }
     for (int rep = 0; rep < 6000; rep++) {
         const int w16 = rep & 1, opq = (rep >> 1) & 1, cutOff = rep % 7 == 6;
@@ -432,6 +432,19 @@ static void spw_tests(void) {
                 ka.dlsh, ka.e0, ka.e1, ka.onlyTrans, !cutOff);
         CHECK(same);
         runs++;
+        /* EXP-0118: the same span over the clear plane: the loops without a depth test (r3df_spwc_white*_arm) */
+        {
+            r3df_kspan kd = k0s, ke = k0s;
+            for (uint32_t i = 0; i < k0s.n; i++) lb_a[256 + x0 + i] = 0xFFFFFF;
+            memcpy(lb_b, lb_a, sizeof lb_a); memcpy(cb_b, cb_a, sizeof cb_b);
+            kd.dp = ka.dp; ke.dp = kb.dp; kd.st = ke.st = ka.st; kd.co = ka.co; ke.co = kb.co;
+            if (w16) r3df_cw_white_16w(&kd); else r3df_cw_white_8w(&kd);
+            r3df_spw_white_c(&ke, w16);
+            const int eq = !memcmp(lb_a, lb_b, sizeof lb_a) && !memcmp(cb_a, cb_b, sizeof cb_a);
+            if (!eq && overBad++ < 4) printf("  r3df wpass: span over the clear plane differs (w16 %d opq %d n %u dlsh %u)\n", w16, opq, k0s.n, k0s.dlsh);
+            CHECK(eq);
+            overRuns++;
+        }
         /* which path ran: the two-pass kernel writes the factor's end state, the one-pass one nothing */
         const int moved = ka.q != k0s.q || ka.r != k0s.r || ka.den != k0s.den || ka.c != k0s.c || ka.m != k0s.m;
         const int canMove = kc.q != k0s.q || kc.r != k0s.r || kc.den != k0s.den || kc.c != k0s.c || kc.m != k0s.m;
@@ -444,6 +457,8 @@ static void spw_tests(void) {
     CHECK(bad == 0);
     CHECK(eligible > 1000 && onePass == eligible);
     CHECK(offTwoPass == offRuns);
+    printf("  r3df wpass: %ld of the spans over the clear plane without a depth test, %ld differ\n", overRuns, overBad);
+    CHECK(overBad == 0);
 }
 
 /* EXP-0118: the first pass's hidden ends (r3df_p1_trim_arm): two-pass W spans as the walkers call them (R3DF_KF_NOEND)
@@ -3397,7 +3412,7 @@ static void switch_tests(void) {
                 if (k < np / 2) { polys[k].alpha = 63; polys[k].mode = 0; }
                 if (k < np / 2 && rnd() % 3 == 0) { polys[k].textureFmt = 5; polys[k].sizeS = 128; polys[k].sizeT = 128 >> (rnd() & 1);
                     polys[k].textureAddr = rnd() & 1 ? 0x4000 : 0x8000; polys[k].paletteAddr = 0; polys[k].repeatS = polys[k].repeatT = 1;
-                    polys[k].flipS = polys[k].flipT = 0; polys[k].depthTestEqual = 0; wide += on;
+                    polys[k].flipS = polys[k].flipT = rnd() % 3 == 0; polys[k].depthTestEqual = 0; wide += on;
                     for (int i = 0; i < polys[k].size; i++) verts[polys[k].vertices + i].color = 0x3FFFF; /* (white: no colour table) */ }
             }
             r3df_sparse = n % 9 != 4;

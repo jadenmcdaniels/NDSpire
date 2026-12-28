@@ -30,6 +30,7 @@
     .equ K_DLSH, 168
     .equ K_FLAGS, 172               @ flags onlyTrans
     .equ K_CO, 188                  @ the colour word's offset from the depth word (rfin)
+    .equ K_OVER, 192                @ a span over the clear plane
     .equ KF_OPAQUETEX, 0x100000
     .equ KF_TRANS, 8
     .equ KF_EQUAL, 0x400
@@ -81,6 +82,7 @@
     .equ PF_CLIP, 0x10000
     .equ PF_SPW, 0x20000
     .equ PF_FAR, 0x200000           @ the clear plane is behind everything (R3DF_CUT_FAR)
+    .equ PF_OVER, 0x1000000         @ PF_FAR, and the kernel is the white one of mirrored textures: it wants K_OVER
     .equ PF_SOLID, 0x400000         @ record where the line is opaque (R3DF_CUT_SOLID)
 @ the frame: r3df_spw_arm.S's (0 .. 55), then this file's
     .equ F_CO, 12
@@ -440,6 +442,9 @@ r3df_w3_lines_arm:
 
     @ the span through c->kernP
 .Lkspan:
+    tst     r7, #PF_OVER
+    bne     .Lkover
+.Lkspan1:
     ldr     r11, [sp, #F_COB]
     ldr     r5, [sp, #F_DCO]
     add     r12, r8, r1, lsl #2
@@ -735,6 +740,22 @@ r3df_w3_lines_arm:
 .Lwclear:
     ldr     r5, [sp, #F_LOOPS + 4]
     b       .Lwloop
+    @ (the same question for a mirrored one's kernel)
+.Lkover:
+    ldr     r11, [sp, #F_LN]
+    ldr     r5, [r4, #W3_K]
+    mov     r12, r11, lsr #16
+    mov     r11, #1
+    cmp     r12, #0xFF
+    beq     1f
+    cmp     r1, r12, lsr #8
+    bhi     1f
+    and     r12, r12, #0xFF
+    sub     r12, r12, r1
+    cmp     r12, r0                 @ lo - first >= n
+    movlt   r11, #0
+1:  str     r11, [r5, #K_OVER]
+    b       .Lkspan1
 
     @ the pixels r1 .. r5 are opaque from here on: the ends proved so far grow by a span that touches them (a at most 255
     @ and b1 at least 0: the whole line is a 255, b1 0)
@@ -829,7 +850,14 @@ r3df_w3_lines_arm:
     str     r10, [sp, #F_MS]
     str     r12, [sp, #F_SH]
     b       .Lw3line
-8:  bic     r7, r7, #PF_SPW
+8:  tst     r7, #PF_FAR
+    ldr     r1, 97f
+    ldr     r2, 98f
+    bic     r7, r7, #PF_SPW
+    beq     .Lw3line
+    cmp     r0, r1
+    cmpne   r0, r2
+    orreq   r7, r7, #PF_OVER
     b       .Lw3line
     .balign 4
 90: .word   r3df_spw_white8_arm
@@ -839,6 +867,8 @@ r3df_w3_lines_arm:
 94: .word   .Lmtab
 95: .word   .Lwret
 96: .word   r3df_spwc_loops
+97: .word   r3df_u_white_8w_f
+98: .word   r3df_u_white_16w_f
     @ rcp32[W] >> 24, W <= 256: 255 / W, 0 for W < 2 (the first guess of the factor's increment)
 .Lmtab:
     .byte   0, 0

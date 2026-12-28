@@ -162,6 +162,10 @@ R3DF_KNAMES1(white) R3DF_KNAMES1(mod) R3DF_KNAMES1(gour) R3DF_KNAMES1(trans) R3D
 /* the white class's perspective W spans without flip: r3df_spw_arm.S on ARM, spw_ok's choice in C elsewhere */
 #if defined(__arm__)
 #define r3df_kw_white_8w r3df_spw_white8_arm
+#define r3df_cw_white_8w r3df_spwc_white8_arm /* the same over the clear plane: no depth test */
+#define r3df_cw_white_16w r3df_spwc_white16_arm
+void r3df_spwc_white8_arm(r3df_kspan *k);
+void r3df_spwc_white16_arm(r3df_kspan *k);
 #define r3df_kw_white_16w r3df_spw_white16_arm
 #endif
 /* the other textured classes' (r3df_spl_arm.S; the two-pass kernels elsewhere) */
@@ -179,6 +183,8 @@ void r3df_s_trans_8w(r3df_kspan *k), r3df_s_transnd_8w(r3df_kspan *k);
 #define r3df_s_trans_16w r3df_k_trans_16w
 #define r3df_s_transnd_16w r3df_k_transnd_16w
 void r3df_kw_white_8w(r3df_kspan *k);
+#define r3df_cw_white_8w r3df_kw_white_8w
+#define r3df_cw_white_16w r3df_kw_white_16w
 void r3df_kw_white_16w(r3df_kspan *k);
 int r3df_unflip(r3df_kspan *k, int32_t u1);
 

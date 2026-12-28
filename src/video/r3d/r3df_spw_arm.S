@@ -356,12 +356,7 @@
     .endm
 
 @ the entry: the checks (spw_ok and r3df_use_asm), then the loop for dlsh and the texture
-    .macro SPWENTRY name, w16, fallback
-    .section .text.\name,"ax",%progbits
-    .global \name
-    .type \name, %function
-    .balign 32
-\name:
+    .macro SPWCHECK                 @ to 90 when not; r2 dlsh, r12 the flags
     ldr     r12, [r0, #K_FLAGS]
     ldr     r2, [r0, #K_DD]
     ldr     r3, [r0, #K_DDEN]
@@ -392,6 +387,14 @@
     bne     90f
     cmp     r2, #8
     bhi     90f
+    .endm
+    .macro SPWENTRY name, w16, fallback
+    .section .text.\name,"ax",%progbits
+    .global \name
+    .type \name, %function
+    .balign 32
+\name:
+    SPWCHECK
     adr     r3, 93f
     tst     r12, #KF_OPAQUETEX
     addne   r3, r3, #12
@@ -469,6 +472,30 @@ r3df_spw\w16\()_loops:               @ [opaque texture][dlsh / 4]
 r3df_spwc_loops:                    @ [16-bit indices][opaque texture][dlsh / 4]
     .word   .Lspwc0_0_0, .Lspwc0_0_4, .Lspwc0_0_8, .Lspwc0_1_0, .Lspwc0_1_4, .Lspwc0_1_8
     .word   .Lspwc1_0_0, .Lspwc1_0_4, .Lspwc1_0_8, .Lspwc1_1_0, .Lspwc1_1_4, .Lspwc1_1_8
+    @ void r3df_spwc_white<8|16>_arm(r3df_kspan *k): r3df_spw_white<8|16>_arm for a span over the clear plane
+    .macro SPWCENTRY name, w16, plain
+    .global \name
+    .type \name, %function
+    .balign 32
+\name:
+    SPWCHECK
+    ldr     r3, 93f
+    tst     r12, #KF_OPAQUETEX
+    addne   r3, r3, #12
+    ldr     r1, [r3, r2]
+    SPWSETUP \w16
+98: add     sp, sp, #56
+    pop     {r4-r11, pc}
+90: b       \plain
+    .balign 4
+91: .word   r3df_cuts
+92: .word   r3df_use_asm
+93: .word   r3df_spwc_loops + 24 * \w16
+94: .word   98b
+    .size \name, . - \name
+    .endm
+    SPWCENTRY r3df_spwc_white8_arm, 0, r3df_spw_white8_arm
+    SPWCENTRY r3df_spwc_white16_arm, 1, r3df_spw_white16_arm
     SPWCLEAR .Lspwc0_1_0, 0, 0, 1
     SPWCLEAR .Lspwc0_1_4, 0, 4, 1
     SPWCLEAR .Lspwc0_1_8, 0, 8, 1

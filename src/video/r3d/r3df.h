@@ -193,6 +193,7 @@ typedef struct r3df_kspan {
     /* (rfin) the colour word of a pixel: co bytes from its depth word. -1024 (the ring's colour plane, lblk) or, in a
      * frame drawn straight into the output (r3df_direct), the distance from the line's depth row to its fb[0] row */
     intptr_t co;
+    uint32_t over; /* 1: a span over the clear plane (R3DF_CUT_CLEAR), for r3df_u_white_*w_f, which zeroes it (r3df_unflip.c) */
 } r3df_kspan;
 
 /* generic kernel flags */
