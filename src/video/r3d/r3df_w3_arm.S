@@ -82,6 +82,8 @@
     .equ PF_CLIP, 0x10000
     .equ PF_SPW, 0x20000
     .equ PF_FAR, 0x200000           @ the clear plane is behind everything (R3DF_CUT_FAR)
+    .equ PF_LAZY, 0x800000          @ rows are cleared as the drawn range grows (R3DF_CUT_LAZY, r3df_rows.c)
+    .equ PF_FULL, 0x2000000         @ the polygon's loop over the clear plane writes every pixel
     .equ PF_OVER, 0x1000000         @ PF_FAR, and the kernel is the white one of mirrored textures: it wants K_OVER
     .equ PF_SOLID, 0x400000         @ record where the line is opaque (R3DF_CUT_SOLID)
 @ the frame: r3df_spw_arm.S's (0 .. 55), then this file's
@@ -320,10 +322,11 @@ r3df_w3_lines_arm:
     ldr     r11, [r12, r6, lsl #2]!
     cmp     r5, r11, lsr #24
     str     r11, [sp, #F_LN]
-    strbhi  r5, [r12, #3]
     mov     r11, r11, lsl #8
+    bhi     .Lgrow
     cmp     r1, r11, lsr #24
-    strblo  r1, [r12, #2]
+    blo     .Lgrow
+.Lgrown:
     tst     r7, #PF_SOLID
     bne     .Lsolid
 .Lspan2:
@@ -737,6 +740,17 @@ r3df_w3_lines_arm:
     mov     r1, r12
     b       .Lwseg
 
+    @ the drawn range grows (r11 its word << 8)
+.Lgrow:
+    ldr     r11, [r12]
+    cmp     r5, r11, lsr #24
+    strbhi  r5, [r12, #3]
+    mov     r11, r11, lsl #8
+    cmp     r1, r11, lsr #24
+    strblo  r1, [r12, #2]
+    tst     r7, #PF_LAZY
+    beq     .Lgrown
+    b       .Lrows
 .Lwclear:
     ldr     r5, [sp, #F_LOOPS + 4]
     b       .Lwloop
@@ -824,6 +838,8 @@ r3df_w3_lines_arm:
     tst     r7, #PF_FAR
     ldrne   r1, [r1, r10]
     moveq   r1, r11
+    tstne   r3, #KF_OPAQUETEX
+    orrne   r7, r7, #PF_FULL
     str     r11, [sp, #F_LOOPS]
     str     r1, [sp, #F_LOOPS + 4]
     ldr     r3, [r5, #K_MASKT]
@@ -879,5 +895,72 @@ r3df_w3_lines_arm:
     .endr
     .balign 4
     .size r3df_w3_lines_arm, .-r3df_w3_lines_arm
+
+    @ (R3DF_CUT_LAZY) the pixels the range takes in are cleared: from the old one to the span and the span's own ones
+    @ outside it, but not those of a span wholly outside it whose loop writes them all (PF_FULL)
+    .section .palext,"ax",%progbits
+    .balign 32
+.Lrows:
+    push    {r0-r3, r5, r11, r12, lr}
+    ldr     r11, [sp, #(32 + F_LN)]
+    ldr     r12, 9f                 @ r3df_lz
+    mov     r2, r11, lsr #24        @ hi1
+    mov     r11, r11, lsl #8
+    mov     r11, r11, lsr #24       @ lo
+    add     r5, r5, #1              @ the span [r1, r5)
+    cmp     r11, r2
+    bhi     4f
+    cmp     r5, r2
+    bls     2f                      @ (last < hi1)
+    @ on the right: [hi1 + 1, end), a span outside the range and written whole: up to the span
+    add     r0, r2, #1
+    mov     r2, r5
+    cmp     r1, r0
+    blo     1f
+    tst     r7, #PF_FULL
+    movne   r2, r1
+1:  subs    r2, r2, r0
+    blhi    5f
+    ldmia   sp, {r0, r1}
+2:  @ on the left: [first, lo)
+    cmp     r1, r11
+    bhs     3f
+    mov     r0, r1
+    cmp     r5, r11
+    bhi     21f
+    tst     r7, #PF_FULL
+    movne   r0, r5
+21: subs    r2, r11, r0
+    blhi    5f
+3:  pop     {r0-r3, r5, r11, r12, lr}
+    b       .Lgrown
+4:  @ nothing drawn yet: the span
+    tst     r7, #PF_FULL
+    bne     3b
+    mov     r0, r1
+    sub     r2, r5, r1
+    bl      5f
+    b       3b
+    @ r2 > 0 pixels from r0 on; r5 and r11 stay
+5:  push    {r4, r5, r11, lr}
+    add     r5, r8, r0, lsl #2      @ the depth words
+    mov     r4, r2
+    ldr     r1, [r12, #4]
+    mov     r0, r5
+    bl      r3df_fill_words_arm
+    ldr     r1, [r12, #8]
+    add     r0, r5, #1024
+    mov     r2, r4
+    bl      r3df_fill_words_arm
+    ldr     r3, [sp, #(48 + F_COB)]
+    ldr     r0, [sp, #(48 + F_DCO)]
+    ldr     r1, [r12]
+    mla     r0, r6, r0, r3
+    mov     r2, r4
+    add     r0, r5, r0
+    bl      r3df_fill_words_arm
+    pop     {r4, r5, r11, pc}
+    .balign 4
+9:  .word   r3df_lz
 
     .section .note.GNU-stack,"",%progbits

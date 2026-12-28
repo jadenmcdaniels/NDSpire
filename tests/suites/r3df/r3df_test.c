@@ -3392,7 +3392,7 @@ static void switch_tests(void) {
         tex[1][0x2000 + i] = (uint8_t)w; tex[1][0x2001 + i] = (uint8_t)(w >> 8); }
     for (int on = 0; on < 2; on++) {
         rng = seed;
-        if (on) r3df_cuts |= (R3DF_CUT_CLEAR | R3DF_CUT_FOG); else r3df_cuts &= ~(R3DF_CUT_CLEAR | R3DF_CUT_FOG);
+        if (on) r3df_cuts |= (R3DF_CUT_CLEAR | R3DF_CUT_FOG | R3DF_CUT_ROWS); else r3df_cuts &= ~(R3DF_CUT_CLEAR | R3DF_CUT_FOG | R3DF_CUT_ROWS);
         r3d_test_reset(env);
         for (int n = 0; n < FR; n++) {
             regs_default();

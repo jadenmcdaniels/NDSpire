@@ -127,7 +127,9 @@ extern int r3df_cuts;
 #define R3DF_CUT_SCAN 0x4  /* dense indexed Z scenes, r3df_scan.h, r3dcuts=3 to compare */
 #define R3DF_CUT_BIAS 0x1  /* item 2: r3df_p1_z_eqw_arm's remainder kept biased (rem - den) */
 #define R3DF_CUT_SOLID 0x40 /* not a switch: r3df_frame_open's, the frames in which lines are proved opaque (EXP-0118) */
-#define R3DF_CUT_FOG 0x80   /* the fog pass only on the lines of polygons with fog (r3df_bands.c, EXP-0118) */
+#define R3DF_CUT_ROWS 0x400 /* rows cleared as the drawn ranges grow (r3df_rows.c, EXP-0118) */
+#define R3DF_CUT_LAZY 0x80 /* not a switch: r3df_prep_rows's, the bands of R3DF_CUT_ROWS where it does */
+#define R3DF_CUT_FOG 0x200   /* the fog pass only on the lines of polygons with fog (r3df_bands.c, EXP-0118) */
 #define R3DF_CUT_CLEAR 0x100 /* white W spans outside a line's drawn range without a depth test (r3df_spw_arm.S SPWCLEAR, EXP-0118) */
 #define R3DF_CUT_FAR 0x20  /* not a switch: r3df_frame_open's, the frames of R3DF_CUT_CLEAR whose clear plane is behind everything */
 #define R3DF_CUT_WPASS 0x2 /* dec11 wpass: the white W-buffered textured spans (8/16-bit indices, no flip) in one pass

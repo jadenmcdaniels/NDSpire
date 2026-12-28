@@ -72,7 +72,7 @@ static uint32_t frameU;     /* the word of the frame's uniform lines */
  * nothing is copied. The ring's colour words are then out of step with rgLo / rgHi: the next frame through the ring
  * clears every slot it uses */
 int r3df_direct = 1;
-int r3df_cuts = ~(R3DF_CUT_ORDER | R3DF_CUT_SOLID | R3DF_CUT_FAR); /* (r3df.h R3DF_CUT_*) */
+int r3df_cuts = ~(R3DF_CUT_ORDER | R3DF_CUT_SOLID | R3DF_CUT_FAR | R3DF_CUT_LAZY); /* (r3df.h R3DF_CUT_*) */
 static int direct;              /* the frame's mode */
 static intptr_t coLine[193];    /* per line: the colour word's distance in bytes from the depth word (COLP, r3df_int.h) */
 static int coMode;              /* what coLine holds: 1 the ring's, 2 direct into coFb's rows, 0 nothing yet */
@@ -3020,7 +3020,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
             cntDrawn = 0;
         }
 #endif
-        r3df_prep_band(L0, lm, ccol, cdep, cat);
+        r3df_prep_rows(L0, lm, ccol, cdep, cat, w3on & sparse);
         /* (a frame without a stepping walker has its own loop: no test per polygon-band, rfin) */
         if (!(w2on | w3on)) for (int k = 0; k < nActive; k++) {
             r3df_poly *P = &pf[PIDX(active[k])];
@@ -3061,7 +3061,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
 #endif
             }
             R3DF_CNT(r3df_st.w2Back[w3go ? 1 : 0] += (uint32_t)(lb - lw));
-            if (lw < lb) r3df_band_poly(P, lw, lb, d3, &ks);
+            if (lw < lb) r3df_band_poly_rows(P, lw, lb, d3, &ks);
         }
         else for (int k = 0; k < nActive; k++) {
             r3df_poly *P = &pf[PIDX(active[k])];
@@ -3101,11 +3101,11 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
         /* finish one line behind (edge marking reads the line below): the line above this band, then the band's
          * lines but its last; without edge marking and fog the band's lines are final now */
         if (d3 & (R3DF_BIT(5) | R3DF_BIT(7))) {
-            if (band > firstBand) r3df_finish_line(c, L0 - 1, 1);
-            for (int l = L0; l < L0 + BAND - 1; l++) r3df_finish_line(c, l, l > firstBand * BAND);
-            if (band == nBands - 1) r3df_finish_line(c, 191, 1);
+            if (band > firstBand) r3df_finish_rows(c, L0 - 1, 1);
+            for (int l = L0; l < L0 + BAND - 1; l++) r3df_finish_rows(c, l, l > firstBand * BAND);
+            if (band == nBands - 1) r3df_finish_rows(c, 191, 1);
         }
-        else r3df_copy_band(c, L0);
+        else r3df_copy_rows(c, L0);
     }
     return uses;
 }
@@ -3540,9 +3540,17 @@ _Static_assert(offsetof(w3side, x) == 0 && offsetof(w3side, hideL) == 120 && off
     W3_D1 == 128 && offsetof(r3df_poly, cls) == 18 && offsetof(r3df_poly, flat) == 19 && offsetof(r3df_poly, trans) == 21 &&
     offsetof(r3df_poly, kernP) == 32 && offsetof(r3df_poly, color) == 36 && offsetof(r3d_poly, clockwise) == 24 &&
     offsetof(r3d_poly, mode) == 25 && offsetof(r3d_poly, alpha) == 26 && offsetof(r3df_kspan, color) == 136 &&
-    R3DF_CLS_TEX_FLAT == 1 && R3DF_KB_WHITE == 0 && (R3DF_CUT_WPASS | R3DF_CUT_SOLID | R3DF_CUT_FAR) == 0x62 && R3DF_W3_NOXMAJ == 0x40 &&
+    R3DF_CLS_TEX_FLAT == 1 && R3DF_KB_WHITE == 0 && (R3DF_CUT_WPASS | R3DF_CUT_SOLID | R3DF_CUT_FAR | R3DF_CUT_LAZY) == 0xE2 && R3DF_W3_NOXMAJ == 0x40 &&
     R3DF_KF_ANYTEX == 0x28003 && (R3DF_KF_WHITE | R3DF_KF_EQUAL | R3DF_KF_UNCACHED | R3DF_KF_DECAL | R3DF_KF_TOON | R3DF_KF_HIGHL) == 0xC4E0,
     "r3df_w3_poly_arm's offsets and bits (r3df_w3_set_arm.S)");
 #endif
 /* (r3df_bands.c r3df_fog_row) */
 void r3df_fog_line_ref(const r3d_ctx *c, int line, int x0, int x1) __attribute__((alias("r3df_fog_line")));
+#if defined(__arm__)
+/* (r3df_rows.c) */
+extern uint16_t r3df_rglo_ref[RING] __attribute__((alias("rgLo"))), r3df_rghi_ref[RING] __attribute__((alias("rgHi")));
+void r3df_prep_band_ref(int L0, uint32_t lm, uint32_t ccol, int32_t cdep, uint32_t cat) __attribute__((alias("r3df_prep_band")));
+void r3df_band_poly_ref(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k) __attribute__((alias("r3df_band_poly")));
+void r3df_finish_line_ref(const r3d_ctx *c, int line, int haveUp) __attribute__((alias("r3df_finish_line")));
+void r3df_copy_band_ref(const r3d_ctx *c, int L0) __attribute__((alias("r3df_copy_band")));
+#endif

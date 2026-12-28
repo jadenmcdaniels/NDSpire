@@ -48,6 +48,9 @@ BD_FN void r3df_frame_open(const r3d_ctx *c) {
     r3df_solid.clear0 = !(cc >> 16 & 31);
     r3df_solid.fog = 0u - ((cc >> 15 | d3 >> 14 | !(r3df_cuts & R3DF_CUT_FOG)) & 1); /* (bit 14: a clear image has its own) */
     r3df_solid.cov = r3df_dcov;
+#if defined(__arm__)
+    r3df_lz.out = c->out;
+#endif
 }
 
 /* the fog pass reads a line's attribute words for their fog bits, 60 cycles a group of four pixels (cache misses). nsmb-map

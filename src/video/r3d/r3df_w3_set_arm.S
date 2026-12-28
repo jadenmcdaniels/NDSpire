@@ -98,7 +98,7 @@
     .equ KF_NOWHITE1, 0x4E0         @ WHITE EQUAL UNCACHED DECAL TOON HIGHL, in two halves
     .equ KF_NOWHITE2, 0xC000
     .equ CLS_TEX_FLAT, 1
-    .equ CUTS_PF, 0x62              @ R3DF_CUT_WPASS | R3DF_CUT_SOLID | R3DF_CUT_FAR
+    .equ CUTS_PF, 0xE2              @ R3DF_CUT_WPASS | R3DF_CUT_SOLID | R3DF_CUT_FAR | R3DF_CUT_LAZY
     .equ W3_NOXMAJ, 0x40
     .equ LINE_BYTES, 3104
 
@@ -368,7 +368,7 @@ r3df_w3_poly_arm:
     ldr     r2, [sp, #W3_LB]
     ldr     r3, [sp, #BF_D3]
     str     r4, [sp]
-    bl      r3df_w3_band_ref
+    bl      r3df_w3_band_rows
     b       .Lwp_ret
 
 .Lwp_shadow:                        @ a shadow (polygon ID 0: its mask) writes the stencil

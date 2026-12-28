@@ -138,6 +138,27 @@ void r3df_fog_row(const r3d_ctx *c, int line, int x0, int x1); /* r3df_bands.c: 
 #define LN_ROW(v) (LN_MIN0(LN_MAX191((int32_t)(v))) >> 3)
 #define FOG_ROWS(P, p) (((2u << LN_ROW((P)->bot - 1)) - (1u << LN_ROW((P)->top))) & (0u - (uint32_t)(p)->fog))
 void r3df_frame_open(const r3d_ctx *c);
+/* r3df_rows.c: the rows cleared as the drawn ranges grow. lines: the lines of the band from L0 on whose words outside their
+ * drawn range are still the last frame's, in the ring from d0 to d1; out: the frame's output state */
+#if defined(__arm__)
+extern struct r3df_lz { uint32_t ccol, cdep, cat, lines; int L0; r3df_out *out; uint16_t d0[32], d1[32]; } r3df_lz;
+void r3df_prep_rows(int L0, uint32_t lm, uint32_t ccol, int32_t cdep, uint32_t cat, int walker);
+void r3df_band_poly_rows(const struct r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
+void r3df_finish_rows(const r3d_ctx *c, int line, int haveUp);
+void r3df_copy_rows(const r3d_ctx *c, int L0);
+void r3df_rows_clear(uint32_t m);
+/* (r3df_raster.c's) */
+void r3df_prep_band_ref(int L0, uint32_t lm, uint32_t ccol, int32_t cdep, uint32_t cat);
+int r3df_w3_band_ref(const struct r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
+void r3df_band_poly_ref(const struct r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
+void r3df_finish_line_ref(const r3d_ctx *c, int line, int haveUp);
+void r3df_copy_band_ref(const r3d_ctx *c, int L0);
+#else
+#define r3df_prep_rows(L0, lm, ccol, cdep, cat, walker) r3df_prep_band(L0, lm, ccol, cdep, cat)
+#define r3df_band_poly_rows r3df_band_poly
+#define r3df_finish_rows r3df_finish_line
+#define r3df_copy_rows r3df_copy_band
+#endif
 /* a colour table modulated by a flat polygon's colour (r3df_modlut.c): w made from src with col this frame (n words) */
 extern struct r3df_modlut { const uint32_t *src; uint32_t col, frame; uint16_t n; uint32_t w[256]; } r3df_ml;
 void r3df_mod_lut(const uint32_t *src, uint32_t c, uint32_t n);
