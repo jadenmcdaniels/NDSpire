@@ -3441,8 +3441,9 @@ int r3df_test_walk3(const r3d_ctx *c, int count, int first, int mode, const uint
 /* tests/suites/r3df (EXP-0118): the W-buffered polygons of c's list as white textured ones, drawn (not recorded) by
  * the walker's assembler instance (on the PC its C body) and by the band walker with the two-pass kernels: every
  * line's colour, depth and attribute words (the edge bit only with edge marking), its drawn range and stencil mark
- * must be the same. tex8 / tex16: a texture of 64 x 32 indices below 256, lut its colours, some of alpha 0, then 256
- * opaque ones. made: [0] pixels drawn, [1] lines */
+ * must be the same. Every other eight of them are translucent ones in place of white, with and without blending and the new
+ * depth: hidden ends (r3df_w3_clip_arm). tex8 / tex16: a texture of 64 x 32 indices below 256, lut its colours, some of
+ * alpha 0, then 256 opaque ones, then 256 of any alpha. made: [0] pixels drawn, [1] lines */
 int r3df_test_walk3_white(const r3d_ctx *c, int count, const uint8_t *tex8, const uint16_t *tex16, const uint32_t *lut, long *made) {
     static lblk before[BAND], ref[BAND];
     static uint32_t row[BAND][260], rowRef[BAND][260];
@@ -3456,11 +3457,11 @@ int r3df_test_walk3_white(const r3d_ctx *c, int count, const uint8_t *tex8, cons
         r3d_poly q = c->polys[i];
         if (!q.wBuffer) continue;
         const r3d_vertex *v = c->verts + q.vertices;
-        const int w16 = i & 1, opaque = (i >> 1) & 1, own = (i >> 2) & 1, edge = (c->disp3DCnt >> 5) & 1;
-        q.mode = 0; q.alpha = 0x3F; q.textureFmt = 3; q.sizeS = 64; q.sizeT = 32; q.repeatS = q.repeatT = 1; q.flipS = q.flipT = 0;
+        const int w16 = i & 1, opaque = (i >> 1) & 1, own = (i >> 2) & 1, edge = (c->disp3DCnt >> 5) & 1, trans = (i >> 3) & 1, nd = trans & (i >> 4), blend = (c->disp3DCnt >> 3) & 1;
+        q.mode = 0; q.transNewDepth = (uint8_t)nd; q.alpha = 0x3F; q.textureFmt = 3; q.sizeS = 64; q.sizeT = 32; q.repeatS = q.repeatT = 1; q.flipS = q.flipT = 0;
         r3df_tex t;
         memset(&t, 0, sizeof t);
-        t.kind = w16 ? R3DF_TEX_IDX16 : R3DF_TEX_IDX8; t.data = w16 ? (void *)tex16 : (void *)tex8; t.lut = lut + 256 * opaque; t.lutN = 256; t.shT = 6;
+        t.kind = w16 ? R3DF_TEX_IDX16 : R3DF_TEX_IDX8; t.data = w16 ? (void *)tex16 : (void *)tex8; t.lut = lut + 256 * (trans ? 2 : opaque); t.lutN = 256; t.shT = 6;
         r3df_poly P;
         memset(&P, 0, sizeof P);
         P.p = &q; P.ctx = c; P.idx = (uint16_t)i; P.tex = &t;
@@ -3471,6 +3472,12 @@ int r3df_test_walk3_white(const r3d_ctx *c, int count, const uint8_t *tex8, cons
         P.kflags = (w16 ? R3DF_KF_TEX16 : R3DF_KF_TEX8) | R3DF_KF_WBUF | R3DF_KF_WHITE | (opaque ? R3DF_KF_OPAQUETEX : 0);
         P.cls = R3DF_CLS_TEX_FLAT; P.color = 0xFFFFFFu;
         P.kern = r3df_ktab[R3DF_KB_WHITE][w16][0][0]; P.kernP = r3df_ktab[R3DF_KB_WHITE][w16][2][0];
+        if (trans) {
+            P.trans = 1; P.cls = R3DF_CLS_TRANS;
+            P.kflags = (w16 ? R3DF_KF_TEX16 : R3DF_KF_TEX8) | R3DF_KF_WBUF | R3DF_KF_TRANS | (blend ? R3DF_KF_BLEND : 0) | (nd ? R3DF_KF_NEWD : 0);
+            P.kern = blend ? r3df_ktab[nd ? R3DF_KB_TRANS_ND : R3DF_KB_TRANS][w16][0][0] : r3df_k_generic;
+            P.kernP = blend ? r3df_ktab[nd ? R3DF_KB_TRANS_ND : R3DF_KB_TRANS][w16][2][0] : r3df_k_vcol_w;
+        }
         for (int L0 = top - top % BAND; L0 < bot && L0 < 192; L0 += BAND) {
             const int a = top > L0 ? top : L0, b0 = bot < 192 ? bot : 192, b = b0 < L0 + BAND ? b0 : L0 + BAND, n = b - a;
             if (a >= b) continue;

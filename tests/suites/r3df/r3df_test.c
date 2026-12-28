@@ -1893,10 +1893,10 @@ static void walk3_tests(void) {
     long made[3] = { 0, 0, 0 }, madeC[3] = { 0, 0, 0 }, lines0 = 0, bad0 = 0, bad1 = 0, bad2 = 0, polyLines = 0;
     static uint8_t t8[64 * 32];
     static uint16_t t16[64 * 32];
-    static uint32_t tl[512];
+    static uint32_t tl[768];
     long white[2] = { 0, 0 }, badW = 0;
     for (int i = 0; i < 64 * 32; i++) { t8[i] = (uint8_t)rnd(); t16[i] = (uint16_t)(rnd() & 255); }
-    for (int i = 0; i < 512; i++) tl[i] = (rnd() & 0x3FFFF) | (i >= 256 || rr(0, 3) ? 0xFC0000u : 0);
+    for (int i = 0; i < 768; i++) tl[i] = (rnd() & 0x3FFFF) | (i >= 512 && rr(0, 1) ? rnd() % 63 << 18 : i >= 256 || rr(0, 3) ? 0xFC0000u : 0);
     extern int r3df_use_asm;
     long cls[8] = { 0 }; /* polygon-lines generated: W, Gouraud, untextured, shadow, X-major side, translucent, crossed, one line */
     for (int batch = 0; batch < 200; batch++) {
@@ -1907,6 +1907,7 @@ static void walk3_tests(void) {
         bad0 += r3df_test_walk3(&c, np, 0, 0, kf, m0) + r3df_test_walk3(&c, np, restart, 0, kf, m0);
         lines0 += m0[0];
         if (batch % 8 == 0) badW += r3df_test_walk3_white(&c, np, t8, t16, tl, white);
+        r3df_walk2 |= R3DF_W3_NOCLIP; /* (the calls recorded: a clipped translucent span is C's three) */
         bad1 += r3df_test_walk3(&c, np, 0, 1, kf, made) + r3df_test_walk3(&c, np, restart, 1, kf, made);
 #if defined(__arm__)
         /* (the lines the assembler made above, made by the C body) */
@@ -1914,12 +1915,13 @@ static void walk3_tests(void) {
         bad2 += r3df_test_walk3(&c, np, 0, 1, kf, madeC) + r3df_test_walk3(&c, np, restart, 1, kf, madeC);
         r3df_use_asm = 1;
 #endif
+        r3df_walk2 &= ~R3DF_W3_NOCLIP;
     }
     printf("  r3df walk3: %ld polygon-lines generated (W-buffered %ld, Gouraud %ld, untextured %ld, shadows %ld, an X-major side"
         " %ld, translucent %ld, crossed quads %ld, one-line %ld); the general walker's lines against the per-line walk: %ld"
         " made, %ld differ; its polygon-bands against the band walker's kernel calls: %ld calls on %ld lines, %ld bands differ\n",
         polyLines, cls[0], cls[1], cls[2], cls[3], cls[4], cls[5], cls[6], cls[7], lines0, bad0, made[0], made[1], bad1);
-    printf("  r3df walk3: the W-buffered polygons white and textured, drawn: %ld pixels on %ld lines, %ld bands differ from the band walker's two-pass kernels\n",
+    printf("  r3df walk3: the W-buffered polygons textured, white and translucent, drawn: %ld pixels on %ld lines, %ld bands differ from the band walker's two-pass kernels\n",
         white[0], white[1], badW);
     CHECK(badW == 0 && white[0] > 100000);
     CHECK(bad0 == 0);

@@ -109,6 +109,7 @@ extern int r3df_walk2;
 #define R3DF_W3_NOGOUR   0x20 /* Gouraud polygons */
 #define R3DF_W3_NOXMAJ   0x40 /* X-major sides */
 #define R3DF_W3_NOSHADOW 0x80 /* shadows and their masks */
+#define R3DF_W3_NOCLIP   0x800 /* (tests) a translucent span with hidden ends to r3df_draw_span, not r3df_w3_clip_arm */
 #define R3DF_W3_ONLY     0x200 /* (tests) r3d6's walker off: every polygon the general walker's */
 #define R3DF_SMALL_OFF   0x400 /* perf/small-poly: the small-polygon path off (r3df_raster.c r3df_small_poly: a
                                  * polygon-band of at most R3DF_SMALL_LINES lines in the frames without a walker made by

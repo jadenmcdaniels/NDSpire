@@ -97,11 +97,12 @@
     .equ F_C, 56                    @ r4 r7 r6 r8 over a white span
     .equ F_FL, 60
     .equ F_L, 64
+    .equ F_KERN, 64                 @ the kernel of the line (no white polygon's): c->kernP or r3df_w3_clip_arm
     .equ F_DPR, 68
     .equ F_MS, 72                   @ maskS (<< 1: 16-bit indices) and a count of -1
     .equ F_SH, 76                   @ shT + 4
     .equ F_DP, 80
-    .equ F_X2, 84                   @ x2 x3 (edge marking)
+    .equ F_X2, 84                   @ x2 x3 (edge marking); else the hidden pixels left and right of a clipped span
     .equ F_X3, 88
     .equ F_MT, 92                   @ .Lmtab
     .equ F_COB, 96                  @ line l's colour offset (coLine): F_COB + l F_DCO, the band's rows being even
@@ -196,7 +197,7 @@
 @ int r3df_w3_lines_arm(w3a *c): the lines c->l .. c->le - 1 of a W-buffered polygon (one pair of sides), each a
 @ perspective span through c->kernP. Returns the line it stopped at: c->le, the sides stepped to it (not at c->lb,
 @ where nobody needs them); or a line it does not make (the sides cross, a linear span, a span r3df_draw_span draws:
-@ W 0 at both ends, a translucent span clipped by a hidden edge pixel), the sides at that line and
+@ W 0 at both ends, a translucent span with more than 8 hidden pixels), the sides at that line and
 @ nothing of it written.
 @ r4 c, r6 the line, r7 the bits, r8 the line's depth row; a line's: r0 n, r1 va, r2 k0 = va - x1, r3 W, r9 wl, r10 wr,
 @ lr the factors, left | right << 16
@@ -211,7 +212,9 @@ r3df_w3_lines_arm:
     ldr     r0, [r4, #S_FL]
     ldr     r1, [r4, #W3_S1 + S_FL]
     ldr     r9, [r4, #W3_ATTRI]
+    ldr     r2, [r4, #W3_KERNP]
     orr     r7, r7, r0, lsl #8
+    str     r2, [sp, #F_KERN]
     orr     r7, r7, r1, lsl #10
     ldr     r0, [r4, #W3_FLAGS]
     mov     r1, #0
@@ -529,7 +532,7 @@ r3df_w3_lines_arm:
     mov     r10, r10, lsl #4
     add     r12, r5, #K_RED
     stmia   r12, {r0-r3, r9, r10}
-41: ldr     r3, [r4, #W3_KERNP]
+41: ldr     r3, [sp, #F_KERN]
     mov     r0, r5
     blx     r3
     b       .Lw3next
@@ -586,7 +589,7 @@ r3df_w3_lines_arm:
     tst     r9, #0x7F
     bne     .Lpersp
     b       .Lw3out
-    @ a translucent span clipped: r3df_draw_span's
+    @ a translucent span: its hidden pixels are drawn where they are translucent
 .Ltransnc:
     add     lr, r12, #1
     cmp     lr, #256
@@ -594,7 +597,7 @@ r3df_w3_lines_arm:
     cmp     r1, r9
     cmpeq   r0, lr
     beq     .Lspan
-    b       .Lw3out
+    b       .Lclipped
 .Lnone:
     mov     r0, #0
     b       .Lstencil
@@ -1052,3 +1055,84 @@ r3df_w3_lines_arm:
 9:  .word   r3df_lz
 
     .section .note.GNU-stack,"",%progbits
+
+@ A translucent polygon's span whose hidden edge pixels (without edge marking) are clipped: C makes three calls, the
+@ hidden pixels' with onlyTrans, which draws them where they come out translucent, with blending on (r3df_draw_span).
+@ Here the kernel draws the whole span at once, and the hidden pixels that did not come out translucent get back what
+@ was there: up to 8 of them, else and for shadows the line is C's. (EXP-0118: 167 lines a frame on nsmb-map, 84 on
+@ sm64ds, 2,300 cycles each)
+@ in .Lspan's registers: r0 the span's end, r1 its first pixel, r9 x1, lr the end of what is on the screen, r3 the width
+    .section .palext,"ax",%progbits
+    .balign 32
+.Lclipped:
+    ldr     r5, 87f
+    tst     r7, #(PF_ST | PF_MASK)
+    ldr     r5, [r5]
+    bne     .Lw3out
+    tst     r5, #0x800              @ R3DF_W3_NOCLIP
+    bne     .Lw3out
+    cmp     r1, lr
+    movhi   r1, lr
+    cmp     r0, r1
+    movlo   r0, r1                  @ (both ends hidden, and all between)
+    sub     r2, r1, r9
+    sub     r5, lr, r0
+    add     r0, r2, r5
+    cmp     r0, #8
+    bhi     .Lw3out
+    str     r2, [sp, #F_X2]
+    str     r5, [sp, #F_X3]
+    ldr     r5, 88f
+    mov     r1, r9
+    mov     r0, lr
+    str     r5, [sp, #F_KERN]
+    b       .Lspan
+87: .word   r3df_walk2
+88: .word   r3df_w3_clip_arm
+
+@ the kernel of such a line, called in r3df_w3_lines_arm's frame: r0 k, r4 c
+    .type r3df_w3_clip_arm, %function
+r3df_w3_clip_arm:
+    ldr     r1, [sp, #F_X2]
+    ldr     r2, [sp, #F_X3]
+    ldr     r3, [r4, #W3_KERNP]
+    str     r3, [sp, #F_KERN]       @ (the next line's)
+    push    {r4-r11, lr}
+    sub     sp, sp, #(8 * 16 + 4)   @ (sp a multiple of 8 at the call)
+    ldr     r8, [r0, #K_DP]
+    ldr     r9, [r0, #K_N]
+    ldr     r10, [r0, #K_CO]
+    ldr     r4, [r0, #K_FLAGS]
+    sub     r9, r9, r2
+    add     r9, r8, r9, lsl #2      @ the first one right of the span
+    mov     r11, sp
+    and     r4, r4, #0x10           @ R3DF_KF_BLEND
+    mov     r4, r4, lsl #8          @ the attribute's translucent bit; without blending none stays
+1:  subs    r1, r1, #1
+    ldrpl   r5, [r8]
+    ldrpl   r6, [r8, #1024]
+    ldrpl   r7, [r8, r10]
+    stmiapl r11!, {r5-r8}
+    addpl   r8, r8, #4
+    bpl     1b
+2:  subs    r2, r2, #1
+    ldrpl   r5, [r9]
+    ldrpl   r6, [r9, #1024]
+    ldrpl   r7, [r9, r10]
+    movpl   r8, r9
+    stmiapl r11!, {r5-r8}
+    addpl   r9, r9, #4
+    bpl     2b
+    blx     r3
+    b       4f
+3:  ldmdb   r11!, {r5-r8}
+    ldr     r0, [r8, #1024]
+    tst     r0, r4
+    streq   r5, [r8]
+    streq   r6, [r8, #1024]
+    streq   r7, [r8, r10]
+4:  cmp     r11, sp
+    bne     3b
+    add     sp, sp, #(8 * 16 + 4)
+    pop     {r4-r11, pc}
+    .size r3df_w3_clip_arm, . - r3df_w3_clip_arm
