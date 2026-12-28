@@ -28,7 +28,6 @@
     .equ K_DDEN, 64
     .equ K_N, 72
     .equ K_DP, 76
-    .equ K_ST, 80
     .equ K_TEX8, 84
     .equ K_TEX16, 88
     .equ K_LUT, 96
@@ -393,96 +392,6 @@ r3df_mod_lut_arm:
 .Lmodlut0:
     MODLUT 0
     .size r3df_mod_lut_arm, . - r3df_mod_lut_arm
-
-    @ void r3df_mask_w<ws>s_arm(r3df_kspan *k): a shadow mask's W span (r3df_arm.S MASKW), its stencil byte |= 1 where the
-    @ mask is hidden, with the factor and the depth stepped as above: no multiplication and half the corrections. A span
-    @ whose end state is read, or whose W is not its denominator's, is MASKW's.
-    @ r0 dp, r1 minus the pixels left, r2 rem, r3 den, r4 delta, r5 dW, r6 m dW, r7 Dacc, r8 the stencil's end
-    .macro MASKS name, ws, old
-    .global \name
-    .type \name, %function
-    .balign 32
-\name:
-    ldr     r12, [r0, #K_FLAGS]
-    ldr     r2, [r0, #K_DD]
-    ldr     r3, [r0, #K_DDEN]
-    tst     r12, #KF_NOEND
-    beq     90f
-    cmn     r2, r3
-    bne     90f
-    push    {r4-r8, lr}
-    ldr     r1, [r0, #K_N]
-    ldr     r8, [r0, #K_ST]
-    ldr     r7, [r0, #K_D]
-    mov     r5, r2
-    add     r12, r0, #K_Q
-    ldmia   r12, {r2-r4, r6, r12, lr} @ q r den c dden m
-    ldr     r0, [r0, #K_DP]
-    mla     r7, r5, r2, r7
-    mov     r2, r3
-    mul     r12, r4, lr
-    mov     r3, r4
-    sub     r4, r6, r12
-    mul     r6, r5, lr
-    add     r8, r8, r1
-    rsb     r1, r1, #0
-    add     r4, r4, r6
-    b       1f
-90: b       \old
-    .balign 32
-4:  sub     r3, r3, r5
-    add     r2, r2, r4
-    add     r4, r4, r6, lsl #1
-    add     r7, r7, r6
-    cmp     r2, r3
-    bhs     5f
-1:  ldr     r12, [r0], #4
-    SPLDEPTH lr, \ws
-    cmp     r12, lr
-    ble     3f
-    adds    r1, r1, #1
-    bmi     4b
-    pop     {r4-r8, pc}
-3:  ldrb    r12, [r8, r1]
-    orr     r12, r12, #1
-    strb    r12, [r8, r1]
-    adds    r1, r1, #1
-    bmi     4b
-    pop     {r4-r8, pc}
-5:  cmp     r2, #0
-    blt     6f
-51: sub     r2, r2, r3
-    add     r4, r4, r5
-    add     r7, r7, r5
-    cmp     r2, r3
-    bge     52f
-    add     lr, r2, r4
-    add     lr, lr, r5
-    cmp     lr, r3
-    blt     1b
-52: sub     r4, r4, r3
-    add     r4, r4, r5
-    add     r6, r6, r5
-    cmp     r2, r3
-    bge     51b
-    b       1b
-6:  adds    r2, r2, r3
-    sub     r4, r4, r5
-    sub     r7, r7, r5
-    bmi     62f
-    adds    lr, r2, r4
-    bpl     1b
-62: add     r4, r4, r3
-    sub     r4, r4, r5
-    sub     r6, r6, r5
-    cmp     r2, #0
-    blt     6b
-    b       1b
-    .size \name, . - \name
-    .endm
-    MASKS r3df_mask_w0s_arm, 0, r3df_mask_w0_arm
-    MASKS r3df_mask_w4s_arm, 4, r3df_mask_w4_arm
-    MASKS r3df_mask_w8s_arm, 8, r3df_mask_w8_arm
 
     @ uint32_t r3df_fog_line_arm(const int32_t *dp, intptr_t co, int n, const struct r3df_fogk *f): r3df_raster.c
     @ r3df_fog_line for n pixels (a multiple of 4) from dp on, with fog that blends the colour and a step of 1 or more (a
