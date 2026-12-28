@@ -992,6 +992,39 @@ static void gour_tests(void) {
 }
 #endif
 
+#if defined(__arm__)
+/* EXP-0118: a polygon's constant span fields (r3df_w3_set_arm.S r3df_kspan_poly_arm) against r3df_kspan_poly: every
+ * texture kind and none, repeating, mirrored and clamped axes, W shifts of both signs, coloured flat polygons (left to
+ * the C version), nothing else in the record or behind it written */
+static void kspan_tests(void) {
+    static uint32_t lut[256], texels[4];
+    long bad = 0, kinds[4] = { 0, 0, 0, 0 }, coloured = 0;
+    for (int i = 0; i < 256; i++) lut[i] = rnd() & 0xFFFFFF;
+    for (int rep = 0; rep < 40000; rep++) {
+        r3d_poly p; r3df_poly P; r3df_tex t;
+        struct { r3df_kspan k; uint32_t behind[4]; } a, b;
+        memset(&P, 0, sizeof P);
+        for (unsigned i = 0; i < sizeof p; i++) ((uint8_t *)&p)[i] = (uint8_t)rnd();
+        for (unsigned i = 0; i < sizeof t; i++) ((uint8_t *)&t)[i] = (uint8_t)rnd();
+        for (unsigned i = 0; i < sizeof a; i += 4) ((uint32_t *)(void *)&a)[i / 4] = rnd();
+        b = a;
+        p.sizeS = (uint16_t)(8 << rnd() % 8); p.sizeT = (uint16_t)(8 << rnd() % 8);
+        p.repeatS = rnd() & 1; p.repeatT = rnd() & 1; p.flipS = rnd() & 1; p.flipT = rnd() & 1;
+        p.wBuffer = rnd() & 1; p.wShift = (int8_t)rr(-16, 16); p.fog = rnd() & 1; p.id = rnd() & 63;
+        t.kind = (uint8_t)rr(1, 3); t.lut = lut; t.data = texels; t.lutN = (uint16_t)(rnd() % 4 ? 4 << rnd() % 7 : 0); t.shT = (uint8_t)rr(3, 10);
+        P.p = &p; P.tex = rnd() % 6 ? &t : 0; P.flat = rnd() & 1; P.color = rnd() & 1 ? 0xFFFFFF : rnd() & 0xFFFFFF;
+        P.top = (int16_t)rr(0, 20); P.bot = (int16_t)(P.top + rr(1, 8)); P.kflags = rnd() % 4 ? 0 : 1u << rnd() % 20;
+        r3df_kspan_poly_ref(&P, &a.k);
+        r3df_kspan_poly_arm(&P, &b.k);
+        kinds[P.tex ? t.kind : 0]++; coloured += P.tex && t.kind == 1 && P.flat && P.color != 0xFFFFFF;
+        if (memcmp(&a, &b, sizeof a) && bad++ < 4) printf("  r3df span fields: polygon %d differs\n", rep);
+    }
+    printf("  r3df span fields: %ld polygons differ; without a texture %ld, 8-bit %ld (coloured %ld), 32-bit %ld, 16-bit %ld\n",
+        bad, kinds[0], kinds[1], coloured, kinds[2], kinds[3]);
+    CHECK(bad == 0);
+}
+#endif
+
 /* EXP-0118: the set-up in one pass (r3df_setup.c) against r3df_frame_setup's two: random lists over random textures of
  * every format, translucent, clamped, mirrored and untextured polygons, some off the screen or without a height, with a
  * texture store large enough and one that fills up during a frame. Runs of four frames from an empty store, first with
@@ -3805,6 +3838,7 @@ void suite_run(void) {
 #if defined(__arm__)
         texel_tests();
         gour_tests();
+        kspan_tests();
         pal_q_tests();
         sides_tests();
 #endif

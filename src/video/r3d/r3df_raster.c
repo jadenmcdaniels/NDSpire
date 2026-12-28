@@ -1563,7 +1563,7 @@ R3DF_INLINE int w3_takes(const r3df_poly *P) {
 
 
 /* per polygon and band: the kernel's constant fields */
-static void r3df_kspan_poly(const r3df_poly *P, r3df_kspan *k) {
+static void (r3df_kspan_poly)(const r3df_poly *P, r3df_kspan *k) {
     const r3d_poly *p = P->p;
     k->tex8 = 0; k->tex16 = 0; k->tex32 = 0; k->lut = 0; k->shT = 0; k->maskS = k->maskT = 0;
     k->color = P->color;
@@ -3568,3 +3568,19 @@ void r3df_classify_ref(r3df_poly *P, const r3d_ctx *c) __attribute__((alias("r3d
 extern int r3df_ringkey_ref __attribute__((alias("ringKeyOk")));
 extern uint8_t r3df_lnhas_ref[192 + BAND] __attribute__((alias("lnHas")));
 extern uint32_t r3df_edge6_ref[8] __attribute__((alias("edge6")));
+/* (r3df_w3_set_arm.S r3df_kspan_poly_arm; the calls: r3df_int.h) */
+void r3df_kspan_poly_ref(const r3df_poly *P, r3df_kspan *k) __attribute__((alias("r3df_kspan_poly")));
+#if defined(__arm__)
+_Static_assert(offsetof(r3df_poly, p) == 0 && offsetof(r3df_poly, tex) == 4 && offsetof(r3df_poly, flat) == 19 && offsetof(r3df_poly, color) == 36 &&
+    offsetof(r3df_tex, kind) == 28 && offsetof(r3df_tex, shT) == 29 && offsetof(r3df_tex, rowFlags) == 36 && offsetof(r3df_tex, data) == 44 &&
+    offsetof(r3df_tex, lut) == 48 && R3DF_TEX_IDX8 == 1 && R3DF_TEX_IDX16 == 3 && ATT_N == 0x20000, "r3df_kspan_poly_arm: P, tex");
+_Static_assert(offsetof(r3d_poly, sizeS) == 8 && offsetof(r3d_poly, sizeT) == 10 && offsetof(r3d_poly, repeatS) == 13 && offsetof(r3d_poly, repeatT) == 14 &&
+    offsetof(r3d_poly, flipS) == 15 && offsetof(r3d_poly, flipT) == 16 && offsetof(r3d_poly, wShift) == 21 && offsetof(r3d_poly, wBuffer) == 22 &&
+    offsetof(r3d_poly, id) == 27 && offsetof(r3d_poly, fog) == 30, "r3df_kspan_poly_arm: the polygon");
+_Static_assert(offsetof(r3df_kspan, S) == 0 && offsetof(r3df_kspan, m) == 68 && offsetof(r3df_kspan, tex8) == 84 && offsetof(r3df_kspan, tex16) == 88 &&
+    offsetof(r3df_kspan, tex32) == 92 && offsetof(r3df_kspan, lut) == 96 && offsetof(r3df_kspan, maskS) == 100 && offsetof(r3df_kspan, maskT) == 104 &&
+    offsetof(r3df_kspan, shT) == 108 && offsetof(r3df_kspan, fbS) == 112 && offsetof(r3df_kspan, fbT) == 116 && offsetof(r3df_kspan, loS) == 120 &&
+    offsetof(r3df_kspan, hiS) == 124 && offsetof(r3df_kspan, loT) == 128 && offsetof(r3df_kspan, hiT) == 132 && offsetof(r3df_kspan, color) == 136 &&
+    offsetof(r3df_kspan, polyId) == 156 && offsetof(r3df_kspan, fogBit) == 160 && offsetof(r3df_kspan, dsh) == 164 && offsetof(r3df_kspan, dlsh) == 168 &&
+    offsetof(r3df_kspan, poly) == 180 && offsetof(r3df_kspan, rowFlags) == 184 && offsetof(r3df_kspan, over) == 192, "r3df_kspan_poly_arm: k");
+#endif

@@ -701,3 +701,126 @@ r3df_w3_poly_arm:
     .word   r3d_recip_table
     .size r3df_w3_poly_arm, . - r3df_w3_poly_arm
     .section .note.GNU-stack, "", %progbits
+
+@ void r3df_kspan_poly_arm(const r3df_poly *P, r3df_kspan *k): the constant fields of a polygon's spans, the stepped ones 0
+@ (r3df_raster.c r3df_kspan_poly, which makes a coloured flat polygon with 8-bit texels itself: its colour table).
+@ The polygon's record is read by words: sizeS | sizeT << 16, format | repeatS << 8 | repeatT << 16 | flipS << 24,
+@ flipT | .., size | wShift << 8 | wBuffer << 16, .. id << 24, .. fog << 16. Offsets: the static assert at the end of
+@ r3df_raster.c.
+    .equ PO_TEX, 4
+    .equ PO_FLAT, 19
+    .equ PO_COLOR, 36
+    .equ TX_KIND, 28                @ kind, then shT
+    .equ TX_ROWS, 36
+    .equ TX_DATA, 44
+    .equ TX_LUT, 48
+    .equ KS_TEX8, 84                @ tex8 tex16 tex32 lut maskS maskT shT fbS fbT loS hiS loT hiT color
+    .equ KS_POLYID, 156             @ polyId fogBit dsh dlsh
+    .equ KS_POLY, 180               @ poly rowFlags
+    .equ KS_OVER, 192
+    .section .palext,"ax",%progbits
+    .global r3df_kspan_poly_arm
+    .type r3df_kspan_poly_arm, %function
+    .balign 32
+r3df_kspan_poly_arm:
+    push    {r4-r11, lr}
+    ldr     r3, [r0, #PO_TEX]
+    ldr     lr, [r0]                @ the polygon
+    ldr     r2, [r0, #PO_COLOR]
+    cmp     r3, #0
+    beq     6f
+    ldrh    r10, [r3, #TX_KIND]
+    ldr     r4, [r3, #TX_DATA]
+    ldr     r7, [r3, #TX_LUT]
+    and     r12, r10, #0xFF
+    ldr     r11, [r3, #TX_ROWS]
+    mov     r10, r10, lsr #8        @ shT
+    cmp     r12, #1                 @ R3DF_TEX_IDX8
+    beq     5f
+    cmp     r12, #3                 @ R3DF_TEX_IDX16, else R3DF_TEX_RAW32
+    mov     r5, r4
+    mov     r4, #0
+    movne   r6, r5
+    movne   r5, #0
+    movne   r7, #0
+    moveq   r6, #0
+1:  ldr     r3, [lr, #8]
+    str     r11, [r1, #KS_POLY + 4]
+    add     r12, r1, #KS_TEX8
+    mov     r9, r3, lsr #16
+    sub     r8, r3, r9, lsl #16
+    sub     r9, r9, #1              @ sizeT - 1
+    sub     r8, r8, #1              @ sizeS - 1
+    stmia   r12!, {r4-r10}
+2:  ldr     r3, [lr, #12]
+    ldr     r11, [lr, #16]
+    mov     r10, r2                 @ the colour
+    ands    r6, r3, #0x100          @ loS, repeating: INT32_MIN
+    mov     r6, r6, lsl #23
+    tstne   r3, #0x1000000
+    addne   r4, r8, #1              @ fbS
+    moveq   r4, #0
+    cmp     r6, #0
+    moveq   r7, r8                  @ hiS
+    mvnne   r7, r6
+    ands    r8, r3, #0x10000        @ loT
+    mov     r8, r8, lsl #15
+    tstne   r11, #0xFF
+    addne   r5, r9, #1              @ fbT
+    moveq   r5, #0
+    cmp     r8, #0
+    mvnne   r9, r8                  @ hiT
+    stmia   r12, {r4-r10}
+    ldr     r4, [lr, #20]
+    ldr     r5, [lr, #24]
+    ldr     r6, [lr, #28]
+    mov     r9, #8                  @ dsh
+    mov     r7, r5, lsr #24         @ polyId
+    and     r8, r6, #0xFF0000
+    mov     r8, r8, lsr #3
+    orr     r8, r8, #0x20000        @ fogBit | ATT_N
+    mov     r10, #0                 @ dlsh
+    tst     r4, #0xFF0000
+    beq     3f
+    mov     r4, r4, lsl #16
+    movs    r4, r4, asr #24         @ W: wShift
+    movpl   r10, r4
+    rsbmi   r9, r4, #8
+3:  add     r12, r1, #KS_POLYID
+    stmia   r12, {r7-r10}
+    mov     r2, #0
+    mov     r3, #0
+    mov     r4, #0
+    str     r0, [r1, #KS_POLY]
+    str     r2, [r1, #KS_OVER]
+    .rept 6
+    stmia   r1!, {r2, r3, r4}       @ S .. m
+    .endr
+    pop     {r4-r11, pc}
+5:  ldrb    r12, [r0, #PO_FLAT]
+    mov     r5, #0
+    mov     r6, #0
+    cmp     r12, #0
+    beq     1b
+    add     r12, r2, #1
+    cmp     r12, #0x1000000
+    beq     1b
+    pop     {r4-r11, lr}
+    b       r3df_kspan_poly_ref
+6:  mov     r4, #0                  @ no texture (or none in the store): its fields 0, the masks too
+    mov     r5, #0
+    mov     r6, #0
+    mov     r7, #0
+    mov     r8, #0
+    mov     r9, #0
+    mov     r10, #0
+    add     r12, r1, #KS_TEX8
+    str     r4, [r1, #KS_POLY + 4]
+    stmia   r12!, {r4-r10}
+    ldr     r3, [lr, #8]
+    mov     r9, r3, lsr #16
+    sub     r8, r3, r9, lsl #16
+    sub     r9, r9, #1
+    sub     r8, r8, #1
+    b       2b
+    .size r3df_kspan_poly_arm, . - r3df_kspan_poly_arm

@@ -48,6 +48,13 @@ void r3df_tex_frame_begin(const r3df_out *output);
 void r3df_tex_frame_open(const r3d_ctx *c); /* r3df_texgen.c: the slots' changes, then r3df_tex_frame_begin */
 uint32_t r3df_known_hash(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e);
 int r3df_tex_reset_happened(void);
+/* r3df_raster.c: the constant fields of a polygon's spans; the calls go to r3df_w3_set_arm.S's (EXP-0118) */
+struct r3df_poly;
+void r3df_kspan_poly_ref(const struct r3df_poly *P, r3df_kspan *k);
+#if defined(__arm__)
+void r3df_kspan_poly_arm(const struct r3df_poly *P, r3df_kspan *k);
+#define r3df_kspan_poly(P, k) r3df_kspan_poly_arm(P, k)
+#endif
 const r3df_tex *r3df_tex_get(const r3d_ctx *c, const r3d_poly *p);
 const r3df_tex *r3df_tex_overflow(void);
 int r3df_tex_changed_since(const r3d_ctx *c, const r3d_poly *p, const r3df_tex *e);
