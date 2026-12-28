@@ -2454,7 +2454,7 @@ static void scenes_solid(int frames) {
         if (n % 4 == 0) {
             regs_default();
             const int ca = n % 32 == 4 ? 31 : n % 32 == 12 ? rr(1, 30) : 0, fog = n % 12 == 8;
-            R.clear = (rnd() & 0x3F007FFF) | (uint32_t)ca << 16 | (fog || (rnd() & 1) ? 0 : 0x8000);
+            R.clear = (rnd() & 0x3F007FFF) | (uint32_t)ca << 16 | (fog ? (n % 48 == 20 ? 0x8000 : 0) : rnd() & 1 ? 0 : 0x8000); /* (fog on the clear plane: not a direct frame) */
             R.clearD = n % 40 == 16 ? (rnd() & 0x7FFF) : 0x7FFF;
             R.d3 = (uint16_t)(0x0009 | (fog ? 0x0080 | rr(0, 15) << 8 | (rnd() & 0x0040) : 0));
             R.fogC = (rnd() & 0x7FFF) | (n % 24 == 8 ? 0x1F0000 : 0); R.fogO = rnd() & 0x7FFF;
@@ -2947,6 +2947,90 @@ static void scan_palette_fast_paths(void) {
     r3df_use_asm = asmKeep;
     r3df_direct = direct;
     r3df_cuts = cuts;
+    rng = seed;
+    npoly = nvert = 0;
+}
+
+/* EXP-0118: every kind of row of the palette kernel at every width that matters: tiles, texture columns, constant S, general
+ * spans of mild, steep, equal and linear W, and a texture of 64K texels (a larger one is never decoded); opaque, with holes and translucent; at the
+ * left, at the right end of the line and cut by it; behind strips one to seven pixels wide, nearer or at the same depth,
+ * so that groups of four are partly hidden. The palette path in ARM and in C against the ordinary spans */
+static void scan_palette_rows(void) {
+    extern int r3df_use_asm;
+    static const int widths[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 15, 16, 17, 31, 64, 127, 128, 255, 256 };
+    enum { KINDS = 10, NW = sizeof widths / sizeof *widths };
+    const int keep = r3df_scan_palette, cuts = r3df_cuts, direct = r3df_direct, asmKeep = r3df_use_asm;
+    const uint32_t seed = rng;
+    static uint32_t layer[256 * 192];
+    static uint8_t cov[192];
+    static r3df_out o;
+    r3d_ctx c = { .fb = {layer}, .out = &o, .polys = polys, .verts = verts, .tex3D = tex, .pal3D = pal, .edgeColor = R.edge,
+        .toonTable = R.toon, .disp3DCnt = 0x29, .clearDepth = 0x7fff, .clearColor = 0x3F1F1234 };
+    int frames = 0, packed = 0, drawn = 0; long bad = 0;
+    r3df_direct = 1;
+    rng = 0x0118E5A1u;
+    for (int kind = 0; kind < KINDS; kind++) for (int look = 0; look < 3; look++) for (int place = 0; place < 3; place++) for (int wi = 0; wi < NW; wi += 5) {
+        npoly = nvert = 0;
+        r3df_cuts = (cuts | R3DF_CUT_SCAN) & ~(frames & 1 ? R3DF_CUT_ORDER : 0);
+        const int flat[4] = { 0, 0, 0, 0 }, d = 0x700000;
+        const int zb[4] = { d + 0x10000, d + 0x10000, d + 0x10000, d + 0x10000 }, w7[4] = { 7001, 7001, 7001, 7001 };
+        r3d_poly *b = quad(0, 0, 256, 192, zb, w7, flat, flat, 0); /* (behind) */
+        b->textureFmt = 2; b->sizeS = b->sizeT = 32; b->repeatS = b->repeatT = 1; b->transparent0 = 0; b->alpha = 63; b->id = 1; b->wBuffer = 0;
+        for (int k = 0, x = rr(0, 5); k < 60; k++, x = x > 248 ? rr(0, 9) : x) {
+            const int wd = rr(1, 7), z = rnd() & 1 ? d : d - 0x100 * rr(1, 40), zz[4] = { z, z, z, z }, y = rr(0, 100);
+            r3d_poly *q = quad(x, y, x + wd, y + rr(30, 90), zz, w7, flat, flat, 0);
+            q->textureFmt = 2; q->sizeS = q->sizeT = 32; q->repeatS = q->repeatT = 1; q->transparent0 = 0; q->alpha = 63; q->id = (uint8_t)rr(2, 9); q->wBuffer = 0;
+            x += wd + rr(1, 12);
+        }
+        for (int k = 0; k < 5; k++) {
+            const int wd = widths[wi + k], y = 4 + k * 37, h = k == 3 ? rr(1, 3) : rr(8, 34);
+            const int x = place == 0 ? rr(0, 1) * (wd < 200 ? rr(1, 9) : 0) : place == 1 || kind >= 4 ? 256 - wd : rr(0, 256 - wd);
+            int z[4] = { d, d, d, d }, w[4] = { 7001, 7001, 8409, 8409 };
+            int s[4] = { -60, 700, 700, -60 }, t[4] = { -40, -40, 600, 600 };
+            if (kind == 1) { s[2] = 900; s[3] = 80; }
+            else if (kind == 2) { s[0] = s[1] = rr(-200, 40); s[2] = s[3] = rr(300, 900); t[0] = t[3] = rr(-300, 100); t[1] = t[2] = rr(200, 1100); }
+            else if (kind == 3) s[0] = s[1] = s[2] = s[3] = rr(-100, 600);
+            else if (kind >= 4) {
+                t[0] = -40; t[1] = 90; t[2] = 610; t[3] = 480;
+                if (kind == 4) { w[0] = 9001; w[1] = 7400; w[2] = 7300; w[3] = 9100; }
+                else if (kind == 5) w[0] = w[1] = w[2] = w[3] = 8192;
+                else if (kind == 6) { w[0] = 32700; w[1] = 95; w[2] = 120; w[3] = 32000; }
+                else if (kind == 7) w[0] = w[1] = w[2] = w[3] = 8200;
+                else if (kind == 8) { w[0] = 9001; w[1] = 7400; w[2] = 7300; w[3] = 9100; s[0] = s[1] = s[2] = s[3] = rr(-100, 600); }
+                else { w[0] = 9001; w[1] = 7400; w[2] = 7300; w[3] = 9100; s[1] = s[2] = 8100; t[2] = 4000; t[3] = 3900; }
+                if (k & 1) { z[1] += 0x3000; z[2] += 0x2000; }
+            }
+            r3d_poly *p = quad(x, y, x + wd, y + h, z, w, s, t, 0);
+            if (place == 2 && kind >= 4 && wd > 4) verts[p->vertices + 1].x -= rr(1, wd / 2); /* (the right side slanted, down to the screen's end) */
+            p->textureFmt = 2; p->sizeS = kind == 9 ? 256 : 32; p->sizeT = kind == 9 ? 256 : kind == 2 ? 64 : 32;
+            p->repeatS = p->repeatT = 1; p->transparent0 = look == 1; p->alpha = look == 2 ? 21 : 63;
+            p->id = (uint8_t)(20 + k); p->wBuffer = 0;
+            drawn++;
+        }
+        for (int i = 0; i < nvert; i++) verts[i].color = 0x3FFFF;
+        r3df_scan_palette = 0; r3df_use_asm = 0;
+        r3df_frame(&c, npoly, 0);
+        r3df_out_materialise(&o, layer);
+        memcpy(first_fast, layer, sizeof layer); memcpy(cov, o.cov, sizeof cov);
+        for (int useAsm = 0; useAsm < 2; useAsm++) {
+            memset(layer, 0x5a, sizeof layer);
+            r3df_scan_palette = 2; r3df_use_asm = useAsm;
+            r3df_frame(&c, npoly, 0);
+            packed += useAsm && o.palette;
+            r3df_out_materialise(&o, layer);
+            if ((memcmp(first_fast, layer, sizeof layer) || memcmp(cov, o.cov, sizeof cov)) && bad++ < 6) {
+                int i = 0; while (i < 256 * 192 && first_fast[i] == layer[i]) i++;
+                printf("  r3df palette rows: kind %d look %d place %d widths %d.. asm %d: x %d y %d is %08X, not %08X\n", kind, look, place, widths[wi], useAsm,
+                    i % 256, i / 256, i < 256 * 192 ? layer[i] : 0, i < 256 * 192 ? first_fast[i] : 0);
+            }
+        }
+        frames++;
+    }
+    printf("  r3df palette rows: %d polygons of %d kinds and %d widths in %d frames, %d packed; %ld differ\n", drawn, KINDS, NW, frames, packed, bad);
+    CHECK(bad == 0);
+    CHECK(packed == frames);
+    r3df_invalidate();
+    r3df_scan_palette = keep; r3df_use_asm = asmKeep; r3df_direct = direct; r3df_cuts = cuts;
     rng = seed;
     npoly = nvert = 0;
 }
@@ -4085,6 +4169,7 @@ static void suite_packed(void) {
     scan_lazy_clear();
     scan_palette_frames();
     scan_palette_fast_paths();
+    scan_palette_rows();
     scan_convex_frames();
     scan_rows_block();
     scan_edge_values();
