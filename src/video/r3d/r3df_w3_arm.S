@@ -1152,8 +1152,9 @@ r3df_w3_clip_arm:
     .size r3df_w3_clip_arm, . - r3df_w3_clip_arm
 
 @ A white span over drawn pixels whose first one is hidden by something nearer than the whole span: the run of such pixels
-@ at its start is taken off (EXP-0118: a quarter of these loops' pixels in nsmb-map and zeldaph, 28 cycles each, nearly all
-@ in runs from a span's start on). r12 the smaller W, r11 dlsh; r0 pixels, r1 the first, r2 k0; r5 r6 r8 r11 r12 go
+@ at its start is taken off. (EXP-0118: a hidden pixel costs the loop 28 cycles; of its 11,500 a frame on zeldaph this
+@ takes 4,600, of 12,300 on nsmb-map 2,500: the others are nearer than their own pixel only, not than the span's nearest.)
+@ r12 the smaller W, r11 dlsh; r0 pixels, r1 the first, r2 k0; r5 r6 r8 r11 r12 go
     .section .palext,"ax",%progbits
     .balign 32
 .Lwtrim:
