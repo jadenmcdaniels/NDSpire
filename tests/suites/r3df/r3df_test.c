@@ -3367,7 +3367,14 @@ static void switch_tests(void) {
     enum { FR = 900 };
     static uint32_t h[2][FR];
     const uint32_t seed = rng;
-    uint64_t bad = 0, far = 0;
+    uint64_t bad = 0, far = 0, wide = 0;
+    /* 4x4 textures of more than 256 colours (16-bit indices) at 0x4000 and, without a transparent texel, 0x8000: their
+     * palette words are in slot 1 */
+    static uint8_t keep0[0x8000], keep1[0x4000];
+    memcpy(keep0, tex[0] + 0x4000, sizeof keep0); memcpy(keep1, tex[1] + 0x2000, sizeof keep1);
+    for (int i = 0; i < 0x8000; i++) tex[0][0x4000 + i] = (uint8_t)rnd();
+    for (int i = 0; i < 0x4000; i += 2) { const uint32_t w = (rnd() & 0x7FF) | (i < 0x2000 ? rnd() & 0xC000 : 0x8000);
+        tex[1][0x2000 + i] = (uint8_t)w; tex[1][0x2001 + i] = (uint8_t)(w >> 8); }
     for (int on = 0; on < 2; on++) {
         rng = seed;
         if (on) r3df_cuts |= (R3DF_CUT_CLEAR | R3DF_CUT_FOG); else r3df_cuts &= ~(R3DF_CUT_CLEAR | R3DF_CUT_FOG);
@@ -3388,6 +3395,10 @@ static void switch_tests(void) {
                 polys[k].fog = rnd() % 6 == 0;
                 polys[k].wBuffer = n % 5 != 0;
                 if (k < np / 2) { polys[k].alpha = 63; polys[k].mode = 0; }
+                if (k < np / 2 && rnd() % 3 == 0) { polys[k].textureFmt = 5; polys[k].sizeS = 128; polys[k].sizeT = 128 >> (rnd() & 1);
+                    polys[k].textureAddr = rnd() & 1 ? 0x4000 : 0x8000; polys[k].paletteAddr = 0; polys[k].repeatS = polys[k].repeatT = 1;
+                    polys[k].flipS = polys[k].flipT = 0; polys[k].depthTestEqual = 0; wide += on;
+                    for (int i = 0; i < polys[k].size; i++) verts[polys[k].vertices + i].color = 0x3FFFF; /* (white: no colour table) */ }
             }
             r3df_sparse = n % 9 != 4;
             r3d_test_scene(env, polys, npoly, verts, tex, pal);
@@ -3404,10 +3415,11 @@ static void switch_tests(void) {
             npoly = nvert = 0;
         }
     }
+    memcpy(tex[0] + 0x4000, keep0, sizeof keep0); memcpy(tex[1] + 0x2000, keep1, sizeof keep1);
     r3df_sparse = 1;
     r3d_test_reset(env);
-    printf("  r3df switches: %d frames twice, %llu over a clear plane behind everything, %llu differ\n", FR, (unsigned long long)far,
-        (unsigned long long)bad);
+    printf("  r3df switches: %d frames twice, %llu over a clear plane behind everything, %llu polygons with textures of 16-bit indices, %llu differ\n",
+        FR, (unsigned long long)far, (unsigned long long)wide, (unsigned long long)bad);
     CHECK(bad == 0);
     CHECK(far > FR / 2);
 }
