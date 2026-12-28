@@ -314,13 +314,13 @@ static int r3df_decode(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e) {
         }
         /* more than 64 sets: at most 256 distinct colours still fit 8-bit indices (texel = remap[set * 4 + i]) */
         uint8_t *remap = (uint8_t *)hval; /* (the sets' hash is done with, and as large: R3DF_TEX_SETS * 4) */
-        static uint32_t ckey[2048]; static int16_t cval[2048];
+        static uint32_t ckey[512]; static int16_t cval[512]; /* (256 colours at most) */
         int wide = 0, ncol = 0;
         if (nsets > 64) {
             memset(cval, 0xFF, sizeof(cval));
             for (int k = 0; k < nsets * 4 && !wide; k++) {
-                uint32_t v = setCol[k], h = ((v * 0x9E3779B1u) >> 21) & 2047;
-                while (cval[h] >= 0 && ckey[h] != v) h = (h + 1) & 2047;
+                uint32_t v = setCol[k], h = ((v * 0x9E3779B1u) >> 23) & 511;
+                while (cval[h] >= 0 && ckey[h] != v) h = (h + 1) & 511;
                 if (cval[h] < 0) {
                     if (ncol == 256) { wide = 1; break; }
                     ckey[h] = v; cval[h] = (int16_t)ncol++;

@@ -1151,7 +1151,8 @@ static void bands_tests(void) {
         const uintptr_t off = (uintptr_t)r3df_ringp - (uintptr_t)r3df_ringmem;
         places++;
         if ((uintptr_t)r3df_ringp < (uintptr_t)r3df_ringmem || off + 64 * 3104 > 64 * 3104 + 7168 || ((uintptr_t)r3df_ringp & 31)) { bad++; continue; }
-        if (at % 252 == 0) for (int l = 0; l < 192; l++) for (int x = 0; x < 256; x++) {
+        /* (from an output at a cache line a bank ends at one too: every eighth word is enough) */
+        if (at % 32 == 0 || at % 252 == 0) for (int l = 0; l < 192; l++) for (int x = 0; x < 256; x += at % 32 ? 1 : 8) {
             const uintptr_t col = fb + (uintptr_t)(l * 256 + x) * 4, dep = (uintptr_t)r3df_ringp + (uintptr_t)(l * 3 & 63) * 3104 + 1024 + (uintptr_t)x * 4;
             shared += (col >> 11 & 3) == (dep >> 11 & 3) || (col >> 11 & 3) == ((dep + 1024) >> 11 & 3);
         }
