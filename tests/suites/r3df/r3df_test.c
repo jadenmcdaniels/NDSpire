@@ -1012,7 +1012,7 @@ static void setup_tests(void) {
     static uint16_t toon[32];
     uint8_t *tex[4], *pal[6];
     r3d_ctx c;
-    long bad = 0, frames = 0, full = 0, polygons = 0, sorted = 0, fogMiss = 0;
+    long bad = 0, frames = 0, full = 0, polygons = 0, sorted = 0, fogMiss = 0, same = 0, lookups[2] = { 0, 0 };
     memset(&c, 0, sizeof c);
     c.tex3D = tex; c.pal3D = pal; c.out = &out; c.polys = p; c.verts = v; c.toonTable = toon;
     const uint8_t *const banks0 = r3df_vram.banks; const uint32_t *const gen0 = r3df_vram.gen;
@@ -1037,6 +1037,8 @@ static void setup_tests(void) {
                     c.disp3DCnt = rnd() & 0xFFFF; c.clearColor = rnd() & 0x3FFFFFFF; c.clearDepth = rnd() & 1 ? 0x7FFF : rnd() & 0x7FFF;
                     for (int i = 0; i < 32; i++) toon[i] = (uint16_t)(rnd() & 0x7FFF);
                     memset(p, 0, sizeof p);
+                    int inside = 0, sameCol = 0;
+                    uint32_t col = 0;
                     for (int i = 0; i < n; i++) {
                         r3d_poly *q = &p[i];
                         const uint32_t kind = (seed ^ (uint32_t)(rnd() % (uint32_t)kinds)) * 0x9E3779B1u; /* (textures used more than once) */
@@ -1049,12 +1051,37 @@ static void setup_tests(void) {
                         q->alpha = (uint8_t)(rnd() % 3 ? 63 : rnd() & 63); q->id = rnd() % 4 ? rnd() & 63 : 0;
                         q->mode = (uint8_t)(rnd() % 3 ? 0 : rnd() & 3); q->fog = rnd() % 4 == 0;
                         q->wBuffer = rnd() & 1; q->transNewDepth = rnd() & 1; q->depthTestEqual = rnd() % 5 == 0;
-                        const int y0 = rr(-60, 250), h = rnd() % 5 ? rr(0, 90) : 0, sameCol = rnd() & 1;
-                        const uint32_t col = rnd() & 1 ? 0x3FFFF : rnd() & 0x3FFFF;
+                        /* runs of one material, a part of them with one thing changed, in and out of their texture */
+                        const int run_ = i && rnd() % 6, keep = run_ && rnd() % 8;
+                        if (!keep) { inside = rnd() & 1; sameCol = rnd() & 1; col = rnd() & 1 ? 0x3FFFF : rnd() & 0x3FFFF; }
+                        if (run_) {
+                            const r3d_poly was = *q, *const b = q - 1;
+                            *q = *b; q->vertices = was.vertices; q->size = was.size; q->fog = was.fog; q->id = was.id;
+                            switch (rnd() % 32) {
+                            case 0: q->textureAddr ^= 8; break;
+                            case 1: q->paletteAddr ^= 16; break;
+                            case 2: q->sizeS ^= 8 ^ 16; if (q->sizeS != 8 && q->sizeS != 16) q->sizeS = 8; break;
+                            case 3: q->sizeT ^= 8 ^ 16; if (q->sizeT != 8 && q->sizeT != 16) q->sizeT = 8; break;
+                            case 4: q->textureFmt = (uint8_t)((q->textureFmt + 1) & 7); break;
+                            case 5: q->repeatS ^= 1; break;
+                            case 6: q->repeatT ^= 1; break;
+                            case 7: q->flipS ^= 1; break;
+                            case 8: q->flipT ^= 1; break;
+                            case 9: q->transparent0 ^= 1; break;
+                            case 10: q->wBuffer ^= 1; break;
+                            case 11: q->mode = (uint8_t)((q->mode + 1) & 3); break;
+                            case 12: q->alpha = (uint8_t)((q->alpha + 1) & 63); break;
+                            case 13: q->transNewDepth ^= 1; break;
+                            case 14: q->depthTestEqual ^= 1; break;
+                            default: same++; break;
+                            }
+                        }
+                        const int y0 = rr(-60, 250), h = rnd() % 5 ? rr(0, 90) : 0;
                         for (int k = 0; k < q->size; k++) {
                             r3d_vertex *w = &v[q->vertices + k];
                             w->x = rr(-10, 270); w->y = y0 + (h ? rr(0, h) : 0);
-                            w->s = rr(-200, 1200); w->t = rr(-200, 1200); w->color = sameCol ? col : rnd() & 0x3FFFF;
+                            w->s = inside ? rr(0, q->sizeS * 16 - 1) : rr(-200, 1200); w->t = inside ? rr(0, q->sizeT * 16 - 1) : rr(-200, 1200);
+                            w->color = sameCol ? col : rnd() & 0x3FFFF;
                         }
                     }
                     r3df_tex_frame_open(&c);
@@ -1070,9 +1097,10 @@ static void setup_tests(void) {
                     }
                     g = setup_hash(g, r3df_byband_ref, (uint32_t)ns * 2); g = setup_hash(g, r3df_bandcount_ref, sizeof r3df_bandcount_ref);
                     g = setup_hash(g, r3df_linerun_ref, sizeof r3df_linerun_ref); g = setup_hash(g, &r3df_clrrow_ref, sizeof r3df_clrrow_ref);
-                    const uint32_t rest[10] = { (uint32_t)r3df_framepolys_ref, (uint32_t)r3df_frameuses_ref, (uint32_t)r3df_w2share_ref,
-                        (uint32_t)r3df_polylines, 0, r3df_highlight, r3df_st.polys - st0.polys, r3df_st.texLookups - st0.texLookups,
-                        r3df_st.texDecodes - st0.texDecodes, r3df_st.texHits - st0.texHits };
+                    /* (the lookups are fewer: a run of one material has one) */
+                    const uint32_t rest[8] = { (uint32_t)r3df_framepolys_ref, (uint32_t)r3df_frameuses_ref, (uint32_t)r3df_w2share_ref,
+                        (uint32_t)r3df_polylines, 0, r3df_highlight, r3df_st.polys - st0.polys, r3df_st.texDecodes - st0.texDecodes };
+                    lookups[one] += r3df_st.texLookups - st0.texLookups;
                     g = setup_hash(g, rest, sizeof rest);
                     for (int i = 0; i < 7; i++) { const uint32_t d = r3df_st.specialWhy[i] - st0.specialWhy[i]; g = setup_hash(g, &d, sizeof d); }
                     if (r3df_frameuses_ref & R3DF_USES_TOON) g = setup_hash(g, r3df_toon6, sizeof r3df_toon6);
@@ -1096,8 +1124,9 @@ static void setup_tests(void) {
             }
         }
     }
-    printf("  r3df setup: %ld frames in one pass and in two, %ld polygons (%ld on the screen), the texture store full in %ld, %ld differ\n",
-        frames, polygons, sorted, full, bad);
+    printf("  r3df setup: %ld frames in one pass and in two, %ld polygons (%ld on the screen, %ld like the one before), texture lookups %ld and %ld, the store full in %ld, %ld differ\n",
+        frames, polygons, sorted, same / 2, lookups[1], lookups[0], full, bad);
+    CHECK(lookups[1] < lookups[0] * 19 / 20);
     CHECK(bad == 0);
     CHECK(fogMiss == 0);
     CHECK(full > 50 && full < frames - 200);
