@@ -117,6 +117,10 @@ extern int32_t r3df_w2share_ref;
 #define DF_SCAN (R3DF_CUT_SCAN | R3DF_CUT_FUSE) /* the packed path may take the frame */
 #define DF_EDGECOV R3DF_BIT(0)                /* a direct frame whose edge pass makes the lines' coverage */
 extern uint32_t r3df_dframe;
+/* edge marking (EXP-0118): m[line] the units of 8 pixels that can hold an edge word (bit x >> 3), made by the general
+ * walker (r3df_w3_arm.S EDGEMARK) in the bands it draws alone or, ~0, by r3df_rows.c for all else; on: the edge pass may
+ * read by them (it does not make the coverage); lm: the line's now (r3df_edge_mark_arm), ~0 all */
+extern struct r3df_edges { uint32_t lm, on, m[192]; } r3df_edges;
 /* the line ring's memory and where it starts in it (r3df_bands.c ring_place) */
 #define R3DF_RING_SLACK 7168
 extern uint8_t r3df_ringmem[];

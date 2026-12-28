@@ -670,7 +670,7 @@ r3df_w3_lines_arm:
     @ interior, e0 = x2 + 1 - va, e1 = x3 - va (no edge word when they hold the whole span)
 .Lkedge:
     tst     r7, #PF_ST
-    beq     1f
+    beq     .Lkmark
     ldr     r11, [r4, #W3_STBASE]
     and     r12, r6, #63
     add     r11, r11, r12, lsl #8
@@ -678,38 +678,7 @@ r3df_w3_lines_arm:
     str     r11, [r5, #K_ST]
     tst     r7, #PF_EDGE
     beq     .Lkseg
-1:  str     lr, [sp, #F_DP]
-    ldr     lr, [r4, #W3_TOP]
-    ldr     r12, [r4, #W3_BOTM1]
-    ldr     r11, [r4, #W3_ATTRI]
-    cmp     r6, lr
-    cmpne   r6, r12
-    ldr     lr, [sp, #F_X2]
-    ldr     r12, [sp, #F_X3]
-    beq     2f
-    add     lr, lr, #1
-    cmp     r12, lr
-    bls     2f
-    sub     lr, lr, r1              @ e0
-    sub     r12, r12, r1            @ e1
-    orr     r1, r11, #0x4000
-    cmp     lr, #0
-    bgt     3f
-    cmp     r12, r0
-    movge   r1, r11
-    movge   lr, #0
-    movge   r12, r0
-    b       3f
-2:  orr     r11, r11, #0x4000
-    mov     r1, r11
-    mov     lr, #0
-    mov     r12, r0
-3:  str     r1, [r5, #K_ATTR]
-    str     r11, [r5, #K_ATTR + 4]
-    str     lr, [r5, #K_ATTR + 8]
-    str     r12, [r5, #K_ATTR + 12]
-    ldr     lr, [sp, #F_DP]
-    b       .Lkseg
+    b       .Lkmark
     @ (white) the segments: r1 the first one's count; e0 >= 1, as nothing is clipped with edge marking
 .Lwedge:
     ldr     r5, [r4, #W3_TOP]
@@ -723,6 +692,9 @@ r3df_w3_lines_arm:
     add     r5, r5, #1
     cmp     r8, r5
     bls     1f
+    mov     r7, lr
+    bl      .Lwmark
+    mov     lr, r7
     sub     r5, r5, r1              @ e0
     sub     r8, r8, r1              @ e1 > e0
     cmp     r5, r0
@@ -742,11 +714,17 @@ r3df_w3_lines_arm:
     str     r0, [sp, #F_NEXT + 8]
     str     r5, [sp, #F_NEXT + 12]
     b       .Lwseg
-1:  orr     r11, r11, #0x4000
+1:  add     r5, r1, r0
+    mov     r8, #0
+    mov     r7, lr
+    bl      .Lwmark
+    mov     lr, r7
+    ldr     r12, [sp, #F_MS]
+    orr     r11, r11, #0x4000
+    add     r1, r12, r0, lsl #17
     mvn     r0, #0
     str     r11, [sp, #F_ATTR]
     str     r0, [sp, #F_NEXT]
-    mov     r1, r12
     b       .Lwseg
 
     @ the drawn range grows (r11 its word << 8)
@@ -908,6 +886,85 @@ r3df_w3_lines_arm:
     .endr
     .balign 4
     .size r3df_w3_lines_arm, .-r3df_w3_lines_arm
+
+    @ the units of 8 pixels a span writes an edge word in, for the edge pass (r3df_edges.m, r3df_arm.S r3df_edge_mark_arm):
+    @ of the pixels r1 .. r1 + r0 - 1 those before \x2p and from \x3 on (\x2p beyond them, \x3 0: all). More can be
+    @ named, never fewer. Units b .. d without a + 1 .. c - 1 (a, c: \x2p - 1's and \x3's), all in one word:
+    @ 2 << d, - 1 << b, and where a < c + 2 << a and - 1 << c. (Shifts of 32 and more make 0: x above 255)
+    .macro  EDGEMARK x2p, x3, m, t, u
+    mov     \t, r1, lsr #3
+    mvn     \m, #0
+    mov     \m, \m, lsl \t           @ - 1 << b
+    add     \t, r1, r0
+    sub     \t, \t, #1
+    mov     \t, \t, lsr #3
+    mov     \u, #2
+    add     \m, \m, \u, lsl \t
+    sub     \t, \x2p, #1
+    mov     \t, \t, lsr #3
+    cmp     \t, \x3, lsr #3
+    addlo   \m, \m, \u, lsl \t
+    movlo   \t, \x3, lsr #3
+    sublo   \t, \t, #1
+    sublo   \m, \m, \u, lsl \t
+    ldr     \t, 9f
+    ldr     \u, [\t, r6, lsl #2]
+    orr     \m, \m, \u
+    str     \m, [\t, r6, lsl #2]
+    .endm
+    .section .palext,"ax",%progbits
+    .balign 32
+.Lkmark:
+    str     lr, [sp, #F_DP]
+    str     r2, [sp, #F_NEXT]       @ (the white loops' list: free here)
+    ldr     lr, [r4, #W3_TOP]
+    ldr     r12, [r4, #W3_BOTM1]
+    cmp     r6, lr
+    cmpne   r6, r12
+    ldr     lr, [sp, #F_X2]
+    ldr     r12, [sp, #F_X3]
+    beq     1f
+    add     lr, lr, #1
+    cmp     r12, lr
+    bhi     2f
+1:  add     lr, r1, r0              @ all edge
+    mov     r12, #0
+2:  EDGEMARK lr, r12, r11, r5, r2
+    cmp     r12, #0
+    ldr     r11, [r4, #W3_ATTRI]
+    ldr     r5, [r4, #W3_K]
+    ldr     r2, [sp, #F_NEXT]
+    beq     3f
+    sub     lr, lr, r1              @ e0
+    sub     r12, r12, r1            @ e1
+    orr     r1, r11, #0x4000
+    cmp     lr, #0
+    bgt     4f
+    cmp     r12, r0
+    movge   r1, r11
+    movge   lr, #0
+    movge   r12, r0
+    b       4f
+3:  orr     r11, r11, #0x4000
+    mov     r1, r11
+    mov     lr, #0
+    mov     r12, r0
+4:  str     r1, [r5, #K_ATTR]
+    str     r11, [r5, #K_ATTR + 4]
+    str     lr, [r5, #K_ATTR + 8]
+    str     r12, [r5, #K_ATTR + 12]
+    ldr     lr, [sp, #F_DP]
+    b       .Lkseg
+    @ (for the white loops: x2 + 1 in r5, x3 in r8; r12 goes)
+.Lwmark:
+    str     r11, [sp, #F_ATTR]
+    str     r7, [sp, #F_NEXT]
+    EDGEMARK r5, r8, r11, r7, r12
+    ldr     r11, [sp, #F_ATTR]
+    ldr     r7, [sp, #F_NEXT]
+    bx      lr
+    .balign 4
+9:  .word   r3df_edges + 8
 
     @ the line ring's end: 64 blocks of 3,104 bytes back; a direct frame's colour rows go on, their offset with them
     .section .palext,"ax",%progbits

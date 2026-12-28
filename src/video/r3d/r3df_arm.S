@@ -948,29 +948,10 @@ r3df_trans8_eqw_flatzt_arm:
 @ from the attribute word (-2048 in the ring, the output row in a direct frame: rfin). Returns the OR of the
 @ attribute words (a direct frame's coverage, r3df_raster.c r3df_finish_direct).
 @ r0 at, r1 atU, r2 atD, r3 edge6, [sp,#36] count -> r8, [sp,#40] fbOff -> r11, r10 the OR, r9 p
-    .section .text.r3df_edge_mark_arm,"ax",%progbits
-    .global r3df_edge_mark_arm
-    .type r3df_edge_mark_arm, %function
-    .balign 32
-r3df_edge_mark_arm:
-    push    {r4-r11, lr}
-    ldr     r8, [sp, #36]           @ count (9 regs pushed = 36 bytes)
-    ldr     r11, [sp, #40]          @ fbOff
-    mov     r10, #0
-1:  ldmia   r0!, {r4, r5, r6, r7}
-    orr     r12, r4, r5
-    orr     lr, r6, r7
-    orr     r12, r12, lr
-    orr     r10, r10, r12
-    tst     r12, #0x4000
-    bne     2f
-    add     r1, r1, #16
-    add     r2, r2, #16
-    subs    r8, r8, #4
-    bgt     1b
-    mov     r0, r10
-    pop     {r4-r11, pc}
-2:  sub     r9, r0, #16             @ p = &at[x4]
+@ (EXP-0118) count's high half is x, and r3df_edges.lm (r3df_int.h) the line's units of 8 pixels that can hold an edge
+@ word: where it is not ~0 the others are passed over unread, a cache line of attribute words each, and the OR is not made
+@ the four pixels from r9 on (r0 their end)
+    .macro EDGEPX
 3:  ldr     r4, [r9]
     tst     r4, #0x4000
     beq     5f
@@ -1017,10 +998,100 @@ r3df_edge_mark_arm:
     add     r2, r2, #4
     cmp     r9, r0
     bne     3b
+    .endm
+    .section .text.r3df_edge_mark_arm,"ax",%progbits
+    .global r3df_edge_mark_arm
+    .type r3df_edge_mark_arm, %function
+    .balign 32
+r3df_edge_mark_arm:
+    push    {r4-r11, lr}
+    ldr     r8, [sp, #36]           @ count (9 regs pushed = 36 bytes)
+    ldr     r9, 8f
+    ldr     r11, [sp, #40]          @ fbOff
+    ldr     r9, [r9]
+    mov     r12, r8, lsr #16
+    bic     r8, r8, r12, lsl #16
+    mov     r10, #0
+    cmn     r9, #1
+    bne     .Lunits
+1:  ldmia   r0!, {r4, r5, r6, r7}
+    orr     r12, r4, r5
+    orr     lr, r6, r7
+    orr     r12, r12, lr
+    orr     r10, r10, r12
+    tst     r12, #0x4000
+    bne     2f
+    add     r1, r1, #16
+    add     r2, r2, #16
     subs    r8, r8, #4
     bgt     1b
     mov     r0, r10
     pop     {r4-r11, pc}
+2:  sub     r9, r0, #16             @ p = &at[x4]
+    EDGEPX
+    subs    r8, r8, #4
+    bgt     1b
+    mov     r0, r10
+    pop     {r4-r11, pc}
+
+    @ by units: r10 those from r0's on, r8 the pixels left of this one; the end of the pixels on the stack
+.Lunits:
+    add     lr, r0, r8, lsl #2
+    str     lr, [sp, #36]
+    mov     r4, r12, lsr #3
+    movs    r10, r9, lsr r4
+    beq     .Lunone
+    mov     r8, #8
+    tst     r12, #4
+    beq     .Lufind
+    mov     r8, #4                  @ the first unit's second half
+    tst     r10, #1
+    bne     .Lunit
+    mov     r10, r10, lsr #1
+    add     r0, r0, #16
+    add     r1, r1, #16
+    add     r2, r2, #16
+.Lunext:
+    mov     r8, #8
+    cmp     r10, #0
+    beq     .Lunone
+.Lufind:
+    rsb     r9, r10, #0             @ the next one marked
+    and     r9, r9, r10
+    clz     r9, r9
+    rsb     r9, r9, #31
+    mov     r10, r10, lsr r9
+    add     r0, r0, r9, lsl #5
+    add     r1, r1, r9, lsl #5
+    add     r2, r2, r9, lsl #5
+.Lunit:
+    mov     r10, r10, lsr #1
+    ldr     r12, [sp, #36]
+    subs    r12, r12, r0
+    ble     .Lunone
+    cmp     r12, #32
+    movlt   r8, r12, lsr #2
+1:  ldmia   r0!, {r4, r5, r6, r7}
+    orr     r12, r4, r5
+    orr     lr, r6, r7
+    orr     r12, r12, lr
+    tst     r12, #0x4000
+    bne     2f
+    add     r1, r1, #16
+    add     r2, r2, #16
+    subs    r8, r8, #4
+    bgt     1b
+    b       .Lunext
+2:  sub     r9, r0, #16
+    EDGEPX
+    subs    r8, r8, #4
+    bgt     1b
+    b       .Lunext
+.Lunone:
+    mov     r0, #0
+    pop     {r4-r11, pc}
+    .balign 4
+8:  .word   r3df_edges
     .size r3df_edge_mark_arm, . - r3df_edge_mark_arm
 
 @ ---------------------------------------------------------------------------------------------------------------

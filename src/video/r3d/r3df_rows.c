@@ -70,9 +70,16 @@ RW_FN void r3df_span_clear(const r3df_kspan *k) {
     r3df_fill_words_arm((uint32_t *)((uintptr_t)k->dp + (uintptr_t)k->co), r3df_lz.ccol, (int)k->n);
 }
 
+/* a band's units of edge words (r3df_int.h r3df_edges) */
+static inline void edge_units(int la, int lb, uint32_t v) {
+    if (r3df_edges.on) for (int l = la; l < lb && l < 192; l++) r3df_edges.m[l] = v;
+}
+
 /* r3df_prep_band, in its place: walker 1 in the general walker's sparse frames */
 RW_FN void r3df_prep_rows(int L0, uint32_t lm, uint32_t ccol, int32_t cdep, uint32_t cat, int walker) {
-    if (!walker || !r3df_use_asm || !(r3df_cuts & R3DF_CUT_ROWS)) {
+    const int lazy = walker && r3df_use_asm && (r3df_cuts & R3DF_CUT_ROWS);
+    edge_units(L0, L0 + 32, lazy ? 0 : ~0u);
+    if (!lazy) {
         r3df_cuts &= ~R3DF_CUT_LAZY;
         r3df_lz.lines = 0;
         r3df_prep_band_ref(L0, lm, ccol, cdep, cat);
@@ -109,16 +116,19 @@ RW_FN void r3df_prep_rows(int L0, uint32_t lm, uint32_t ccol, int32_t cdep, uint
 RW_FN int r3df_w3_band_rows(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k) {
     const uint32_t m = LINES(la, lb);
     if (m) r3df_rows_clear(m);
+    edge_units(la, lb, ~0u);
     return r3df_w3_band_ref(P, la, lb, d3, k);
 }
 RW_FN void r3df_band_poly_rows(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k) {
     const uint32_t m = LINES(la, lb);
     if (m) r3df_rows_clear(m);
+    edge_units(la, lb, ~0u);
     r3df_band_poly_ref(P, la, lb, d3, k);
 }
 /* and the band's end */
 RW_FN void r3df_finish_rows(const r3d_ctx *c, int line, int haveUp) {
     if (r3df_lz.lines) r3df_rows_clear(~0u);
+    r3df_edges.lm = r3df_edges.on ? r3df_edges.m[line] : ~0u;
     r3df_finish_line_ref(c, line, haveUp);
 }
 RW_FN void r3df_copy_rows(const r3d_ctx *c, int L0) {

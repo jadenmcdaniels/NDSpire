@@ -2124,7 +2124,7 @@ static __attribute__((noinline)) uint32_t r3df_edge_mark(const r3d_ctx *c, int l
     }
     int midEnd = xb > 252 ? 252 : xb;
     if (xa < midEnd)
-        acc |= r3df_edge_mark_arm(at + xa, atU + xa, atD + xa, edge6, midEnd - xa, (intptr_t)fb - (intptr_t)at);
+        acc |= r3df_edge_mark_arm(at + xa, atU + xa, atD + xa, edge6, (midEnd - xa) | xa << 16, (intptr_t)fb - (intptr_t)at);
     if (xb > 252 && midEnd < xb) {
         int start = xa > 252 ? xa : 252;
         const uint32_t g = at[252] | at[253] | at[254] | at[255];
@@ -3308,7 +3308,7 @@ R3DF_SMALL_TEST int r3df_test_small(const r3d_ctx *c, int count, int first, int 
     if (!capA) return -1;
     r3df_init_tables();
     int bad = 0;
-    for (int l = 0; l < 192; l++) coLine[l] = -1024 - 4096 * (intptr_t)l;
+    for (int l = 0; l < 192; l++) coLine[l] = 1024 * (intptr_t)l + (intptr_t)ringB - (intptr_t)DEPR(l); /* (as a direct frame's) */
     coMode = 0;
     for (int i = 0; i < count; i++) {
         r3df_poly P;
@@ -3378,7 +3378,7 @@ int r3df_test_walk3(const r3d_ctx *c, int count, int first, int mode, const uint
     walkTestBad = 0; walkTestLines = 0;
     /* (wwalk2) a colour offset of its own for every line (recorded with each kernel call, never dereferenced: the
      * recording kernels draw nothing); the next frame makes coLine again */
-    for (int l = 0; l < 192; l++) coLine[l] = -1024 - 4096 * (intptr_t)l;
+    for (int l = 0; l < 192; l++) coLine[l] = 1024 * (intptr_t)l + (intptr_t)ringB - (intptr_t)DEPR(l); /* (as a direct frame's) */
     coMode = 0;
     for (int i = 0; i < count; i++) {
         r3df_poly P;
