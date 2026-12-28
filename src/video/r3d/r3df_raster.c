@@ -3546,7 +3546,7 @@ extern uint32_t r3df_rcp32_ref[513] __attribute__((alias("rcp32")));
 int r3df_w3_band_ref(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k) __attribute__((alias("r3df_w3_band_arm")));
 #endif
 extern uint8_t r3df_stdirty_ref[RING] __attribute__((alias("stDirty")));
-_Static_assert(offsetof(w3side, x) == 0 && offsetof(w3side, hideL) == 120 && offsetof(w3a, S) == 0 && sizeof(w3a) == 668 && sizeof(lblk) == 3104 &&
+_Static_assert(offsetof(w3side, x) == 0 && offsetof(w3side, s0) == 64 && offsetof(w3side, ds) == 68 && offsetof(w3side, t0) == 72 && offsetof(w3side, dt) == 76 && offsetof(w3side, r0) == 80 && offsetof(w3side, dr) == 84 && offsetof(w3side, g0) == 88 && offsetof(w3side, dg) == 92 && offsetof(w3side, b0) == 96 && offsetof(w3side, db) == 100 && offsetof(w3side, hideL) == 120 && offsetof(w3a, S) == 0 && sizeof(w3a) == 668 && sizeof(lblk) == 3104 &&
     offsetof(lblk, dep) == 1024 && W3S_XMAJ == 1 && W3S_NEG == 2 && W3S_FSTEP == 16 && W3S_FLINE == 32 && W3P_TEX == 1 && W3P_GOUR == 2 &&
     W3P_MASK == 4 && W3P_ST == 8 && W3P_TRANSNC == 16 && W3P_HR == 32 && W3P_HL == 64 && W3P_EDGE == 128 && W3P_CLIP == 0x10000 &&
     W3_D1 == 128 && offsetof(r3df_poly, cls) == 18 && offsetof(r3df_poly, flat) == 19 && offsetof(r3df_poly, trans) == 21 &&
