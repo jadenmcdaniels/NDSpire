@@ -6,7 +6,7 @@
 @ la .. lb - 1 of a band; what r3df_w3_band_arm returns (lb, or the first line it leaves to the band walker).
 @
 @ What is rare is not made here: r3df_w3_band_arm makes the polygon, or what is left of it, from the line this gave up at.
-@ That is a linear edge or a point for a side, W above 16 bits or below 2, a per-line factor outside the line loop's
+@ That is a linear edge for a side, W above 16 bits or below 2, a per-line factor outside the line loop's
 @ conditions, a vertex outside 0..511, and a line r3df_w3_lines_arm returns.
 @
 @ rcp32[d] = floor((2^32 - 1) / d); floor(n (rcp32[d] + 1) / 2^32) is floor(n / d) while n d < 2^32: the X steps have
@@ -517,7 +517,7 @@ r3df_w3_poly_arm:
 
 .Lwp_horizontal:                    @ X from the lower to the higher, twice; two values that do not move
     cmp     r6, #0
-    beq     .Lwp_giveup             @ a point
+    moveq   r2, r1                  @ a point: every value its first vertex's
     movlt   lr, r1
     movlt   r1, r2
     movlt   r2, lr

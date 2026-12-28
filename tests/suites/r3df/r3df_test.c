@@ -1748,13 +1748,16 @@ static int gen_walk_polys(r3d_poly *wp, r3d_vertex *wv, uint32_t *kf, int small,
         int zb = rr(0, 0xFFFFFF), zkind = rr(0, 3), tb = rr(-2000, 2000), sb = rr(-2000, 2000), sof = rr(-300, 300);
         int ckind = rr(0, 3); /* colours: 0 flat, 1 per vertex, 2 per height, 3 one component changes */
         uint32_t cbase = rnd() & 0x3FFFF;
+        /* a polygon of no height: its one line's sides are horizontal, or points (EXP-0118) where the vertices share their X */
+        const int none = rr(0, 15) == 0, few = rr(0, 2);
+        if (none) for (int i = 0; i < n; i++) { vy[i] = y0; if (few) vx[i] = few == 1 ? xl[0] : xl[0] + rr(0, 1); }
         int rot = rr(0, n - 1), rev = rnd() & 1;
         for (int i = 0; i < n; i++) {
             int j = (i + rot) % n;
             if (rev) j = (n - j) % n;
             r3d_vertex *v = &wv[nv + i];
             v->x = vx[j]; v->y = vy[j];
-            uint32_t hy = (uint32_t)vy[j] * 2654435761u;
+            uint32_t hy = (uint32_t)(none ? vy[j] + j : vy[j]) * 2654435761u;
             uint32_t hv = shr ? hy : hy ^ ((uint32_t)j * 40503u + 977u);
             hv ^= hv >> 15; hv *= 2246822519u; hv ^= hv >> 13;
             switch (wkind) {
@@ -1795,7 +1798,7 @@ static int gen_walk_polys(r3d_poly *wp, r3d_vertex *wv, uint32_t *kf, int small,
             t = v->y < t ? v->y : t; b = v->y > b ? v->y : b; flat &= v->color == wv[nv].color;
             xm |= abs(u->x - v->x) > abs(u->y - v->y) && u->y != v->y;
         }
-        long h = b - t;
+        long h = b > t ? b - t : 1;
         polyLines += h;
         if (p->wBuffer) cls[0] += h;
         if (!flat) cls[1] += h;
