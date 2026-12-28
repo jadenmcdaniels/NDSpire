@@ -1132,6 +1132,59 @@ static uint32_t setup_hash(uint32_t h, const void *d, uint32_t n) {
     while (n--) h = (h ^ *b++) * 16777619u;
     return h;
 }
+/* EXP-0118: the frame driver's own unit (r3df_bands.c). The ring's place for any address of the output: inside its memory, at
+ * a cache line, and no depth or attribute word in the SDRAM bank of its colour word. And the frame's line ranges in place */
+extern uint8_t r3df_ringmem[]; /* (64 blocks of 3,104 bytes and R3DF_RING_SLACK) */
+void r3df_frame_open(const r3d_ctx *c);
+int r3df_setup_pass_end(int16_t r[194]);
+extern int32_t r3df_polylines;
+static void bands_tests(void) {
+    static r3df_out out;
+    r3d_ctx c; memset(&c, 0, sizeof c);
+    c.out = &out; c.disp3DCnt = 8; c.clearDepth = 0x7FFF; c.clearColor = 0x3F1F0000;
+    const int cuts = r3df_cuts;
+    long bad = 0, shared = 0, places = 0;
+    for (uint32_t at = 0; at < 8192 * 2; at += 4) {
+        const uintptr_t fb = 0x10000000u + at;
+        c.fb[0] = (uint32_t *)fb;
+        r3df_frame_open(&c);
+        const uintptr_t off = (uintptr_t)r3df_ringp - (uintptr_t)r3df_ringmem;
+        places++;
+        if ((uintptr_t)r3df_ringp < (uintptr_t)r3df_ringmem || off + 64 * 3104 > 64 * 3104 + 7168 || ((uintptr_t)r3df_ringp & 31)) { bad++; continue; }
+        if (at % 252 == 0) for (int l = 0; l < 192; l++) for (int x = 0; x < 256; x++) {
+            const uintptr_t col = fb + (uintptr_t)(l * 256 + x) * 4, dep = (uintptr_t)r3df_ringp + (uintptr_t)(l * 3 & 63) * 3104 + 1024 + (uintptr_t)x * 4;
+            shared += (col >> 11 & 3) == (dep >> 11 & 3) || (col >> 11 & 3) == ((dep + 1024) >> 11 & 3);
+        }
+    }
+    r3df_cuts = cuts;
+    long rbad = 0, ranges = 0;
+    for (int rep = 0; rep < 4000; rep++) {
+        static int16_t r[194];
+        int cnt[193] = { 0 };
+        memset(r, 0, sizeof r);
+        const int n = rep < 2 ? 96 : rr(0, 60);
+        for (int k = 0; k < n; k++) { /* (the first two: the most ranges there can be) */
+            const int a = rep < 2 ? 2 * k + rep : rr(0, 191), b = rep < 2 ? a + 1 : rnd() & 1 ? a + 1 : rr(a + 1, rnd() & 1 ? 192 : a + 8 > 192 ? 192 : a + 8);
+            r[a]++; r[b]--;
+            for (int l = a; l < b; l++) cnt[l]++;
+        }
+        r3df_setup_pass_end(r);
+        int m = 0, sum = 0, ok = 1;
+        for (int l = 0; l < 192; l++) {
+            sum += cnt[l];
+            if (cnt[l] && (l == 0 || !cnt[l - 1])) { m++; ok &= r[2 * m] == l; }
+            if (cnt[l] && !cnt[l + 1]) ok &= r[2 * m + 1] == l + 1;
+        }
+        rbad += !ok || r[0] != m || r3df_polylines != sum;
+        ranges += m;
+    }
+    printf("  r3df bands: the ring at %ld output addresses, %ld misplaced, %ld colour words in the bank of their depth or attribute word; %ld merged line ranges, %ld frames' differ\n",
+        places, bad, shared, ranges, rbad);
+    CHECK(bad == 0);
+    CHECK(shared == 0);
+    CHECK(rbad == 0 && ranges > 10000);
+}
+
 static void setup_tests(void) {
     enum { NP = 400, RUNS = 240, SEQ = 4 };
     static uint8_t bank[0x98000];
@@ -4072,6 +4125,7 @@ void suite_run(void) {
         unflip_tests();
         texgen_tests();
         setup_tests(); modlut_tests();
+        bands_tests();
         wide_tests();
 #if defined(__arm__)
         texel_tests();
