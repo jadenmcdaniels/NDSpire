@@ -71,6 +71,37 @@
     cmp     r2, r3                  @ unsigned: rem >= den, or rem < 0
     bhs     5f
 \name:
+    .if \tr
+    @ the texel first: of zeldaph's and nsmb-map's pixels here a half has alpha 0 and a twentieth is hidden, and the old
+    @ depth under a transparent run is not read (a data-cache miss every eight pixels)
+1:  ldmia   sp, {r12, lr}           @ maskTsh, tex
+    and     r12, r12, r10, lsr #(16 - \w16)
+    add     lr, lr, r12
+    and     r12, r1, r8, lsr #(21 - \w16) @ (r1's low bits: maskS)
+    .if \w16
+    ldrh    r12, [lr, r12]
+    .else
+    ldrb    r12, [lr, r12]
+    .endif
+    ldr     lr, [sp, #8]            @ lut
+    add     r0, r0, #4
+    ldr     r12, [lr, r12, lsl #2]
+    ldr     lr, [sp, #12]
+    tst     r12, #0xFC0000
+    beq     3f                      @ alpha 0: not drawn
+    str     r12, [lr]               @ (an item only when the list's end moves)
+    ldr     r12, [r0, #-4]          @ the old depth
+    SPLDEPTH lr, \ws
+    cmp     r12, lr
+    ble     3f
+    ldr     r12, [sp, #12]
+    subs    r1, r1, #ONE
+    str     lr, [r12, #8]
+    sub     lr, r0, #4
+    str     lr, [r12, #4]
+    add     r12, r12, #12
+    str     r12, [sp, #12]
+    .else
 1:  ldr     r12, [r0], #4           @ the old depth
     SPLDEPTH lr, \ws
     cmp     r12, lr
@@ -86,18 +117,6 @@
     .endif
     ldr     lr, [sp, #8]            @ lut
     ldr     r12, [lr, r12, lsl #2]
-    .if \tr
-    ldr     lr, [sp, #12]
-    tst     r12, #0xFC0000
-    beq     3f                      @ alpha 0: not drawn
-    subs    r1, r1, #ONE
-    str     r12, [lr], #12
-    sub     r12, r0, #4
-    str     r12, [lr, #-8]
-    SPLDEPTH r12, \ws
-    str     r12, [lr, #-4]
-    str     lr, [sp, #12]
-    .else
     SPLDEPTH lr, \ws
     tst     r12, #0xFC0000
     beq     3f
