@@ -2454,7 +2454,7 @@ static void scenes_solid(int frames) {
         if (n % 4 == 0) {
             regs_default();
             const int ca = n % 32 == 4 ? 31 : n % 32 == 12 ? rr(1, 30) : 0, fog = n % 12 == 8;
-            R.clear = (rnd() & 0x3F007FFF) | (uint32_t)ca << 16 | (fog ? (n % 48 == 20 ? 0x8000 : 0) : rnd() & 1 ? 0 : 0x8000); /* (fog on the clear plane: not a direct frame) */
+            R.clear = (rnd() & 0x3F007FFF) | (uint32_t)ca << 16 | (fog ? (n % 48 == 32 ? 0x8000 : 0) : rnd() & 1 ? 0 : 0x8000); /* (fog on the clear plane: not a direct frame) */
             R.clearD = n % 40 == 16 ? (rnd() & 0x7FFF) : 0x7FFF;
             R.d3 = (uint16_t)(0x0009 | (fog ? 0x0080 | rr(0, 15) << 8 | (rnd() & 0x0040) : 0));
             R.fogC = (rnd() & 0x7FFF) | (n % 24 == 8 ? 0x1F0000 : 0); R.fogO = rnd() & 0x7FFF;
@@ -2471,7 +2471,7 @@ static void scenes_solid(int frames) {
         for (int j = 0; j < rows; j++) for (int i = 0; i < cols; i++) {
             int Z[4], W[4], T[4], U[4];
             const int wb = rr(0x100, 0xF000);
-            for (int k = 0; k < 4; k++) { Z[k] = rr(0, 0x7FFFFF); W[k] = wb + rr(-0x80, 0x80); T[k] = rr(-2048, 2048); U[k] = rr(-2048, 2048); }
+            for (int k = 0; k < 4; k++) { Z[k] = rr(0, 0x7FFFFF); W[k] = R.clearD != 0x7FFF ? rr(0x100, 0xF000) : wb + rr(-0x80, 0x80); /* (through a near clear plane) */ T[k] = rr(-2048, 2048); U[k] = rr(-2048, 2048); }
             r3d_poly *p = quad(0, 0, 1, 1, Z, W, T, U, rnd() & 1);
             r3d_vertex *v = verts + p->vertices;
             v[0].x = gx[j][i]; v[0].y = gy[j][i]; v[1].x = gx[j][i + 1]; v[1].y = gy[j][i + 1];
@@ -2486,7 +2486,7 @@ static void scenes_solid(int frames) {
             if (rnd() & 1) rand_attrs(p);
             if (kind != 4) p->transNewDepth = 0;
         }
-        for (int k = 0; k < npoly; k++) { polys[k].wBuffer = (uint8_t)wbuf; polys[k].fog = rnd() & 1; }
+        for (int k = 0; k < npoly; k++) { polys[k].wBuffer = (uint8_t)wbuf; polys[k].fog = n % 96 / 4 == 2 ? k == npoly - 1 : rnd() & 1; } /* (or lines with fog next to lines without) */
         const int wv = n % 7 == 2 ? rr(0, 150) : -1;
         direct_frame("solid", wv, R.clear ^ (n & 1 ? 0x1F0000 : 0x3), n % 3 != 1);
         npoly = nvert = 0;
@@ -3001,7 +3001,8 @@ static void scan_palette_rows(void) {
                 if (k & 1) { z[1] += 0x3000; z[2] += 0x2000; }
             }
             r3d_poly *p = quad(x, y, x + wd, y + h, z, w, s, t, 0);
-            if (place == 2 && kind >= 4 && wd > 4) verts[p->vertices + 1].x -= rr(1, wd / 2); /* (the right side slanted, down to the screen's end) */
+            if (place == 2 && kind >= 4 && wd > 4) /* the right side slanted, up or down to the screen's end: a steep one from x 256 on top covers pixel 256 */
+                verts[p->vertices + (k & 1 ? 2 : 1)].x -= rr(1, rnd() & 1 || wd < 12 ? 2 : wd / 2);
             p->textureFmt = 2; p->sizeS = kind == 9 ? 256 : 32; p->sizeT = kind == 9 ? 256 : kind == 2 ? 64 : 32;
             p->repeatS = p->repeatT = 1; p->transparent0 = look == 1; p->alpha = look == 2 ? 21 : 63;
             p->id = (uint8_t)(20 + k); p->wBuffer = 0;
