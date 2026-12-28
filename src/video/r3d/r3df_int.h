@@ -100,6 +100,17 @@ int32_t r3df_trans8_eqw_flatzt_arm(const r3df_kspan *k, int32_t stepQ, int32_t s
  * function in its control flow) */
 extern int32_t r3df_polylines;
 int r3df_setup_pass_end(int16_t r[194]);
+/* the set-up in one pass (r3df_setup.c), and r3df_raster.c's functions and lists for it */
+int r3df_frame_setup_1p(const r3d_ctx *c, int count, int resetAt);
+int r3df_frame_setup_ref(const r3d_ctx *c, int count, int resetAt);
+void r3df_classify_ref(r3df_poly *P, const r3d_ctx *c);
+struct r3df_clrrow { int32_t dp[256]; uint32_t at[256]; };
+extern struct r3df_clrrow r3df_clrrow_ref;
+extern r3df_poly r3df_pf_ref[2048];
+extern uint16_t r3df_byband_ref[2048], r3df_active_ref[2048], r3df_bandcount_ref[49];
+extern int16_t r3df_linerun_ref[194];
+extern int r3df_framepolys_ref, r3df_frameuses_ref;
+extern int32_t r3df_w2share_ref;
 /* how the frame is drawn (r3df_bands.c r3df_frame_open, once a frame): the DF_* bits. r3df_frame's tests are its
  * profile's, so a bit sits where the DISP3DCNT or r3df_cuts bit it stands for did */
 #define DF_DIRECT (R3DF_BIT(5) | R3DF_BIT(3)) /* the colour straight into fb[0]'s rows */

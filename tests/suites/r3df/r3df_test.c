@@ -886,6 +886,120 @@ static void texgen_tests(void) {
     if (opened) r3df_close();
 }
 
+/* EXP-0118: the set-up in one pass (r3df_setup.c) against r3df_frame_setup's two: random lists over random textures of
+ * every format, translucent, clamped, mirrored and untextured polygons, some off the screen or without a height, with a
+ * texture store large enough and one that fills up during a frame. Runs of four frames from an empty store, first with
+ * one, then with the other: what each frame leaves behind is the same word for word */
+extern uint32_t r3df_toon6[32], r3df_highlight;
+static uint32_t setup_hash(uint32_t h, const void *d, uint32_t n) {
+    const uint8_t *b = d;
+    while (n--) h = (h ^ *b++) * 16777619u;
+    return h;
+}
+static void setup_tests(void) {
+    enum { NP = 400, RUNS = 240, SEQ = 4 };
+    static uint8_t bank[0x98000];
+    static const uint32_t at[7] = { 0, 0x20000, 0x40000, 0x60000, 0x80000, 0x90000, 0x94000 };
+    static r3df_out out;
+    static r3d_poly p[NP];
+    static r3d_vertex v[NP * 10];
+    static uint16_t toon[32];
+    uint8_t *tex[4], *pal[6];
+    r3d_ctx c;
+    long bad = 0, frames = 0, full = 0, polygons = 0, sorted = 0, fogMiss = 0;
+    memset(&c, 0, sizeof c);
+    c.tex3D = tex; c.pal3D = pal; c.out = &out; c.polys = p; c.verts = v; c.toonTable = toon;
+    const uint8_t *const banks0 = r3df_vram.banks; const uint32_t *const gen0 = r3df_vram.gen;
+    r3df_vram.banks = 0; r3df_vram.gen = 0;
+    for (uint32_t i = 0; i < sizeof bank; i += 4) *(uint32_t *)(bank + i) = rnd();
+    for (int i = 0; i < 4; i++) tex[i] = bank + at[i];
+    for (int i = 0; i < 4; i++) pal[i] = bank + at[4] + i * 0x4000;
+    pal[4] = bank + at[5]; pal[5] = bank + at[6];
+    const int opened = !r3df_ready();
+    for (int small = 0; small < 2; small++) {
+        if (r3df_ready()) r3df_close();
+        r3df_open(small ? 96 * 1024 : R3DF_ARENA_DEFAULT);
+        for (int run = 0; run < RUNS / 2; run++) {
+            const uint32_t seed = rnd();
+            uint32_t want[SEQ], wantFog[SEQ];
+            for (int one = 0; one < 2; one++) {
+                rng = seed | 1;
+                r3df_invalidate();
+                for (int x = 0; x < 256; x++) { r3df_clrrow_ref.at[x] = 0x5A; r3df_clrrow_ref.dp[x] = x; } /* (made in frames with edge marking only) */
+                for (int f = 0; f < SEQ; f++) {
+                    const int n = rr(0, NP), kinds = rr(1, 60);
+                    c.disp3DCnt = rnd() & 0xFFFF; c.clearColor = rnd() & 0x3FFFFFFF; c.clearDepth = rnd() & 1 ? 0x7FFF : rnd() & 0x7FFF;
+                    for (int i = 0; i < 32; i++) toon[i] = (uint16_t)(rnd() & 0x7FFF);
+                    memset(p, 0, sizeof p);
+                    for (int i = 0; i < n; i++) {
+                        r3d_poly *q = &p[i];
+                        const uint32_t kind = (seed ^ (uint32_t)(rnd() % (uint32_t)kinds)) * 0x9E3779B1u; /* (textures used more than once) */
+                        q->vertices = (uint16_t)(i * 10); q->size = (uint8_t)rr(3, 10);
+                        q->textureFmt = (uint8_t)(kind >> 29);
+                        q->sizeS = (uint16_t)(8 << (kind >> 4 & 3)); q->sizeT = (uint16_t)(8 << (kind >> 6 & 3));
+                        q->textureAddr = (kind >> 8 & 0x3FFF) << 3; q->paletteAddr = (kind >> 12 & 0xFFF) << 4;
+                        q->transparent0 = kind >> 3 & 1;
+                        q->repeatS = rnd() & 1; q->repeatT = rnd() & 1; q->flipS = rnd() & 1; q->flipT = rnd() & 1;
+                        q->alpha = (uint8_t)(rnd() % 3 ? 63 : rnd() & 63); q->id = rnd() % 4 ? rnd() & 63 : 0;
+                        q->mode = (uint8_t)(rnd() % 3 ? 0 : rnd() & 3); q->fog = rnd() % 4 == 0;
+                        q->wBuffer = rnd() & 1; q->transNewDepth = rnd() & 1; q->depthTestEqual = rnd() % 5 == 0;
+                        const int y0 = rr(-60, 250), h = rnd() % 5 ? rr(0, 90) : 0, sameCol = rnd() & 1;
+                        const uint32_t col = rnd() & 1 ? 0x3FFFF : rnd() & 0x3FFFF;
+                        for (int k = 0; k < q->size; k++) {
+                            r3d_vertex *w = &v[q->vertices + k];
+                            w->x = rr(-10, 270); w->y = y0 + (h ? rr(0, h) : 0);
+                            w->s = rr(-200, 1200); w->t = rr(-200, 1200); w->color = sameCol ? col : rnd() & 0x3FFFF;
+                        }
+                    }
+                    r3df_tex_frame_open(&c);
+                    r3df_solid.fog = 0;
+                    const r3df_stats st0 = r3df_st;
+                    const int ns = one ? r3df_frame_setup_1p(&c, n, -1) : r3df_frame_setup_ref(&c, n, -1);
+                    uint32_t g = setup_hash(2166136261u, &ns, sizeof ns);
+                    for (int i = 0; i < r3df_framepolys_ref; i++) {
+                        const r3df_poly *P = &r3df_pf_ref[i];
+                        const uintptr_t w[10] = { (uintptr_t)P->p, (uintptr_t)P->tex, (uintptr_t)P->ctx, (uintptr_t)P->kern, (uintptr_t)P->kernP,
+                            P->kflags, P->color, P->idx | (uint32_t)(uint16_t)P->top << 16, (uint16_t)P->bot | (uint32_t)P->cls << 16 | (uint32_t)P->flat << 24, P->trans };
+                        g = setup_hash(g, w, sizeof w);
+                    }
+                    g = setup_hash(g, r3df_byband_ref, (uint32_t)ns * 2); g = setup_hash(g, r3df_bandcount_ref, sizeof r3df_bandcount_ref);
+                    g = setup_hash(g, r3df_linerun_ref, sizeof r3df_linerun_ref); g = setup_hash(g, &r3df_clrrow_ref, sizeof r3df_clrrow_ref);
+                    const uint32_t rest[10] = { (uint32_t)r3df_framepolys_ref, (uint32_t)r3df_frameuses_ref, (uint32_t)r3df_w2share_ref,
+                        (uint32_t)r3df_polylines, 0, r3df_highlight, r3df_st.polys - st0.polys, r3df_st.texLookups - st0.texLookups,
+                        r3df_st.texDecodes - st0.texDecodes, r3df_st.texHits - st0.texHits };
+                    g = setup_hash(g, rest, sizeof rest);
+                    for (int i = 0; i < 7; i++) { const uint32_t d = r3df_st.specialWhy[i] - st0.specialWhy[i]; g = setup_hash(g, &d, sizeof d); }
+                    if (r3df_frameuses_ref & R3DF_USES_TOON) g = setup_hash(g, r3df_toon6, sizeof r3df_toon6);
+                    /* the rows of eight lines with fog: the polygons' own; in two passes a frame drawn again has more (the second
+                     * time a polygon off the screen has top 192, and its rows wrap: a fog pass over rows without any) */
+                    uint32_t fog = 0;
+                    for (int i = 0; i < n; i++) if (p[i].fog) {
+                        int top = 384, bot = 0;
+                        for (int k = 0; k < p[i].size; k++) { const int y = v[p[i].vertices + k].y; if (y < top) top = y; if (y > bot) bot = y; }
+                        bot += top == bot;
+                        for (int l = top < 0 ? 0 : top; l < bot && l < 192; l++) fog |= 1u << (l >> 3);
+                    }
+                    fogMiss += (fog & ~r3df_solid.fog) != 0;
+                    if (!one) { want[f] = g; wantFog[f] = r3df_solid.fog; full += r3df_st.texResets != st0.texResets; }
+                    else {
+                        frames++; polygons += n; sorted += ns;
+                        if (r3df_st.texResets == st0.texResets ? r3df_solid.fog != wantFog[f] : (r3df_solid.fog & ~wantFog[f]) != 0) g = ~want[f];
+                        if (g != want[f] && bad++ < 4) printf("  r3df setup: run %d frame %d of the %s store differs (%d polygons)\n", run, f, small ? "small" : "large", n);
+                    }
+                }
+            }
+        }
+    }
+    printf("  r3df setup: %ld frames in one pass and in two, %ld polygons (%ld on the screen), the texture store full in %ld, %ld differ\n",
+        frames, polygons, sorted, full, bad);
+    CHECK(bad == 0);
+    CHECK(fogMiss == 0);
+    CHECK(full > 50 && full < frames - 200);
+    r3df_close();
+    if (!opened) r3df_open(R3DF_ARENA_DEFAULT);
+    r3df_vram.banks = banks0; r3df_vram.gen = gen0;
+}
+
 /* EXP-0118: colour tables modulated by a polygon's colour: r3df_mod_lut (r3df_mod_lut_arm on ARM) against the
  * formula, every length from 1 to 256, alphas that come to 0 and polygon alpha 31 among them, nothing after the last word */
 static void modlut_tests(void) {
@@ -3552,7 +3666,7 @@ void suite_run(void) {
         vcol_tests();
         spl_tests();
         texgen_tests();
-        modlut_tests();
+        setup_tests(); modlut_tests();
 #if defined(__arm__)
         pal_q_tests();
         sides_tests();

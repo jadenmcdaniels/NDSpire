@@ -2913,7 +2913,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
         }
         if (result < 0) resetAt = -1 - result;
     }
-    const int nSorted = r3df_frame_setup(c, count, resetAt);
+    const int nSorted = r3df_frame_setup_1p(c, count, resetAt);
     const int uses = frameUses;
 #if R3DF_COUNTING
     scan_census(c, nSorted, firstLine, d3);
@@ -3554,3 +3554,14 @@ void r3df_band_poly_ref(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_ks
 void r3df_finish_line_ref(const r3d_ctx *c, int line, int haveUp) __attribute__((alias("r3df_finish_line")));
 void r3df_copy_band_ref(const r3d_ctx *c, int L0) __attribute__((alias("r3df_copy_band")));
 #endif
+/* (r3df_setup.c) */
+extern r3df_poly r3df_pf_ref[2048] __attribute__((alias("pf")));
+extern uint16_t r3df_byband_ref[2048] __attribute__((alias("byBand"))), r3df_active_ref[2048] __attribute__((alias("active")));
+extern uint16_t r3df_bandcount_ref[49] __attribute__((alias("bandCount")));
+extern int16_t r3df_linerun_ref[194] __attribute__((alias("lineRun")));
+extern struct r3df_clrrow r3df_clrrow_ref __attribute__((alias("clrRow")));
+_Static_assert(sizeof(struct r3df_clrrow) == sizeof clrRow, "clrRow");
+extern int r3df_framepolys_ref __attribute__((alias("framePolys"))), r3df_frameuses_ref __attribute__((alias("frameUses")));
+extern int32_t r3df_w2share_ref __attribute__((alias("w2Share")));
+int r3df_frame_setup_ref(const r3d_ctx *c, int count, int resetAt) __attribute__((alias("r3df_frame_setup")));
+void r3df_classify_ref(r3df_poly *P, const r3d_ctx *c) __attribute__((alias("r3df_classify")));
