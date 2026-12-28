@@ -11,8 +11,8 @@
 #if defined(__arm__)
 typedef r3df_k2item item;
 item *r3df_p1_w0_arm(r3df_kspan *, item *), *r3df_p1_w4_arm(r3df_kspan *, item *), *r3df_p1_w8_arm(r3df_kspan *, item *);
-void r3df_p2a_t8_arm(const r3df_kspan *, item *, int), r3df_p2a_t8f_arm(const r3df_kspan *, item *, int);
-void r3df_p2a_t16_arm(const r3df_kspan *, item *, int), r3df_p2a_t16f_arm(const r3df_kspan *, item *, int);
+void r3df_p2a_t8_arm(const r3df_kspan *, item *, int), r3df_p2a_t8u_arm(const r3df_kspan *, item *, int);
+void r3df_p2a_t16_arm(const r3df_kspan *, item *, int), r3df_p2a_t16u_arm(const r3df_kspan *, item *, int);
 void r3df_p2b_trans_arm(const r3df_kspan *, item *, int), r3df_p2b_transnd_arm(const r3df_kspan *, item *, int);
 void r3df_vc_u_arm(const item *, int, int32_t *);
 void r3df_vc_gour_arm(const r3df_kspan *, item *, int, const int32_t *);
@@ -69,8 +69,8 @@ __attribute__((noinline, section(".palext"))) void r3df_k_vcol_w(r3df_kspan *k) 
     const int cnt = (int)(end - l);
     if (!cnt) return;
     r3df_vc_u_arm(l, cnt, vcU);
-    if (F & R3DF_KF_TEX8) (flip ? r3df_p2a_t8f_arm : r3df_p2a_t8_arm)(k, l, cnt);
-    else (flip ? r3df_p2a_t16f_arm : r3df_p2a_t16_arm)(k, l, cnt);
+    if (F & R3DF_KF_TEX8) (flip ? r3df_p2a_t8u_arm : r3df_p2a_t8_arm)(k, l, cnt);
+    else (flip ? r3df_p2a_t16u_arm : r3df_p2a_t16_arm)(k, l, cnt);
     const uint32_t color = k->color;
     if (F & R3DF_KF_TOON) {
         if (!(F & R3DF_KF_GOUR)) { k->R = (int32_t)(color & 0x3F) << 15; k->dR = 0; }

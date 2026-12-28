@@ -108,3 +108,34 @@ UF(mod, r3df_s_mod)
 UF(gour, r3df_s_gour)
 UF(trans, r3df_s_trans)
 UF(transnd, r3df_s_transnd)
+
+#if defined(__arm__)
+/* The same for the two-pass kernels' texel pass, whatever the span: its list's u (the factor, or the pixel's number in a
+ * linear span) only grows, so S and T at the first and at the last entry bound all of them, the pixels that are drawn
+ * alone. One loop is chosen for another here, not a kernel for a kernel (above). it: {u, p, d} a pixel */
+void r3df_p2a_o8_arm(const r3df_kspan *, uint32_t *, int), r3df_p2a_o8f_arm(const r3df_kspan *, uint32_t *, int);
+void r3df_p2a_o16_arm(const r3df_kspan *, uint32_t *, int), r3df_p2a_o16f_arm(const r3df_kspan *, uint32_t *, int);
+void r3df_p2a_t8_arm(const r3df_kspan *, uint32_t *, int), r3df_p2a_t8f_arm(const r3df_kspan *, uint32_t *, int);
+void r3df_p2a_t16_arm(const r3df_kspan *, uint32_t *, int), r3df_p2a_t16f_arm(const r3df_kspan *, uint32_t *, int);
+UF_FN static void texels(r3df_kspan *k, uint32_t *it, int n, void (*plain)(const r3df_kspan *, uint32_t *, int),
+    void (*flip)(const r3df_kspan *, uint32_t *, int)) {
+    const int32_t S = k->S, T = k->T, dS = k->dS, dT = k->dT;
+    const uint32_t u0 = it[0];
+    const int32_t span = (int32_t)(it[3 * n - 3] - u0);
+    int32_t s = (int32_t)((uint32_t)S + (uint32_t)dS * u0), t = (int32_t)((uint32_t)T + (uint32_t)dT * u0), ds = dS, dt = dT;
+    if (!unflip_axis(&s, &ds, span, k->loS, (uint32_t)k->fbS, k->maskS) ||
+        !unflip_axis(&t, &dt, span, k->loT, (uint32_t)k->fbT, k->maskT)) { flip(k, it, n); return; }
+    k->S = (int32_t)((uint32_t)s - (uint32_t)ds * u0); k->T = (int32_t)((uint32_t)t - (uint32_t)dt * u0); k->dS = ds; k->dT = dt;
+    plain(k, it, n);
+    k->S = S; k->T = T; k->dS = dS; k->dT = dT;
+}
+#define TEXELS(name, plain, flip) \
+    UF_FN void name(const r3df_kspan *k, uint32_t *it, int n) { \
+        if (n < 4) flip(k, it, n); \
+        else texels((r3df_kspan *)(uintptr_t)k, it, n, plain, flip); \
+    }
+TEXELS(r3df_p2a_o8u_arm, r3df_p2a_o8_arm, r3df_p2a_o8f_arm)
+TEXELS(r3df_p2a_o16u_arm, r3df_p2a_o16_arm, r3df_p2a_o16f_arm)
+TEXELS(r3df_p2a_t8u_arm, r3df_p2a_t8_arm, r3df_p2a_t8f_arm)
+TEXELS(r3df_p2a_t16u_arm, r3df_p2a_t16_arm, r3df_p2a_t16f_arm)
+#endif
