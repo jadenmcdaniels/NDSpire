@@ -604,6 +604,43 @@ static void spl_tests(void) {
 #endif
 }
 
+/* EXP-0118: W spans whose far W is 0: the factor is 256 all along, and not 255 at most (r3df_unflip.c). S and T are put next
+ * to a texture edge, so that the texel at 255 is on one side of it and the one at 256 on the other in half of the spans */
+static void unflip_tests(void) {
+    static uint32_t tab[2][1024]; /* (an opaque class never has a translucent texel) */
+    long bad = 0, across = 0;
+    for (int i = 0; i < 2048; i++) tab[i >> 10][i & 1023] = (rnd() & 0x3FFFF) | (rnd() % 4 == 0 ? 0u : i >> 10 ? rnd() & 0x3F : 0x3Fu) << 18;
+    for (int rep = 0; rep < 20000; rep++) {
+        const int kb = rr(0, R3DF_KB_COUNT - 1), w16 = rnd() & 1, trans = kb >= R3DF_KB_TRANS;
+        const uint32_t F = r3df_ktab_flags[kb] | R3DF_KF_FLIP | (w16 ? R3DF_KF_TEX16 : R3DF_KF_TEX8) | R3DF_KF_PERSP | R3DF_KF_WBUF | R3DF_KF_NOEND;
+        r3df_kspan ka, kc, k0s;
+        rand_span(&k0s, 2, F);
+        k0s.lut = tab[trans];
+        const int W = rr(5, 255), k0 = rr(1, W - 4), n = rr(4, W - k0), w0 = rr(1, 0x3FFF);
+        k0s.n = (uint32_t)n; k0s.e0 = 0; k0s.e1 = n; k0s.attrI = k0s.attr; k0s.flags = F; k0s.onlyTrans = 0;
+        k0s.q = 256; k0s.r = 0; k0s.den = w0 * k0; k0s.dden = w0; k0s.m = 0; k0s.c = 0;
+        k0s.D = (uint32_t)w0 << 8; k0s.dD = (uint32_t)-w0; k0s.dsh = 8; k0s.dlsh = 0;
+        if (kb == R3DF_KB_WHITE) { k0s.color = 0xFFFFFF; k0s.dR = k0s.dG = k0s.dB = 0; }
+        else if (!trans) k0s.color |= 0x3Fu << 18;
+        const int32_t d = rr(1, 4096) << 4, edge = rr(-3, 3) * 64 << 16; /* (S + 255 d < edge <= S + 256 d, or away from it) */
+        const int32_t v = edge - 256 * d + (rnd() & 1 ? rr(0, d / 16 - 1) * 16 : rr(-8, 8) * d);
+        if (rnd() & 1) { k0s.S = v; k0s.dS = d; } else { k0s.T = v; k0s.dT = d; }
+        across += v + 255 * d < edge && v + 256 * d >= edge;
+        const int x0 = rr(0, 256 - n);
+        for (int i = 0; i < 256; i++) { lb_a[i] = rnd() & 0x7FFFFFF; lb_a[256 + i] = rnd() % 8 ? 0xFFFFFF : 0; lb_a[512 + i] = rnd() & 0x7FFF; }
+        memcpy(lb_b, lb_a, sizeof lb_a);
+        ka = kc = k0s;
+        ka.dp = (int32_t *)lb_a + 256 + x0; ka.st = st_a + x0;
+        kc.dp = (int32_t *)lb_b + 256 + x0; kc.st = st_b + x0;
+        pick_co(&ka, &kc, x0);
+        r3df_ktab[kb][w16][2][1](&ka);
+        r3df_ktab_ref[kb][w16][2][1](&kc);
+        if ((memcmp(lb_a, lb_b, sizeof lb_a) || !CB_SAME) && bad++ < 6) printf("  r3df unflip: class %d w16 %d n %d fb %d %d lo %d %d: differs\n", kb, w16, n, k0s.fbS, k0s.fbT, k0s.loS != 0, k0s.loT != 0);
+    }
+    printf("  r3df unflip: 20000 mirrored and clamped W spans with a far W of 0, %ld with a texture edge between factors 255 and 256; %ld differ\n", across, bad);
+    CHECK(bad == 0 && across > 5000);
+}
+
 #if defined(__arm__)
 /* EXP-0118: the palette rows' perspective factors (r3df_pal_q) against the division, every width with W pairs from equal
  * to 1:32767, a byte a pixel and nothing after the last one */
@@ -3967,6 +4004,7 @@ void suite_run(void) {
         trim_tests();
         vcol_tests();
         spl_tests();
+        unflip_tests();
         texgen_tests();
         setup_tests(); modlut_tests();
         wide_tests();
