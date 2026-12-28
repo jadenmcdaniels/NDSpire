@@ -1119,7 +1119,8 @@ r3df_copy_cov_arm:
 @ ---------------------------------------------------------------------------------------------------------------
 @ uint32_t r3df_cov_arm(const uint32_t *, const uint32_t *row, int n): the coverage of n words (r3df_copy_cov_arm's
 @ answer) without a copy: r3df_dcov when that is known; 1 for less than a line over a clear plane of alpha 0; 3 for a
-@ line the walker proved opaque (r3df_solid). Out of line: the copy's code stays put
+@ line the walker proved opaque, and else the words it did not prove are read (r3df_solid). Out of line: the copy's code
+@ stays put
     .section .palext,"ax",%progbits
     .global r3df_cov_arm
     .type r3df_cov_arm, %function
@@ -1143,6 +1144,12 @@ r3df_cov_arm:
     and     r4, r4, #0xFF00
     cmp     r5, r4, lsr #8
     poplo   {r4-r10, pc}            @ a > b1
+    mov     r4, r4, lsr #8          @ a .. b1 are not proved: the groups of eight they lie in are read, no others
+    bic     r4, r4, #7
+    orr     r5, r5, #7
+    add     r1, r1, r4, lsl #2
+    sub     r2, r5, r4
+    add     r2, r2, #1
     b       8f
 7:  cmp     r7, #0
     movne   r0, #1

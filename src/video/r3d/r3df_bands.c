@@ -24,7 +24,7 @@
  *     range is not the whole line, and 3 where the walker has proved it: the spans of opaque polygons without a hole
  *     cover the line, all nearer than the clear plane. A pixel such a span does not write holds something nearer, and
  *     that is opaque: the polygons with a translucent pixel are drawn after all the others (r3df_frame_setup). What
- *     they blend over alpha 63 keeps it. Else the row is read. */
+ *     they blend over alpha 63 keeps it. Else the row is read, but for the ends that are proved. */
 _Static_assert(sizeof(void *) != 4 || (offsetof(struct r3df_solid, fb) == 4 && offsetof(struct r3df_solid, clear0) == 8),
     "r3df_cov_arm's offsets");
 uint32_t r3df_dframe, r3df_dcov;
