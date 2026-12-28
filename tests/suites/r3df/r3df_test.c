@@ -888,7 +888,7 @@ static void texgen_tests(void) {
 
 #if defined(__arm__)
 /* EXP-0118: the texel pass of mirrored and clamped textures (r3df_unflip.c texels: the plain loop where every pixel of the
- * list is on one side of the texture's edges) against the loop that mirrors and clamps every pixel: lists of 1 to 60
+ * list is on one side of the texture's edges) against the loop that mirrors and clamps every pixel: lists of 1 to 256
  * pixels with gaps, of linear spans and of factors, every size up to 256, all four loops; the list, the depth words and
  * the span as they were. Which one ran: the upper limits of a clamp are read by the second alone, so a wrong one
  * changes nothing where the plain loop runs */
@@ -899,11 +899,11 @@ static void texel_tests(void) {
     static void (*const ref[4])(const r3df_kspan *, uint32_t *, int) = { r3df_p2a_o8f_arm, r3df_p2a_o16f_arm, r3df_p2a_t8f_arm, r3df_p2a_t16f_arm };
     static uint8_t x8[65536]; static uint16_t x16[65536]; static uint32_t lut[1024];
     static uint32_t la[260 * 3], lb[260 * 3], lc[260 * 3]; static uint32_t da[260], db[260];
-    long runs = 0, bad = 0, plain = 0, inside = 0;
+    long runs = 0, bad = 0, plain = 0, inside = 0, crossPx = 0, crossPlain = 0;
     for (int i = 0; i < 65536; i++) { x8[i] = (uint8_t)rnd(); x16[i] = (uint16_t)(rnd() & 1023); }
     for (int i = 0; i < 1024; i++) lut[i] = (rnd() & 0x3FFFF) | (rnd() % 4 ? 0x3Fu << 18 : 0);
     for (int rep = 0; rep < 40000; rep++) {
-        const int w = rep & 3, lS = rr(3, 8), lT = rr(3, 8), n = rnd() % 4 ? rr(1, 60) : rr(1, 6), small = rnd() & 1;
+        const int w = rep & 3, lS = rr(3, 8), lT = rr(3, 8), n = rnd() % 8 == 0 ? rr(60, 256) : rnd() % 4 ? rr(1, 60) : rr(1, 6), small = rnd() & 1;
         r3df_kspan k; memset(&k, 0, sizeof k);
         k.tex8 = x8; k.tex16 = x16; k.lut = lut; k.shT = (uint32_t)lS; k.maskS = (1u << lS) - 1; k.maskT = (1u << lT) - 1;
         const int modeS = rnd() % 3, modeT = rnd() % 3; /* repeated, mirrored, clamped */
@@ -933,6 +933,13 @@ static void texel_tests(void) {
             const uint32_t pa = i < n ? (uint32_t)(uintptr_t)&da[i] : 0xEEEEEEEE, pb = i < n ? (uint32_t)(uintptr_t)&db[i] : 0xEEEEEEEE;
             same &= la[i * 3] == lb[i * 3] && la[i * 3 + 1] == pa && lb[i * 3 + 1] == pb && la[i * 3 + 2] == lb[i * 3 + 2] && da[i] == db[i];
         }
+        if (!one) { /* pieces: how many pixels the plain loop drew (as below) */
+            k.hiS = k.hiT = -5;
+            for (int i = 0; i < n; i++) lc[i * 3 + 1] = (uint32_t)(uintptr_t)&db[i];
+            sel[w](&k, lc, n);
+            for (int i = 0; i < n; i++) { crossPx++; crossPlain += lc[i * 3 + 2] == la[i * 3 + 2] && lc[i * 3] == la[i * 3]; }
+            k = k0;
+        }
         runs++;
         if (!same && bad++ < 4) printf("  r3df texels: loop %d, %d pixels, modes %d %d: differs\n", w, n, modeS, modeT);
         if (one && n >= 4) {
@@ -945,9 +952,10 @@ static void texel_tests(void) {
             plain += eq;
         }
     }
-    printf("  r3df texels: %ld lists, %ld with 4 pixels or more on one side of the edges (%ld by the plain loop), %ld differ\n", runs, inside, plain, bad);
+    printf("  r3df texels: %ld lists, %ld with 4 pixels or more on one side of the edges (%ld by the plain loop), %ld differ; of %ld pixels in the others %ld by the plain loop\n", runs, inside, plain, bad, crossPx, crossPlain);
     CHECK(bad == 0);
     CHECK(inside > 5000 && plain == inside);
+    CHECK(crossPlain > crossPx / 4 && crossPlain < crossPx);
 }
 #endif
 

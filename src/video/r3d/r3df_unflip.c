@@ -112,22 +112,40 @@ UF(transnd, r3df_s_transnd)
 #if defined(__arm__)
 /* The same for the two-pass kernels' texel pass, whatever the span: its list's u (the factor, or the pixel's number in a
  * linear span) only grows, so S and T at the first and at the last entry bound all of them, the pixels that are drawn
- * alone. One loop is chosen for another here, not a kernel for a kernel (above). it: {u, p, d} a pixel */
+ * alone. One loop is chosen for another here, not a kernel for a kernel (above). A list with an edge inside is drawn in
+ * pieces, from edge to edge. it: {u, p, d} a pixel */
 void r3df_p2a_o8_arm(const r3df_kspan *, uint32_t *, int), r3df_p2a_o8f_arm(const r3df_kspan *, uint32_t *, int);
 void r3df_p2a_o16_arm(const r3df_kspan *, uint32_t *, int), r3df_p2a_o16f_arm(const r3df_kspan *, uint32_t *, int);
 void r3df_p2a_t8_arm(const r3df_kspan *, uint32_t *, int), r3df_p2a_t8f_arm(const r3df_kspan *, uint32_t *, int);
 void r3df_p2a_t16_arm(const r3df_kspan *, uint32_t *, int), r3df_p2a_t16f_arm(const r3df_kspan *, uint32_t *, int);
+/* the plain span's constants for the entries u0 .. u1: 1, or 0 when an edge is between */
+R3DF_INLINE int texels_one(r3df_kspan *k, const int32_t v[4], uint32_t u0, uint32_t u1) {
+    int32_t s = (int32_t)((uint32_t)v[0] + (uint32_t)v[2] * u0), t = (int32_t)((uint32_t)v[1] + (uint32_t)v[3] * u0), ds = v[2], dt = v[3];
+    if (!unflip_axis(&s, &ds, (int32_t)(u1 - u0), k->loS, (uint32_t)k->fbS, k->maskS) ||
+        !unflip_axis(&t, &dt, (int32_t)(u1 - u0), k->loT, (uint32_t)k->fbT, k->maskT)) return 0;
+    k->S = (int32_t)((uint32_t)s - (uint32_t)ds * u0); k->T = (int32_t)((uint32_t)t - (uint32_t)dt * u0); k->dS = ds; k->dT = dt;
+    return 1;
+}
+#define TX_MIN 8 /* the fewest pixels between two edges that are worth looking for the next one */
 UF_FN static void texels(r3df_kspan *k, uint32_t *it, int n, void (*plain)(const r3df_kspan *, uint32_t *, int),
     void (*flip)(const r3df_kspan *, uint32_t *, int)) {
-    const int32_t S = k->S, T = k->T, dS = k->dS, dT = k->dT;
-    const uint32_t u0 = it[0];
-    const int32_t span = (int32_t)(it[3 * n - 3] - u0);
-    int32_t s = (int32_t)((uint32_t)S + (uint32_t)dS * u0), t = (int32_t)((uint32_t)T + (uint32_t)dT * u0), ds = dS, dt = dT;
-    if (!unflip_axis(&s, &ds, span, k->loS, (uint32_t)k->fbS, k->maskS) ||
-        !unflip_axis(&t, &dt, span, k->loT, (uint32_t)k->fbT, k->maskT)) { flip(k, it, n); return; }
-    k->S = (int32_t)((uint32_t)s - (uint32_t)ds * u0); k->T = (int32_t)((uint32_t)t - (uint32_t)dt * u0); k->dS = ds; k->dT = dt;
+    const int32_t v[4] = { k->S, k->T, k->dS, k->dT };
+    while (!texels_one(k, v, it[0], it[3 * n - 3])) {
+        /* the entries before the next edge: 0 .. a (S and T go one way each) */
+        int a = 0, b = n - 1;
+        if (n >= 2 * TX_MIN && texels_one(k, v, it[0], it[3 * TX_MIN - 3])) {
+            a = TX_MIN - 1;
+            while (b - a > 1) { const int m = (a + b) >> 1; if (texels_one(k, v, it[0], it[3 * m])) a = m; else b = m; }
+            /* (the constants are the last answer 1's, which any 0 .. m of this side of the edge has) */
+            plain(k, it, a + 1);
+        }
+        k->S = v[0]; k->T = v[1]; k->dS = v[2]; k->dT = v[3];
+        if (!a) { flip(k, it, n); return; }
+        it += 3 * (a + 1); n -= a + 1;
+        if (n < 4) { flip(k, it, n); return; }
+    }
     plain(k, it, n);
-    k->S = S; k->T = T; k->dS = dS; k->dT = dT;
+    k->S = v[0]; k->T = v[1]; k->dS = v[2]; k->dT = v[3];
 }
 #define TEXELS(name, plain, flip) \
     UF_FN void name(const r3df_kspan *k, uint32_t *it, int n) { \
