@@ -1,0 +1,31 @@
+# Every scene against every group of prototypes: change in ms a frame, layout 0, whole windows, against the untouched program (ccf98d0).
+# 2d = 2d.md, geo = geometry.md (geomx=39), snd = sound-dma-events.md, sto = stores-capture.md (F3), jit = J1 + J2, mix = 2d + sto in one program.
+# A star: the value of the report itself, no later run. A dash: not run. The jit values of nsmb, platinum, mkds, mkds-boot, acww, mph, cvdos are in jit.md, J2.
+hash differences: []
+scene               base   band        2d       geo       snd       sto       jit       mix
+platinum          22.117  0.086    +0.10*     +0.16    +0.14*     +0.05         -     +0.05
+plat-walk-long    16.470  0.077     +0.08     +0.13    +0.14*     +0.02     +0.07         -
+plat-door         13.716  0.074     +0.07     +0.17    +0.12*    -0.01*     +0.06         -
+plat-bag           8.068  0.030    +0.05*     -0.01    -0.57*    -0.02*     -0.03     +0.05
+platinum-boot     12.978  0.428    -2.63*     +0.14    -3.22*    +0.03*     +0.07     -2.59
+nsmb              22.303  0.156    -0.33*     +0.24    -2.01*     -0.09         -     -0.42
+nsmb-map          74.087  0.301     -0.14     +0.23    -2.73*     -1.51     +0.08     -1.77
+nsmb-intro        76.924  0.512     -0.17     +0.13    -2.49*     -1.52     -0.04     -1.99
+nsmb-intro2       42.414  0.190     -0.00     +0.46    -2.09*    -0.21*     +0.13         -
+nsmb-boot         28.043  0.079     -0.36     +0.21    -1.90*    -0.11*     +0.04         -
+mkds              76.554  0.363    +0.02*     -0.10    -2.46*     -0.09         -     +0.07
+mkds-menu-L3      11.313  0.050    -3.42*     +0.03    -1.38*    -0.07*     +0.02     -3.49
+mkds-boot         16.751  0.309    -1.66*     +0.06    -1.34*    +0.03*         -     -1.60
+acww              66.319  0.359   -18.43*     +0.78     -2.44     -6.41         -    -23.99
+zeldaph          109.797  0.742   -14.17*    -2.67*     -0.08    -15.56     -0.37    -14.48
+mph               47.867  0.272   -25.76*     +0.06     +0.00    -0.16*         -    -25.80
+cvdos             37.376  0.209    -0.66*    -9.63*     -1.50     +0.19         -     -0.48
+sm64ds            38.963  0.360     +0.41     +0.91     +1.22    -0.05*     +0.02         -
+speedtrap         36.140  0.325   -21.57*     +0.07    -2.22*     -0.09     -0.51    -21.61
+delve             76.629  0.367     -1.45    -1.73*    +0.31*    -11.23     -2.10    -12.61
+traffic_escape    14.424  0.053    -0.79*    -2.12*    +0.15*     -1.01     -0.15     -1.86
+jamclown          52.169  0.431     +0.06    -0.33*    -0.29*    +0.05*     -0.21         -
+minecraftds       28.991  0.109     +0.12    -5.39*    -0.42*    +0.08*     +0.15         -
+spirits_ds        12.041  0.050     +0.02     -0.02    -1.35*     +0.04     -0.17     +0.09
+nmap              16.587  0.602     +0.71    -0.71*    -0.66*    +0.00*     -6.33         -
+rockwrestler     127.280  4.500    -9.62*         -         -    -1.11*         -         -
