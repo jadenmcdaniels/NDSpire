@@ -31,6 +31,8 @@ int  saves_flush_wait(void);
 void saves_close(void);
 /* The dirty sampler behind saves_tick, for tests: frames since the backup last changed while dirty. */
 uint32_t saves_quiet_frames(void);
+/* 1 when the open game still has unsaved battery data (dirty, failed retry, or in-flight step job). */
+int saves_unsaved(void);
 
 /* Branch fe/usbdrive: a game on the USB drive ("usb:/..."): its save and states on the drive in
  * usb:/zNDS4NSPIRE_files (saves.c says how). hold_now: the pulled drive's "leave": the core's save kept on the

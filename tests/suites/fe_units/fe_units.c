@@ -1,8 +1,10 @@
 /* fe_units: the frontend's modules (src/app) on a fake platform and core (fake.c). */
 #include <math.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -1272,6 +1274,198 @@ static void test_saves(void)
         CHECK(nds_core_backup_load(sav) == 0 && fake_backup[4] == w4);
         CHECK(!exists(tmp) && !exists(rb) && !exists(part));
         saves_close();
+    }
+
+    /* Issue #91 (B1): battery save lost when calculator is full, rename fails, backoff, and cross-game isolation */
+    {
+        struct rlimit orig_fsize, small_fsize;
+        CHECK(getrlimit(RLIMIT_FSIZE, &orig_fsize) == 0);
+        void (*old_xfsz)(int) = signal(SIGXFSZ, SIG_IGN);
+        small_fsize = orig_fsize;
+        small_fsize.rlim_cur = 100;   /* < FAKE_BACKUP (512): causes write/fclose to fail with EFBIG */
+
+        const char *game_a = "somewhere/FullA.nds.tns";
+        const char *game_b = "somewhere/FullB.nds.tns";
+        char sav_a[512], sav_b[512], tmp_a[600], blocker[640];
+        saves_battery_path(game_a, sav_a, sizeof sav_a);
+        saves_battery_path(game_b, sav_b, sizeof sav_b);
+        snprintf(tmp_a, sizeof tmp_a, "%s.tmp", sav_a);
+        snprintf(blocker, sizeof blocker, "%s/block", tmp_a);
+        remove(sav_a); remove(sav_b); remove(blocker); rmdir(tmp_a);
+
+        uint8_t old_a[FAKE_BACKUP], new_a[FAKE_BACKUP], v2_a[FAKE_BACKUP], orig_b[FAKE_BACKUP];
+        for (int i = 0; i < FAKE_BACKUP; i++) {
+            old_a[i] = (uint8_t) (i ^ 0x11);
+            new_a[i] = (uint8_t) (i ^ 0x22);
+            v2_a[i]  = (uint8_t) (i ^ 0x33);
+            orig_b[i] = (uint8_t) (i ^ 0x77);
+        }
+        memcpy(fake_backup, old_a, FAKE_BACKUP);
+        CHECK(nds_core_backup_flush(sav_a) == 0);
+        memcpy(fake_backup, orig_b, FAKE_BACKUP);
+        CHECK(nds_core_backup_flush(sav_b) == 0);
+
+        /* 1. Step job fails AND whole write fails under full disk; notice once; backoff grows; room returns -> succeeds */
+        fake_osd_count = 0; fake_osd_last[0] = 0;
+        saves_open(game_a);
+        CHECK_MEM(fake_backup, old_a, FAKE_BACKUP);
+        memcpy(fake_backup, new_a, FAKE_BACKUP);
+        fake_dirty = 1;
+        CHECK(setrlimit(RLIMIT_FSIZE, &small_fsize) == 0);
+        for (int i = 0; i < 61; i++) saves_tick();   /* bj_take clears fake_dirty */
+        CHECK(!fake_dirty);
+        for (int i = 0; i < 10 && saves_job_step_test(); i++) saves_tick();   /* step job fails -> bj.retry = 1 */
+        CHECK(!saves_job_step_test() && saves_unsaved());
+        for (int i = 0; i < 61; i++) saves_tick();   /* first whole-write retry -> fails, backoff 60 -> 120, OSD once */
+        CHECK(saves_unsaved());
+        CHECK_EQ_U32(fake_osd_count, 1);
+        CHECK(strstr(fake_osd_last, "Calculator full") != NULL);
+        /* 65 more frames: must not have retried yet (backoff is 120), OSD still once */
+        for (int i = 0; i < 65; i++) saves_tick();
+        CHECK(saves_unsaved() && fake_osd_count == 1);
+        CHECK(saves_flush_wait() != 0);              /* explicit flush fails while still full, keeps retry set */
+        CHECK(saves_unsaved() && fake_osd_count == 1);
+        /* Restore disk space: retry succeeds automatically on ticks, file now has new_a */
+        CHECK(setrlimit(RLIMIT_FSIZE, &orig_fsize) == 0);
+        for (int i = 0; i < 2000 && saves_unsaved(); i++) saves_tick();
+        CHECK(!saves_unsaved());
+        CHECK(saves_flush_wait() == 0);
+        memset(fake_backup, 0, FAKE_BACKUP);
+        CHECK(nds_core_backup_load(sav_a) == 0);
+        CHECK_MEM(fake_backup, new_a, FAKE_BACKUP);
+
+        /* 2. Whole write to .part succeeds (clears fake_dirty) and rename fails -> retry stays set -> succeeds once unblocked */
+        CHECK(mkdir(tmp_a, 0777) == 0);
+        { FILE *bf = fopen(blocker, "wb"); CHECK(bf != NULL); if (bf) { fputc('x', bf); fclose(bf); } }
+        memcpy(fake_backup, v2_a, FAKE_BACKUP);
+        fake_dirty = 1;
+        fake_osd_count = 0;
+        CHECK(saves_flush() != 0);
+        CHECK(!fake_dirty && saves_unsaved());
+        CHECK_EQ_U32(fake_osd_count, 1);
+        memset(fake_backup, 0, FAKE_BACKUP);
+        CHECK(nds_core_backup_load(sav_a) == 0);
+        CHECK_MEM(fake_backup, new_a, FAKE_BACKUP);   /* old file still intact */
+        memcpy(fake_backup, v2_a, FAKE_BACKUP);
+        remove(blocker);
+        CHECK(rmdir(tmp_a) == 0);
+        CHECK(saves_flush_wait() == 0);
+        CHECK(!saves_unsaved());
+        memset(fake_backup, 0, FAKE_BACKUP);
+        CHECK(nds_core_backup_load(sav_a) == 0);
+        CHECK_MEM(fake_backup, v2_a, FAKE_BACKUP);
+        saves_close();
+
+        /* 3. Game closed while still full: next game opened must NOT overwrite its own save file */
+        saves_open(game_a);
+        fake_backup[0] ^= 0xFF;
+        fake_dirty = 1;
+        CHECK(setrlimit(RLIMIT_FSIZE, &small_fsize) == 0);
+        CHECK(saves_flush_wait() != 0);
+        CHECK(saves_unsaved());
+        saves_close();   /* closes while full */
+        CHECK(setrlimit(RLIMIT_FSIZE, &orig_fsize) == 0);
+        saves_open(game_b);
+        CHECK_MEM(fake_backup, orig_b, FAKE_BACKUP);
+        fake_backup[0] ^= 0xAA;   /* dirty is 0: never saved in game B */
+        fake_dirty = 0;
+        for (int i = 0; i < 200; i++) saves_tick();
+        CHECK(saves_flush_wait() == 0);
+        saves_close();
+        memset(fake_backup, 0, FAKE_BACKUP);
+        CHECK(nds_core_backup_load(sav_b) == 0);
+        CHECK_MEM(fake_backup, orig_b, FAKE_BACKUP);
+
+        /* 4. Game dropped after a failed step job (saves_drop): next game's file stays unchanged */
+        saves_open(game_a);
+        fake_backup[1] ^= 0xFF;
+        fake_dirty = 1;
+        for (int i = 0; i < 61; i++) saves_tick();   /* bj_take started step job */
+        CHECK(saves_job_step_test());
+        CHECK(setrlimit(RLIMIT_FSIZE, &small_fsize) == 0);
+        saves_drop();   /* bj_finish fails inside saves_drop */
+        CHECK(setrlimit(RLIMIT_FSIZE, &orig_fsize) == 0);
+        saves_close();
+        saves_open(game_b);
+        fake_backup[1] ^= 0x55;
+        fake_dirty = 0;
+        for (int i = 0; i < 200; i++) saves_tick();
+        saves_close();
+        memset(fake_backup, 0, FAKE_BACKUP);
+        CHECK(nds_core_backup_load(sav_b) == 0);
+        CHECK_MEM(fake_backup, orig_b, FAKE_BACKUP);
+
+        signal(SIGXFSZ, old_xfsz);
+        remove(sav_a); remove(sav_b);
+    }
+
+    /* Issue #92 (B2): unreadable calculator save stays untouched & visible; latest valid (other N) is loaded */
+    {
+        const char *gbad = "somewhere/BadSave.nds.tns";
+        char sav0[512], oth1[600], oth2[600];
+        saves_battery_path(gbad, sav0, sizeof sav0);
+        snprintf(oth1, sizeof oth1, "%s/BadSave.nds (other 1).sav.tns", DIR "/files");
+        snprintf(oth2, sizeof oth2, "%s/BadSave.nds (other 2).sav.tns", DIR "/files");
+        remove(sav0); remove(oth1); remove(oth2);
+
+        const char bad_bytes[] = "CORRUPT_SAVE_DATA";
+        { FILE *bf = fopen(sav0, "wb"); CHECK(bf != NULL); if (bf) { fwrite(bad_bytes, 1, sizeof bad_bytes, bf); fclose(bf); } }
+
+        /* Launch 1: primary unreadable -> untouched, new saves go to (other 1) */
+        fake_osd_count = 0; fake_osd_last[0] = 0;
+        saves_open(gbad);
+        CHECK(fake_osd_count == 1 && strstr(fake_osd_last, "(other 1)") != NULL);
+        uint8_t s1[FAKE_BACKUP], s2[FAKE_BACKUP], s3[FAKE_BACKUP];
+        for (int i = 0; i < FAKE_BACKUP; i++) { s1[i] = (uint8_t) (i + 1); s2[i] = (uint8_t) (i + 2); s3[i] = (uint8_t) (i + 3); }
+        memcpy(fake_backup, s1, FAKE_BACKUP);
+        fake_dirty = 1;
+        CHECK(saves_flush() == 0);
+        saves_close();
+        CHECK(exists(sav0) && fsize(sav0) == (long) sizeof bad_bytes);
+        CHECK(exists(oth1));
+
+        /* Launch 2: primary still bad & untouched -> automatically loads valid (other 1) and saves back to it */
+        memset(fake_backup, 0, FAKE_BACKUP);
+        fake_osd_count = 0; fake_osd_last[0] = 0;
+        saves_open(gbad);
+        CHECK_MEM(fake_backup, s1, FAKE_BACKUP);
+        CHECK(fake_osd_count == 1 && strstr(fake_osd_last, "using (other 1)") != NULL);
+        memcpy(fake_backup, s2, FAKE_BACKUP);
+        fake_dirty = 1;
+        CHECK(saves_flush() == 0);
+        saves_close();
+        CHECK(exists(sav0) && fsize(sav0) == (long) sizeof bad_bytes);
+
+        /* Launch 3: (other 2) is also unreadable while (other 1) is valid -> loads latest non-bad (other 1) */
+        { FILE *bf = fopen(oth2, "wb"); CHECK(bf != NULL); if (bf) { fwrite(bad_bytes, 1, sizeof bad_bytes, bf); fclose(bf); } }
+        memset(fake_backup, 0, FAKE_BACKUP);
+        fake_osd_count = 0; fake_osd_last[0] = 0;
+        saves_open(gbad);
+        CHECK_MEM(fake_backup, s2, FAKE_BACKUP);
+        CHECK(fake_osd_count == 1 && strstr(fake_osd_last, "using (other 1)") != NULL);
+        saves_close();
+        CHECK(exists(oth2) && fsize(oth2) == (long) sizeof bad_bytes);
+
+        /* Launch 4: now corrupt (other 1) too -> both bad files stay untouched, new saves go to free (other 3) */
+        char oth3[600];
+        snprintf(oth3, sizeof oth3, "%s/BadSave.nds (other 3).sav.tns", DIR "/files");
+        remove(oth3);
+        { FILE *bf = fopen(oth1, "wb"); CHECK(bf != NULL); if (bf) { fwrite(bad_bytes, 1, sizeof bad_bytes, bf); fclose(bf); } }
+        fake_osd_count = 0; fake_osd_last[0] = 0;
+        saves_open(gbad);
+        CHECK(fake_osd_count == 1 && strstr(fake_osd_last, "(other 3)") != NULL);
+        memcpy(fake_backup, s3, FAKE_BACKUP);
+        fake_dirty = 1;
+        CHECK(saves_flush() == 0);
+        saves_close();
+        CHECK(exists(sav0) && fsize(sav0) == (long) sizeof bad_bytes);
+        CHECK(exists(oth1) && fsize(oth1) == (long) sizeof bad_bytes);
+        CHECK(exists(oth2) && fsize(oth2) == (long) sizeof bad_bytes);
+        memset(fake_backup, 0, FAKE_BACKUP);
+        CHECK(nds_core_backup_load(oth3) == 0);
+        CHECK_MEM(fake_backup, s3, FAKE_BACKUP);
+
+        remove(sav0); remove(oth1); remove(oth2); remove(oth3);
     }
 }
 

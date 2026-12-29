@@ -48,7 +48,7 @@ public:
     void resizeSave(int newSize, bool dirty = true);
 
     int getRomSize() { return romSize; }
-    int getSaveSize() { return saveSize; }
+    int getSaveSize() { return saveSize; } int getSaveDbSize() const;
     const uint8_t *getSave() { return save; }
     bool isSaveDirty() { return saveDirty; }
     void clearSaveDirty() { saveDirty = false; }

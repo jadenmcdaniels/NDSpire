@@ -115,7 +115,7 @@ int32_t app_save_db(const uint8_t *header, uint32_t rom_size)
 {
     (void) rom_size;
     gamedb_save s = gamedb_lookup(gamedb_bin, gamedb_bin_size / 8, header + 0x0C);
-    if (s.type == GAMEDB_NAND) return -1;
+    if (!s.found || s.type == GAMEDB_NAND) return -1;
     return s.type == GAMEDB_NONE ? 0 : (int32_t) s.size;
 }
 
@@ -850,9 +850,26 @@ static int menu_run(void)
         c.open_games = again;
         again = 0;
         r = menu_main(games, ngames, &c, &pick);
-        if (r != MENU_FOLDER && r != MENU_REFRESH) break;
-        list_follow(r, &pick);
-        again = 1;
+        if (r == MENU_FOLDER || r == MENU_REFRESH) {
+            list_follow(r, &pick);
+            again = 1;
+            continue;
+        }
+        /* Issue #91 (B1): before leaving or reopening a game whose battery save failed to write, try once more;
+         * if it still fails, warn the player and let them go back so the in-RAM save is not lost silently. */
+        int discards_save = (r == MENU_PLAY || r == MENU_QUIT);
+        if (r == MENU_RESET) {
+            int jit_differs = !!(opened_flags & NDS_OPT_JIT) != !!jit_ready();
+            int audio_differs = (audio_flag() & NDS_OPT_AUDIO) != (opened_flags & NDS_OPT_AUDIO);
+            discards_save = jit_differs || audio_differs;
+        }
+        if (discards_save && !platform_quit_requested() && !romsrc_dead() && !state_dead && saves_flush_wait() != 0) {
+            if (!menu_ask("The game's save was not written",
+                          "Calculator full: the save is not written. Leave anyway and lose it, or go back to the game.",
+                          "Go back", "Leave"))
+                continue;
+        }
+        break;
     }
     switch (r) {
     case MENU_PLAY: next_game = pick; quit_game = 1; break;
@@ -1233,7 +1250,7 @@ static int memory_for(const char *path, int jit)
     uint32_t save = 0;
     if (hdr && app_opt_save_db) {
         int32_t s = app_save_db(hdr, 0);
-        if (s > 0) save = (uint32_t) s;
+        save = s > 0 ? (uint32_t) s : s < 0 ? 0x80000u : 0u;
     }
     uint32_t asked = romsrc_cache_bytes() >> 10;
     /* 2: the skip (when asked for) and the display-list cache, 1: the skip, 0: neither */

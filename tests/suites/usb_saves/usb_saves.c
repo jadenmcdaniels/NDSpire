@@ -886,6 +886,39 @@ void suite_run(void)
         saves_close();
     }
 
+    /* Issue #91 (B1): drive out and calculator flash full: HELD write fails, reports once, backs off and retries,
+     * succeeds when calculator space returns, and moves to the drive once replugged. */
+    {
+        struct rlimit old_limit;
+        void (*old_handler)(int) = signal(SIGXFSZ, SIG_IGN);
+        CHECK(old_handler != SIG_ERR);
+        CHECK(getrlimit(RLIMIT_FSIZE, &old_limit) == 0);
+        struct rlimit limit = { SAVE_N - 1, old_limit.rlim_max };
+
+        plug();
+        saves_open(GAME);
+        fill(a, 41); memcpy(save_mem, a, SAVE_N); dirty = 1;
+        CHECK(saves_flush() == 0 && drive_save_is(a) == 1 && !saves_unsaved());
+
+        fill(b, 42); memcpy(save_mem, b, SAVE_N); dirty = 1;
+        pull();
+        said[0] = 0;
+        CHECK(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+        CHECK(saves_flush() == -1 && saves_unsaved() && !held_there());
+        CHECK(strstr(said, "Calculator full: the save is not written") != NULL);
+        /* Notice is shown once while still failing. */
+        said[0] = 0;
+        CHECK(saves_flush() == -1 && saves_unsaved() && said[0] == 0);
+        /* Room returns: in-frame retry writes HELD, then replug + flush writes to the drive. */
+        CHECK(setrlimit(RLIMIT_FSIZE, &old_limit) == 0);
+        CHECK(signal(SIGXFSZ, old_handler) != SIG_ERR);
+        for (int i = 0; i < 400 && !held_there(); i++) saves_tick();
+        CHECK(held_there() && !saves_unsaved());
+        plug();
+        CHECK(saves_flush() == 0 && !held_there() && drive_save_is(b) == 1);
+        saves_close();
+    }
+
     /* the driver's stop: no drive callback left, nothing of the drive held */
     CHECK(nspire_drive_stop_within(1000) == 0 && nspire_drive_state() == DRIVE_OFF);
     fake_scratch(0);

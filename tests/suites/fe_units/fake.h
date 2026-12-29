@@ -8,6 +8,8 @@ extern uint32_t fake_geom_skipped, fake_geom_replays;   /* geom2: noods_geom_sta
 extern uint8_t fake_backup[FAKE_BACKUP];
 extern int fake_dirty;
 extern int fake_flush_fp_fails;
+extern char fake_osd_last[128];
+extern int fake_osd_count;
 extern uint32_t fake_audio_left, fake_audio_pos, fake_state_value;
 extern int fake_audio_hz;
 /* the core's JIT calls (devices.h) for jitmode.c: the self-test's mask and how often it ran, nds_jit_info's numbers

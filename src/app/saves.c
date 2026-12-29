@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <dirent.h>
 #include "dev_quiet.h"
 #include "fe_api.h"
 #include "platform.h"
@@ -15,8 +16,10 @@ void clock_mode_release(int held) __attribute__((weak));
 #include "vfs.h"
 
 static char battery[512];
-static uint32_t quiet;
-static int was_dirty, have_game;
+static uint32_t quiet, retry_wait;
+static int was_dirty, have_game, full_said;
+#define RETRY_MIN 60u
+#define RETRY_MAX 1920u
 
 /* ---- A game on the USB drive (branch fe/usbdrive; DEVNOTES "Frontend: the USB drive", "Saves on the drive") ----
  * Its save and states live on the drive in DRIVE_FILES, named after the game's file as gpSP r19 names them
@@ -160,6 +163,13 @@ static void say_once(const char *t)
     if (held_said) return;
     held_said = 1;
     app_osd(t);
+}
+
+static void say_calc_full(void)
+{
+    if (full_said) return;
+    full_said = 1;
+    app_osd("Calculator full: the save is not written");
 }
 
 /* HELD (and MARK beside it) from the core: the calculator game's safe replace; 0 written, -1 not (said by the caller) */
@@ -480,6 +490,79 @@ static void open_drive_save(const char *game_path)
     }
 }
 
+/* Issue #92 (B2): when a calculator game's primary save (<base>.sav.tns) exists and cannot be loaded, keep it
+ * untouched and visible. Scan existing "<base> (other N).sav.tns" (N = 1..999): load the highest valid one and
+ * write back to it, or otherwise start fresh and save to the first free "(other M)". */
+#define CALC_OTHER_MAX 999
+static void open_calc_unreadable(const char *game_path)
+{
+    char b[256], prefix[300], cand[512], msg[96];
+    const char *dir = platform_files_dir();
+    base_name(game_path, b, sizeof b);
+    snprintf(prefix, sizeof prefix, "%s (other ", b);
+    size_t plen = strlen(prefix);
+    static const char suffix[] = ").sav.tns";
+    size_t slen = sizeof suffix - 1;
+
+    uint32_t seen[(CALC_OTHER_MAX + 32) / 32] = { 0 };
+    int max_k = 0;
+    DIR *d = opendir(dir);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL) {
+            const char *name = e->d_name;
+            size_t nlen = strlen(name);
+            /* Also notice interrupted .tmp / .rollback of an (other N) save so saves_recover can restore it. */
+            if (nlen > 4 && !strcmp(name + nlen - 4, ".tmp")) nlen -= 4;
+            else if (nlen > 9 && !strcmp(name + nlen - 9, ".rollback")) nlen -= 9;
+            if (nlen <= plen + slen) continue;
+            if (memcmp(name, prefix, plen) != 0) continue;
+            if (memcmp(name + nlen - slen, suffix, slen) != 0) continue;
+            const char *p = name + plen, *end = name + nlen - slen;
+            if (*p < '1' || *p > '9') continue;
+            int k = 0, ok = 1;
+            for (; p < end; p++) {
+                if (*p < '0' || *p > '9') { ok = 0; break; }
+                k = k * 10 + (*p - '0');
+                if (k > CALC_OTHER_MAX) { ok = 0; break; }
+            }
+            if (ok && k >= 1 && k <= CALC_OTHER_MAX) {
+                seen[k >> 5] |= 1u << (k & 31);
+                if (k > max_k) max_k = k;
+            }
+        }
+        closedir(d);
+    }
+
+    for (int k = max_k; k >= 1; k--) {
+        if (!(seen[k >> 5] & (1u << (k & 31)))) continue;
+        snprintf(cand, sizeof cand, "%s/%s (other %d).sav.tns", dir, b, k);
+        saves_recover(cand);
+        if (exists(cand) && nds_core_backup_load(cand) == 0) {
+            snprintf(battery, sizeof battery, "%s", cand);
+            snprintf(msg, sizeof msg, "Save unreadable: using (other %d)", k);
+            platform_log("battery: primary unreadable; loaded latest valid %s", battery);
+            app_osd(msg);
+            return;
+        }
+    }
+
+    for (int k = 1; k <= CALC_OTHER_MAX; k++) {
+        if (seen[k >> 5] & (1u << (k & 31))) continue;
+        snprintf(battery, sizeof battery, "%s/%s (other %d).sav.tns", dir, b, k);
+        snprintf(msg, sizeof msg, "Save unreadable: saving as (other %d)", k);
+        platform_log("battery: primary unreadable; saving session to %s", battery);
+        app_osd(msg);
+        return;
+    }
+
+    dropped = 1;
+    platform_log("battery: primary unreadable and no free (other N) slot: saving off for this game");
+    app_osd("Can't read the save: saving off for this game");
+}
+
+static void bj_reset_state(void);
+
 void saves_open(const char *game_path)
 {
     if (!stage_cleaned) {
@@ -494,17 +577,22 @@ void saves_open(const char *game_path)
             dev_quiet_done(QW_STATE);
         }
     }
+    bj_reset_state();
     saves_battery_path(game_path, battery, sizeof battery);
     have_game = 1;
     quiet = 0;
+    retry_wait = RETRY_MIN;
     was_dirty = 0;
     dropped = 0;
+    held_said = 0;
+    full_said = 0;
     on_drive = on_usb(game_path);
     if (on_drive) { open_drive_save(game_path); return; }
     saves_recover(battery);
     if (exists(battery)) {
         int r = nds_core_backup_load(battery);
         platform_log("battery load %s: %d", battery, r);
+        if (r) open_calc_unreadable(game_path);
     }
 }
 
@@ -565,6 +653,12 @@ static void bj_paths(char *part, char *tmp, char *rb, size_t n)
     snprintf(rb, n, "%s.rollback", battery);
 }
 static void bj_free(void) { free(bj.buf); bj.buf = NULL; bj.size = bj.cap = bj.done = 0; bj.step = BJ_IDLE; }
+static void bj_reset_state(void)
+{
+    if (bj.f) { fclose(bj.f); bj.f = NULL; }
+    bj.retry = 0;
+    bj_free();
+}
 /* take the save memory (0), or -1: no memory (the caller writes it whole) */
 static int bj_take(void)
 {
@@ -663,14 +757,18 @@ void saves_job_cut_test(void)
     bj.f = NULL;
     bj_free();
 }
-void saves_drop(void) { bj_finish(); dropped = 1; }   /* (a job's copy was taken before: its save is whole) */
+void saves_drop(void) { bj_finish(); bj.retry = 0; dropped = 1; }   /* (a job's copy was taken before: its save is whole) */
+
+int saves_unsaved(void)
+{
+    return have_game && !dropped && (bj.retry || nds_core_backup_dirty() || bj.step != BJ_IDLE);
+}
 
 /* the in-frame write (the 60-frame rule): the calculator's file only (a drive game's HELD), in the sound's bracket */
 static int flush_core(void)
 {
     bj_finish();   /* (a job under way first: the files in their order) */
     if (!nds_core_backup_dirty() && !bj.retry) return 0;
-    bj.retry = 0;
     devices_call_begin();   /* (in a game's frame: inside the sound's bracket, gpSP final/pace6's rule; a menu: nothing) */
     int r;
     if (on_drive) r = write_held();
@@ -680,6 +778,14 @@ static int flush_core(void)
         platform_log("battery write %s: %d", battery, r);
     }
     devices_call_end();
+    bj.retry = r != 0;
+    if (r) {
+        say_calc_full();
+        retry_wait = retry_wait < RETRY_MAX / 2u ? retry_wait * 2u : RETRY_MAX;
+    } else {
+        full_said = 0;
+        retry_wait = RETRY_MIN;
+    }
     quiet = 0;
     was_dirty = 0;
     return r ? -1 : 0;
@@ -690,10 +796,7 @@ int saves_flush(void)
 {
     if (!have_game || dropped) return 0;
     int r = flush_core();
-    if (on_drive) {
-        if (r) say_once("Calculator full: the save not written");
-        (void) put_held();
-    }
+    if (on_drive) (void) put_held();
     return r;
 }
 
@@ -719,8 +822,10 @@ void saves_tick(void)
     if (!nds_core_backup_dirty() && !bj.retry) { was_dirty = 0; quiet = 0; return; }
     if (!was_dirty) { was_dirty = 1; quiet = 0; return; }
     /* the USB rule (dev_quiet.h): while the tree is busy the save waits (the core keeps its dirty flag, nothing is
-     * lost), QUIET_ACT_MAX_MS at the most */
-    if (++quiet >= 60 && dev_quiet_ready(QW_BATTERY)) {
+     * lost), QUIET_ACT_MAX_MS at the most. After a failed write, retry_wait backs off so a full disk is not hammered
+     * every second. */
+    uint32_t wait = bj.retry ? retry_wait : RETRY_MIN;
+    if (++quiet >= wait && dev_quiet_ready(QW_BATTERY)) {
         /* item 5: a calculator game's save by steps (bj_take: the save memory copied, then a file call a frame); a
          * drive game's, a failed job's retry or no memory for the copy: whole, as before. clock1 (review 2 of clock1,
          * 2): no flash write at a raised clock: when the hold had to lower it, the save is written whole under that
@@ -748,6 +853,7 @@ int saves_flush_wait(void)
 void saves_close(void)
 {
     saves_flush_wait();
+    bj_reset_state();
     have_game = 0;
 }
 
@@ -914,7 +1020,7 @@ void saves_state_label(const char *game_path, int slot, char *out, size_t n)
     saves_state_path(game_path, slot, path, sizeof path);
     if (stat(path, &st)) { snprintf(out, n, "empty"); return; }
     /* civil date from days since 1970 (Howard Hinnant's algorithm), no localtime (rtc_fixed.cpp wraps it) */
-    long t = (long) st.st_mtime, days = t / 86400, sec = t % 86400;
+    long t = (long) st.st_mtim.tv_sec, days = t / 86400, sec = t % 86400;
     long zz = days + 719468, era = zz / 146097, doe = zz - era * 146097;
     long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     long mp = (5 * doy + 2) / 153, d = doy - (153 * mp + 2) / 5 + 1, m = mp < 10 ? mp + 3 : mp - 9;

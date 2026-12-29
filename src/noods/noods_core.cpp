@@ -538,21 +538,10 @@ extern "C" int nds_core_backup_flush(const char *path)
 
 extern "C" int nds_core_backup_load(const char *path)
 {
-    if (!g_core) return -1;
+    if (!g_core || !path) return -1;
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    int ret = -1;
-    if (size > 0 && g_core->cartridgeNds.isValidSaveSize((int) size)) {
-        uint8_t *buf = new (std::nothrow) uint8_t[size];
-        if (buf && fread(buf, 1, (size_t) size, f) == (size_t) size) {
-            g_core->cartridgeNds.loadSaveData(buf, (int) size);
-            ret = 0;
-        }
-        delete[] buf;
-    }
+    int ret = nds_core_backup_load_fp(f);
     fclose(f);
     return ret;
 }
@@ -773,21 +762,80 @@ extern "C" int nds_core_backup_flush_fp(FILE *f)
     return 0;
 }
 
+/* Issue #92 (B2): unified backup loader for calculator and USB drive saves.
+ * - Strips DeSmuME's 122-byte .dsv footer ("|-DESMUME SAVE-|" in the last 16 bytes).
+ * - When the game database knows the chip size (dbSize > 0):
+ *     * exact size: load as-is;
+ *     * shorter (including empty 0 B): pad tail with 0xFF and keep dbSize;
+ *     * longer: if all trailing bytes past dbSize are 0x00 or 0xFF padding, trim to dbSize;
+ *       else if the full payload is another valid DS chip size, silently accept it; else refuse.
+ * - When dbSize == 0 (no save chip): accept only empty payload, refuse non-empty files.
+ * - When dbSize < 0 (game not in DB): accept any positive valid DS chip size, refuse others. */
 extern "C" int nds_core_backup_load_fp(FILE *f)
 {
+    static const long kMaxSave = 0x800000L;
+    static const long kDsvFooter = 122L;
+    static const char kDsvMagic[16] = {
+        '|', '-', 'D', 'E', 'S', 'M', 'U', 'M', 'E', ' ', 'S', 'A', 'V', 'E', '-', '|'
+    };
     if (!g_core || !f) return -1;
     if (fseek(f, 0, SEEK_END)) return -1;
-    long size = ftell(f);
+    long fileSize = ftell(f);
+    if (fileSize < 0 || fileSize > kMaxSave + kDsvFooter) return -1;
     if (fseek(f, 0, SEEK_SET)) return -1;
+
+    uint8_t *buf = nullptr;
+    if (fileSize > 0) {
+        buf = new (std::nothrow) uint8_t[(size_t) fileSize];
+        if (!buf) return -1;
+        if (fread(buf, 1, (size_t) fileSize, f) != (size_t) fileSize) {
+            delete[] buf;
+            return -1;
+        }
+    }
+
+    long payloadSize = fileSize;
+    if (fileSize >= kDsvFooter && memcmp(buf + fileSize - 16, kDsvMagic, 16) == 0)
+        payloadSize = fileSize - kDsvFooter;
+
     int ret = -1;
-    if (size > 0 && g_core->cartridgeNds.isValidSaveSize((int) size)) {
-        uint8_t *buf = new (std::nothrow) uint8_t[size];
-        if (buf && fread(buf, 1, (size_t) size, f) == (size_t) size) {
-            g_core->cartridgeNds.loadSaveData(buf, (int) size);
+    int dbSize = g_core->cartridgeNds.getSaveDbSize();
+    if (dbSize == 0) {
+        if (payloadSize == 0) ret = 0;
+    } else if (dbSize > 0) {
+        if (payloadSize == dbSize) {
+            g_core->cartridgeNds.loadSaveData(buf, dbSize);
+            ret = 0;
+        } else if (payloadSize < dbSize) {
+            uint8_t *padded = new (std::nothrow) uint8_t[(size_t) dbSize];
+            if (padded) {
+                if (payloadSize > 0) memcpy(padded, buf, (size_t) payloadSize);
+                memset(padded + payloadSize, 0xFF, (size_t) (dbSize - payloadSize));
+                g_core->cartridgeNds.loadSaveData(padded, dbSize);
+                delete[] padded;
+                ret = 0;
+            }
+        } else {
+            bool isPadding = true;
+            for (long i = dbSize; i < payloadSize; i++) {
+                if (buf[i] != 0x00 && buf[i] != 0xFF) { isPadding = false; break; }
+            }
+            if (isPadding) {
+                g_core->cartridgeNds.loadSaveData(buf, dbSize);
+                ret = 0;
+            } else if (payloadSize <= kMaxSave && g_core->cartridgeNds.isValidSaveSize((int) payloadSize)) {
+                g_core->cartridgeNds.loadSaveData(buf, (int) payloadSize);
+                ret = 0;
+            }
+        }
+    } else {
+        if (payloadSize > 0 && payloadSize <= kMaxSave && g_core->cartridgeNds.isValidSaveSize((int) payloadSize)) {
+            g_core->cartridgeNds.loadSaveData(buf, (int) payloadSize);
             ret = 0;
         }
-        delete[] buf;
     }
+
+    delete[] buf;
     return ret;
 }
 

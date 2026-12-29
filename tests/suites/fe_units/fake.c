@@ -56,7 +56,7 @@ int nds_core_backup_flush(const char *path)
     FILE *f = fopen(path, "wb");
     if (!f) return -1;
     int ok = fwrite(fake_backup, 1, FAKE_BACKUP, f) == FAKE_BACKUP;
-    fclose(f);
+    ok = (fclose(f) == 0) && ok;
     if (ok) fake_dirty = 0;
     return ok ? 0 : -1;
 }
@@ -64,6 +64,10 @@ int nds_core_backup_load(const char *path)
 {
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
+    if (fseek(f, 0, SEEK_END) != 0 || ftell(f) != FAKE_BACKUP || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return -1;
+    }
     int ok = fread(fake_backup, 1, FAKE_BACKUP, f) == FAKE_BACKUP;
     fclose(f);
     return ok ? 0 : -1;
@@ -148,7 +152,13 @@ uint32_t sram_pages_arena(void) { return fake_sram_on && nds_sram == 1 ? 2 : fak
 int sram_level(void) { return fake_sram_on ? (nds_sram == 5 && !fake_sram_l3_refuse && !fake_sram_l2_refuse ? 3 : (nds_sram == 2 || nds_sram == 5 || nds_sram == 4) && !fake_sram_l2_refuse ? 2 : 1) : 0; }
 int sram_was_changed(void) { return fake_sram_changed; }
 const char *sram_state(void) { return fake_sram_on ? "sram: fake on" : "sram: fake off"; }
-void app_osd(const char *text) { (void) text; }   /* saves.c: a drive game's save kept on the calculator (said) */
+char fake_osd_last[128];
+int fake_osd_count;
+void app_osd(const char *text)
+{
+    snprintf(fake_osd_last, sizeof fake_osd_last, "%s", text ? text : "");
+    fake_osd_count++;
+}
 /* FE_API 5's stream forms (a drive game's saves: none in these tests) */
 int nds_core_state_save_fp(FILE *f) { (void) f; return -1; }
 int nds_core_state_load_fp(FILE *f) { (void) f; return -1; }
