@@ -746,7 +746,7 @@ static int v35_try_inner(const r3d_ctx *c, unsigned cc, unsigned cd, unsigned ca
     int twin = id != rawId && v35_owner_of(rawId) == rawId;
     V35_COUNT(v35_id = id; v35_selected++; v35_reason = "guard");
     V35State *s = &scratchView;
-    V35Regs g = {c->disp3DCnt,     c->clearColor,  c->clearDepth, r3df_cuts,
+    V35Regs g = {c->disp3DCnt,     c->clearColor,  c->clearDepth, (unsigned)(r3df_cuts & ~(R3DF_CUT_SOLID | R3DF_CUT_FAR | R3DF_CUT_LAZY)),
                  r3df_scan_stream, r3df_scan_cuts, r3df_use_asm,  {0}};
     memcpy(g.edge, edge6, sizeof g.edge);
     uint16_t *dst = (uint16_t *)(void *)c->fb[0];

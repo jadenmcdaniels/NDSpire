@@ -142,9 +142,18 @@ def use_flags(name):
     return USE + (SMALL if name in LIMIT else [])
 
 
-def build(out, commands, link, training, base=BUILD):
+def profile_path_flags(out, dumpdir):
+    """Keep GCC's local-function key on dumpdir while reading/writing .gcda counters inside out."""
+    if dumpdir == out:
+        return []
+    return ['-dumpdir', f'{dumpdir}/', f'-fprofile-dir={out}', f'-fprofile-prefix-path={dumpdir.resolve()}']
+
+
+def build(out, commands, link, training, base=BUILD, dumpdir=None):
+    path_flags = profile_path_flags(out, dumpdir or out)
+
     def compile_one(name):
-        flags = ['-fprofile-generate'] if training else use_flags(name)
+        flags = path_flags + (['-fprofile-generate'] if training else use_flags(name))
         # The C++ recipes suppress warnings. Keep missing/mismatched profile errors visible.
         cmd = ['-Wno-invalid-offsetof' if arg == '-w' else arg for arg in commands[name]]
         sp.check_call(cmd + flags)
@@ -257,29 +266,41 @@ def check(elf, link, tns=False):
     print(f'Hot stretch {end-begin:#x}, display-list group {mask-ref:#x}')
 
 
-def calculator(out, commands):
+def calculator(out, commands, dumpdir=None):
     # Let the SDK build *all* objects, apply its link wrappers and package the TNS.
     # GCC keys local functions on the dump path. Share only the counter directory.
+    dumpdir = dumpdir or out
     tns = out / 'tns'
     order = tns / 'hot.ld'
     order.write_text(ordering(False, out / 'gen/hot_sections_tns.ld', paired=True))
+    if dumpdir != out:
+        (out / 'dumpdir').write_text(f'{dumpdir}\n')
+    extra = profile_path_flags(out, dumpdir) or ['-dumpdir', f'{out}/']
     mk = out / 'paired.mk'
     rules = ['ARM_CXXFLAGS := $(filter-out -w,$(ARM_CXXFLAGS)) -Wno-invalid-offsetof']
     for name, cmd in commands.items():
         src = Path(cmd[cmd.index('-c') + 1])
         obj = tns / 'obj-block' / src.with_suffix('.o')
         variable = 'ARM_CXXFLAGS' if src.suffix == '.cpp' else 'TNS_CFLAGS'
-        rules.append(f"{obj}: private {variable} += -dumpdir {out}/ {' '.join(use_flags(name))}")
+        rules.append(f"{obj}: private {variable} += {' '.join(extra + use_flags(name))}")
     mk.write_text('\n'.join(rules) + '\n')
     package = tns / '_NDSpire.tns'
     log = out / 'tns.log'
     with log.open('w') as stream:
         sp.check_call(['make', '-j4', 'CCACHE=', 'PGO=0', '-f', 'Makefile', '-f', mk, f'BUILD={out}',
                        f'HOT_LD_TNS={order}', f'TNS_OUT={package}', 'tns'], stdout=stream)
-    verify_calculator(out)
+    verify_calculator(out, dumpdir)
 
 
-def verify_calculator(out):
+def verify_calculator(out, dumpdir=None):
+    if dumpdir is None:
+        marker = out / 'dumpdir'
+        if marker.is_file():
+            with marker.open() as stream:
+                dumpdir = Path(stream.read().strip())
+        else:
+            dumpdir = out
+    extra = profile_path_flags(out, dumpdir)
     tns = out / 'tns'
     log = (out / 'tns.log').read_text()
     seen = {}
@@ -291,8 +312,8 @@ def verify_calculator(out):
         name = obj.stem
         require(cmd[0] in ('nspire-gcc', 'nspire-g++') and '-w' not in cmd and name not in seen
                 and '-c' in cmd and cmd[-2] == '-o'
-                and '-dumpdir' in cmd and cmd[cmd.index('-dumpdir') + 1] == f'{out}/'
-                and set(use_flags(name)) <= set(cmd), f'Unexpected profile recipe: {name}')
+                and '-dumpdir' in cmd and cmd[cmd.index('-dumpdir') + 1] == f'{dumpdir}/'
+                and set(extra + use_flags(name)) <= set(cmd), f'Unexpected profile recipe: {name}')
         seen[name] = str(obj)
     require(seen.keys() == PAIRED, 'Incomplete calculator profile coverage')
     linkmap = tns / 'nds4nspire.map'
@@ -310,8 +331,8 @@ def verify_calculator(out):
 
 
 def kept_profile(dest=Path('pgo')):
-    """The dump folder of the profile in pgo/: a partial retrain runs in one of the same name, as GCC keys local functions
-    on it, and the counters that stay must be found beside the new ones."""
+    """The dump folder of the profile in pgo/: a partial retrain keeps GCC's local-function key on it while
+    staging all builds and training counters in a temporary folder until everything passes."""
     return Path(re.search(r'^PGO_DUMPDIR := (\S+?)/?$', (dest / 'profile.mk').read_text(), re.M).group(1))
 
 
@@ -321,15 +342,29 @@ def keep_counters(out, only, dest=Path('pgo')):
         shutil.copyfile(dest / f'{name}.gcda', out / f'{name}.gcda')
 
 
-def export_profile(out, commands, dest=Path('pgo')):
+def publish_counters(out, dest):
+    """Atomically install validated counters into the live dump folder once every check passes."""
+    dest.mkdir(exist_ok=True)
+    for name in sorted(PAIRED):
+        tmp = dest / f'.{name}.gcda.tmp'
+        try:
+            shutil.copyfile(out / f'{name}.gcda', tmp)
+            tmp.replace(dest / f'{name}.gcda')
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+
+
+def export_profile(out, commands, dest=Path('pgo'), dumpdir=None):
     """The calculator half of a paired run as sources: its counters, link order and per-object flags. mk/pgo.mk
     copies the counters back to the same dump folder, so the default make tns compiles exactly as calculator()."""
+    dumpdir = dumpdir or out
     dest.mkdir(exist_ok=True)
     for name in sorted(PAIRED):
         shutil.copyfile(out / f'{name}.gcda', dest / f'{name}.gcda')
     shutil.copyfile(out / 'tns/hot.ld', dest / 'hot_tns.ld')
     rules = ['# Generated by tools/calib/pgo.py --export from a paired run (FINDINGS). Used by mk/pgo.mk.',
-             f'PGO_DUMPDIR := {out}/', 'PGO_OBJS :=']
+             f'PGO_DUMPDIR := {dumpdir}/', 'PGO_OBJS :=']
     for name, cmd in sorted(commands.items()):
         src = Path(cmd[cmd.index('-c') + 1])
         obj = f'$(PGO_TNS_OBJ)/{src.with_suffix(".o")}'
@@ -363,26 +398,32 @@ def main():
     feed = BUILD / ('paired' if paired else 'feed')
     require(not feed.exists() or feed.is_symlink(), f'{feed} already exists as a directory or file')
     # Relative, so the dump path GCC keys local functions on is one any checkout can reproduce (export)
+    dumpdir = None
     if only:
-        out = kept_profile()
-        require(out.parent == BUILD and out.name.startswith('pgo-') and not out.is_symlink(), f'Not a dump folder: {out}')
-        shutil.rmtree(out, ignore_errors=True)   # (an earlier run's, or mk/pgo.mk's copy of the counters)
-        out.mkdir()
-    else:
-        out = Path(tempfile.mkdtemp(prefix='pgo-', dir='build')).relative_to(Path.cwd())
+        dumpdir = kept_profile()
+        require(dumpdir.parent == BUILD and dumpdir.name.startswith('pgo-') and not dumpdir.is_symlink(),
+                f'Not a dump folder: {dumpdir}')
+    out = Path(tempfile.mkdtemp(prefix='pgo-', dir='build')).relative_to(Path.cwd())
+    if dumpdir is None:
+        dumpdir = out
+    elif out == dumpdir:
+        out.rmdir()
+        sys.exit(f'Temporary folder collided with {dumpdir}')
     print('Working in', out, flush=True)
     base = out if paired else BUILD
     sp.check_call(['make', '-s', '-j4', 'PGO=0', f'BUILD={base}', 'calib-model'])
     commands, link = recipes(out, paired)
-    train(out, build(out, commands, link, True, base), commands)
+    train(out, build(out, commands, link, True, base, dumpdir), commands)
     if only:
         keep_counters(out, only)
-    elf = build(out, commands, link, False, base)
+    elf = build(out, commands, link, False, base, dumpdir)
     check(elf, link)
     if paired:
-        calculator(out, commands)
+        calculator(out, commands, dumpdir)
     if export:
-        export_profile(out, commands)
+        export_profile(out, commands, dumpdir=dumpdir)
+        if only:
+            publish_counters(out, dumpdir)
     shutil.copy(base / 'calib-model/headless', out / 'headless')
     (out / 'feed').symlink_to(out.name)
     (out / 'feed').replace(feed)

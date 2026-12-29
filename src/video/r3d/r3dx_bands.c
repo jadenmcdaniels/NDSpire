@@ -69,8 +69,8 @@ BD_FN void r3df_frame_open(const r3d_ctx *c) {
     r3df_dcov = opaque ? 3 : 0;
     /* (a W depth is at most 0xFFFF << 8: nearer than a clear plane at 0xFFFFFF) */
     const int solid = df == DF_DIRECT && !opaque && r3df_direct && c->clearDepth == 0x7FFF;
-    r3df_cuts = solid ? r3df_cuts | R3DF_CUT_SOLID : r3df_cuts & ~R3DF_CUT_SOLID;
-    r3df_cuts = c->clearDepth == 0x7FFF && (r3df_cuts & R3DF_CUT_CLEAR) ? r3df_cuts | R3DF_CUT_FAR : r3df_cuts & ~R3DF_CUT_FAR;
+    r3df_cuts = (r3df_cuts & ~(R3DF_CUT_SOLID | R3DF_CUT_FAR | R3DF_CUT_LAZY)) | (solid ? R3DF_CUT_SOLID : 0) |
+        (c->clearDepth == 0x7FFF && (r3df_cuts & R3DF_CUT_CLEAR) ? R3DF_CUT_FAR : 0);
     r3df_solid.ln = solid ? lnR : 0;
     r3df_solid.fb = c->fb[0];
     r3df_solid.clear0 = !(cc >> 16 & 31);

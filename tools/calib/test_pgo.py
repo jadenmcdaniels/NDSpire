@@ -113,6 +113,8 @@ class Export(unittest.TestCase):
         with tempfile.TemporaryDirectory() as dest, patch.object(pgo.shutil, 'copyfile'):
             pgo.export_profile(out, commands, Path(dest))
             self.assertEqual((Path(dest) / 'profile.mk').read_text(), text)
+            pgo.export_profile(Path('build/pgo-staged'), commands, Path(dest), dumpdir=out)
+            self.assertEqual((Path(dest) / 'profile.mk').read_text(), text)
 
     def test_fallback_flags(self):
         mk = Path('mk/pgo.mk').read_text().replace('\\\n', ' ')
@@ -123,6 +125,147 @@ class Export(unittest.TestCase):
             rest = [f for f in flags.split() if f not in strip]
             self.assertIn(rest, (['-dumpdir', '$(PGO_DUMPDIR)'],
                                  ['$(ARM_CXXFLAGS_BASE)', '-Wno-invalid-offsetof', '-dumpdir', '$(PGO_DUMPDIR)']))
+
+
+class Partial(unittest.TestCase):
+    """Partial retrains (--export MODULE...) stage in a temporary folder and only touch the live dump folder
+    once training, layout checks and calculator verification all pass. Needs no toolchain or fixtures."""
+    def _setup_workspace(self, root):
+        build_dir = root / 'build'
+        pgo_dir = root / 'pgo'
+        kept = build_dir / 'pgo-live0000'
+        (build_dir / 'tmp').mkdir(parents=True)
+        pgo_dir.mkdir()
+        kept.mkdir()
+        (build_dir / 'paired').symlink_to(kept.name)
+        for name in sorted(pgo.PAIRED):
+            data = f'old-{name}'.encode()
+            (pgo_dir / f'{name}.gcda').write_bytes(data)
+            (kept / f'{name}.gcda').write_bytes(data)
+            os.utime(kept / f'{name}.gcda', (1_700_000_000, 1_700_000_000))
+        (pgo_dir / 'hot_tns.ld').write_text('old-hot-ld\n')
+        (pgo_dir / 'profile.mk').write_text(f'PGO_DUMPDIR := build/{kept.name}/\n')
+        return build_dir, pgo_dir, Path('build') / kept.name
+
+    def _run_partial(self, root, fail_in=None):
+        build_dir, pgo_dir, kept_rel = self._setup_workspace(root)
+        commands = {name: ['arm-none-eabi-gcc', '-c', f'src/{name}.c', '-o', f'{name}.o']
+                    for name in sorted(pgo.PAIRED)}
+        seen = {}
+        old_cwd = Path.cwd()
+        os.chdir(root)
+        try:
+            def fake_check_call(cmd, **_kw):
+                seen.setdefault('calls', []).append(cmd)
+
+            def fake_recipes(out, paired=False):
+                seen['out'] = out
+                return commands, ['arm-none-eabi-gcc', '-o', str(out / 'nds4nspire.elf')]
+
+            def fake_build(out, cmds, link, training, base=pgo.BUILD, dumpdir=None):
+                seen.setdefault('build', []).append((out, training, dumpdir))
+                return out / ('train.elf' if training else 'nds4nspire.elf')
+
+            def fake_train(out, elf, mods=pgo.MODULES):
+                seen['train_out'] = out
+                for name in sorted(mods):
+                    (out / f'{name}.gcda').write_bytes(f'new-{name}'.encode())
+                if fail_in == 'train':
+                    raise KeyboardInterrupt
+
+            def fake_check(elf, link, tns=False):
+                if fail_in == 'check':
+                    sys.exit('Bad hot stretch')
+
+            def fake_calc(out, cmds, dumpdir=None):
+                seen['calc'] = (out, dumpdir)
+                (out / 'tns').mkdir(exist_ok=True)
+                (out / 'tns/hot.ld').write_text('new-hot-ld\n')
+                (out / 'calib-model').mkdir(exist_ok=True)
+                (out / 'calib-model/headless').write_bytes(b'hl')
+                if fail_in == 'calc':
+                    sys.exit('Replay group overflow')
+
+            with (patch.object(sys, 'argv', ['pgo.py', '--export', 'r3df_span']),
+                  patch.dict(os.environ, {'CAPMEM_IN': '1'}),
+                  patch.object(pgo, 'scene_rom', return_value='pgo/profile.mk'),
+                  patch.object(Path, 'is_file', return_value=True),
+                  patch.object(pgo.sp, 'check_call', side_effect=fake_check_call),
+                  patch.object(pgo, 'recipes', side_effect=fake_recipes),
+                  patch.object(pgo, 'build', side_effect=fake_build),
+                  patch.object(pgo, 'train', side_effect=fake_train),
+                  patch.object(pgo, 'check', side_effect=fake_check),
+                  patch.object(pgo, 'calculator', side_effect=fake_calc)):
+                pgo.main()
+        finally:
+            os.chdir(old_cwd)
+        return seen, kept_rel
+
+    def test_failed_partial_preserves_live_dumpdir(self):
+        for stage, exc in [('train', KeyboardInterrupt), ('check', SystemExit), ('calc', SystemExit)]:
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                with self.assertRaises(exc):
+                    self._run_partial(root, fail_in=stage)
+                kept = root / 'build/pgo-live0000'
+                for name in pgo.PAIRED:
+                    gcda = kept / f'{name}.gcda'
+                    self.assertEqual(gcda.read_bytes(), f'old-{name}'.encode())
+                    self.assertEqual(int(gcda.stat().st_mtime), 1_700_000_000)
+                    self.assertEqual((root / 'pgo' / f'{name}.gcda').read_bytes(), f'old-{name}'.encode())
+                self.assertEqual(os.readlink(root / 'build/paired'), 'pgo-live0000')
+                self.assertEqual((root / 'pgo/hot_tns.ld').read_text(), 'old-hot-ld\n')
+
+    def test_successful_partial_stages_and_publishes(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            seen, kept_rel = self._run_partial(root, fail_in=None)
+            out = seen['out']
+            self.assertNotEqual(out, kept_rel)
+            self.assertEqual(seen['train_out'], out)
+            self.assertEqual(seen['build'], [(out, True, kept_rel), (out, False, kept_rel)])
+            self.assertEqual(seen['calc'], (out, kept_rel))
+            kept = root / kept_rel
+            self.assertEqual((root / 'pgo/r3df_span.gcda').read_bytes(), b'new-r3df_span')
+            self.assertEqual((kept / 'r3df_span.gcda').read_bytes(), b'new-r3df_span')
+            self.assertEqual((root / 'pgo/gpu_3d.gcda').read_bytes(), b'old-gpu_3d')
+            self.assertEqual((kept / 'gpu_3d.gcda').read_bytes(), b'old-gpu_3d')
+            self.assertIn(f'PGO_DUMPDIR := {kept_rel}/\n', (root / 'pgo/profile.mk').read_text())
+            self.assertEqual(os.readlink(root / 'build/paired'), out.name)
+
+    def test_profile_path_flags_and_verify_staging(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            old_cwd = Path.cwd()
+            os.chdir(root)
+            try:
+                out = Path('build/pgo-stage123')
+                kept = Path('build/pgo-live0000')
+                (out / 'tns/obj-block/src').mkdir(parents=True)
+                self.assertEqual(pgo.profile_path_flags(out, out), [])
+                flags = pgo.profile_path_flags(out, kept)
+                self.assertEqual(flags, ['-dumpdir', f'{kept}/', f'-fprofile-dir={out}',
+                                         f'-fprofile-prefix-path={kept.resolve()}'])
+                (out / 'dumpdir').write_text(f'{kept}\n')
+                lines = []
+                map_lines = []
+                for name in sorted(pgo.PAIRED):
+                    obj = out / f'tns/obj-block/src/{name}.o'
+                    lines.append(f"nspire-gcc -c src/{name}.c {' '.join(flags + pgo.use_flags(name))} -o {obj}")
+                    map_lines.append(f'LOAD {obj}')
+                (out / 'tns.log').write_text('\n'.join(lines) + '\n')
+                (out / 'tns/nds4nspire.map').write_text('\n'.join(map_lines) + '\n')
+                (out / 'tns/_NDSpire.tns').write_bytes(b'tns')
+                with (patch.object(pgo.sp, 'check_output', return_value='Entry point address: 0x0\n'),
+                      patch.object(pgo, 'check'),
+                      patch.object(pgo.sp, 'check_call')):
+                    pgo.verify_calculator(out)
+                    bad_log = (out / 'tns.log').read_text().replace(f'-fprofile-dir={out}', '', 1)
+                    (out / 'tns.log').write_text(bad_log)
+                    with self.assertRaisesRegex(SystemExit, 'Unexpected profile recipe'):
+                        pgo.verify_calculator(out)
+            finally:
+                os.chdir(old_cwd)
 
 
 if __name__ == '__main__':
