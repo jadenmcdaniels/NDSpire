@@ -59,7 +59,7 @@ flowchart TD
     W1C["W1.3: Direct SRAM-to-screen 3D emit (done, EXP-0113)"]
     W1D["W1.4: View-cache fast polygon digest & cheaper store (1.0-2.0 ms walks)"]
     W2A["W2.1: Level-3 SRAM 13 unused pages for hot data (built, EXP-0116; passed on a CX II, -0.9 ms there)"]
-    W2B["W2.2: Remaining SDK routines (done, EXP-0117, -0.6 ms) + W2.3: 3D inner loops (done, EXP-0118, -0.5 ms; MKDS -16.6, NSMB map -18)"]
+    W2B["W2.2: Remaining SDK routines (done, EXP-0117, -0.6 ms) + W2.3: 3D inner loops (done, EXP-0118, -0.7 ms; MKDS -16.9, NSMB map -18)"]
     W3A["W3.1: Shifted-frame incremental 3D - Idea 7b (2.5-5.0+ ms heavy scrolling)"]
     W3B["W3.2: Guest MMU fastmem (0.6-0.7 ms Plat; 1.3 ms NSMB; 1.9 ms MKDS)"]
 
@@ -247,17 +247,18 @@ flowchart TD
   DMA set-up as other games have them, were built and taken out for that reason.
 
 #### W2.3 — 3D Rasterizer Inner-Loop Polish (Done: [EXP-0118](experiments/EXP-0118-rasterizer-inner-loops.md))
-- **Estimated `0.2–0.5 ms/frame` on Platinum, measured `-0.46 / -0.51 ms`** (`turn=1` the same). The larger gain is in the games that do not take the packed
+- **Estimated `0.2–0.5 ms/frame` on Platinum, measured `-0.68 / -0.63 ms`** (`-0.55 / -0.51` with `turn=1`). The larger gain is in the games that do not take the packed
   path: the general one, which Platinum never runs, was 45–80% of the frame in most of their 3D scenes.
-- **Measured, model, layouts 0 / 1:** `platinum` `-0.46 / -0.51`, `plat-walk-long` `-0.20 / -0.22`, `plat-door` `-0.19 / -0.21`, `mkds` `-16.64 / -16.65`, `nsmb` `-2.11 / -2.10`, `nsmb-map`
-  `-18.12 / -18.03`, `nsmb-intro` `-19.00 / -18.92`, `zeldaph` `-25.88 / -25.53`, `sm64ds` `-50.29 / -53.11`; 15 of 28 scenes faster past their band at both layouts, none slower past its
-  band; pictures, sound and save states exact. Not run on a calculator yet.
+- **Measured, model, layouts 0 / 1:** `platinum` `-0.68 / -0.63`, `plat-walk-long` `-0.29 / -0.26`, `plat-door` `-0.29 / -0.28`, `mkds` `-16.86 / -16.83`, `nsmb` `-2.28 / -2.31`, `nsmb-map`
+  `-18.18 / -18.08`, `nsmb-intro` `-20.10 / -20.08`, `zeldaph` `-25.98 / -25.72`, `sm64ds` `-50.25 / -52.87`, `jamclown` `-55.23 / -54.21`, `delve` `-12.17 / -12.34`, `minecraftds` `-7.04 / -6.90`; 16 of 28 scenes
+  faster past their band at both layouts, none slower past its band; pictures, sound and save states exact. Not run on a calculator yet.
 - **Packed path (Platinum):** `.Llvl` / `.Lpsp` in two passes with the edge pixels as runs of their own, [EXP-0094](experiments/EXP-0094-tile-depth-groups.md)'s groups of four, `r3df_scan_sides` and the
-  depth profiles in assembler, a cheaper pack. Constant-S rows go to `.Luniform`, but there are one or two of 990 a frame.
+  depth profiles in assembler, and the pack and the write to the screen in one pass at `turn=0`.
 - **The rest of [EXP-0095](experiments/EXP-0095-indexed-texture-rows.md) has no headroom left:** repeated rows, built again, save `0.02–0.03 ms`.
-- **General path:** the W-buffered line loop and its set-up, NSMB's flat-on small polygons, the frame set-up, kernels for span classes that ran in generic C, lines drawn straight into the
-  output, and a texture cache that emptied itself every frame (`sm64ds`, `-42.5 ms` alone).
-- **Left:** a depth bound per line for hidden spans (about `0.4 ms` on `nsmb-map`), pack and screen write in one pass (about `0.14 ms` on Platinum, `turn=0` only).
+- **General path:** the W-buffered line loop and its set-up, the same for Z-buffered polygons, NSMB's flat-on small polygons, the frame set-up, kernels for span classes that ran in generic C (linear
+  spans, polygons and textures without a palette), lines drawn straight into the output, and a texture cache that emptied itself every frame (`sm64ds`, `-42.5 ms` alone).
+- **Left:** a depth bound per line for hidden spans (about `0.4 ms` on `nsmb-map`); in Z-buffered frames, rows cleared only where they are drawn on (`0.5–0.9 ms` on `delve` and `jamclown`).
+- **For the next change here:** retrain only the modules it touches (`pgo.py --export MODULE…`) and run `tools/speed/moved.py` on both programs: a full retrain moved two thirds of the other functions.
 
 ---
 
