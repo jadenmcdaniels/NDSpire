@@ -1,0 +1,366 @@
+Which functions got dearer or cheaper, for the comparisons that needed an explanation. Whole bench windows unless a line says 120 frames, link layout 0.
+Columns: change in ms a frame | change in host instructions a frame | function. "+0 insns" with a change in ms means the same work at another place in memory or with other cache contents.
+geo = all four geometry prototypes (geomx=39), 2d = the 2D prototype (p10), snd = the sound, DMA and events prototype, jit = J1 + J2, stores = F3, port = the port stage alone (geomx=2) against the same program with it off.
+
+
+######## The port stage alone, 120 frames, geomx=2 against geomx=0 (../geometry.md, section 1)
+=== nsmb
+nsmb            120 frames: 22.770 -> 23.013  +0.243 ms
+    {'rest': 0.247, 'jit C': -0.001, 'translated+stubs': -0.004}
+   +0.083 ms    +4162 insns  GeomPort::execute(Gpu3D&, unsigned int const*, unsigned int const*)
+   +0.074 ms    +2740 insns  Gpu3D::directCatch()
+   +0.042 ms    +1554 insns  geom_replay_hot
+   +0.042 ms    +2230 insns  GeomPort::open(Gpu3D&)
+   -0.038 ms    -4805 insns  Gpu3D::runCommands()
+   -0.028 ms    -5804 insns  Gpu3D::addEntry(Entry) [clone ]
+   +0.026 ms     +844 insns  Gpu3D::gxqClose()
+   -0.025 ms    -2575 insns  jit_tk_w_gxport(interp_cpu*, unsigned int)
+   +0.019 ms     +848 insns  Gpu3D::replayDlRange(unsigned char const*, unsigned int, unsigned int, unsigned 
+   -0.015 ms    -2520 insns  stub_io_x
+   +0.015 ms     +707 insns  GeomPort::deliver(Gpu3D&, unsigned int const*, unsigned int const*)
+   +0.013 ms     +468 insns  GeomPort::book(Gpu3D&, unsigned int, unsigned int, unsigned int)
+   +0.013 ms     +496 insns  GeomPort::slow(interp_cpu*, unsigned int)
+   +0.010 ms    +1129 insns  memset
+   -0.010 ms    -1680 insns  Gpu3D::gxDrainIfNeed()
+   +0.009 ms    +1222 insns  jit7_code
+=== sm64ds
+sm64ds          120 frames: 40.683 -> 41.463  +0.780 ms
+    {'jit C': -0.038, 'rest': 0.756, 'translated+stubs': 0.062}
+   +0.195 ms    +7296 insns  GeomPort::execute(Gpu3D&, unsigned int const*, unsigned int const*)
+   +0.165 ms   +10793 insns  GeomPort::open(Gpu3D&)
+   +0.122 ms    +2574 insns  geom_replay_hot
+   +0.083 ms    +2200 insns  Gpu3D::gxqClose()
+   +0.081 ms    +2883 insns  GeomPort::slow(interp_cpu*, unsigned int)
+   +0.050 ms    +1292 insns  jit9_code
+   +0.048 ms    +1581 insns  Gpu3D::replayDlRange(unsigned char const*, unsigned int, unsigned int, unsigned 
+   -0.045 ms    -4037 insns  jit_tk_w_gxport(interp_cpu*, unsigned int)
+   +0.042 ms    +1313 insns  GeomPort::deliver(Gpu3D&, unsigned int const*, unsigned int const*)
+   -0.040 ms    -9114 insns  Gpu3D::addEntry(Entry) [clone ]
+   +0.037 ms       +0 insns  geom_c_directFast
+   +0.030 ms     +740 insns  GeomPort::book(Gpu3D&, unsigned int, unsigned int, unsigned int)
+   +0.025 ms    +2143 insns  memset
+   -0.024 ms    -3926 insns  stub_io_x
+   -0.022 ms     -449 insns  Gpu3D::writeMtxStore(unsigned int, unsigned int)
+   -0.017 ms     -410 insns  Gpu3D::writeSpeEmi(unsigned int, unsigned int)
+=== acww
+acww            120 frames: 66.594 -> 66.851  +0.257 ms
+    {'jit C': 0.095, 'rest': 0.195, 'translated+stubs': -0.033}
+   +0.046 ms    +2718 insns  GeomPort::record(Gpu3D&, unsigned int const*, unsigned int const*)
+   +0.043 ms     +519 insns  jit7_code
+   +0.038 ms    +1247 insns  jit_site_fill
+   +0.037 ms    +1030 insns  jit_block_at
+   -0.033 ms    -6137 insns  Gpu3D::addEntry(Entry) [clone ]
+   +0.031 ms       +0 insns  Memory::palShadowUpdate(unsigned int)
+   -0.031 ms       +0 insns  interp_g_write
+   +0.028 ms       +0 insns  g2d_run4f_arm
+   +0.026 ms       +0 insns  g2d_bg_text
+   +0.024 ms     +620 insns  GeomPort::open(Gpu3D&)
+   -0.023 ms     -120 insns  jit9_code
+   -0.020 ms    -1973 insns  jit_tk_w_gxport(interp_cpu*, unsigned int)
+   +0.017 ms      +30 insns  jit_c_mem
+   +0.017 ms       +0 insns  blk_vram_guard(Core*)
+   +0.017 ms     +432 insns  Gpu3D::gxqClose()
+   +0.017 ms       +0 insns  jit_hle_irq_enter
+
+######## All geometry prototypes against the untouched program (../geometry.md, section 1.2)
+=== geo nsmb-intro2
+nsmb-intro2     299 frames: 42.414 -> 42.871  +0.457 ms
+    {'rest': 0.397, 'jit C': -0.007, 'translated+stubs': 0.067}
+   +0.103 ms    +9003 insns  geom_c_gxqClose
+   +0.097 ms    +7339 insns  GeomPort::record(Gpu3D&, unsigned int const*, unsigned int const*)
+   +0.072 ms    +1133 insns  jit9_code
+   -0.069 ms   -12114 insns  Gpu3D::addEntry(Entry) [clone ]
+   +0.061 ms    +2624 insns  GeomPort::open(Gpu3D&)
+   +0.033 ms     +384 insns  Dma::scheduleTransfer(int)
+   -0.028 ms    -3908 insns  jit_tk_w_gxport(interp_cpu*, unsigned int)
+   +0.028 ms     +951 insns  GeomPort::slow(interp_cpu*, unsigned int)
+   -0.021 ms    -3818 insns  stub_io_x
+=== geo platinum
+platinum        299 frames: 22.117 -> 22.281  +0.164 ms
+    {'rest': 0.131, 'jit C': 0.004, 'translated+stubs': 0.029}
+   +0.082 ms    +7261 insns  geom_c_gxqClose
+   -0.049 ms    -6760 insns  Gpu3D::gxqClose()
+   +0.033 ms       +0 insns  r3df_palette_band_arm
+   +0.033 ms     -736 insns  jit9_code
+   +0.016 ms       +0 insns  jit_hle_irq_enter
+   +0.013 ms       +0 insns  Dma::writeDmaCnt(int, unsigned int, unsigned int)
+   +0.009 ms      +78 insns  Gpu3D::writeGxFifo32Word(unsigned int)
+   -0.007 ms     -483 insns  Gpu3D::lightOfSpec(int, int, int) const
+   +0.007 ms     +564 insns  GeomLights::normal(Gpu3D&, unsigned int)
+=== geo plat-door
+plat-door       499 frames: 13.716 -> 13.889  +0.173 ms
+    {'rest': 0.129, 'translated+stubs': 0.021, 'jit C': 0.024}
+   +0.076 ms    +6714 insns  geom_c_gxqClose
+   -0.042 ms    -6239 insns  Gpu3D::gxqClose()
+   +0.020 ms     +102 insns  Dma::gxFifoFast(int, int, int, int, int&)
+   +0.017 ms     +490 insns  jit9_code
+   +0.012 ms       +0 insns  r3df_palette_band_arm
+   +0.010 ms     +199 insns  jit_block_at
+   +0.009 ms      +75 insns  Gpu3D::writeGxFifo32Word(unsigned int)
+=== geo acww
+acww            299 frames: 66.319 -> 67.095  +0.777 ms
+    {'rest': 0.552, 'jit C': 0.226, 'translated+stubs': -0.002}
+   +0.111 ms      +30 insns  jit_c_mem
+   +0.097 ms    +6035 insns  geom_c_gxqClose
+   +0.064 ms       +0 insns  Gpu2D::flushDue()
+   -0.061 ms       +0 insns  g2d_draw_line
+   +0.058 ms       +0 insns  void Memory::writeFallback<unsigned short>(bool, unsigned int, unsigned short)
+   -0.054 ms       +0 insns  g2d_batch_565_layer
+   -0.053 ms       +0 insns  g2d_fast_take_held
+=== geo sm64ds
+sm64ds          299 frames: 38.963 -> 39.869  +0.907 ms
+    {'rest': 0.866, 'jit C': -0.022, 'translated+stubs': 0.062}
+   +0.182 ms    +6936 insns  GeomPort::execute(Gpu3D&, unsigned int const*, unsigned int const*)
+   +0.164 ms   +11516 insns  GeomPort::open(Gpu3D&)
+   +0.112 ms    +2432 insns  geom_replay_hot
+   +0.080 ms    +3136 insns  GeomPort::slow(interp_cpu*, unsigned int)
+   +0.079 ms    +2177 insns  Gpu3D::gxqClose()
+   +0.061 ms       +0 insns  geom_c_directFast
+   +0.054 ms    +1316 insns  jit9_code
+=== geo nsmb-boot
+nsmb-boot       1198 frames: 28.043 -> 28.254  +0.211 ms
+    {'rest': 0.174, 'translated+stubs': 0.057, 'jit C': -0.02}
+   +0.095 ms    +7958 insns  jit9_code
+   +0.048 ms    +3852 insns  geom_c_gxqClose
+   -0.043 ms    -8179 insns  Gpu3D::addEntry(Entry) [clone ]
+   +0.037 ms    +1314 insns  GeomPort::open(Gpu3D&)
+   +0.035 ms    +3957 insns  GeomPort::record(Gpu3D&, unsigned int const*, unsigned int const*)
+   -0.034 ms    -7356 insns  jit7_code
+   +0.024 ms     +297 insns  Dma::scheduleTransfer(int)
+   -0.023 ms    -2682 insns  jit_tk_w_gxport(interp_cpu*, unsigned int)
+   +0.017 ms     +470 insns  GeomPort::slow(interp_cpu*, unsigned int)
+=== geo plat-walk-long
+plat-walk-long  1184 frames: 16.470 -> 16.596  +0.126 ms
+    {'rest': 0.09, 'jit C': 0.006, 'translated+stubs': 0.03}
+   +0.087 ms    +7640 insns  geom_c_gxqClose
+   -0.052 ms    -7112 insns  Gpu3D::gxqClose()
+   +0.033 ms     -781 insns  jit9_code
+   +0.017 ms       +0 insns  jit_hle_irq_enter
+   +0.014 ms       +0 insns  Dma::writeDmaCnt(int, unsigned int, unsigned int)
+   +0.010 ms      +83 insns  Gpu3D::writeGxFifo32Word(unsigned int)
+   +0.007 ms     +362 insns  Gpu3D::tryDlRef(unsigned int, unsigned int const*, unsigned int)
+   +0.006 ms     +803 insns  jit7_code
+   -0.006 ms       +0 insns  Gpu3D::lazyRun(unsigned int const*, unsigned int const*)
+=== geo nsmb-map
+nsmb-map        299 frames: 74.087 -> 74.320  +0.232 ms
+    {'jit C': -0.033, 'rest': 0.14, 'translated+stubs': 0.126}
+   +0.241 ms   +20099 insns  geom_c_gxqClose
+   -0.128 ms   -23529 insns  Gpu3D::addEntry(Entry) [clone ]
+   +0.121 ms    +1428 insns  jit9_code
+   +0.120 ms    +9920 insns  GeomPort::record(Gpu3D&, unsigned int const*, unsigned int const*)
+   -0.106 ms   -17054 insns  Gpu3D::gxqClose()
+   +0.076 ms    +2359 insns  GeomPort::open(Gpu3D&)
+   -0.063 ms    -7527 insns  jit_tk_w_gxport(interp_cpu*, unsigned int)
+   -0.044 ms       +0 insns  Spu::runSample()
+   -0.044 ms    -7302 insns  stub_io_x
+
+######## The 2D prototype against the untouched program (../2d.md, "Slower, and why")
+=== 2d sm64ds
+sm64ds          299 frames: 38.963 -> 39.371  +0.409 ms
+    {'translated+stubs': 0.004, 'rest': 0.419, 'jit C': -0.015}
+   +1.398 ms  +191583 insns  g2d_bg_3d_copy_565_arm
+   -1.333 ms  -156789 insns  g2d_row565_arm
+   +0.357 ms    +6454 insns  g2d_copy_arm
+   -0.194 ms   -19223 insns  interp_g_write
+   +0.173 ms   +16114 insns  nds_kspan_room
+   -0.098 ms    -9785 insns  Gpu2D::flushDue()
+   +0.091 ms   +11718 insns  blend
+   +0.053 ms    +5490 insns  g2d_fill_arm
+   -0.038 ms    -4334 insns  g2d_d3_again
+=== 2d nmap
+nmap            299 frames: 16.587 -> 17.297  +0.710 ms
+    {'jit C': 0.2, 'rest': 0.348, 'translated+stubs': 0.161}
+   +0.709 ms   +86544 insns  void Memory::write<unsigned int>(bool, unsigned int, unsigned int, bool)
+   -0.475 ms   -45968 insns  interp_g_write
+   -0.119 ms       +0 insns  void Memory::writeFallback<unsigned int>(bool, unsigned int, unsigned int)
+   +0.107 ms       +0 insns  jit9_code
+   +0.102 ms       +0 insns  interp_drive
+   +0.096 ms       +0 insns  jit_tk_r_divrl(interp_cpu*, unsigned int)
+   +0.095 ms       +0 insns  jit_c_fallback
+   +0.078 ms       +0 insns  .divsi3_skip_div0_test
+   +0.053 ms       +0 insns  stub_fallback
+=== 2d minecraftds
+minecraftds     299 frames: 28.991 -> 29.107  +0.116 ms
+    {'translated+stubs': 0.08, 'jit C': 0.001, 'rest': 0.035}
+   +0.059 ms       +0 insns  Gpu3D::gxDrainIfNeed()
+   -0.051 ms       +0 insns  Gpu3D::mtxPopCmd(unsigned int)
+   +0.046 ms       +0 insns  Gpu3D::writeVtx16(unsigned int, unsigned int)
+   +0.042 ms    +7248 insns  g2dVideoWrite(Core*, unsigned int, unsigned int, unsigned int)
+   +0.036 ms      -81 insns  jit9_code
+   -0.036 ms    -7752 insns  Memory::onVideoWrite(bool, unsigned int)
+   -0.035 ms       +0 insns  Gpu3D::writeNormal(unsigned int, unsigned int)
+=== 2d plat-walk-long
+plat-walk-long  1184 frames: 16.470 -> 16.547  +0.077 ms
+    {'rest': 0.073, 'jit C': -0.005, 'translated+stubs': 0.01}
+   -0.060 ms    -7693 insns  interp_g_write
+   +0.050 ms    +6326 insns  nds_kspan_room
+   +0.023 ms    -1272 insns  jit9_code
+   +0.015 ms       +0 insns  jit_hle_irq_enter
+   +0.012 ms       +0 insns  Gpu3D::dlCloseOpen()
+   -0.012 ms     -303 insns  BlkGlue::memo_irq(Core*)
+   +0.012 ms       +0 insns  spu_batch_arm
+=== 2d with turn=1, against the untouched program with turn=1
+sm64ds          299 frames: 40.604 -> 40.971  +0.366 ms
+nmap            299 frames: 16.437 -> 17.144  +0.708 ms
+platinum        299 frames: 23.658 -> 23.711  +0.053 ms
+speedtrap       299 frames: 40.417 -> 17.933  -22.484 ms
+   +1.398 ms  +191583 insns  g2d_bg_3d_copy_565_arm
+   -1.330 ms  -161893 insns  g2d_turn2_arm
+   +0.409 ms   +55649 insns  g2d_turn4_565_arm
+   -0.192 ms   -19223 insns  interp_g_write
+   +0.172 ms   +16114 insns  nds_kspan_room
+   -0.103 ms    -9792 insns  Gpu2D::flushDue()
+   +0.092 ms   +11719 insns  blend
+(the seven functions belong to sm64ds)
+
+######## Stores and 2D together against the stores alone, zeldaph (../2d.md, "Slower, and why")
+zeldaph         299 frames: 94.234 -> 95.321  +1.088 ms
+   -3.176 ms  -715104 insns  g2d_obj_paint
+   +2.891 ms  +554172 insns  bmp_row
+   -2.581 ms  -593018 insns  g2d_bg_ext
+   -2.567 ms  -541440 insns  captureRun(unsigned short*, unsigned int const*, unsigned int)
+   +2.123 ms  +326592 insns  g2d_cap555_arm
+   +1.968 ms   +74628 insns  blend
+   -1.321 ms  -128055 insns  g2d_row565_arm
+   +0.670 ms   +20954 insns  Gpu2D::flushDue()
+   +0.612 ms   +75586 insns  bmp_sprites
+   +0.438 ms   +11770 insns  g2d_batch_565_layer
+   +0.431 ms    +6410 insns  g2d_copy_arm
+   +0.274 ms    +7668 insns  Gpu2D::g2dSync()
+   -0.263 ms   -47074 insns  g2d_obj_scan
+   +0.233 ms    +9568 insns  paint_aff
+   +0.147 ms       +0 insns  g2d_paint_partial
+   +0.134 ms     -672 insns  Gpu::scanline256Full()
+   +0.129 ms    +3156 insns  Gpu2D::lineDue(int, bool)
+   -0.127 ms   -11870 insns  Gpu2D::drawScanline(int)
+   +0.124 ms    +1052 insns  state
+   +0.124 ms    +2870 insns  Gpu2D::flushLines()
+   -0.122 ms    -4593 insns  g2d_fill_arm
+   +0.102 ms    +2583 insns  g2dx_batch
+   -0.097 ms    -2992 insns  jit9_code
+   +0.088 ms    +3349 insns  g2dFlushWrite(Core*, bool, unsigned int)
+   +0.073 ms    +2392 insns  emit
+   +0.066 ms       +0 insns  g2d_bg_3d_over_arm
+   +0.064 ms    +6031 insns  memset
+   +0.064 ms    +2870 insns  blk_vram_guard(Core*)
+   +0.061 ms    +1914 insns  Gpu2D::lateLines(int)
+   +0.057 ms    +2105 insns  g2dFlushAll(Core*, int)
+   +0.057 ms       +0 insns  g2d_seg_paint
+   +0.056 ms    +1052 insns  Gpu2D::lateDirect(int)
+   +0.055 ms    +1064 insns  Gpu::stripBatchDone(int, int, int)
+   +0.047 ms     +957 insns  g2d_pages_ensure
+   +0.045 ms     +765 insns  Gpu::turnKeep(int)
+   +0.043 ms    +1052 insns  std_pal
+   +0.035 ms       +0 insns  stub_run
+   +0.032 ms       +0 insns  Gpu3D::lazyRun(unsigned int const*, unsigned int const*)
+   -0.031 ms       +0 insns  Gpu3D::readClipMtxResult(int)
+   +0.030 ms    -1722 insns  Gpu2D::noteDrawn(int)
+
+######## The sound, DMA and events prototype against the untouched program (../sound-dma-events.md)
+=== snd sm64ds
+sm64ds          299 frames: 38.963 -> 40.186  +1.223 ms
+    {'rest': 1.167, 'translated+stubs': -0.013, 'jit C': 0.069}
+   +1.081 ms  +121474 insns  Spu::windowSample()
+   -0.848 ms  -129969 insns  Spu::runSample()
+   +0.522 ms   +92294 insns  Spu::capRun(unsigned int)
+   +0.185 ms    +8925 insns  Gpu::haltLines()
+   -0.142 ms   -31374 insns  Core::schedule(SchedTask, unsigned int)
+   -0.116 ms   -19244 insns  Gpu::scanline256()
+   +0.110 ms    +4810 insns  Spu::deferEvent()
+   +0.102 ms    +5691 insns  Spu::deferSample()
+   -0.101 ms   -30941 insns  stub_run
+   +0.098 ms    +9948 insns  Spu::deferRun(unsigned int)
+   +0.090 ms    +5224 insns  Spu::captureLocked(int, int) const
+   -0.067 ms   -12911 insns  Gpu::scanline355()
+   +0.052 ms    +1680 insns  Spu::capAhead(unsigned int)
+   +0.047 ms    +1548 insns  BlkGlue::tlb_compute(interp_cpu*, unsigned int)
+   -0.044 ms    -9951 insns  void Memory::write<unsigned int>(bool, unsigned int, unsigned int, bool)
+   -0.044 ms    -8467 insns  void Memory::writeFallback<unsigned int>(bool, unsigned int, unsigned int)
+   +0.043 ms    +2043 insns  Gpu2D::haltEnd(unsigned int, unsigned int, bool, bool) const
+   +0.037 ms    +1540 insns  Spu::deferExit(unsigned int)
+   +0.036 ms     +105 insns  jit7_code
+   -0.036 ms   -10333 insns  Dma::transfer(int)
+   +0.034 ms    +4865 insns  Spu::chanBatch(int, unsigned int, int*)
+   +0.028 ms     +439 insns  jit_g_read
+   +0.025 ms    +1431 insns  Spu::mixSample()
+   +0.023 ms       -8 insns  jit9_code
+   -0.020 ms    -4070 insns  Spu::startWindow()
+   +0.019 ms    +1819 insns  memcmp
+=== snd acww
+acww            299 frames: 66.319 -> 63.883  -2.436 ms
+    {'translated+stubs': -0.495, 'rest': -2.13, 'jit C': 0.189}
+   -1.444 ms  -130457 insns  Spu::runSample()
+   +0.337 ms   +23333 insns  Spu::capRun(unsigned int)
+   +0.309 ms   +13315 insns  Spu::windowSample()
+   -0.291 ms   -12177 insns  Spu::windowSelect(unsigned int, int&, int&)
+   -0.282 ms    -1104 insns  Gpu::scanline256Full()
+   -0.236 ms       +0 insns  Gpu2D::flushDue()
+   -0.222 ms   -43893 insns  stub_run
+   -0.205 ms       +0 insns  g2d_draw_line
+   -0.159 ms     -382 insns  Gpu::stripLine(int, int, unsigned int const*)
+   -0.115 ms    -5594 insns  void Memory::writeFallback<unsigned int>(bool, unsigned int, unsigned int)
+   -0.113 ms   -27166 insns  Core::schedule(SchedTask, unsigned int)
+   +0.111 ms       -1 insns  jit_io_write(Core&, int, unsigned int, int, unsigned int)
+   +0.109 ms    +3532 insns  Spu::deferEvent()
+   +0.102 ms       +0 insns  Memory::palShadowUpdate(unsigned int)
+
+######## The JIT prototypes against the untouched program (../jit.md, J2)
+=== jit minecraftds
+minecraftds     299 frames: 28.991 -> 29.138  +0.148 ms
+    {'jit C': -0.016, 'rest': 0.001, 'translated+stubs': 0.162}
+   +0.171 ms      +38 insns  jit9_code
+   -0.053 ms       +0 insns  Gpu3D::mtxPushCmd()
+   +0.043 ms       +0 insns  Gpu3D::writeMtxPush(unsigned int, unsigned int)
+   -0.036 ms    -2429 insns  jit_c_fallback
+   -0.033 ms       +0 insns  Gpu3D::mtxPopCmd(unsigned int)
+   +0.023 ms       +0 insns  stub_io_x
+   +0.017 ms       +0 insns  Gpu3D::runCommands()
+=== jit plat-walk-long
+plat-walk-long  1184 frames: 16.470 -> 16.540  +0.070 ms
+    {'translated+stubs': 0.035, 'rest': 0.05, 'jit C': -0.016}
+   +0.049 ms    -1217 insns  jit9_code
+   +0.024 ms       +0 insns  jit_hle_irq_enter
+   -0.011 ms       +0 insns  Gpu3D::dlCloseOpen()
+   +0.010 ms       +0 insns  Dma::gxFifoFast(int, int, int, int, int&)
+   +0.009 ms       +0 insns  Dma::writeDmaCnt(int, unsigned int, unsigned int)
+   +0.009 ms       +0 insns  Dma::gxFifoDl(int, unsigned int, unsigned int, int&)
+   +0.007 ms       +0 insns  interp_g_irq_fast
+   +0.006 ms       +0 insns  blk_dl_mark_pages(Core*, unsigned int, unsigned int)
+   -0.006 ms       +0 insns  jit_memo_ok
+
+######## Trained profile (PGO) for the JIT's own C, against the untouched program: a dead end
+platinum        299 frames: 22.117 -> 22.143  +0.026 ms
+    {'rest': 0.016, 'jit C': -0.007, 'translated+stubs': 0.017}
+   +0.052 ms    +3252 insns  jit_emit_block
+   -0.038 ms    -1153 insns  emit_block
+   -0.032 ms    -2483 insns  emit_fields_c
+   +0.025 ms     +929 insns  jit_drv_after_c
+   -0.020 ms    -3354 insns  jit_memo_slice
+   +0.017 ms    +3336 insns  jit_memo_slice_c
+   -0.016 ms     -245 insns  jit_hle_irq_enter
+   +0.015 ms       +0 insns  Gpu3D::clipPolygonSlow(int)::{lambda(bool, int, Vertex*, Vertex*)#1}::operator()
+   -0.013 ms     -501 insns  emit_branch
+mkds            299 frames: 76.554 -> 76.968  +0.414 ms
+    {'translated+stubs': 0.06, 'rest': 0.303, 'jit C': 0.052}
+   +0.082 ms       +0 insns  Gpu3D::clipPolygonSlow(int)::{lambda(bool, int, Vertex*, Vertex*)#1}::operator()
+   +0.061 ms       +0 insns  r3df_kspan_poly_ref
+   +0.057 ms    +5059 insns  jit9_code
+   +0.055 ms    +1784 insns  jit_drv_after_c
+   +0.041 ms       +0 insns  r3df_w3_lines_arm
+   -0.039 ms    -5059 insns  jit7_code
+   +0.039 ms       +0 insns  r3df_kspan_poly_arm
+   -0.037 ms    -1265 insns  jit_resume_peek
+   +0.026 ms       +0 insns  geom_poly
+mkds-boot       698 frames: 16.751 -> 17.095  +0.344 ms
+    {'rest': 0.112, 'jit C': 0.196, 'translated+stubs': 0.035}
+   +0.580 ms   +97438 insns  jit_sys
+   -0.579 ms   -92319 insns  jit_c_fallback
+   +0.223 ms   +25740 insns  jit_sys_handles
+   +0.060 ms    +4033 insns  jit_emit_block
+   +0.055 ms       +0 insns  HleBios::execute(unsigned char, unsigned int**)
+   +0.039 ms       +0 insns  jit7_code
+   -0.038 ms    -3051 insns  emit_fields_c
+   +0.036 ms    +2293 insns  jit_drv_after_c
+   -0.036 ms    -1120 insns  emit_block
+sram: hot stretch on: 64 KB from 00009000, 1 MB (level 2); arena on: 76 KB from 015c5000, 4 MB (level 2)
+sram: hot stretch on: 64 KB from 00009000, 1 MB (level 2); arena was on (76 KB from 015c5000, level 2), put back, unchanged

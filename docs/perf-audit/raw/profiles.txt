@@ -1,0 +1,1230 @@
+What every function costs in each bench scene today: the 45 dearest functions, base ccf98d0 (main + PR #54), LAYOUT_SEED=0, whole bench windows.
+ARM926 model at 396 MHz with tools/calib/measured_timings.txt. Only the timed window is counted (not the program's end, see T4 in ../bugs.md).
+Settings: shown=top, turn=0, render=1, sndhle=3, r3d=fast, sram=2.
+
+Columns: ms a frame | share of the frame | ms in a heavy frame | ms in a light frame | host instructions a frame | cycles an instruction | function
+A heavy frame costs more than 12 ms (fsplit=4750000 cycles). A high number of cycles an instruction means waiting for memory.
+The label nds_kspan_room is really the function jit_g_write (T4). memcpy and memset are the C library's (2.7).
+
+
+== platinum: 299 frames (123 heavy 40.64 ms, 176 light 9.17 ms), 22.117 ms avg, 3116871 insns
+   2.797  12.6%    6.695    0.072     519390   2.13  r3df_palette_band_arm
+   2.035   9.2%    3.995    0.666     201276   4.00  jit9_code
+   0.666   3.0%    0.670    0.663     184232   1.43  spu_batch_arm
+   0.657   3.0%    1.596    0.000      89796   2.90  encode_span
+   0.541   2.4%    1.294    0.015     124554   1.72  r3df_pal_pack_lcd_flat_arm
+   0.481   2.2%    0.125    0.729      78108   2.44  geom_replay_hot
+   0.450   2.0%    1.078    0.011      70044   2.54  r3df_scan_frame
+   0.369   1.7%    0.880    0.013      62363   2.35  r3df_pal_edge_lcd_arm
+   0.353   1.6%    0.528    0.231      48927   2.86  memcpy
+   0.349   1.6%    0.690    0.110      28822   4.79  interp_g_irq_fast
+   0.317   1.4%    0.757    0.010      72675   1.73  r3df_side_rows_arm
+   0.317   1.4%    0.598    0.120      50654   2.48  stub_run
+   0.314   1.4%    0.631    0.091      34899   3.56  Gpu3D::lazyRun(unsigned int const*, unsigned int const*)
+   0.308   1.4%    0.616    0.093      43740   2.79  stub_ind_arm_f0
+   0.304   1.4%    0.586    0.108      31547   3.82  stub9_ld32_4
+   0.298   1.3%    0.720    0.003      56509   2.09  r3df_pal_tquad_arm
+   0.293   1.3%    0.193    0.362      17007   6.82  BlkGlue::memo_irq(Core*)
+   0.262   1.2%    0.627    0.006      39882   2.60  r3df_scan_shapes.constprop.0
+   0.242   1.1%    0.455    0.093      13721   6.98  Gpu::scanline256()
+   0.237   1.1%    0.565    0.009      60266   1.56  r3df_pal_q
+   0.234   1.1%    0.048    0.363      35947   2.57  geom_poly
+   0.216   1.0%    0.418    0.074      14882   5.74  stub_ind_walk
+   0.208   0.9%    0.503    0.002      32989   2.50  r3df_pal_tgen_arm
+   0.197   0.9%    0.013    0.325      34887   2.23  Gpu3D::processVertices()
+   0.193   0.9%    0.000    0.328      30058   2.55  live35::admit(live35::View&, unsigned char const*, unsigned int const*, unsigned short const*, unsigned int co
+   0.186   0.8%    0.445    0.006      45965   1.61  r3df_side_merge_arm
+   0.150   0.7%    0.361    0.002      32245   1.84  r3df_pal_uniform_arm
+   0.148   0.7%    0.288    0.050      18472   3.17  stub_hit
+   0.147   0.7%    0.287    0.050      24061   2.43  stub9_ld32_5
+   0.141   0.6%    0.339    0.003      22650   2.47  r3df_scan_curve_arm
+   0.140   0.6%    0.225    0.080      11588   4.79  interp_drive
+   0.139   0.6%    0.338    0.000      27165   2.02  evalTrans.constprop.0
+   0.138   0.6%    0.330    0.003      11983   4.56  r3df_pal_frame.constprop.0
+   0.130   0.6%    0.000    0.222      17678   2.92  geom_replay_quads_arm
+   0.130   0.6%    0.238    0.055      11551   4.47  jit7_code
+   0.130   0.6%    0.000    0.220      14446   3.56  Gpu3D::replayDlRef(unsigned int, int, unsigned char const*, unsigned char const*, unsigned int const*)
+   0.121   0.5%    0.290    0.002      18798   2.54  r3df_pal_general
+   0.118   0.5%    0.225    0.043      16146   2.89  jit_hle_irq_enter
+   0.116   0.5%    0.279    0.002      26800   1.71  paint
+   0.108   0.5%    0.040    0.155      13919   3.07  memcmp
+   0.105   0.5%    0.213    0.030      12229   3.40  Gpu3D::tryDlRef(unsigned int, unsigned int const*, unsigned int)
+   0.104   0.5%    0.200    0.038      16828   2.46  stub_ind_thumb_f
+   0.104   0.5%    0.203    0.035      22568   1.83  stub9_blkr
+   0.104   0.5%    0.200    0.037      16083   2.56  stub_hleret
+   0.103   0.5%    0.010    0.168      24656   1.65  Gpu3D::clipPolygon(Vertex*, Vertex*, unsigned char*)
+
+== plat-walk-long: 1184 frames (179 heavy 40.97 ms, 1005 light 12.11 ms), 16.470 ms avg, 2149314 insns
+   2.068  12.6%    4.149    1.698     206932   3.96  jit9_code
+   0.994   6.0%    6.576    0.000     178006   2.21  r3df_palette_band_arm
+   0.583   3.5%    0.634    0.574     159614   1.45  spu_batch_arm
+   0.355   2.2%    0.717    0.290      29479   4.77  interp_g_irq_fast
+   0.341   2.1%    0.695    0.278      37738   3.57  Gpu3D::lazyRun(unsigned int const*, unsigned int const*)
+   0.330   2.0%    2.181    0.000      49786   2.62  encode_span
+   0.328   2.0%    0.525    0.293      48695   2.67  v35_fetch
+   0.328   2.0%    0.634    0.273      52699   2.46  stub_run
+   0.322   2.0%    0.647    0.263      45708   2.79  stub_ind_arm_f0
+   0.299   1.8%    0.591    0.247      31464   3.77  stub9_ld32_4
+   0.290   1.8%    0.187    0.308      16980   6.76  BlkGlue::memo_irq(Core*)
+   0.277   1.7%    0.040    0.319       5124  21.39  copy16
+   0.274   1.7%    0.567    0.222      31759   3.42  memcpy
+   0.274   1.7%    0.012    0.320      42811   2.53  geom_replay_hot
+   0.247   1.5%    0.478    0.206      14124   6.93  Gpu::scanline256()
+   0.225   1.4%    0.043    0.257      47901   1.86  r3df_lcd_tokens_flat_arm
+   0.222   1.4%    0.070    0.249      25915   3.40  memcmp
+   0.196   1.2%    0.392    0.162      13600   5.72  stub_ind_walk
+   0.193   1.2%    1.279    0.000      44155   1.73  r3df_pal_pack_lcd_flat_arm
+   0.186   1.1%    0.283    0.169      42422   1.74  paint
+   0.170   1.0%    1.122    0.000      26511   2.53  r3df_scan_frame
+   0.151   0.9%    0.301    0.124      18784   3.18  stub_hit
+   0.150   0.9%    0.296    0.124      24332   2.44  stub9_ld32_5
+   0.147   0.9%    0.970    0.000      24885   2.33  r3df_pal_edge_lcd_arm
+   0.138   0.8%    0.015    0.160      20602   2.65  geom_poly
+   0.137   0.8%    0.905    0.000      31651   1.72  r3df_side_rows_arm
+   0.132   0.8%    0.212    0.118      10973   4.76  interp_drive
+   0.132   0.8%    0.240    0.112      11787   4.42  jit7_code
+   0.125   0.8%    0.245    0.104      17172   2.89  jit_hle_irq_enter
+   0.124   0.8%    0.046    0.138      23864   2.05  ovl_quad.constprop.0
+   0.114   0.7%    0.014    0.132      20317   2.23  Gpu3D::processVertices()
+   0.112   0.7%    0.233    0.091      13017   3.41  Gpu3D::tryDlRef(unsigned int, unsigned int const*, unsigned int)
+   0.110   0.7%    0.218    0.091      17106   2.56  stub_hleret
+   0.106   0.6%    0.289    0.074      12126   3.48  jit_c_mem
+   0.106   0.6%    0.210    0.088      23066   1.83  stub9_blkr
+   0.103   0.6%    0.645    0.006      14781   2.76  r3df_scan_shapes.constprop.0
+   0.103   0.6%    0.103    0.103       3794  10.74  fe_vblank
+   0.099   0.6%    0.654    0.000      24916   1.57  r3df_pal_q
+   0.098   0.6%    0.195    0.081      15756   2.46  stub_ind_thumb_f
+   0.097   0.6%    0.179    0.083      17244   2.23  Core::schedule(SchedTask, unsigned int)
+   0.094   0.6%    0.184    0.078      22577   1.65  stub9_blkw
+   0.090   0.5%    0.000    0.107      15530   2.31  Gpu3D::replay(int, int)::{lambda(unsigned int, unsigned int const*, unsigned int)#1}::operator()(unsigned int,
+   0.089   0.5%    0.168    0.075       8230   4.30  Gpu::scanline355()
+   0.085   0.5%    0.561    0.000      15793   2.13  r3df_pal_tquad_arm
+   0.080   0.5%    0.528    0.000      19807   1.60  r3df_side_merge_arm
+
+== plat-door: 499 frames (85 heavy 38.33 ms, 414 light 8.66 ms), 13.716 ms avg, 1829695 insns
+   1.742  12.7%    3.537    1.373     176566   3.91  jit9_code
+   1.450  10.6%    8.421    0.019     273114   2.10  r3df_palette_band_arm
+   0.512   3.7%    0.510    0.513     138202   1.47  spu_batch_arm
+   0.444   3.2%    1.685    0.189      80052   2.19  geom_replay_hot
+   0.307   2.2%    0.631    0.241      25934   4.69  interp_g_irq_fast
+   0.298   2.2%    0.204    0.317      17408   6.78  BlkGlue::memo_irq(Core*)
+   0.284   2.1%    0.539    0.231      46184   2.43  stub_run
+   0.270   2.0%    0.542    0.214      28090   3.80  stub9_ld32_4
+   0.267   1.9%    0.541    0.211      29334   3.61  Gpu3D::lazyRun(unsigned int const*, unsigned int const*)
+   0.262   1.9%    0.544    0.204      38837   2.67  stub_ind_arm_f0
+   0.246   1.8%    0.577    0.178      29810   3.26  memcpy
+   0.228   1.7%    1.323    0.003      51811   1.74  r3df_pal_pack_lcd_flat_arm
+   0.209   1.5%    0.403    0.169      12214   6.77  Gpu::scanline256()
+   0.192   1.4%    0.398    0.150      13476   5.65  stub_ind_walk
+   0.175   1.3%    1.018    0.002      27596   2.52  r3df_scan_frame
+   0.175   1.3%    0.612    0.085      33982   2.04  geom_poly
+   0.153   1.1%    0.057    0.172      17187   3.52  memcmp
+   0.144   1.1%    0.839    0.001      23742   2.40  r3df_pal_edge_lcd_arm
+   0.141   1.0%    0.232    0.123      11907   4.70  interp_drive
+   0.132   1.0%    0.261    0.105      22248   2.34  stub9_ld32_5
+   0.129   0.9%    0.258    0.103      16526   3.09  stub_hit
+   0.121   0.9%    0.218    0.101      11851   4.04  jit7_code
+   0.109   0.8%    0.205    0.090      14752   2.93  jit_hle_irq_enter
+   0.103   0.7%    0.103    0.103       3797  10.73  fe_vblank
+   0.102   0.7%    0.591    0.001      16743   2.41  r3df_scan_shapes.constprop.0
+   0.096   0.7%    0.182    0.079      14691   2.60  stub_hleret
+   0.095   0.7%    0.191    0.075      11172   3.37  Gpu3D::tryDlRef(unsigned int, unsigned int const*, unsigned int)
+   0.093   0.7%    0.537    0.002      17162   2.14  r3df_pal_tquad_arm
+   0.091   0.7%    0.185    0.072      15030   2.41  stub_ind_thumb_f
+   0.090   0.7%    0.179    0.072      19977   1.79  stub9_blkr
+   0.089   0.6%    0.519    0.001      22766   1.55  r3df_pal_q
+   0.089   0.6%    0.175    0.071      15365   2.28  Gpu3D::processVertices()
+   0.086   0.6%    0.155    0.072      15432   2.20  Core::schedule(SchedTask, unsigned int)
+   0.083   0.6%    0.484    0.001      18774   1.76  r3df_side_rows_arm
+   0.081   0.6%    0.161    0.065      19635   1.64  stub9_blkw
+   0.076   0.6%    0.439    0.001      12464   2.40  r3df_scan_curve_arm
+   0.075   0.5%    0.139    0.062       7376   4.02  Gpu::scanline355()
+   0.072   0.5%    0.053    0.076       3578   7.95  Gpu::rangeIdleLines(unsigned int, unsigned int, unsigned int&, unsigned int const*, unsigned int)
+   0.070   0.5%    0.141    0.055       6647   4.16  Gpu3D::gxqClose()
+   0.068   0.5%    0.071    0.067      13031   2.07  Spu::outputRun(int const*, unsigned int)
+   0.062   0.5%    0.125    0.050       1711  14.45  Gpu3D::dlCloseOpen()
+   0.061   0.4%    0.100    0.053      10059   2.39  memo_access
+   0.061   0.4%    0.103    0.052      15517   1.55  BlkGlue::memo_build(interp_cpu*, MemoRec&)
+   0.060   0.4%    0.000    0.072       9721   2.43  Gpu3D::replay(int, int)::{lambda(unsigned int, unsigned int const*, unsigned int)#1}::operator()(unsigned int,
+   0.056   0.4%    0.112    0.045       5553   4.02  stub9_ld32_6
+
+== plat-bag: 299 frames (5 heavy 60.02 ms, 294 light 7.18 ms), 8.068 ms avg, 1179610 insns
+   1.078  13.4%    8.079    0.959     117962   3.62  jit9_code
+   0.780   9.7%    2.190    0.756     165060   1.87  g2d_strip4f_565_arm
+   0.710   8.8%    0.816    0.708     198794   1.41  spu_batch_arm
+   0.422   5.2%    1.185    0.409     113778   1.47  g2d_f_obj_draw_slow_565
+   0.231   2.9%    1.619    0.208      26890   3.40  stub_ind_arm_f0
+   0.212   2.6%    0.466    0.208      30813   2.73  Gpu::scanline256()
+   0.180   2.2%    1.620    0.156      36590   1.95  CartridgeNds::readRomDataIn(bool)
+   0.172   2.1%    1.575    0.148      17610   3.87  jit_c_mem
+   0.168   2.1%    0.476    0.163      34232   1.94  stub_run
+   0.156   1.9%    0.255    0.154      25557   2.42  Gpu::scanline355()
+   0.150   1.9%    1.226    0.132      22988   2.59  stub9_ld32_4
+   0.133   1.6%    0.186    0.132      27803   1.89  Core::schedule(SchedTask, unsigned int)
+   0.127   1.6%    0.357    0.123       4560  10.99  g2d_copy_arm
+   0.103   1.3%    0.103    0.103       3780  10.83  fe_vblank
+   0.081   1.0%    0.472    0.074      11118   2.89  void Memory::write<unsigned int>(bool, unsigned int, unsigned int, bool)
+   0.080   1.0%    0.333    0.075      12787   2.46  Dma::transfer(int)
+   0.077   0.9%    0.052    0.077       4857   6.24  jit7_code
+   0.069   0.9%    0.465    0.062       8350   3.28  stub_hit
+   0.065   0.8%    0.560    0.057       8599   3.00  interp_g_write
+   0.061   0.8%    0.073    0.061      13094   1.85  Spu::outputRun(int const*, unsigned int)
+   0.061   0.8%    0.466    0.054      10985   2.19  stub9_st32_4
+   0.059   0.7%    0.507    0.051      14682   1.59  stub_io_x
+   0.058   0.7%    0.420    0.052       3706   6.17  memcpy
+   0.057   0.7%    0.364    0.052       6526   3.48  stub9_ld32_5
+   0.054   0.7%    2.341    0.015       4247   5.01  jit_emit_block
+   0.053   0.7%    0.140    0.051      10303   2.03  g2d_f_obj_paint_565
+   0.050   0.6%    0.455    0.044       4804   4.16  Dldi::patchRom(unsigned char*, unsigned int, unsigned int)
+   0.048   0.6%    0.433    0.041       5545   3.42  nds_kspan_room
+   0.048   0.6%    0.454    0.041       2412   7.83  jit_g_read
+   0.047   0.6%    0.389    0.041      11156   1.68  stub_io
+   0.042   0.5%    1.771    0.012       2639   6.27  interp_find_slow
+   0.041   0.5%    0.112    0.040       6424   2.53  g2d_batch_565_layer
+   0.040   0.5%    0.108    0.039       6681   2.36  Gpu2D::skipScanlineOut(int)
+   0.039   0.5%    0.166    0.036       6961   2.20  Memory::onVideoWrite(bool, unsigned int)
+   0.037   0.5%    0.233    0.034       8670   1.69  stub9_blkw
+   0.037   0.5%    0.104    0.036       3880   3.76  g2d_fill_arm
+   0.037   0.5%    0.102    0.036       7662   1.90  g2d_f_paint_text_strip
+   0.036   0.4%    1.583    0.009       2986   4.74  interp_decode_raw
+   0.035   0.4%    0.046    0.035       5042   2.77  SndDrv::exChannelMain(bool)
+   0.034   0.4%    1.485    0.010       2670   5.08  interp_decode_arm
+   0.033   0.4%    0.197    0.031       7797   1.70  stub9_blkr
+   0.033   0.4%    0.608    0.023       4919   2.63  memset
+   0.031   0.4%    0.286    0.026       2031   5.96  void Memory::ioWrite9<unsigned char>(unsigned int, unsigned char)
+   0.030   0.4%    0.186    0.027       3220   3.65  stub9_ld32_6
+   0.029   0.4%    1.238    0.009       1011  11.42  jit_compile
+
+== platinum-boot: 1198 frames (253 heavy 45.06 ms, 945 light 4.39 ms), 12.978 ms avg, 2335040 insns
+   2.629  20.3%   12.450    0.000     641390   1.62  g2d_layered
+   0.949   7.3%    0.750    1.003     276276   1.36  spu_batch_arm
+   0.735   5.7%    3.426    0.014     127280   2.29  jit_c_mem
+   0.624   4.8%    1.882    0.288      78813   3.14  jit9_code
+   0.467   3.6%    0.390    0.487      89754   2.06  Spu::runSample()
+   0.356   2.7%    1.666    0.005      61105   2.31  jit_g_read
+   0.342   2.6%    0.283    0.358      68904   1.97  spu_mix_channels_arm
+   0.339   2.6%    1.456    0.040      47197   2.84  g2d_row565_arm
+   0.312   2.4%    0.554    0.247      65612   1.88  stub_run
+   0.268   2.1%    0.283    0.264      58405   1.82  Core::schedule(SchedTask, unsigned int)
+   0.259   2.0%    1.052    0.046      23979   4.27  jit7_code
+   0.249   1.9%    1.172    0.001      57422   1.71  g2d_run4f_arm
+   0.231   1.8%    1.094    0.000      42651   2.15  unsigned short Memory::ioRead7<unsigned short>(unsigned int)
+   0.226   1.7%    0.304    0.205      30224   2.96  Gpu::scanline256()
+   0.209   1.6%    0.988    0.000      46037   1.80  jit_io7_read(Core&, unsigned int, int, unsigned int*)
+   0.187   1.4%    0.866    0.005      31165   2.37  jit_step
+   0.152   1.2%    0.689    0.008      25633   2.34  interp_g_write
+   0.147   1.1%    0.176    0.139      25549   2.27  Gpu::scanline355()
+   0.133   1.0%    0.563    0.018       9085   5.79  g2d_fill_arm
+   0.126   1.0%    0.597    0.000      12259   4.08  unsigned short Memory::readFallback<unsigned short>(bool, unsigned int)
+   0.123   1.0%    0.115    0.126      26010   1.88  Spu::windowOthers(unsigned int, int&, int&)
+   0.116   0.9%    0.533    0.004      21495   2.14  jit_block_at
+   0.111   0.9%    0.323    0.054      16475   2.66  stub_ind_arm_f0
+   0.106   0.8%    0.484    0.004      15315   2.73  nds_kspan_room
+   0.100   0.8%    0.427    0.012      23130   1.71  CartridgeNds::readRomDataIn(bool)
+   0.089   0.7%    0.355    0.018      23826   1.48  g2d_bright
+   0.089   0.7%    0.420    0.000      17018   2.07  void Memory::ioWrite7<unsigned short>(unsigned int, unsigned short)
+   0.088   0.7%    0.392    0.007      15078   2.31  g2d_draw_line
+   0.087   0.7%    0.410    0.000      16585   2.07  jit_io7_write(Core&, unsigned int, int, unsigned int)
+   0.081   0.6%    0.372    0.003      11079   2.88  jit_step_post
+   0.078   0.6%    0.237    0.035       9432   3.26  stub_hit
+   0.074   0.6%    0.337    0.004       9120   3.21  stub7_ld32
+   0.072   0.6%    0.283    0.015      10800   2.63  Gpu2D::skipFramebuffer(int, unsigned int)
+   0.067   0.5%    0.314    0.001      14024   1.90  stub_mem_slow
+   0.058   0.4%    0.237    0.010       4383   5.23  jit_emit_block
+   0.052   0.4%    0.158    0.023       4229   4.84  Gpu2D::flushDue()
+   0.052   0.4%    0.226    0.005       7477   2.74  stub_ind_arm_f
+   0.051   0.4%    0.241    0.000       7226   2.78  CartridgeNds::writeAuxSpiData(bool, unsigned char)
+   0.051   0.4%    0.240    0.000      10936   1.84  jit_heat_visit_c
+   0.047   0.4%    0.097    0.033       3146   5.90  memcpy
+   0.046   0.4%    0.213    0.001       7598   2.38  stub7_ld16
+   0.045   0.3%    0.183    0.008       2737   6.54  interp_find_slow
+   0.044   0.3%    0.196    0.003       4330   3.98  jit_io_write(Core&, int, unsigned int, int, unsigned int)
+   0.042   0.3%    0.195    0.001       5733   2.90  interp_jit_find
+   0.037   0.3%    0.175    0.000       6647   2.22  g2d_bg_text
+
+== nsmb: 299 frames (1 heavy 52.16 ms, 298 light 22.20 ms), 22.303 ms avg, 2970981 insns
+   3.062  13.7%    3.368    3.061     283241   4.28  jit9_code
+   1.003   4.5%    0.988    1.003     186830   2.13  g2d_strip8f_565_arm
+   0.983   4.4%    1.104    0.983     249961   1.56  spu_batch_arm
+   0.926   4.2%    0.914    0.926     171744   2.14  g2d_strip8basef_565_arm
+   0.838   3.8%    0.854    0.837     183312   1.81  r3df_small_lines_arm
+   0.817   3.7%    0.859    0.817     130780   2.47  Spu::runSample()
+   0.747   3.4%    0.750    0.747     141784   2.09  Gpu3D::directFast(unsigned int const*, unsigned int const*, unsigned int, bool&)
+   0.639   2.9%    0.757    0.638      62148   4.07  stub_ind_arm_f0
+   0.550   2.5%    0.586    0.550      95381   2.28  stub_run
+   0.474   2.1%    0.459    0.475      12864  14.61  g2d_copy_arm
+   0.427   1.9%    0.438    0.427      69220   2.44  geom_poly
+   0.413   1.9%    0.443    0.413      45342   3.61  Gpu::scanline256()
+   0.327   1.5%    0.332    0.327      70003   1.85  Core::schedule(SchedTask, unsigned int)
+   0.295   1.3%    0.298    0.295      37538   3.11  r3df_setup_loop_arm
+   0.291   1.3%    0.262    0.291      18745   6.14  g2d_bg_3d_over_565_arm
+   0.275   1.2%    0.320    0.275      29432   3.70  stub9_ld32_4
+   0.271   1.2%    0.265    0.271      47664   2.25  stub9_lds16
+   0.271   1.2%    0.283    0.271      45409   2.36  Dma::transfer(int)
+   0.271   1.2%    0.245    0.271      23181   4.63  g2d_batch_565_layer
+   0.240   1.1%    0.251    0.240      27889   3.41  stub_hit
+   0.223   1.0%    0.213    0.224      31126   2.84  jit7_code
+   0.222   1.0%    0.211    0.222      27246   3.22  r3df_l_few
+   0.211   0.9%    0.209    0.211      13677   6.12  Spu::windowSelect(unsigned int, int&, int&)
+   0.208   0.9%    0.207    0.208      32953   2.49  geom_matmul_arm
+   0.193   0.9%    0.201    0.193      25556   2.99  Gpu::scanline355()
+   0.183   0.8%    0.190    0.183      33393   2.17  Gpu3D::processVertices()
+   0.176   0.8%    0.175    0.176      35046   1.98  stub9_st16
+   0.172   0.8%    0.173    0.172      16061   4.25  r3df_kspan_poly_arm
+   0.172   0.8%    0.179    0.172      20530   3.31  r3df_frame
+   0.168   0.8%    0.164    0.168       7917   8.38  Gpu3D::mtxRestoreCmd(unsigned int)
+   0.149   0.7%    0.315    0.148       8634   6.81  stub_ind_walk
+   0.148   0.7%    0.182    0.148      33451   1.75  stub9_blkw
+   0.147   0.7%    0.142    0.147      14883   3.91  jit_c_mem
+   0.141   0.6%    0.175    0.141      13226   4.21  stub9_ld32_5
+   0.134   0.6%    0.175    0.134      13205   4.01  stub9_ld32_6
+   0.130   0.6%    0.145    0.130      29099   1.77  stub9_blkr
+   0.126   0.6%    0.130    0.126      12677   3.93  jit_tpl_gxsend_arm
+   0.117   0.5%    0.117    0.117      20243   2.29  void Memory::writeFallback<unsigned int>(bool, unsigned int, unsigned int)
+   0.114   0.5%    0.122    0.114       9186   4.93  void Memory::ioWrite9<unsigned short>(unsigned int, unsigned short)
+   0.111   0.5%    0.113    0.111      12149   3.63  Gpu3D::runCommands()
+   0.092   0.4%    0.093    0.092      17226   2.11  r3df_small_poly_fast
+   0.089   0.4%    0.089    0.089      19968   1.77  void Memory::write<unsigned int>(bool, unsigned int, unsigned int, bool)
+   0.085   0.4%    0.109    0.085      11791   2.85  stub9_ld32_7
+   0.084   0.4%    0.075    0.084      15381   2.17  g2d_f_obj_paint_565
+   0.080   0.4%    0.071    0.080        930  34.25  g2d_touch_lines_arm
+
+== nsmb-map: 299 frames (299 heavy 74.09 ms, 0 light 0.00 ms), 74.087 ms avg, 11375752 insns
+   5.939   8.0%    5.939    0.000     661332   3.56  jit9_code
+   5.879   7.9%    5.879    0.000    1213353   1.92  r3df_spw0_loops
+   5.708   7.7%    5.708    0.000    1284057   1.76  r3df_w3_lines_arm
+   2.451   3.3%    2.451    0.000     503694   1.93  r3df_s_transnd_8w
+   2.394   3.2%    2.394    0.000     403976   2.35  r3df_w3_poly_arm
+   2.328   3.1%    2.328    0.000     403440   2.28  geom_replay_hot
+   2.130   2.9%    2.130    0.000     582946   1.45  r3df_spwc_white16_arm
+   2.024   2.7%    2.024    0.000     114569   7.00  r3df_p1_trim_arm
+   1.972   2.7%    1.972    0.000     319308   2.45  r3df_p2b_trans_arm
+   1.638   2.2%    1.638    0.000     292080   2.22  g2d_bg_3d_over_565_arm
+   1.586   2.1%    1.586    0.000     199193   3.15  g2d_row565_arm
+   1.316   1.8%    1.316    0.000     245584   2.12  geom_poly
+   1.189   1.6%    1.189    0.000     217241   2.17  r3df_p1_w8_arm
+   1.180   1.6%    1.180    0.000     153836   3.04  stub_ind_arm_f0
+   1.119   1.5%    1.119    0.000     130797   3.39  Spu::runSample()
+   1.096   1.5%    1.096    0.000     144251   3.01  Gpu3D::lazyRun(unsigned int const*, unsigned int const*)
+   1.065   1.4%    1.065    0.000      86775   4.86  r3df_fill_words_arm
+   1.029   1.4%    1.029    0.000     152003   2.68  jit_c_mem
+   0.975   1.3%    0.975    0.000     128636   3.00  stub9_ld32_4
+   0.934   1.3%    0.934    0.000     151592   2.44  stub_run
+   0.858   1.2%    0.858    0.000     197189   1.72  r3df_p2b_gour_arm
+   0.781   1.1%    0.781    0.000     137191   2.26  r3df_p2a_o8f_arm
+   0.752   1.0%    0.752    0.000     133803   2.23  r3df_spw1_loops
+   0.743   1.0%    0.743    0.000      90155   3.26  r3df_setup_loop_arm
+   0.706   1.0%    0.706    0.000     107596   2.60  interp_g_write
+   0.644   0.9%    0.644    0.000      41136   6.20  Gpu::scanline256()
+   0.619   0.8%    0.619    0.000      67660   3.62  r3df_frame
+   0.612   0.8%    0.612    0.000      46335   5.23  r3df_kspan_poly_arm
+   0.604   0.8%    0.604    0.000     119189   2.01  r3df_mod_lut_arm
+   0.554   0.7%    0.554    0.000      91465   2.40  r3df_p2a_t8f_arm
+   0.537   0.7%    0.537    0.000      32771   6.48  r3df_cov_arm
+   0.525   0.7%    0.525    0.000     119336   1.74  spu_batch_arm
+   0.511   0.7%    0.511    0.000      99747   2.03  Gpu3D::processVertices()
+   0.497   0.7%    0.497    0.000      57557   3.42  jit7_code
+   0.473   0.6%    0.473    0.000      55247   3.39  stub_hit
+   0.463   0.6%    0.463    0.000      43879   4.18  Gpu3D::replayDlRef(unsigned int, int, unsigned char const*, unsigned char const*, unsigned int const*)
+   0.435   0.6%    0.435    0.000      65994   2.61  Gpu3D::dlSkipCmds(unsigned char const*, unsigned char const*, unsigned int const*)
+   0.425   0.6%    0.425    0.000      90626   1.86  stub9_blkr
+   0.408   0.6%    0.408    0.000      96896   1.67  stub9_blkw
+   0.370   0.5%    0.370    0.000      42110   3.48  stub9_ld32_6
+   0.357   0.5%    0.357    0.000      65406   2.16  Core::schedule(SchedTask, unsigned int)
+   0.330   0.4%    0.330    0.000      49672   2.63  stub9_ld32_5
+   0.330   0.4%    0.330    0.000      58960   2.21  r3df_small_lines_arm
+   0.321   0.4%    0.321    0.000       5360  23.71  g2d_copy_arm
+   0.319   0.4%    0.319    0.000      50737   2.49  geom_matmul_arm
+
+== nsmb-intro: 299 frames (299 heavy 76.92 ms, 0 light 0.00 ms), 76.924 ms avg, 11495822 insns
+   6.246   8.1%    6.246    0.000    1182789   2.09  geom_replay_hot
+   6.189   8.0%    6.189    0.000    1361299   1.80  r3df_small_lines_arm
+   5.710   7.4%    5.710    0.000     653686   3.46  jit9_code
+   4.077   5.3%    4.077    0.000     598758   2.70  Gpu3D::lazyRun(unsigned int const*, unsigned int const*)
+   3.464   4.5%    3.464    0.000     631114   2.17  geom_poly
+   2.083   2.7%    2.083    0.000     276355   2.98  r3df_setup_loop_arm
+   1.733   2.3%    1.733    0.000     149949   4.58  g2d_bg_3d_over_565_arm
+   1.520   2.0%    1.520    0.000     260191   2.31  g2d_strip8f_565_arm
+   1.459   1.9%    1.459    0.000     247320   2.34  g2d_strip8basef_565_arm
+   1.458   1.9%    1.458    0.000     400001   1.44  spu_batch_arm
+   1.446   1.9%    1.446    0.000     233601   2.45  geom_matmul_arm
+   1.312   1.7%    1.312    0.000     127496   4.08  r3df_kspan_poly_arm
+   1.249   1.6%    1.249    0.000     157747   3.14  r3df_l_few
+   1.162   1.5%    1.162    0.000     198664   2.32  r3df_p2b_trans_arm
+   1.139   1.5%    1.139    0.000     242848   1.86  Gpu3D::processVertices()
+   1.136   1.5%    1.136    0.000     184439   2.44  stub_run
+   1.136   1.5%    1.136    0.000     142107   3.16  stub_ind_arm_f0
+   1.096   1.4%    1.096    0.000     130743   3.32  Spu::runSample()
+   1.072   1.4%    1.072    0.000     141697   3.00  jit_c_mem
+   1.026   1.3%    1.026    0.000     167333   2.43  r3df_p2a_t8f_arm
+   0.989   1.3%    0.989    0.000      53621   7.31  Gpu3D::mtxRestoreCmd(unsigned int)
+   0.966   1.3%    0.966    0.000     127224   3.01  r3df_frame
+   0.885   1.2%    0.885    0.000     198916   1.76  r3df_mod_lut_arm
+   0.846   1.1%    0.846    0.000      91316   3.67  Gpu3D::skipCommand(unsigned int, unsigned int, unsigned int)
+   0.711   0.9%    0.711    0.000      98924   2.84  r3df_p1_l_arm
+   0.689   0.9%    0.689    0.000     107636   2.54  interp_g_write
+   0.684   0.9%    0.684    0.000      45589   5.94  Gpu::scanline256()
+   0.636   0.8%    0.636    0.000      82689   3.05  stub9_ld32_4
+   0.635   0.8%    0.635    0.000     123498   2.04  r3df_small_poly_fast
+   0.627   0.8%    0.627    0.000      63676   3.90  Gpu3D::readClipMtxResult(int)
+   0.566   0.7%    0.566    0.000      82551   2.71  g2d_batch_565_layer
+   0.537   0.7%    0.537    0.000      12864  16.54  g2d_copy_arm
+   0.509   0.7%    0.509    0.000     114891   1.76  r3df_k_trans_8l_f
+   0.463   0.6%    0.463    0.000      67207   2.73  Dma::transfer(int)
+   0.452   0.6%    0.452    0.000      34822   5.14  Gpu3D::skipRun(unsigned int const*, unsigned int)
+   0.442   0.6%    0.442    0.000      48956   3.57  stub_hit
+   0.438   0.6%    0.438    0.000      47379   3.66  jit7_code
+   0.422   0.5%    0.422    0.000      78692   2.12  Gpu3D::mtxScaleCmd(unsigned int const*)
+   0.409   0.5%    0.409    0.000      80707   2.01  Core::schedule(SchedTask, unsigned int)
+   0.402   0.5%    0.402    0.000      58063   2.74  geom_matmul43_in_arm
+   0.384   0.5%    0.384    0.000      76351   1.99  r3df_classify_ref
+   0.375   0.5%    0.375    0.000      69149   2.15  g2d_f_paint_bg_line
+   0.331   0.4%    0.331    0.000      56248   2.33  Gpu3D::addEntry(Entry) [clone .isra.0]
+   0.329   0.4%    0.329    0.000      37892   3.44  Gpu3D::tryDlRef(unsigned int, unsigned int const*, unsigned int)
+   0.329   0.4%    0.329    0.000      75083   1.73  stub9_blkw
+
+== nsmb-intro2: 299 frames (299 heavy 42.41 ms, 0 light 0.00 ms), 42.414 ms avg, 6365680 insns
+   3.691   8.7%    3.691    0.000     701064   2.08  geom_replay_hot
+   3.630   8.6%    3.630    0.000     437581   3.29  jit9_code
+   2.600   6.1%    2.600    0.000     393985   2.61  Gpu3D::lazyRun(unsigned int const*, unsigned int const*)
+   2.566   6.0%    2.566    0.000     587934   1.73  r3df_small_lines_arm
+   1.799   4.2%    1.799    0.000     359581   1.98  geom_poly
+   1.394   3.3%    1.394    0.000     383036   1.44  spu_batch_arm
+   1.097   2.6%    1.097    0.000     177347   2.45  geom_matmul_arm
+   0.904   2.1%    0.904    0.000     130750   2.74  Spu::runSample()
+   0.889   2.1%    0.889    0.000     166268   2.12  g2d_strip8basef_565_arm
+   0.844   2.0%    0.844    0.000     157069   2.13  g2d_strip8f_565_arm
+   0.813   1.9%    0.813    0.000     139136   2.31  stub_run
+   0.760   1.8%    0.760    0.000      93369   3.22  stub_ind_arm_f0
+   0.725   1.7%    0.725    0.000      94332   3.04  r3df_l_few
+   0.705   1.7%    0.705    0.000      41379   6.75  Gpu3D::mtxRestoreCmd(unsigned int)
+   0.679   1.6%    0.679    0.000      87903   3.06  r3df_setup_loop_arm
+   0.626   1.5%    0.626    0.000      52846   4.69  g2d_bg_3d_over_565_arm
+   0.580   1.4%    0.580    0.000      61045   3.77  Gpu3D::readClipMtxResult(int)
+   0.579   1.4%    0.579    0.000      63162   3.63  Gpu3D::skipCommand(unsigned int, unsigned int, unsigned int)
+   0.512   1.2%    0.512    0.000      45586   4.45  Gpu::scanline256()
+   0.501   1.2%    0.501    0.000      12864  15.42  g2d_copy_arm
+   0.422   1.0%    0.422    0.000      88507   1.89  Gpu3D::processVertices()
+   0.421   1.0%    0.421    0.000      39035   4.27  r3df_kspan_poly_arm
+   0.366   0.9%    0.366    0.000      76101   1.91  Core::schedule(SchedTask, unsigned int)
+   0.366   0.9%    0.366    0.000      47079   3.08  stub9_ld32_4
+   0.361   0.9%    0.361    0.000      57903   2.47  Dma::transfer(int)
+   0.345   0.8%    0.345    0.000      42738   3.20  r3df_frame
+   0.308   0.7%    0.308    0.000      34962   3.49  stub_hit
+   0.295   0.7%    0.295    0.000      55904   2.09  Gpu3D::mtxScaleCmd(unsigned int const*)
+   0.289   0.7%    0.289    0.000      45118   2.53  BlkGlue::code_page(interp_ctx*, unsigned int)
+   0.268   0.6%    0.268    0.000      39358   2.69  geom_matmul43_in_arm
+   0.233   0.5%    0.233    0.000      13677   6.75  Spu::windowSelect(unsigned int, int&, int&)
+   0.229   0.5%    0.229    0.000      52483   1.73  stub9_blkw
+   0.228   0.5%    0.228    0.000      26464   3.41  jit_c_mem
+   0.226   0.5%    0.226    0.000      29069   3.08  jit7_code
+   0.219   0.5%    0.219    0.000      45416   1.91  geom_clip_check
+   0.217   0.5%    0.217    0.000      21182   4.05  g2d_batch_565_layer
+   0.216   0.5%    0.216    0.000      25556   3.35  Gpu::scanline355()
+   0.215   0.5%    0.215    0.000      11964   7.11  r3df_fill_words_arm
+   0.213   0.5%    0.213    0.000      40478   2.09  r3df_small_poly_fast
+   0.208   0.5%    0.208    0.000      46767   1.76  stub9_blkr
+   0.199   0.5%    0.199    0.000      23362   3.38  Gpu3D::tryDlRef(unsigned int, unsigned int const*, unsigned int)
+   0.198   0.5%    0.198    0.000      24544   3.20  stub9_ld32_5
+   0.196   0.5%    0.196    0.000      26172   2.96  stub9_lds16
+   0.190   0.4%    0.190    0.000      13940   5.40  memcpy
+   0.189   0.4%    0.189    0.000      38144   1.96  stub9_st16
+
+== nsmb-boot: 1198 frames (538 heavy 46.37 ms, 660 light 13.11 ms), 28.043 ms avg, 4168100 insns
+   2.721   9.7%    4.391    1.360     311720   3.46  jit9_code
+   1.556   5.5%    3.457    0.005     296668   2.08  geom_replay_hot
+   1.106   3.9%    2.459    0.004     166955   2.62  Gpu3D::lazyRun(unsigned int const*, unsigned int const*)
+   1.071   3.8%    1.308    0.877     290102   1.46  spu_batch_arm
+   1.032   3.7%    2.272    0.021     234746   1.74  r3df_small_lines_arm
+   0.773   2.8%    0.891    0.676     127812   2.39  Spu::runSample()
+   0.748   2.7%    1.653    0.010     152159   1.95  geom_poly
+   0.610   2.2%    0.855    0.410     113273   2.13  g2d_strip8basef_565_arm
+   0.589   2.1%    0.841    0.383     104715   2.23  stub_run
+   0.571   2.0%    0.820    0.368     105793   2.14  g2d_strip8f_565_arm
+   0.470   1.7%    1.039    0.006      75877   2.45  geom_matmul_arm
+   0.449   1.6%    0.782    0.176      52257   3.40  stub_ind_arm_f0
+   0.436   1.6%    0.761    0.172      45302   3.82  g2d_bg_3d_over_565_arm
+   0.402   1.4%    0.521    0.306      42102   3.78  Gpu::scanline256()
+   0.364   1.3%    0.077    0.597     108081   1.33  g2d_bright
+   0.354   1.3%    0.473    0.257       8746  16.02  g2d_copy_arm
+   0.326   1.2%    0.362    0.297      69687   1.85  Core::schedule(SchedTask, unsigned int)
+   0.318   1.1%    0.493    0.175      33240   3.79  jit7_code
+   0.297   1.1%    0.654    0.006      17609   6.69  Gpu3D::mtxRestoreCmd(unsigned int)
+   0.290   1.0%    0.494    0.124      37477   3.07  jit_c_mem
+   0.273   1.0%    0.032    0.469      35056   3.08  g2d_obj4f_565_arm
+   0.266   0.9%    0.593    0.000      34507   3.06  r3df_l_few
+   0.262   0.9%    0.581    0.001      25973   3.99  Gpu3D::readClipMtxResult(int)
+   0.258   0.9%    0.365    0.171      44704   2.29  Dma::transfer(int)
+   0.257   0.9%    0.368    0.166      30934   3.29  stub_hit
+   0.251   0.9%    0.557    0.001      26983   3.68  Gpu3D::skipCommand(unsigned int, unsigned int, unsigned int)
+   0.248   0.9%    0.550    0.003      31898   3.08  r3df_setup_loop_arm
+   0.227   0.8%    0.010    0.404      25609   3.51  g2d_run8f_arm
+   0.210   0.7%    0.388    0.064      24615   3.37  stub9_ld32_4
+   0.199   0.7%    0.229    0.174      13367   5.89  Spu::windowSelect(unsigned int, int&, int&)
+   0.185   0.7%    0.216    0.159      25556   2.86  Gpu::scanline355()
+   0.177   0.6%    0.059    0.274      36854   1.90  g2d_row565_arm
+   0.170   0.6%    0.192    0.153      34430   1.96  stub9_st16
+   0.170   0.6%    0.221    0.128      16863   3.99  g2d_batch_565_layer
+   0.162   0.6%    0.012    0.284      28742   2.23  g2d_obj_paint
+   0.162   0.6%    0.352    0.006      33538   1.91  Gpu3D::processVertices()
+   0.154   0.5%    0.341    0.002      14096   4.33  r3df_kspan_poly_arm
+   0.154   0.5%    0.196    0.119      22628   2.69  stub9_lds16
+   0.153   0.5%    0.244    0.078      36067   1.68  stub9_blkw
+   0.151   0.5%    0.032    0.248      32579   1.83  g2d_f_obj_paint_565
+   0.151   0.5%    0.323    0.010      23248   2.56  jit_step
+   0.142   0.5%    0.313    0.002      22736   2.47  BlkGlue::code_page(interp_ctx*, unsigned int)
+   0.140   0.5%    0.278    0.028      21041   2.64  interp_g_write
+   0.133   0.5%    0.287    0.007      16078   3.27  r3df_frame
+   0.132   0.5%    0.267    0.022      17396   3.00  jit_block_at
+
+== mkds: 299 frames (299 heavy 76.55 ms, 0 light 0.00 ms), 76.554 ms avg, 11406215 insns
+   6.444   8.4%    6.444    0.000     397511   6.42  jit9_code
+   6.296   8.2%    6.296    0.000    1459168   1.71  r3df_w3_lines_arm
+   5.080   6.6%    5.080    0.000    1014030   1.98  Gpu3D::directFast(unsigned int const*, unsigned int const*, unsigned int, bool&)
+   3.917   5.1%    3.917    0.000    1079610   1.44  r3df_spwc_white16_arm
+   3.762   4.9%    3.762    0.000     670942   2.22  r3df_w3_poly_arm
+   3.158   4.1%    3.158    0.000     509953   2.45  r3df_spw1_loops
+   3.060   4.0%    3.060    0.000     536228   2.26  r3df_s_transnd_8w
+   2.334   3.0%    2.334    0.000     393952   2.35  geom_poly
+   2.122   2.8%    2.122    0.000     253357   3.32  g2d_row565_arm
+   1.479   1.9%    1.479    0.000     175126   3.34  r3df_setup_loop_arm
+   1.460   1.9%    1.460    0.000     208815   2.77  r3df_spw0_loops
+   1.392   1.8%    1.392    0.000     120734   4.56  stub_ind_arm_f0
+   1.150   1.5%    1.150    0.000     298817   1.52  spu_batch_arm
+   1.130   1.5%    1.130    0.000     190840   2.34  Gpu3D::processVertices()
+   1.097   1.4%    1.097    0.000     130769   3.32  Spu::runSample()
+   1.052   1.4%    1.052    0.000     218977   1.90  r3df_p2b_grey
+   1.000   1.3%    1.000    0.000      79978   4.95  r3df_kspan_poly_arm
+   0.958   1.3%    0.958    0.000     146759   2.59  r3df_mask_w0_arm
+   0.911   1.2%    0.911    0.000     109051   3.31  r3df_frame
+   0.904   1.2%    0.904    0.000      93451   3.83  stub9_ld32_4
+   0.849   1.1%    0.849    0.000     154473   2.18  r3df_p1_w0_arm
+   0.783   1.0%    0.783    0.000     113477   2.73  stub_run
+   0.776   1.0%    0.776    0.000      76098   4.04  jit_tpl_gxsend_arm
+   0.607   0.8%    0.607    0.000      42034   5.72  Gpu::scanline256()
+   0.559   0.7%    0.559    0.000      80950   2.74  g2d_bg_3d_win_565_arm
+   0.510   0.7%    0.510    0.000      73996   2.73  r3df_p2a_o8f_arm
+   0.483   0.6%    0.483    0.000      47984   3.98  Gpu3D::runCommands()
+   0.480   0.6%    0.480    0.000      47587   3.99  stub9_ld32_5
+   0.443   0.6%    0.443    0.000     106188   1.65  Gpu3D::clipPolygon(Vertex*, Vertex*, unsigned char*)
+   0.433   0.6%    0.433    0.000      41755   4.11  jit7_code
+   0.400   0.5%    0.400    0.000      72447   2.19  r3df_small_lines_arm
+   0.392   0.5%    0.392    0.000      57621   2.69  r3df_k_shadow_pw_c
+   0.385   0.5%    0.385    0.000      69487   2.20  Core::schedule(SchedTask, unsigned int)
+   0.343   0.4%    0.343    0.000      72830   1.86  g2d_f_obj_paint_565
+   0.340   0.4%    0.340    0.000      18591   7.24  r3df_p1_trim_arm
+   0.331   0.4%    0.331    0.000      66103   1.98  r3df_classify_ref
+   0.330   0.4%    0.330    0.000      29854   4.37  stub9_ld32_6
+   0.328   0.4%    0.328    0.000      53090   2.45  Dma::transfer(int)
+   0.323   0.4%    0.323    0.000      30930   4.13  stub_hit
+   0.312   0.4%    0.312    0.000      39288   3.14  Gpu3D::directRun(unsigned int const*, unsigned int const*)
+   0.311   0.4%    0.311    0.000      45093   2.74  memset
+   0.307   0.4%    0.307    0.000      68819   1.77  r3df_p2b_mod_arm
+   0.295   0.4%    0.295    0.000      11281  10.37  jit_step
+   0.278   0.4%    0.278    0.000      47132   2.34  Gpu3D::clipPolygonSlow(int)
+   0.270   0.4%    0.270    0.000      57675   1.86  stub9_blkw
+
+== mkds-menu-L3: 299 frames (1 heavy 61.55 ms, 298 light 11.14 ms), 11.313 ms avg, 1829935 insns
+   1.832  16.2%    1.827    1.832     399966   1.81  g2d_strip4f_565_arm
+   1.117   9.9%    1.085    1.117     292068   1.51  spu_batch_arm
+   0.859   7.6%    2.792    0.852     118947   2.86  jit9_code
+   0.704   6.2%    0.845    0.703     130801   2.13  Spu::runSample()
+   0.576   5.1%    0.571    0.576      88565   2.58  g2d_obj4f_565_arm
+   0.525   4.6%    0.525    0.525     127905   1.63  g2d_f_obj_paint_565
+   0.369   3.3%    0.366    0.369      12864  11.36  g2d_copy_arm
+   0.323   2.9%    0.478    0.322      68146   1.88  stub_run
+   0.287   2.5%    0.303    0.287      61709   1.84  Core::schedule(SchedTask, unsigned int)
+   0.246   2.2%    0.307    0.245      30058   3.24  Gpu::scanline256()
+   0.189   1.7%    0.607    0.188      17981   4.16  stub_ind_arm_f0
+   0.182   1.6%    0.217    0.182      13677   5.27  Spu::windowSelect(unsigned int, int&, int&)
+   0.157   1.4%    0.193    0.157      25556   2.44  Gpu::scanline355()
+   0.135   1.2%    0.130    0.135      22788   2.35  stub9_lds16
+   0.131   1.2%    0.340    0.130      14026   3.69  stub9_ld32_4
+   0.124   1.1%    0.114    0.124      28501   1.72  Dma::transfer(int)
+   0.110   1.0%    0.106    0.110      23832   1.83  void Memory::write<unsigned int>(bool, unsigned int, unsigned int, bool)
+   0.107   0.9%    0.768    0.105       7589   5.59  jit_c_mem
+   0.105   0.9%    0.105    0.105      17105   2.42  g2d_batch_565_layer
+   0.104   0.9%    0.104    0.104      10944   3.75  g2d_fill_arm
+   0.100   0.9%    0.149    0.099      18774   2.10  stub9_st16
+   0.092   0.8%    0.105    0.091      17020   2.13  void Memory::writeFallback<unsigned int>(bool, unsigned int, unsigned int)
+   0.087   0.8%    0.196    0.087       9333   3.70  stub9_ld32_5
+   0.076   0.7%    0.210    0.076       9769   3.09  stub_hit
+   0.074   0.7%    0.062    0.074       8757   3.35  jit7_code
+   0.074   0.7%    0.070    0.074       1886  15.44  BlkGlue::memo_irq(Core*)
+   0.064   0.6%    0.098    0.064       4018   6.35  jit_sys_mem.constprop.0
+   0.062   0.5%    0.087    0.062      13092   1.87  stub9_st32
+   0.061   0.5%    0.095    0.061      10922   2.21  stub9_ld32_8
+   0.059   0.5%    0.059    0.059      10752   2.17  g2d_f_paint_text_strip
+   0.056   0.5%    0.059    0.056       9302   2.40  Spu::startWindow()
+   0.054   0.5%    0.087    0.054       1502  14.28  void Memory::ioWrite9<unsigned short>(unsigned int, unsigned short)
+   0.053   0.5%    1.015    0.049       7051   2.95  memset
+   0.049   0.4%    0.043    0.049      10508   1.86  Memory::onVideoWrite(bool, unsigned int)
+   0.046   0.4%    0.144    0.046       3480   5.24  interp_g_write
+   0.043   0.4%    0.046    0.043       5445   3.12  SndDrv::exChannelMain(bool)
+   0.042   0.4%    0.083    0.042       3995   4.19  stub9_ld16_4
+   0.042   0.4%    0.041    0.042       1214  13.62  Timers::writeTmCntH(int, unsigned short, unsigned short)
+   0.039   0.3%    0.428    0.038       2388   6.45  memcpy
+   0.038   0.3%    0.110    0.038       8918   1.68  stub9_blkr
+   0.036   0.3%    0.072    0.036       1149  12.50  jit_c_fallback
+   0.036   0.3%    0.115    0.036       8096   1.75  stub9_blkw
+   0.035   0.3%    0.103    0.035       3273   4.26  stub9_ld32_6
+   0.035   0.3%    0.035    0.035        908  15.25  Gpu2D::flushDue()
+   0.035   0.3%    0.064    0.035       6792   2.04  stub9_ld32_9
+
+== mkds-boot: 698 frames (85 heavy 53.93 ms, 613 light 11.60 ms), 16.751 ms avg, 2501550 insns
+   1.497   8.9%    3.753    1.184     204909   2.89  jit9_code
+   1.345   8.0%   11.045    0.000     298369   1.79  g2d_layered
+   1.049   6.3%    4.089    0.627     173698   2.39  jit_c_fallback
+   0.759   4.5%    0.378    0.812      94672   3.18  jit7_code
+   0.677   4.0%    0.525    0.698     118068   2.27  Spu::runSample()
+   0.591   3.5%    0.388    0.619     143220   1.63  spu_batch_arm
+   0.554   3.3%    0.528    0.558      93316   2.35  stub_run
+   0.431   2.6%    2.984    0.077      50220   3.40  jit_sys_mem.constprop.0
+   0.375   2.2%    0.697    0.330      51317   2.89  jit_c_mem
+   0.359   2.1%    1.569    0.191      87538   1.62  g2d_bright
+   0.334   2.0%    0.577    0.300      46071   2.87  stub_hit
+   0.286   1.7%    0.268    0.288      60032   1.89  Core::schedule(SchedTask, unsigned int)
+   0.283   1.7%    2.051    0.038      42978   2.61  jit_step
+   0.279   1.7%    0.306    0.275      30038   3.68  Gpu::scanline256()
+   0.266   1.6%    1.107    0.149      41328   2.55  g2d_row565_arm
+   0.224   1.3%    0.009    0.254      28184   3.15  HleBios::execute(unsigned char, unsigned int**)
+   0.203   1.2%    0.054    0.224      35565   2.26  stub_ind_arm_f
+   0.196   1.2%    0.845    0.106      30611   2.54  stub_fallback
+   0.182   1.1%    0.480    0.140      46471   1.55  stub9_blkw
+   0.174   1.0%    0.132    0.180      12338   5.59  Spu::windowSelect(unsigned int, int&, int&)
+   0.163   1.0%    0.173    0.162      25560   2.53  Gpu::scanline355()
+   0.163   1.0%    1.188    0.021      28736   2.25  jit_block_at
+   0.154   0.9%    0.275    0.137      13728   4.43  stub_ind_arm_f0
+   0.145   0.9%    1.194    0.000      12193   4.72  g2d_run8f_arm
+   0.135   0.8%    0.158    0.132      18445   2.90  stub9_ld8_4
+   0.129   0.8%    0.570    0.068       7945   6.45  g2d_fill_arm
+   0.127   0.8%    0.006    0.144      27057   1.86  interp_g_swi
+   0.127   0.8%    0.877    0.023      15791   3.18  jit_step_post
+   0.126   0.8%    0.130    0.125      19521   2.55  jit_g_read
+   0.116   0.7%    0.318    0.088      15366   2.98  interp_g_write
+   0.111   0.7%    0.082    0.115      18310   2.41  stub9_lds16
+   0.097   0.6%    0.102    0.096      19521   1.97  stub9_st8
+   0.096   0.6%    0.789    0.000      22426   1.70  CartridgeNds::readRomDataIn(bool)
+   0.096   0.6%    0.629    0.022       7619   5.00  jit_emit_block
+   0.093   0.6%    0.217    0.076      20682   1.79  stub_io
+   0.093   0.6%    0.088    0.094      13320   2.77  stub7_ld32
+   0.089   0.5%    0.663    0.010      19475   1.81  jit_heat_visit_c
+   0.087   0.5%    0.446    0.037      19325   1.77  g2d_run4f_arm
+   0.086   0.5%    0.516    0.027       5052   6.78  interp_find_slow
+   0.083   0.5%    0.282    0.056      12799   2.58  Gpu2D::skipFramebuffer(int, unsigned int)
+   0.083   0.5%    0.200    0.067       8518   3.87  nds_kspan_room
+   0.081   0.5%    0.415    0.035      12718   2.52  g2d_draw_line
+   0.080   0.5%    0.428    0.032      12130   2.61  stub9_ld8
+   0.077   0.5%    0.220    0.057       9430   3.24  stub9_ld32_4
+   0.074   0.4%    0.018    0.082      12615   2.34  unsigned short Memory::ioRead7<unsigned short>(unsigned int)
+
+== acww: 299 frames (299 heavy 66.32 ms, 0 light 0.00 ms), 66.319 ms avg, 6512432 insns
+   6.660  10.0%    6.660    0.000     564562   4.67  jit9_code
+   6.613  10.0%    6.613    0.000    1678656   1.56  g2d_bg_affine
+   4.228   6.4%    4.228    0.000     716196   2.34  g2d_layered
+   3.418   5.2%    3.418    0.000      77184  17.53  Gpu2D::flushDue()
+   3.413   5.1%    3.413    0.000     100895  13.39  g2d_draw_line
+   2.199   3.3%    2.199    0.000     195506   4.45  jit_c_mem
+   2.050   3.1%    2.050    0.000     260848   3.11  g2d_row565_arm
+   1.659   2.5%    1.659    0.000     157404   4.17  g2d_run4f_arm
+   1.646   2.5%    1.646    0.000      34300  19.00  Gpu::scanline256Full()
+   1.452   2.2%    1.452    0.000     130751   4.40  Spu::runSample()
+   1.190   1.8%    1.190    0.000     113995   4.14  interp_g_write
+   1.186   1.8%    1.186    0.000     171652   2.74  stub_run
+   1.117   1.7%    1.117    0.000      20388  21.69  g2d_batch_565_layer
+   1.002   1.5%    1.002    0.000      89869   4.41  stub_ind_arm_f0
+   0.859   1.3%    0.859    0.000      18554  18.34  void Memory::ioWrite9<unsigned short>(unsigned int, unsigned short)
+   0.781   1.2%    0.781    0.000      75239   4.11  stub9_ld32_4
+   0.755   1.1%    0.755    0.000      22464  13.30  g2d_bg_text
+   0.729   1.1%    0.729    0.000      60258   4.79  nds_kspan_room
+   0.664   1.0%    0.664    0.000      75080   3.50  jit7_code
+   0.630   0.9%    0.630    0.000      24161  10.32  BlkGlue::memo_irq(Core*)
+   0.529   0.8%    0.529    0.000      17027  12.29  void Memory::ioWrite9<unsigned int>(unsigned int, unsigned int)
+   0.527   0.8%    0.527    0.000      27843   7.50  interp_g_irq_fast
+   0.518   0.8%    0.518    0.000      40033   5.13  jit_hle_irq_enter
+   0.517   0.8%    0.517    0.000      29139   7.03  stub_ind_walk
+   0.500   0.8%    0.500    0.000      41439   4.78  stub_hleret
+   0.495   0.7%    0.495    0.000      13824  14.19  g2d_obj_scan
+   0.489   0.7%    0.489    0.000       7104  27.26  Gpu::stripLine(int, int, unsigned int const*)
+   0.484   0.7%    0.484    0.000      51265   3.74  stub_hit
+   0.461   0.7%    0.461    0.000      81957   2.23  Core::schedule(SchedTask, unsigned int)
+   0.444   0.7%    0.444    0.000      39141   4.50  stub9_ld32_5
+   0.443   0.7%    0.443    0.000      17477  10.04  void Memory::writeFallback<unsigned short>(bool, unsigned int, unsigned short)
+   0.428   0.6%    0.428    0.000      32221   5.26  stub9_ld32_6
+   0.409   0.6%    0.409    0.000      28920   5.60  jit_io_write(Core&, int, unsigned int, int, unsigned int)
+   0.405   0.6%    0.405    0.000      48345   3.32  stub9_st16
+   0.405   0.6%    0.405    0.000      24360   6.59  g2d_fill_arm
+   0.386   0.6%    0.386    0.000      52409   2.92  stub9_lds16
+   0.384   0.6%    0.384    0.000      17926   8.47  Gpu::scanline256()
+   0.381   0.6%    0.381    0.000      66390   2.27  spu_batch_arm
+   0.363   0.5%    0.363    0.000      25556   5.63  Gpu::scanline355()
+   0.363   0.5%    0.363    0.000      74389   1.93  stub9_blkr
+   0.358   0.5%    0.358    0.000      37899   3.74  Gpu3D::lazyRun(unsigned int const*, unsigned int const*)
+   0.340   0.5%    0.340    0.000       8803  15.30  Memory::palShadowUpdate(unsigned int)
+   0.330   0.5%    0.330    0.000      13677   9.56  Spu::windowSelect(unsigned int, int&, int&)
+   0.325   0.5%    0.325    0.000       6287  20.45  jit_memo_ok
+   0.320   0.5%    0.320    0.000      41586   3.04  stub_ind_thumb_f
+
+== zeldaph: 299 frames (299 heavy 109.80 ms, 0 light 0.00 ms), 109.797 ms avg, 18155283 insns
+  10.158   9.3%   10.158    0.000    2310184   1.74  void Memory::write<unsigned short>(bool, unsigned int, unsigned short, bool)
+   5.287   4.8%    5.287    0.000    1190214   1.76  Gpu::scanline256Capture()
+   5.117   4.7%    5.117    0.000     952999   2.13  r3df_spw1_loops
+   5.000   4.6%    5.000    0.000    1077677   1.84  r3df_s_transnd_8w
+   4.818   4.4%    4.818    0.000     468852   4.07  jit9_code
+   4.096   3.7%    4.096    0.000     938700   1.73  r3df_w3_lines_arm
+   3.584   3.3%    3.584    0.000     704473   2.01  geom_replay_hot
+   3.294   3.0%    3.294    0.000     737280   1.77  Memory::onVideoWrite(bool, unsigned int)
+   3.159   2.9%    3.159    0.000     715104   1.75  g2d_obj_paint
+   3.090   2.8%    3.090    0.000     498377   2.46  Gpu3D::skipRun(unsigned int const*, unsigned int)
+   2.971   2.7%    2.971    0.000     521380   2.26  r3df_p2b_trans_arm
+   2.762   2.5%    2.762    0.000     779101   1.40  r3df_spwc_white16_arm
+   2.593   2.4%    2.593    0.000     257086   3.99  g2d_row565_arm
+   2.593   2.4%    2.593    0.000     593018   1.73  g2d_bg_ext
+   2.582   2.4%    2.582    0.000     317889   3.22  g2d_bg_3d_over_arm
+   2.284   2.1%    2.284    0.000     366603   2.47  Gpu3D::runCommandsSkip()
+   2.114   1.9%    2.114    0.000     143136   5.85  g2d_draw_line
+   1.830   1.7%    1.830    0.000     403987   1.79  geom_poly
+   1.385   1.3%    1.385    0.000     200892   2.73  r3df_w3_poly_arm
+   1.253   1.1%    1.253    0.000      43568  11.39  Gpu::scanline256Full()
+   1.244   1.1%    1.244    0.000     148078   3.33  r3df_edge_units_arm
+   1.153   1.1%    1.153    0.000      95853   4.76  Gpu3D::readClipMtxResult(int)
+   1.145   1.0%    1.145    0.000     328724   1.38  spu_batch_arm
+   1.129   1.0%    1.129    0.000     161470   2.77  r3df_fog_line_arm
+   1.096   1.0%    1.096    0.000     158506   2.74  r3df_p2a_o16f_arm
+   1.046   1.0%    1.046    0.000     118435   3.50  stub_ind_arm_f0
+   0.977   0.9%    0.977    0.000     218045   1.77  r3df_p2b_grey
+   0.912   0.8%    0.912    0.000     144226   2.50  geom_matmul_arm
+   0.903   0.8%    0.903    0.000      35678  10.03  Gpu2D::drawScanline(int)
+   0.866   0.8%    0.866    0.000     155594   2.20  r3df_p1_wm4
+   0.802   0.7%    0.802    0.000      36366   8.73  r3df_p1_trim_arm
+   0.710   0.6%    0.710    0.000      30206   9.31  g2d_fill_arm
+   0.682   0.6%    0.682    0.000      83633   3.23  stub9_ld32_4
+   0.608   0.6%    0.608    0.000      60898   3.96  g2d_obj_scan
+   0.586   0.5%    0.586    0.000      41574   5.58  r3df_fill_words_arm
+   0.560   0.5%    0.560    0.000     114286   1.94  r3df_p1_w4_arm
+   0.486   0.4%    0.486    0.000      58161   3.31  stub_run
+   0.474   0.4%    0.474    0.000      43325   4.33  Gpu3D::skipCommand(unsigned int, unsigned int, unsigned int)
+   0.467   0.4%    0.467    0.000      74411   2.49  r3df_p2a_t8_arm
+   0.465   0.4%    0.465    0.000      42391   4.34  Gpu3D::lazyRun(unsigned int const*, unsigned int const*)
+   0.413   0.4%    0.413    0.000      73935   2.21  r3df_vc_toon_arm
+   0.390   0.4%    0.390    0.000      36668   4.21  r3df_frame
+   0.388   0.4%    0.388    0.000      25010   6.15  Memory::updateVramMaps()
+   0.372   0.3%    0.372    0.000      27466   5.36  Gpu3D::mtxRestoreCmd(unsigned int)
+   0.367   0.3%    0.367    0.000      43145   3.36  r3df_setup_loop_arm
+
+== mph: 299 frames (299 heavy 47.87 ms, 0 light 0.00 ms), 47.867 ms avg, 8539231 insns
+  13.592  28.4%   13.592    0.000    2772288   1.94  g2d_layered
+   7.769  16.2%    7.769    0.000    1378515   2.23  jit9_code
+   5.489  11.5%    5.489    0.000    1428096   1.52  g2dVramDisplay(void*, int, unsigned int*)
+   4.242   8.9%    4.242    0.000     775636   2.17  stub9_ld8
+   2.874   6.0%    2.874    0.000     356632   3.19  g2d_row565_arm
+   1.188   2.5%    1.188    0.000     198720   2.37  stub9_ld8_8
+   0.858   1.8%    0.858    0.000     185426   1.83  stub9_st32
+   0.789   1.6%    0.789    0.000      52032   6.01  g2d_draw_line
+   0.604   1.3%    0.604    0.000     100232   2.39  stub_run
+   0.577   1.2%    0.577    0.000      34171   6.69  Gpu2D::flushDue()
+   0.529   1.1%    0.529    0.000      99072   2.11  g2d_run4_arm
+   0.432   0.9%    0.432    0.000      47127   3.63  stub_ind_arm_f0
+   0.412   0.9%    0.412    0.000      29339   5.56  jit_c_mem
+   0.401   0.8%    0.401    0.000      13018  12.20  Gpu::scanline256Full()
+   0.389   0.8%    0.389    0.000      49537   3.11  stub9_ld8_9
+   0.369   0.8%    0.369    0.000      46747   3.12  stub_hit
+   0.343   0.7%    0.343    0.000      69996   1.94  stub9_st8
+   0.331   0.7%    0.331    0.000      38794   3.38  BlkGlue::tlb_compute(interp_cpu*, unsigned int)
+   0.307   0.6%    0.307    0.000      23266   5.22  Gpu::scanline256()
+   0.302   0.6%    0.302    0.000      41387   2.89  jit7_code
+   0.290   0.6%    0.290    0.000      68465   1.68  stub9_ld32_4
+   0.264   0.6%    0.264    0.000      20160   5.19  g2d_fill_arm
+   0.262   0.5%    0.262    0.000      21504   4.82  g2d_bg_text
+   0.252   0.5%    0.252    0.000       7104  14.06  Gpu::stripLine(int, int, unsigned int const*)
+   0.248   0.5%    0.248    0.000      59821   1.64  stub9_blkr
+   0.242   0.5%    0.242    0.000      25549   3.75  Gpu::scanline355()
+   0.234   0.5%    0.234    0.000      44879   2.06  Core::schedule(SchedTask, unsigned int)
+   0.225   0.5%    0.225    0.000      56492   1.58  stub9_ld32_6
+   0.219   0.5%    0.219    0.000      54241   1.60  stub9_blkw
+   0.211   0.4%    0.211    0.000      20369   4.10  interp_g_write
+   0.210   0.4%    0.210    0.000      20507   4.06  stub9_ld16
+   0.180   0.4%    0.180    0.000      45546   1.57  stub9_ld32_5
+   0.174   0.4%    0.174    0.000      12333   5.58  stub9_ld32_load
+   0.134   0.3%    0.134    0.000      32841   1.62  stub9_ld32
+   0.130   0.3%    0.130    0.000      32816   1.57  stub9_ld32_7
+   0.128   0.3%    0.128    0.000      23616   2.15  stub9_ld32_8
+   0.122   0.3%    0.122    0.000      24788   1.95  spu_batch_arm
+   0.113   0.2%    0.113    0.000      21593   2.07  Dma::transfer(int)
+   0.098   0.2%    0.098    0.000       6284   6.15  Memory::updateVramMaps()
+   0.091   0.2%    0.091    0.000      13339   2.70  CartridgeNds::readRomDataIn(bool)
+   0.087   0.2%    0.087    0.000       4282   8.00  blk_vram_guard(Core*)
+   0.084   0.2%    0.084    0.000       7290   4.54  unsigned int Memory::ioRead9<unsigned int>(unsigned int)
+   0.080   0.2%    0.080    0.000       9966   3.16  void Memory::write<unsigned int>(bool, unsigned int, unsigned int, bool)
+   0.074   0.2%    0.074    0.000      13253   2.23  Spu::outputRun(int const*, unsigned int)
+   0.072   0.2%    0.072    0.000      14961   1.91  CartridgeNds::wordReady(bool)
+
+== cvdos: 299 frames (299 heavy 37.38 ms, 0 light 0.00 ms), 37.376 ms avg, 5325360 insns
+   4.772  12.8%    4.772    0.000     933490   2.02  Gpu3D::addEntry(Entry) [clone .isra.0]
+   4.489  12.0%    4.489    0.000     595181   2.99  jit9_code
+   2.036   5.4%    2.036    0.000     297431   2.71  jit_tk_w_gxport(interp_cpu*, unsigned int)
+   1.830   4.9%    1.830    0.000     294122   2.46  stub_io_x
+   1.441   3.9%    1.441    0.000     355686   1.60  spu_batch_arm
+   1.277   3.4%    1.277    0.000     236275   2.14  Gpu3D::runCommandsSkip()
+   1.091   2.9%    1.091    0.000      82689   5.22  jit7_code
+   1.063   2.8%    1.063    0.000     189675   2.22  Gpu3D::gxDrainIfNeed()
+   0.903   2.4%    0.903    0.000     133707   2.68  stub_run
+   0.886   2.4%    0.886    0.000     191773   1.83  g2d_strip4f_565_arm
+   0.739   2.0%    0.739    0.000      93355   3.13  Gpu3D::writeVtx16(unsigned int, unsigned int)
+   0.628   1.7%    0.628    0.000     154628   1.61  Dma::transfer(int)
+   0.479   1.3%    0.479    0.000      39421   4.81  Gpu::scanline256()
+   0.452   1.2%    0.452    0.000      63091   2.83  stub9_ld32_4
+   0.432   1.2%    0.432    0.000      51041   3.35  Gpu3D::skipCommand(unsigned int, unsigned int, unsigned int)
+   0.418   1.1%    0.418    0.000      96256   1.72  void Memory::write<unsigned short>(bool, unsigned int, unsigned short, bool)
+   0.415   1.1%    0.415    0.000      46701   3.52  Gpu3D::writeNormal(unsigned int, unsigned int)
+   0.377   1.0%    0.377    0.000      24208   6.17  jit_c_block
+   0.369   1.0%    0.369    0.000      27956   5.23  jit_c_fallback
+   0.368   1.0%    0.368    0.000      43104   3.38  stub_ind_arm_f0
+   0.364   1.0%    0.364    0.000      33063   4.37  interp_g_finish_hle_irq
+   0.355   0.9%    0.355    0.000      35616   3.94  jit_hle_irq_enter
+   0.342   0.9%    0.342    0.000      79763   1.70  void Memory::write<unsigned int>(bool, unsigned int, unsigned int, bool)
+   0.341   0.9%    0.341    0.000      46701   2.89  Gpu3D::writeTexCoord(unsigned int, unsigned int)
+   0.335   0.9%    0.335    0.000      62871   2.11  Core::schedule(SchedTask, unsigned int)
+   0.330   0.9%    0.330    0.000      73527   1.78  Memory::onVideoWrite(bool, unsigned int)
+   0.297   0.8%    0.297    0.000      33276   3.54  stub_hit
+   0.294   0.8%    0.294    0.000      12864   9.06  g2d_copy_arm
+   0.250   0.7%    0.250    0.000       7842  12.62  HleBios::checkWaitFlags()
+   0.246   0.7%    0.246    0.000      25547   3.82  Gpu::scanline355()
+   0.239   0.6%    0.239    0.000      26736   3.54  memcpy
+   0.237   0.6%    0.237    0.000      17879   5.25  stub_ind_arm_f
+   0.233   0.6%    0.233    0.000      26199   3.52  stub9_ld32_5
+   0.229   0.6%    0.229    0.000      36531   2.48  Gpu3D::compactLive()
+   0.221   0.6%    0.221    0.000      16420   5.33  interp_g_irq_fast
+   0.217   0.6%    0.217    0.000      35291   2.43  Spu::startWindow()
+   0.211   0.6%    0.211    0.000      14714   5.69  stub9_ld32_6
+   0.189   0.5%    0.189    0.000      17280   4.32  stub_hleret
+   0.187   0.5%    0.187    0.000      12539   5.92  stub7_ld32
+   0.177   0.5%    0.177    0.000      14117   4.98  interp_code_write
+   0.172   0.5%    0.172    0.000       9562   7.11  BlkGlue::memo_irq(Core*)
+   0.162   0.4%    0.162    0.000      33697   1.90  Gpu3D::compactLive()::{lambda(unsigned int)#2}::operator()(unsigned int) const
+   0.156   0.4%    0.156    0.000      18922   3.27  interp_g_write
+   0.151   0.4%    0.151    0.000       5762  10.37  Spu::windowSample()
+   0.145   0.4%    0.145    0.000      24599   2.33  Spu::chanBatch(int, unsigned int, int*)
+
+== sm64ds: 299 frames (174 heavy 43.55 ms, 125 light 32.58 ms), 38.963 ms avg, 5995160 insns
+   3.433   8.8%    5.899    0.000     766020   1.77  r3df_s_transnd_8w
+   2.483   6.4%    4.266    0.000     601487   1.63  r3df_p2b_gour_arm
+   2.473   6.3%    4.250    0.000     600154   1.63  r3df_spwc_white16_arm
+   2.464   6.3%    0.961    4.557     213725   4.57  jit9_code
+   1.802   4.6%    1.793    1.814     442383   1.61  spu_batch_arm
+   1.667   4.3%    2.865    0.000     401299   1.65  r3df_w3_lines_arm
+   1.489   3.8%    1.429    1.573     104729   5.63  jit7_code
+   1.333   3.4%    2.291    0.000     156789   3.37  g2d_row565_arm
+   1.332   3.4%    0.544    2.430     237459   2.22  Gpu3D::directFast(unsigned int const*, unsigned int const*, unsigned int, bool&)
+   0.868   2.2%    1.492    0.000     145762   2.36  r3df_spw1_loops
+   0.865   2.2%    0.781    0.981     130842   2.62  Spu::runSample()
+   0.812   2.1%    0.624    1.073     111537   2.88  stub_run
+   0.688   1.8%    1.182    0.000      50277   5.42  r3df_fill_words_arm
+   0.650   1.7%    1.116    0.000      30888   8.33  r3df_p1_trim_arm
+   0.530   1.4%    0.207    0.979     107347   1.96  geom_poly
+   0.489   1.3%    0.840    0.000      70640   2.74  r3df_w3_poly_arm
+   0.403   1.0%    0.137    0.772      39963   3.99  stub_ind_arm_f0
+   0.389   1.0%    0.404    0.369      35724   4.32  Gpu::scanline256()
+   0.381   1.0%    0.654    0.000      66569   2.27  r3df_spw0_loops
+   0.375   1.0%    0.367    0.385      74449   1.99  Spu::startWindow()
+   0.359   0.9%    0.617    0.000      60985   2.33  r3df_p2a_o8f_arm
+   0.334   0.9%    0.318    0.356      22956   5.76  stub_ind_arm_f
+   0.334   0.9%    0.127    0.622      33728   3.92  geom_c_directFast
+   0.332   0.9%    0.137    0.603      26147   5.03  Gpu3D::writeGxFifoRun(unsigned int const*, unsigned int)
+   0.325   0.8%    0.120    0.609      20361   6.31  Gpu3D::directCatch()
+   0.323   0.8%    0.307    0.345      64764   1.97  Core::schedule(SchedTask, unsigned int)
+   0.300   0.8%    0.121    0.549      44297   2.68  Gpu3D::directRun(unsigned int const*, unsigned int const*)
+   0.298   0.8%    0.111    0.558      74308   1.59  Gpu3D::clipPolygon(Vertex*, Vertex*, unsigned char*)
+   0.294   0.8%    0.199    0.426      28437   4.10  stub_hit
+   0.267   0.7%    0.232    0.315      14780   7.15  jit_c_mem
+   0.258   0.7%    0.087    0.497      29363   3.48  stub9_ld32_4
+   0.245   0.6%    0.221    0.279      21335   4.55  Spu::windowSelect(unsigned int, int&, int&)
+   0.230   0.6%    0.219    0.246      18199   5.01  stub7_ld32
+   0.221   0.6%    0.071    0.429      23168   3.77  stub9_ld32_5
+   0.216   0.6%    0.193    0.248      25570   3.35  Gpu::scanline355()
+   0.216   0.6%    0.083    0.401      40646   2.10  Gpu3D::clipPolygonSlow(int)
+   0.211   0.5%    0.082    0.390      19525   4.28  jit_ioblk
+   0.203   0.5%    0.139    0.291      27437   2.93  stub9_lds16
+   0.194   0.5%    0.174    0.223      19237   4.00  interp_g_write
+   0.194   0.5%    0.333    0.000      34465   2.23  r3df_small_lines_arm
+   0.193   0.5%    0.332    0.000      38305   2.00  r3df_p1_w4_arm
+   0.159   0.4%    0.156    0.164      30404   2.08  Spu::chanBatch(int, unsigned int, int*)
+   0.143   0.4%    0.246    0.000      12093   4.69  r3df_frame
+   0.135   0.3%    0.043    0.264      14996   3.57  stub9_ld32_6
+   0.127   0.3%    0.203    0.021      10485   4.78  Gpu2D::flushDue()
+
+== speedtrap: 299 frames (299 heavy 36.14 ms, 0 light 0.00 ms), 36.140 ms avg, 6733670 insns
+  19.275  53.3%   19.275    0.000    4232098   1.80  g2d_layered
+   3.290   9.1%    3.290    0.000     422189   3.09  g2d_run8f_arm
+   1.606   4.4%    1.606    0.000     323896   1.96  g2d_row565_arm
+   1.000   2.8%    1.000    0.000     202584   1.95  g2d_bg_text
+   0.847   2.3%    0.847    0.000     113922   2.95  jit9_code
+   0.707   2.0%    0.707    0.000      96582   2.90  g2d_draw_line
+   0.671   1.9%    0.671    0.000     134364   1.98  g2d_obj_line
+   0.620   1.7%    0.620    0.000     142219   1.73  Dma::transfer(int)
+   0.599   1.7%    0.599    0.000      60480   3.92  g2d_fill_arm
+   0.550   1.5%    0.550    0.000     112482   1.94  void Memory::write<unsigned int>(bool, unsigned int, unsigned int, bool)
+   0.470   1.3%    0.470    0.000     107266   1.73  spu_batch_arm
+   0.372   1.0%    0.372    0.000      32674   4.51  jit7_code
+   0.317   0.9%    0.317    0.000      50758   2.47  stub_run
+   0.312   0.9%    0.312    0.000      68293   1.81  Memory::onVideoWrite(bool, unsigned int)
+   0.269   0.7%    0.269    0.000      31556   3.38  g2d_obj_scan
+   0.230   0.6%    0.230    0.000      30058   3.03  Gpu::scanline256()
+   0.215   0.6%    0.215    0.000      15772   5.39  jit_c_fallback
+   0.211   0.6%    0.211    0.000      18774   4.46  Gpu2D::flushDue()
+   0.194   0.5%    0.194    0.000      35195   2.19  void Memory::writeFallback<unsigned short>(bool, unsigned int, unsigned short)
+   0.182   0.5%    0.182    0.000      39936   1.80  void Memory::write<unsigned short>(bool, unsigned int, unsigned short, bool)
+   0.165   0.5%    0.165    0.000      33507   1.95  Core::schedule(SchedTask, unsigned int)
+   0.160   0.4%    0.160    0.000      25556   2.48  Gpu::scanline355()
+   0.143   0.4%    0.143    0.000      10277   5.51  jit_c_mem
+   0.141   0.4%    0.141    0.000      28783   1.94  Spu::outputRun(int const*, unsigned int)
+   0.140   0.4%    0.140    0.000       7104   7.80  Gpu::stripLine(int, int, unsigned int const*)
+   0.135   0.4%    0.135    0.000      23969   2.23  stub9_ld8
+   0.119   0.3%    0.119    0.000      26224   1.80  stub9_st32
+   0.102   0.3%    0.102    0.000      17245   2.35  stub_ind_thumb_f
+   0.095   0.3%    0.095    0.000      11176   3.36  stub_hit
+   0.094   0.3%    0.094    0.000      15400   2.41  Spu::startWindow()
+   0.077   0.2%    0.077    0.000       4245   7.22  Spu::outputSample(int, int)
+   0.071   0.2%    0.071    0.000       6272   4.47  interp_g_write
+   0.069   0.2%    0.069    0.000      16994   1.61  stub9_blkr
+   0.069   0.2%    0.069    0.000       3617   7.56  jit_hle_irq_enter
+   0.068   0.2%    0.068    0.000      16564   1.63  stub9_blkw
+   0.068   0.2%    0.068    0.000       2842   9.49  Spu::windowSample()
+   0.068   0.2%    0.068    0.000       9804   2.74  Spu::chanBatch(int, unsigned int, int*)
+   0.054   0.1%    0.054    0.000       6703   3.17  stub7_ld16
+   0.052   0.1%    0.052    0.000       9937   2.09  stub7_cw16
+   0.050   0.1%    0.050    0.000       2139   9.26  jit_resume_peek
+   0.050   0.1%    0.050    0.000       4204   4.68  interp_set_cpsr
+   0.049   0.1%    0.049    0.000       4891   4.00  stub7_ld32
+   0.047   0.1%    0.047    0.000       1769  10.44  HleBios::execute(unsigned char, unsigned int**)
+   0.045   0.1%    0.045    0.000       3470   5.16  memcpy
+   0.044   0.1%    0.044    0.000       5785   2.99  stub7_ld8
+
+== delve: 299 frames (299 heavy 76.63 ms, 0 light 0.00 ms), 76.629 ms avg, 11033831 insns
+  10.208  13.3%   10.208    0.000    1667512   2.42  interp_code_write
+   6.300   8.2%    6.300    0.000     608235   4.10  jit9_code
+   5.086   6.6%    5.086    0.000    1268107   1.59  r3df_p2b_gour_arm
+   4.977   6.5%    4.977    0.000    1179947   1.67  r3df_small_lines_arm
+   2.840   3.7%    2.840    0.000     509109   2.21  r3df_l_gour_8
+   1.926   2.5%    1.926    0.000     473280   1.61  r3df_l_gour_8_over
+   1.834   2.4%    1.834    0.000     153793   4.72  jit7_code
+   1.787   2.3%    1.787    0.000     346875   2.04  r3df_l_white_8
+   1.727   2.3%    1.727    0.000     223360   3.06  g2d_bg_3d_copy_565_arm
+   1.449   1.9%    1.449    0.000     181665   3.16  stub_run
+   1.437   1.9%    1.437    0.000     366354   1.55  g2d_f_text_nonflat_line
+   1.294   1.7%    1.294    0.000     276129   1.86  Gpu3D::addEntry(Entry) [clone .isra.0]
+   1.265   1.7%    1.265    0.000      60294   8.31  r3df_fill_words_arm
+   1.258   1.6%    1.258    0.000     209955   2.37  Gpu3D::runCommands()
+   1.145   1.5%    1.145    0.000     252968   1.79  spu_batch_arm
+   1.045   1.4%    1.045    0.000      93726   4.41  jit_c_fallback
+   1.022   1.3%    1.022    0.000     116360   3.48  g2d_row565_arm
+   0.968   1.3%    0.968    0.000      50817   7.54  Gpu::scanline256()
+   0.948   1.2%    0.948    0.000      77393   4.85  jit_c_mem
+   0.891   1.2%    0.891    0.000     123150   2.87  jit_tk_w_gxport(interp_cpu*, unsigned int)
+   0.813   1.1%    0.813    0.000      93870   3.43  Dma::transfer(int)
+   0.763   1.0%    0.763    0.000      57363   5.27  interp_g_write
+   0.755   1.0%    0.755    0.000     130299   2.30  stub_io_x
+   0.741   1.0%    0.741    0.000      33322   8.81  void Memory::ioWrite9<unsigned int>(unsigned int, unsigned int)
+   0.655   0.9%    0.655    0.000      31262   8.29  g2d_batch_565_layer
+   0.582   0.8%    0.582    0.000      29162   7.91  r3df_l_oflat
+   0.558   0.7%    0.558    0.000      53898   4.10  stub9_ld32_7
+   0.546   0.7%    0.546    0.000      63406   3.41  stub_hit
+   0.546   0.7%    0.546    0.000      39016   5.54  void Memory::write<unsigned int>(bool, unsigned int, unsigned int, bool)
+   0.513   0.7%    0.513    0.000      36737   5.53  jit_hle_irq_enter
+   0.495   0.6%    0.495    0.000      85451   2.30  Core::schedule(SchedTask, unsigned int)
+   0.470   0.6%    0.470    0.000       7929  23.46  g2d_copy_arm
+   0.465   0.6%    0.465    0.000      98180   1.88  r3df_p2a_o8f_arm
+   0.438   0.6%    0.438    0.000      23885   7.26  interp_g_irq_fast
+   0.424   0.6%    0.424    0.000      18624   9.01  BlkGlue::memo_irq(Core*)
+   0.414   0.5%    0.414    0.000      65908   2.49  stub9_ld32_6
+   0.401   0.5%    0.401    0.000      38384   4.14  interp_set_cpsr
+   0.388   0.5%    0.388    0.000      46477   3.31  Gpu3D::writeVtx16(unsigned int, unsigned int)
+   0.383   0.5%    0.383    0.000      84776   1.79  Gpu3D::addVertex()
+   0.382   0.5%    0.382    0.000      38146   3.97  stub_hleret
+   0.347   0.5%    0.347    0.000      25549   5.38  Gpu::scanline355()
+   0.340   0.4%    0.340    0.000      27216   4.95  stub9_ld32_4
+   0.333   0.4%    0.333    0.000       8405  15.71  interp_cw_page
+   0.326   0.4%    0.326    0.000      33139   3.89  stub9_ld8_7
+   0.324   0.4%    0.324    0.000      70107   1.83  stub9_blkw
+
+== traffic_escape: 299 frames (0 heavy 0.00 ms, 299 light 14.42 ms), 14.424 ms avg, 2178513 insns
+   2.630  18.2%    0.000    2.630     466315   2.23  Gpu3D::skipRun(unsigned int const*, unsigned int)
+   1.401   9.7%    0.000    1.401     277559   2.00  Gpu3D::runCommandsSkip()
+   1.278   8.9%    0.000    1.278     151843   3.33  jit9_code
+   1.030   7.1%    0.000    1.030     280034   1.46  g2d_f_text_nonflat_line
+   0.953   6.6%    0.000    0.953     129150   2.92  interp_code_write
+   0.878   6.1%    0.000    0.878     162426   2.14  g2d_strip8basef_565_arm
+   0.338   2.3%    0.000    0.338      12864  10.41  g2d_copy_arm
+   0.314   2.2%    0.000    0.314      24320   5.12  jit7_code
+   0.301   2.1%    0.000    0.301      49908   2.39  stub_run
+   0.260   1.8%    0.000    0.260      33529   3.07  Gpu::scanline256()
+   0.200   1.4%    0.000    0.200      40092   1.98  Core::schedule(SchedTask, unsigned int)
+   0.196   1.4%    0.000    0.196      14750   5.25  memcpy
+   0.168   1.2%    0.000    0.168      13448   4.94  jit_c_mem
+   0.164   1.1%    0.000    0.164      20693   3.14  stub_hit
+   0.156   1.1%    0.000    0.156      28530   2.16  Gpu3D::skipRunLazy(unsigned int const*, unsigned int const*, unsigned int*)
+   0.152   1.1%    0.000    0.152      25549   2.36  Gpu::scanline355()
+   0.133   0.9%    0.000    0.133      22521   2.33  stub_ind_thumb_f
+   0.124   0.9%    0.000    0.124      25857   1.90  spu_batch_arm
+   0.113   0.8%    0.000    0.113      25863   1.74  CartridgeNds::readRomDataIn(bool)
+   0.097   0.7%    0.000    0.097       8175   4.72  interp_g_write
+   0.089   0.6%    0.000    0.089       5264   6.73  jit_c_fallback
+   0.089   0.6%    0.000    0.089      15181   2.31  stub9_ld32_7
+   0.088   0.6%    0.000    0.088      20822   1.67  stub9_blkw
+   0.080   0.6%    0.000    0.080      13321   2.39  Gpu3D::compactLive()
+   0.069   0.5%    0.000    0.069      12794   2.13  Spu::outputRun(int const*, unsigned int)
+   0.067   0.5%    0.000    0.067       4878   5.40  nds_kspan_room
+   0.063   0.4%    0.000    0.063      14558   1.71  stub9_blkr
+   0.063   0.4%    0.000    0.063      14890   1.66  stub9_ld32_5
+   0.062   0.4%    0.000    0.062      14917   1.65  stub_io_x
+   0.059   0.4%    0.000    0.059      14007   1.68  stub_io
+   0.055   0.4%    0.000    0.055      10320   2.11  g2d_f_paint_text_strip
+   0.055   0.4%    0.000    0.055       6589   3.29  g2d_batch_565_layer
+   0.053   0.4%    0.000    0.053       9091   2.31  Gpu3D::addEntry(Entry) [clone .isra.0]
+   0.052   0.4%    0.000    0.052       5325   3.88  stub7_ld16
+   0.051   0.4%    0.000    0.051       7513   2.70  stub9_ld32_6
+   0.050   0.3%    0.000    0.050       1158  17.13  Ipc::writeIpcFifoSend(bool, unsigned int, unsigned int)
+   0.049   0.3%    0.000    0.049       2237   8.74  jit_hle_irq_enter
+   0.049   0.3%    0.000    0.049       1386  13.97  jit_c_block
+   0.048   0.3%    0.000    0.048       4863   3.89  stub_ind_arm_f0
+   0.047   0.3%    0.000    0.047       2084   8.87  Spu::windowSample()
+   0.045   0.3%    0.000    0.045       1053  17.04  jit_g_read
+   0.043   0.3%    0.000    0.043       5896   2.92  Dma::gxFifoFast(int, int, int, int, int&)
+   0.043   0.3%    0.000    0.043       8250   2.04  stub9_st16
+   0.042   0.3%    0.000    0.042       1987   8.42  Spu::outputSample(int, int)
+   0.041   0.3%    0.000    0.041       2049   7.97  jit_io_write(Core&, int, unsigned int, int, unsigned int)
+
+== jamclown: 299 frames (242 heavy 59.04 ms, 57 light 23.00 ms), 52.169 ms avg, 9390856 insns
+   6.938  13.3%    8.572    0.000    1705215   1.61  r3df_w3z_lines_arm
+   6.880  13.2%    8.500    0.000    1592420   1.71  r3df_s_white_8p
+   4.130   7.9%    5.103    0.000     658732   2.48  r3df_s_transnd_16p
+   3.813   7.3%    3.701    4.288     746976   2.02  Gpu3D::directFast(unsigned int const*, unsigned int const*, unsigned int, bool&)
+   3.183   6.1%    3.106    3.511     711533   1.77  geom_c_normalCmd
+   2.439   4.7%    3.013    0.000     542887   1.78  r3df_w3z_poly_arm
+   2.436   4.7%    2.436    2.437     287388   3.36  g2d_row565_arm
+   1.979   3.8%    2.446    0.000     450966   1.74  r3df_p2b_gour_arm
+   1.609   3.1%    1.557    1.832     258499   2.47  geom_poly
+   1.151   2.2%    1.105    1.349     161562   2.82  Gpu3D::processVertices()
+   1.115   2.1%    1.377    0.000      51281   8.61  r3df_fill_words_arm
+   0.963   1.8%    1.190    0.000     182110   2.10  r3df_vc_lin_arm
+   0.961   1.8%    0.580    2.581      76066   5.00  memcmp
+   0.952   1.8%    1.176    0.000     107985   3.49  r3df_setup_loop_arm
+   0.918   1.8%    0.920    0.910     162279   2.24  jit9_code
+   0.869   1.7%    1.074    0.000     100299   3.43  r3df_small_poly_fast
+   0.591   1.1%    0.730    0.000      44476   5.26  r3df_kspan_poly_arm
+   0.566   1.1%    0.699    0.000     122204   1.83  r3df_s_gour_8p
+   0.518   1.0%    0.640    0.000      57753   3.55  r3df_frame
+   0.480   0.9%    0.593    0.000      58562   3.25  r3df_spw0_loops
+   0.395   0.8%    0.487    0.000      42786   3.65  r3df_kspan_poly_ref
+   0.386   0.7%    0.377    0.426      50525   3.03  Gpu3D::geomNormalSlow(unsigned int)
+   0.344   0.7%    0.406    0.080      46247   2.94  Gpu3D::writeGxFifoRun(unsigned int const*, unsigned int)
+   0.315   0.6%    0.389    0.000      67407   1.85  r3df_p2b_grey
+   0.299   0.6%    0.370    0.000      20157   5.88  r3df_small_lines_arm
+   0.288   0.6%    0.289    0.285      41900   2.72  Gpu::scanline256()
+   0.246   0.5%    0.304    0.000      50922   1.91  r3df_mod_lut_arm
+   0.233   0.4%    0.233    0.233      31824   2.90  g2d_bg_3d_copy_565_arm
+   0.227   0.4%    0.228    0.223      43296   2.08  stub_run
+   0.227   0.4%    0.280    0.000      11096   8.09  r3df_l_oflat
+   0.214   0.4%    0.215    0.212      41439   2.05  Core::schedule(SchedTask, unsigned int)
+   0.195   0.4%    0.195    0.195      42801   1.80  stub9_ld16_7
+   0.192   0.4%    0.189    0.204      33381   2.28  Gpu3D::directRun(unsigned int const*, unsigned int const*)
+   0.190   0.4%    0.234    0.002      31718   2.37  geom_skim_body
+   0.183   0.4%    0.187    0.167      40992   1.77  Gpu3D::clipPolygon(Vertex*, Vertex*, unsigned char*)
+   0.159   0.3%    0.159    0.157      25549   2.46  Gpu::scanline355()
+   0.156   0.3%    0.156    0.156      24620   2.51  g2d_text_line_empty
+   0.143   0.3%    0.143    0.143      17615   3.22  g2d_batch_565_layer
+   0.141   0.3%    0.144    0.131      28768   1.94  geom_clip_lerp
+   0.134   0.3%    0.134    0.133      29109   1.82  stub9_ld16_6
+   0.132   0.3%    0.132    0.131      20518   2.55  stub_hit
+   0.129   0.2%    0.140    0.082      13476   3.79  Gpu3D::runCommands()
+   0.127   0.2%    0.157    0.000      10450   4.83  r3df_small_poly_ref
+   0.111   0.2%    0.113    0.102      13337   3.30  Gpu3D::clipPolygonSlow(int)::{lambda(bool, int, Vertex*, Vertex*)#1}::operator()(bool, int, Vertex*, Vertex*) 
+   0.111   0.2%    0.137    0.000       6552   6.69  r3df_draw_span
+
+== minecraftds: 299 frames (150 heavy 46.35 ms, 149 light 11.52 ms), 28.991 ms avg, 5151358 insns
+   3.855  13.3%    5.936    1.761     705597   2.16  jit9_code
+   2.405   8.3%    4.794    0.000     384182   2.48  r3df_fog_line_arm
+   2.356   8.1%    3.433    1.271     588037   1.59  Gpu3D::addEntry(Entry) [clone .isra.0]
+   2.005   6.9%    2.919    1.084     391648   2.03  Gpu3D::runCommands()
+   1.441   5.0%    2.100    0.777     262953   2.17  jit_tk_w_gxport(interp_cpu*, unsigned int)
+   1.169   4.0%    1.705    0.629     252620   1.83  stub_io_x
+   1.101   3.8%    2.194    0.000     287704   1.51  r3df_s_white_8p
+   0.850   2.9%    1.240    0.458     138799   2.43  stub9_ld8_7
+   0.759   2.6%    1.513    0.000     117426   2.56  g2d_row565_arm
+   0.738   2.5%    1.066    0.408     161252   1.81  Gpu3D::addVertex()
+   0.549   1.9%    0.838    0.258      41723   5.21  Gpu3D::mtxPopCmd(unsigned int)
+   0.476   1.6%    0.693    0.257      74591   2.53  geom_matmul_arm
+   0.457   1.6%    0.658    0.254      84761   2.13  Gpu3D::writeVtx16(unsigned int, unsigned int)
+   0.455   1.6%    0.663    0.246     115353   1.56  Gpu3D::gxDrainIfNeed()
+   0.382   1.3%    0.761    0.000      90320   1.67  r3df_w3z_lines_arm
+   0.370   1.3%    0.554    0.184      62712   2.33  geom_poly
+   0.339   1.2%    0.525    0.151      50397   2.66  stub_hit
+   0.335   1.2%    0.491    0.179      34638   3.83  Gpu3D::mtxPushCmd()
+   0.325   1.1%    0.425    0.225      56720   2.27  stub_run
+   0.321   1.1%    0.474    0.167      49569   2.57  Gpu3D::writeMtxTrans(unsigned int, unsigned int)
+   0.319   1.1%    0.321    0.318      44570   2.84  interp_code_write
+   0.308   1.1%    0.439    0.177      34960   3.49  Gpu::scanline256()
+   0.273   0.9%    0.418    0.127      45818   2.36  stub9_ld32_6
+   0.265   0.9%    0.462    0.068      52483   2.00  Gpu3D::clipPolygon(Vertex*, Vertex*, unsigned char*)
+   0.254   0.9%    0.505    0.000      12025   8.35  r3df_fill_words_arm
+   0.228   0.8%    0.329    0.127      45846   1.97  Gpu3D::normalCmd(unsigned int)
+   0.207   0.7%    0.413    0.000      36475   2.25  r3df_w3z_poly_arm
+   0.197   0.7%    0.360    0.032      47105   1.66  stub_ind_thumb_f
+   0.189   0.7%    0.273    0.105      42394   1.77  Gpu3D::writeTexCoord(unsigned int, unsigned int)
+   0.183   0.6%    0.270    0.095      37787   1.92  geom_trans_row_arm
+   0.179   0.6%    0.202    0.156      25549   2.77  Gpu::scanline355()
+   0.178   0.6%    0.316    0.039      41122   1.71  stub9_blkr
+   0.169   0.6%    0.338    0.000      19462   3.45  r3df_w2_band_arm
+   0.164   0.6%    0.295    0.032      40966   1.58  stub9_blkw
+   0.156   0.5%    0.229    0.083      10599   5.84  Gpu3D::writeNormal(unsigned int, unsigned int)
+   0.155   0.5%    0.264    0.044      30666   2.00  stub9_ld32_7
+   0.153   0.5%    0.275    0.030      22496   2.69  Gpu3D::clipPolygonSlow(int)
+   0.145   0.5%    0.220    0.070      16532   3.48  Gpu3D::writeMtxPush(unsigned int, unsigned int)
+   0.141   0.5%    0.218    0.063      12991   4.30  Gpu3D::execCommandSlow(unsigned int, unsigned int, unsigned int const*)
+   0.138   0.5%    0.204    0.070      20099   2.71  geom_clip_check
+   0.137   0.5%    0.147    0.127      27301   1.99  Core::schedule(SchedTask, unsigned int)
+   0.131   0.5%    0.192    0.070      14957   3.47  Gpu3D::mtxTransCmd(unsigned int const*)
+   0.131   0.5%    0.200    0.060      24912   2.07  stub_ind_arm_f0
+   0.123   0.4%    0.245    0.000      18700   2.60  r3df_copy_cov_arm
+   0.116   0.4%    0.172    0.061      16532   2.79  Gpu3D::writeMtxPop(unsigned int, unsigned int)
+
+== spirits_ds: 299 frames (0 heavy 0.00 ms, 299 light 12.04 ms), 12.041 ms avg, 1795456 insns
+   1.626  13.5%    0.000    1.626     374350   1.72  g2d_strip8f_565_arm
+   1.367  11.3%    0.000    1.367     124568   4.34  jit9_code
+   0.973   8.1%    0.000    0.973     228314   1.69  g2d_strip8basef_565_arm
+   0.702   5.8%    0.000    0.702     158209   1.76  spu_batch_arm
+   0.437   3.6%    0.000    0.437      47191   3.67  jit7_code
+   0.376   3.1%    0.000    0.376      12864  11.57  g2d_copy_arm
+   0.327   2.7%    0.000    0.327      52259   2.48  stub_run
+   0.243   2.0%    0.000    0.243      56050   1.72  Dma::transfer(int)
+   0.234   1.9%    0.000    0.234      30058   3.09  Gpu::scanline256()
+   0.192   1.6%    0.000    0.192      35115   2.17  void Memory::writeFallback<unsigned short>(bool, unsigned int, unsigned short)
+   0.182   1.5%    0.000    0.182      39936   1.80  void Memory::write<unsigned short>(bool, unsigned int, unsigned short, bool)
+   0.174   1.4%    0.000    0.174      20325   3.39  g2d_obj8f_565_arm
+   0.166   1.4%    0.000    0.166      25556   2.57  Gpu::scanline355()
+   0.162   1.3%    0.000    0.162      33028   1.94  Core::schedule(SchedTask, unsigned int)
+   0.159   1.3%    0.000    0.159      10653   5.90  jit_c_fallback
+   0.139   1.2%    0.000    0.139      18493   2.98  stub9_ld8_4
+   0.139   1.2%    0.000    0.139      28121   1.96  Spu::outputRun(int const*, unsigned int)
+   0.129   1.1%    0.000    0.129      22278   2.29  g2d_f_obj_paint_565
+   0.121   1.0%    0.000    0.121       7638   6.28  jit_c_mem
+   0.121   1.0%    0.000    0.121      14155   3.38  stub_hit
+   0.121   1.0%    0.000    0.121      26024   1.84  stub9_st32_4
+   0.112   0.9%    0.000    0.112      15613   2.85  stub_ind_thumb_f
+   0.111   0.9%    0.000    0.111      22768   1.92  Memory::onVideoWrite(bool, unsigned int)
+   0.110   0.9%    0.000    0.110      15741   2.77  void Memory::write<unsigned int>(bool, unsigned int, unsigned int, bool)
+   0.107   0.9%    0.000    0.107      18775   2.25  Spu::startWindow()
+   0.099   0.8%    0.000    0.099      20642   1.90  g2d_f_paint_text_strip
+   0.086   0.7%    0.000    0.086      12068   2.82  g2d_batch_565_layer
+   0.078   0.6%    0.000    0.078       6055   5.12  stub9_ld8_7
+   0.078   0.6%    0.000    0.078       5593   5.53  stub_ind_walk
+   0.076   0.6%    0.000    0.076      18201   1.66  stub9_blkw
+   0.076   0.6%    0.000    0.076       4727   6.33  Spu::outputSample(int, int)
+   0.075   0.6%    0.000    0.075      18147   1.63  stub9_blkr
+   0.074   0.6%    0.000    0.074       3072   9.49  interp_code_write
+   0.073   0.6%    0.000    0.073      13204   2.20  stub9_ld32_7
+   0.069   0.6%    0.000    0.069      11798   2.33  Spu::chanBatch(int, unsigned int, int*)
+   0.067   0.6%    0.000    0.067       8820   3.02  stub9_ld32_4
+   0.062   0.5%    0.000    0.062       3146   7.85  Spu::windowSample()
+   0.060   0.5%    0.000    0.060       2994   7.91  jit_hle_irq_enter
+   0.057   0.5%    0.000    0.057       6140   3.67  stub7_ld32
+   0.057   0.5%    0.000    0.057       4467   5.01  interp_g_write
+   0.054   0.4%    0.000    0.054      14551   1.47  stub7_st16
+   0.053   0.4%    0.000    0.053       7970   2.65  jit_io7_sndw(Spu&, unsigned int, unsigned int, unsigned int)
+   0.052   0.4%    0.000    0.052       7478   2.75  stub9_lds16
+   0.051   0.4%    0.000    0.051       1966  10.27  jit_resume_peek
+   0.048   0.4%    0.000    0.048       2397   7.99  stub9_ld8_6
+
+== nmap: 299 frames (0 heavy 0.00 ms, 299 light 16.59 ms), 16.587 ms avg, 2473526 insns
+   1.797  10.8%    0.000    1.797     165440   4.30  interp_drive
+   1.461   8.8%    0.000    1.461     174929   3.31  jit9_code
+   1.418   8.6%    0.000    1.418     333885   1.68  jit7_code
+   1.236   7.4%    0.000    1.236     180592   2.71  interp_g_write
+   1.026   6.2%    0.000    1.026     137611   2.95  jit_c_fallback
+   0.986   5.9%    0.000    0.986     152499   2.56  stub_run
+   0.840   5.1%    0.000    0.840      96160   3.46  void Memory::ioWrite9<unsigned int>(unsigned int, unsigned int)
+   0.608   3.7%    0.000    0.608     150765   1.60  stub_io
+   0.464   2.8%    0.000    0.464      45795   4.01  void Memory::writeFallback<unsigned int>(bool, unsigned int, unsigned int)
+   0.402   2.4%    0.000    0.402      58214   2.73  stub_hit
+   0.298   1.8%    0.000    0.298      41136   2.87  Gpu::scanline256()
+   0.273   1.6%    0.000    0.273      58760   1.84  Core::schedule(SchedTask, unsigned int)
+   0.257   1.5%    0.000    0.257      66018   1.54  stub7_st32
+   0.254   1.5%    0.000    0.254      66192   1.52  stub_ind_thumb_f
+   0.246   1.5%    0.000    0.246      48149   2.02  stub7_ld16
+   0.234   1.4%    0.000    0.234      30782   3.01  stub_fallback
+   0.229   1.4%    0.000    0.229      42015   2.16  .divsi3_skip_div0_test
+   0.226   1.4%    0.000    0.226      48612   1.84  stub7_ld32
+   0.221   1.3%    0.000    0.221      47686   1.84  stub7_ld8
+   0.216   1.3%    0.000    0.216      35916   2.38  DivSqrt::divide()
+   0.175   1.1%    0.000    0.175      12582   5.50  Spu::runSampleFast()
+   0.169   1.0%    0.000    0.169      23524   2.85  Spu::outputSample(int, int)
+   0.163   1.0%    0.000    0.163      25556   2.52  Gpu::scanline355()
+   0.158   1.0%    0.000    0.158      33888   1.85  Gpu3D::addEntry(Entry) [clone .isra.0]
+   0.151   0.9%    0.000    0.151      16959   3.52  Spu::deferSample()
+   0.148   0.9%    0.000    0.148      23718   2.46  Gpu3D::runCommands()
+   0.123   0.7%    0.000    0.123      21676   2.25  jit_tk_r_keyinput(interp_cpu*, unsigned int)
+   0.114   0.7%    0.000    0.114      23335   1.94  DivSqrt::squareRoot()
+   0.112   0.7%    0.000    0.112       8940   4.97  memcmp
+   0.111   0.7%    0.000    0.111       7112   6.16  Spu::windowSample()
+   0.110   0.7%    0.000    0.110      26280   1.66  jit_tk_r_divcnt(interp_cpu*, unsigned int)
+   0.100   0.6%    0.000    0.100      15121   2.63  jit_tk_w_gxport(interp_cpu*, unsigned int)
+   0.093   0.6%    0.000    0.093       9636   3.82  jit_tk_r_divrl(interp_cpu*, unsigned int)
+   0.076   0.5%    0.000    0.076      14979   2.02  stub_io_x
+   0.068   0.4%    0.000    0.068       7008   3.85  __aeabi_idivmod
+   0.067   0.4%    0.000    0.067       6600   4.01  interp_run9
+   0.064   0.4%    0.000    0.064       5411   4.66  stub9_ld32_10
+   0.062   0.4%    0.000    0.062       5371   4.57  stub9_ld32_7
+   0.058   0.4%    0.000    0.058       8309   2.78  stub9_blkr
+   0.057   0.3%    0.000    0.057       6248   3.60  geom_poly
+   0.056   0.3%    0.000    0.056      12049   1.84  Gpu3D::addVertex()
+   0.055   0.3%    0.000    0.055       7873   2.76  Gpu3D::processVertices()
+   0.050   0.3%    0.000    0.050       4738   4.18  jit_c_mem
+   0.049   0.3%    0.000    0.049       6132   3.16  jit_tk_w_divdl(interp_cpu*, unsigned int)
+   0.049   0.3%    0.000    0.049       6552   2.94  Gpu3D::writeVtx16(unsigned int, unsigned int)
+
+== rockwrestler: 99 frames (99 heavy 127.28 ms, 0 light 0.00 ms), 127.280 ms avg, 21917965 insns
+  13.921  10.9%   13.921    0.000    1773338   3.11  stub_run
+  13.227  10.4%   13.227    0.000    1962864   2.67  jit_c_mem
+   8.716   6.8%    8.716    0.000    2010042   1.72  jit9_code
+   8.627   6.8%    8.627    0.000     980389   3.48  jit_resume_peek
+   7.740   6.1%    7.740    0.000    1932377   1.59  stub_io
+   7.065   5.6%    7.065    0.000    1350770   2.07  interp_g_write
+   6.379   5.0%    6.379    0.000    1225416   2.06  jit_io7_write(Core&, unsigned int, int, unsigned int)
+   6.039   4.7%    6.039    0.000     876060   2.73  nds_kspan_room
+   5.499   4.3%    5.499    0.000     945321   2.30  void Memory::ioWrite7<unsigned short>(unsigned int, unsigned short)
+   5.391   4.2%    5.391    0.000    1428096   1.49  g2dVramDisplay(void*, int, unsigned int*)
+   4.483   3.5%    4.483    0.000     910361   1.95  jit_leave_slow
+   4.268   3.4%    4.268    0.000    1224489   1.38  jit_tk_r_dispstat(interp_cpu*, unsigned int)
+   3.918   3.1%    3.918    0.000     455180   3.41  jit_step_post
+   3.748   2.9%    3.748    0.000     455180   3.26  Ipc::writeIpcSync(bool, unsigned short, unsigned short)
+   3.214   2.5%    3.214    0.000     470522   2.71  stub_hit
+   3.122   2.5%    3.122    0.000     420167   2.94  jit_drv_after_c
+   2.752   2.2%    2.752    0.000     578058   1.89  jit7_code
+   2.476   1.9%    2.476    0.000     213756   4.59  g2d_row565_arm
+   1.809   1.4%    1.809    0.000     227590   3.15  stub_slow_exit
+   1.639   1.3%    1.639    0.000     437673   1.48  interp_jit_peek
+   1.636   1.3%    1.636    0.000     192565   3.37  stub7_ld32
+   1.607   1.3%    1.607    0.000     297613   2.14  void Memory::writeFallback<unsigned short>(bool, unsigned int, unsigned short)
+   1.529   1.2%    1.529    0.000     227604   2.66  jit_io_write(Core&, int, unsigned int, int, unsigned int)
+   1.462   1.1%    1.462    0.000     157562   3.68  jit_tk_r_ipcsync(interp_cpu*, unsigned int)
+   1.358   1.1%    1.358    0.000     245335   2.19  stub_mem_slow
+   0.938   0.7%    0.938    0.000     245083   1.52  stub7_st16
+   0.929   0.7%    0.929    0.000     245083   1.50  stub_ind_arm_f
+   0.838   0.7%    0.838    0.000     130560   2.54  Gpu2D::skipFramebuffer(int, unsigned int)
+   0.463   0.4%    0.463    0.000      20160   9.09  g2d_fill_arm
+   0.382   0.3%    0.382    0.000      54720   2.77  g2d_draw_line
+   0.352   0.3%    0.352    0.000      30822   4.53  Gpu::scanline256()
+   0.299   0.2%    0.299    0.000      16959   6.99  Spu::deferSample()
+   0.274   0.2%    0.274    0.000      58197   1.86  Core::schedule(SchedTask, unsigned int)
+   0.159   0.1%    0.159    0.000      14838   4.25  Gpu2D::flushDue()
+   0.155   0.1%    0.155    0.000      23524   2.61  Spu::outputSample(int, int)
+   0.155   0.1%    0.155    0.000      25549   2.40  Gpu::scanline355()
+   0.117   0.1%    0.117    0.000      12582   3.67  Spu::runSampleFast()
+   0.105   0.1%    0.105    0.000       7104   5.84  Gpu::stripLine(int, int, unsigned int const*)
+   0.082   0.1%    0.082    0.000       7112   4.55  Spu::windowSample()
+   0.043   0.0%    0.043    0.000       2735   6.25  Spu::startWindow()
+   0.037   0.0%    0.037    0.000       2188   6.74  Spu::runSample()
+   0.029   0.0%    0.029    0.000       4775   2.39  Gpu2D::skipScanlineOut(int)
+   0.028   0.0%    0.028    0.000       1409   7.77  memcpy
+   0.021   0.0%    0.021    0.000       1218   6.90  jit_c_block
+   0.021   0.0%    0.021    0.000        547  15.04  Core::Core(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::__cxx11::basi

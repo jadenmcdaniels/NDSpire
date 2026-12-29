@@ -205,8 +205,8 @@ and the head commit they read.
 
 The design, measurements and roadmap are in `docs/` (`DESIGN.md` the architecture, `BASELINE.md` the NooDS starting
 point, `BENCH.md` the historical speed log, `PERF-REPORT.md` the current breakdown, `ROADMAP.md` the optimization plan,
-`GOLDEN.md` the frame hashes, and `experiments/INDEX.md` the full experiment log migrating earlier DEVNOTES/FINDINGS
-records).
+`perf-audit/` the speed audit of December 2026 with its raw data, `GOLDEN.md` the frame hashes, and
+`experiments/INDEX.md` the full experiment log migrating earlier DEVNOTES/FINDINGS records).
 
 ## License
 
