@@ -1209,8 +1209,8 @@ r3df_copy_cov_arm:
 @ ---------------------------------------------------------------------------------------------------------------
 @ uint32_t r3df_cov_arm(const uint32_t *, const uint32_t *row, int n): the coverage of n words (r3df_copy_cov_arm's
 @ answer) without a copy: r3df_dcov when that is known; 1 for less than a line over a clear plane of alpha 0; 3 for a
-@ line the walker proved opaque, and else the words it did not prove are read (r3df_solid). Out of line: the copy's code
-@ stays put
+@ line the walker proved opaque, and else the words it did not prove are read (r3df_solid, r3df_full). Out of line: the
+@ copy's code stays put
     .section .palextx,"ax",%progbits
     .global r3df_cov_arm
     .type r3df_cov_arm, %function
@@ -1240,10 +1240,11 @@ r3df_cov_arm:
     add     r1, r1, r4, lsl #2
     sub     r2, r5, r4
     add     r2, r2, #1
-    b       8f
+    b       .Lcovgroups
 7:  cmp     r7, #0
     movne   r0, #1
     popne   {r4-r10, pc}
+.Lcovall:
 8:
     mov     r12, #0xFC0000
     mov     r3, r12                 @ the AND of every alpha
@@ -1286,6 +1287,58 @@ r3df_cov_arm:
 9:  .word   r3df_dcov
     .word   r3df_solid
     .size r3df_cov_arm, . - r3df_cov_arm
+    @ from the first pixel r4 (row r1) r2 pixels are not proved from the ends: those in groups with their bit in r3df_full
+    @ are not read either; r6 1,024 times the line
+    .section .palextz,"ax",%progbits
+    .balign 32
+.Lcovgroups:
+    ldr     r7, 9f
+    ldr     r7, [r7, r6, lsr #8]
+    mvn     r5, #0
+    cmp     r7, #0
+    beq     .Lcovall
+    sub     r1, r1, r4, lsl #2      @ the row
+    mov     r2, r2, lsr #3          @ (1 .. 32)
+    mov     r4, r4, lsr #3
+    rsb     r2, r2, #32
+    mov     r5, r5, lsr r2
+    mov     r5, r5, lsl r4
+    bics    r2, r5, r7              @ the groups to read
+    popeq   {r4-r10, pc}            @ (r0 3)
+    mov     r12, #0xFC0000
+    mov     r3, r12
+1:  rsb     r0, r2, #0              @ the lowest of them
+    and     r0, r0, r2
+    eor     r2, r2, r0
+    clz     r0, r0
+    rsb     r0, r0, #31
+    add     r0, r1, r0, lsl #5
+    ldmia   r0, {r4-r10, lr}
+    tst     r4, r12
+    tstne   r5, r12
+    tstne   r6, r12
+    tstne   r7, r12
+    tstne   r8, r12
+    tstne   r9, r12
+    tstne   r10, r12
+    tstne   lr, r12
+    moveq   r0, #1                  @ an alpha of 0
+    popeq   {r4-r10, pc}
+    and     r3, r3, r4
+    and     r3, r3, r5
+    and     r3, r3, r6
+    and     r3, r3, r7
+    and     r3, r3, r8
+    and     r3, r3, r9
+    and     r3, r3, r10
+    and     r3, r3, lr
+    cmp     r2, #0
+    bne     1b
+    cmp     r3, r12
+    moveq   r0, #3
+    movne   r0, #2
+    pop     {r4-r10, pc}
+9:  .word   r3df_full
 
 @ ---------------------------------------------------------------------------------------------------------------
 @ void r3df_p2_white<8|16>_arm(const r3df_kspan *k, k2item *it, int count): the white class (modulation by
@@ -2147,6 +2200,8 @@ r3df_vc_toon_arm:
     .equ W2F_LINL, 2                @ the left side is linear
     .equ W2F_LINR, 4                @ the right side is linear
     .equ W2F_NODIRECT, 8            @ no single-pass kernel for this polygon
+    .equ W2F_FAR, 16                @ the clear plane is behind everything (r3df.h R3DF_CUT_FAR)
+    .equ K_OVER, 192
 
 @ a stepped value at \base (v r R K d0 d1): r += R; a carry (r >= 0): r -= K, v += d1; else v += d0
     .macro W2STEP base
@@ -2220,11 +2275,17 @@ r3df_w2_lines_arm:
     add     r0, r0, r6, lsl #2          @ (lnrange)
     ldrb    r1, [r0, #2]
     ldrb    r2, [r0, #3]
+    sub     r3, r10, #1
+    cmp     r1, r2                      @ over the clear plane: none drawn yet, or the span right or left of them all
+    cmpls   r9, r2
+    cmpls   r1, r3
+    and     r12, r7, #W2F_FAR
+    movls   r12, #0
+    str     r12, [r5, #K_OVER]
     cmp     r9, r1
     strblo  r9, [r0, #2]
-    sub     r1, r10, #1
-    cmp     r1, r2
-    strbhi  r1, [r0, #3]
+    cmp     r3, r2
+    strbhi  r3, [r0, #3]
     @ n, dp; all edge (the polygon's first and last lines, spans of 1 or 2 pixels): e0 0, e1 n, the edge word inside
     @ too; else e0 1, e1 xr - xl
     add     r0, r4, #W2_ATTRI

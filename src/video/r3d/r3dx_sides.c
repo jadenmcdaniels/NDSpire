@@ -4,6 +4,10 @@
  * Once a polygon, out of line in .palext. */
 #include "r3df_scan_job.h"
 #if defined(__arm__)
+/* r3df_scan.h's profile in C, which gets the frame's scan_mem (a type of r3df_raster.c) */
+const scan_curve *r3df_scan_profile_ref(void *m, uint32_t **cursor, uint32_t *end, const r3d_vertex *l, const r3d_vertex *b, int w0,
+    int w1, int h, int isolated);
+extern int r3df_scan_stream;
 /* n rows (1..SIDE_ROWS, inside the edge) of one side into the records from rec on; the edge moves on by n rows */
 void r3df_side_rows_arm(scan_edge *e, uint32_t *rec, int n, int right);
 /* the spans of n rows (sel (n - 1) << 1 | single); the next span's address, or NULL when a row's ends make none */
@@ -59,6 +63,8 @@ void r3df_scan_curve_arm(scan_curve *curve, const scan_edge *e, int n);
  * what is left, v35_view.inc.) */
 __attribute__((noinline, section(".palext"))) const scan_curve *r3df_scan_profile_fast(uint32_t **cursor,
     uint32_t *end, const r3d_vertex *l, const r3d_vertex *b, int w0, int w1, int h, int isolated) {
+    if (!r3df_use_asm || !(r3df_scan_stream & 4)) /* (r3df_ringmem: the frame's scan_mem) */
+        return r3df_scan_profile_ref(r3df_ringmem, cursor, end, l, b, w0, w1, h, isolated);
     scan_curve_key *key = &SCAN_CURVES[(uint32_t)(w0 * 37 + w1 * 13 + h) & 63];
     if (!isolated && key->ptr && key->z0 == l->z && key->z1 == b->z && key->w0 == w0 && key->w1 == w1 && key->h == h)
         return key->ptr;

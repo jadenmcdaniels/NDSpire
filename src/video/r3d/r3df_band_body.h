@@ -8,11 +8,7 @@
  * the same statements GCC 14 -O3 allocates the inlined form's line loop worse (MKDS +60K instructions a frame, NSMB
  * +5K); the hook and the kernel pointers in the frame's function had cost NSMB 6% and MKDS 4% of its instructions
  * (DEVNOTES "The band walker without its test hooks"). Measure the frame's instance after any edit here. */
-static __attribute__((noinline
-#if !BP_TEST
-    , no_profile_instrument_function
-#endif
-    )) void BP_NAME(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *ks) {
+static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *ks) {
     const r3d_poly *polygon = P->p;
     ewalk w;
     r3df_walk_init(P, &w);
@@ -33,7 +29,7 @@ static __attribute__((noinline
     r3df_kernel_fn kernP = P->kernP;
     r3df_kernel_fn kernL = P->kern;
     /* If r3df_kspan_poly pre-modulated the 8-bit LUT for a flat textured opaque polygon, promote KB_MOD -> KB_WHITE. */
-    if (ks && ks->color == 0xFFFFFFu && P->color != 0xFFFFFFu && P->cls == R3DF_CLS_TEX_FLAT &&
+    if (ks && ks->color == 0xFFFFFFu && P->color != 0xFFFFFFu && P->cls == R3DF_CLS_TEX_FLAT && kernP != r3df_k_generic &&
         !(P->kflags & (R3DF_KF_WHITE | R3DF_KF_EQUAL | R3DF_KF_UNCACHED | R3DF_KF_DECAL | R3DF_KF_TOON | R3DF_KF_HIGHL))) {
         const int fl = (P->kflags & R3DF_KF_FLIP) != 0;
         kflagsP |= R3DF_KF_WHITE;
@@ -46,7 +42,7 @@ static __attribute__((noinline
     /* the single-pass kernels' polygons, drawn by the kernels (ARM) or, in the tests, recorded */
 #if BP_TEST || defined(__arm__)
 #if BP_TEST
-    const int dOK = walkCap;
+    const int dOK = walkCap && !capNoDirect;
 #else
     const int dOK = r3df_use_asm;
 #endif
@@ -157,6 +153,7 @@ static __attribute__((noinline
                         if (vb <= va) { WK(6, 0); continue; }
                         R3DF_CNT(r3df_st.classPx[P->cls] += (uint32_t)(vb - va));
                         R3DF_CNT(cntDrawn |= 1u << (l % BAND));
+                        ks->over = R3DF_OVER(l, va, vb);
                         if (va < lnR[l].lo) lnR[l].lo = (uint8_t)va;
                         if (vb - 1 > lnR[l].hi1) lnR[l].hi1 = (uint8_t)(vb - 1);
                         const int32_t k0 = va - (int)x1;
@@ -264,6 +261,7 @@ static __attribute__((noinline
                         WK(3, vb - va);
                         R3DF_CNT(r3df_st.classPx[P->cls] += (uint32_t)(vb - va));
                         R3DF_CNT(cntDrawn |= 1u << (l % BAND));
+                        ks->over = R3DF_OVER(l, va, vb);
                         if (va < lnR[l].lo) lnR[l].lo = (uint8_t)va;
                         if (vb - 1 > lnR[l].hi1) lnR[l].hi1 = (uint8_t)(vb - 1);
                         const int32_t k0 = va - (int)x1;

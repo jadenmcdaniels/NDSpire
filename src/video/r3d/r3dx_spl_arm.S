@@ -14,7 +14,11 @@
 @ S << 5 keeps the 11 texel bits of S (maskS has 10 at most) and has nine 0 bits below, room for u (0 .. 256): dS' is
 @ (dS << 5) + 1.
 @ Frame: 0 maskT << shT (<< 1 for 16-bit indices), 4 tex, 8 lut, 12 the list's end, 16 dS', 20 dTsc, 24 the return,
-@ 28 the loop, 32 -, 36 k, 40 dW (the last two as in P1W's frame, r3df_arm.S: r3df_p1_trim_arm wants them).
+@ 28 the loop, 32 dD (\z), 36 k, 40 dW (the last two as in P1W's frame, r3df_arm.S: r3df_p1_trim_arm wants them).
+@
+@ void r3df_s_<mod|gour|trans|transnd>_<8|16>p(r3df_kspan *k): the Z-buffered spans (\z 1), whose depth is D >> 8, stepped
+@ by dD a pixel (r5 is -dden all the same, for the factor's second difference). With k->over an opaque class's span lies over
+@ the clear plane (\ov 1): no depth test when all of it is nearer than 0xFFFFFF.
 
     .syntax unified
     .arm
@@ -39,15 +43,19 @@
     .equ K_DSH, 164
     .equ K_DLSH, 168
     .equ K_FLAGS, 172
+    .equ K_COLOR, 136
     .equ K_ONLYTRANS, 176
+    .equ K_OVER, 192
     .equ KF_NOEND, 0x200000
     .equ ONE, 1 << 17               @ one pixel in r1
 
     .section .palext,"ax",%progbits
 
     @ the W depth: (Dacc >> 8) << ws, or Dacc >> 12 for ws -4
-    .macro SPLDEPTH rd, ws
-    .if \ws == 8
+    .macro SPLDEPTH rd, ws, z=0
+    .if \z
+    mov     \rd, r7, lsr #8
+    .elseif \ws == 8
     bic     \rd, r7, #0xFF
     .elseif \ws < 0
     mov     \rd, r7, asr #(8 - (\ws))
@@ -60,12 +68,20 @@
     .endm
 
     @ the loop, entered at \name. tr 0: the depth is written, items {u, p, texel}; 1: items {texel, p, d}
-    .macro SPLLOOP name, w16, ws, tr
+    .macro SPLLOOP name, w16, ws, tr, z=0, ov=0
     .balign 32
-4:  sub     r3, r3, r5              @ den += dden
+4:
+    .if \z
+    ldr     lr, [sp, #32]
+    .endif
+    sub     r3, r3, r5              @ den += dden
     add     r2, r2, r4              @ rem += delta
     add     r4, r4, r6, lsl #1      @ delta -= 2 m dden
+    .if \z
+    add     r7, r7, lr              @ D += dD
+    .else
     add     r7, r7, r6              @ Dacc += m dW
+    .endif
     add     r8, r8, r9              @ Sacc += m dS'
     add     r10, r10, r11           @ Tsc += m dTsc
     cmp     r2, r3                  @ unsigned: rem >= den, or rem < 0
@@ -91,7 +107,7 @@
     beq     3f                      @ alpha 0: not drawn
     str     r12, [lr]               @ (an item only when the list's end moves)
     ldr     r12, [r0, #-4]          @ the old depth
-    SPLDEPTH lr, \ws
+    SPLDEPTH lr, \ws, \z
     cmp     r12, lr
     ble     3f
     ldr     r12, [sp, #12]
@@ -102,10 +118,15 @@
     add     r12, r12, #12
     str     r12, [sp, #12]
     .else
-1:  ldr     r12, [r0], #4           @ the old depth
-    SPLDEPTH lr, \ws
+1:
+    .if \ov
+    add     r0, r0, #4
+    .else
+    ldr     r12, [r0], #4           @ the old depth
+    SPLDEPTH lr, \ws, \z
     cmp     r12, lr
     ble     3f
+    .endif
     ldmia   sp, {r12, lr}           @ maskTsh, tex
     and     r12, r12, r10, lsr #(16 - \w16)
     add     lr, lr, r12
@@ -117,7 +138,7 @@
     .endif
     ldr     lr, [sp, #8]            @ lut
     ldr     r12, [lr, r12, lsl #2]
-    SPLDEPTH lr, \ws
+    SPLDEPTH lr, \ws, \z
     tst     r12, #0xFC0000
     beq     3f
     str     lr, [r0, #-4]
@@ -143,7 +164,9 @@
     blt     6f
 51: sub     r2, r2, r3              @ rem -= den
     add     r4, r4, r5              @ delta -= dden
+    .if !\z
     add     r7, r7, r5
+    .endif
     add     r8, r8, r12
     add     r10, r10, lr
     cmp     r2, r3
@@ -163,7 +186,9 @@
     b       1b
 6:  adds    r2, r2, r3              @ rem += den
     sub     r4, r4, r5              @ delta += dden
+    .if !\z
     sub     r7, r7, r5
+    .endif
     sub     r8, r8, r12
     sub     r10, r10, lr
     bmi     62f
@@ -182,18 +207,29 @@
 
     @ the set-up: r0 k, r2 dW, r3 the entry's {loop, return} for the depth shift. The hidden ends are taken off first
     @ (r3df_p1_trim_arm: r1 and r2 the pixels left and k's factor; with none left it returns from here)
-    .macro SPLSETUP w16
+    .macro SPLSETUP w16, z=0
     .balign 32
+    .if \z
+.Lsplsetz\w16:
+    .else
 .Lsplset\w16:
+    .endif
     push    {r4-r11, lr}
     push    {r0, r2}
     ldr     r1, [r0, #K_N]
     ldr     r2, [r0, #K_DP]
+    .if \z
+    ldr     r12, [r0, #K_DD]
+    ldmia   r3, {r3, r4}
+    sub     sp, sp, #36
+    str     r12, [sp, #32]
+    .else
     mov     r11, r3
     cmp     r1, #16
     blhs    r3df_p1_trim_arm
     ldmia   r11, {r3, r4}
     sub     sp, sp, #36
+    .endif
     ldr     lr, [r0, #K_SHT]
     str     r4, [sp, #24]           @ the return
     str     r3, [sp, #28]           @ the loop
@@ -227,7 +263,9 @@
     mla     r8, r9, r3, r8          @ Sacc
     mla     r10, r11, r3, r10       @ Tsc
     rsb     r7, r7, #0              @ dW
+    .if !\z
     mla     lr, r7, r3, lr          @ Dacc
+    .endif
     mul     r9, r12, r9             @ m dS'
     mul     r11, r12, r11           @ m dTsc
     mov     r2, r4                  @ rem
@@ -245,6 +283,33 @@
     SPLSETUP 0
     SPLSETUP 1
 
+    @ after the loop: the list's colours, and the attribute of the edge pixels
+    .macro SPLCOLOURS p2b, edges
+98: ldr     r0, [sp, #36]
+    ldr     r2, [sp, #12]
+    ldr     r1, 91f
+    add     sp, sp, #44
+    subs    r2, r2, r1
+    popeq   {r4-r11, pc}
+    ldr     r3, 92f
+    mov     r2, r2, lsr #2
+    ldr     r4, [r0, #K_ATTR]
+    ldr     r5, [r0, #K_ATTRI]
+    mul     r2, r3, r2              @ the items (12 bytes each)
+    cmp     r4, r5
+    popeq   {r4-r11, lr}
+    beq     \p2b
+    mov     r4, r0
+    mov     r5, r2
+    sub     sp, sp, #4              @ (SP a multiple of 8 at a call)
+    bl      \p2b
+    mov     r0, r4
+    mov     r1, r5
+    add     sp, sp, #4
+    pop     {r4-r11, lr}
+    b       \edges
+    .endm
+
     @ the entry: the checks, then the set-up with the loop of the depth shift; after the loop the colours (r3df_p2b_*)
     @ and, where the span has edge pixels, their attribute (r3dx_vcol.c)
     .macro SPLENTRY name, w16, tr, p2b, edges, fallback
@@ -252,10 +317,6 @@
     .type \name, %function
     .balign 32
 \name:
-    ldr     r12, 94f
-    ldr     r12, [r12]
-    cmp     r12, #0
-    beq     90f
     ldr     r12, [r0, #K_FLAGS]
     ldr     r2, [r0, #K_DD]
     ldr     r3, [r0, #K_DDEN]
@@ -266,62 +327,29 @@
     ldr     r1, [r0, #K_DSH]
     ldr     r3, [r0, #K_DLSH]
     ldr     r12, [r0, #K_ONLYTRANS]
+    sub     r1, r1, #8
+    cmp     r3, #16                 @ (dlsh 16, W of 29 bits and more: no loop, and not dsh 12's number)
+    add     r1, r3, r1, lsl #2      @ dlsh (dsh 8), or 16 (dsh 12)
+    cmplo   r1, #17
+    bhs     90f
     cmp     r12, #0
-    bne     90f
-    @ Validate dsh and dlsh separately: accept (dsh==8, dlsh in {0,4,8}) -> r1=dlsh,
-    @ or (dsh==12, dlsh==0) -> r1=12. Reject wShift==16 (dsh==8, dlsh==16)!
-    cmp     r1, #8
-    bne     88f
-    tst     r3, #3
-    bne     90f
-    cmp     r3, #8
-    bhi     90f
-    mov     r1, r3
-    b       89f
-88: cmp     r1, #12
-    cmpeq   r3, #0
-    bne     90f
-    mov     r1, #12
-89: ldr     r3, [r0, #K_S]
+    ldr     r3, [r0, #K_S]
     ldr     r12, [r0, #K_DS]
+    bne     90f
+    tst     r1, #3
     orr     r12, r12, r3
-    tst     r12, #15
+    tsteq   r12, #15
     bne     90f
     adr     r3, 93f
-    add     r3, r3, r1, lsl #1      @ entry r1/4 (8 bytes each)
-    b       .Lsplset\w16
+    ldr     r12, [r3, r1, lsl #1]!
+    cmp     r12, #0                 @ (dlsh 12: no loop)
+    bne     .Lsplset\w16
 90: b       \fallback
-98: ldr     r0, [sp, #36]
-    ldr     r2, [sp, #12]
-    ldr     r1, 91f
-    add     sp, sp, #40             @ keep SP 8-byte aligned (-40 from entry) across bl \p2b
-    subs    r2, r2, r1
-    beq     97f
-    ldr     r3, 92f
-    mov     r2, r2, lsr #2
-    ldr     r4, [r0, #K_ATTR]
-    ldr     r5, [r0, #K_ATTRI]
-    mul     r2, r3, r2              @ the items (12 bytes each)
-    cmp     r4, r5
-    beq     96f
-    mov     r4, r0
-    mov     r5, r2
-    bl      \p2b
-    mov     r0, r4
-    mov     r1, r5
-    add     sp, sp, #4
-    pop     {r4-r11, lr}
-    b       \edges
-96: add     sp, sp, #4
-    pop     {r4-r11, lr}
-    b       \p2b
-97: add     sp, sp, #4
-    pop     {r4-r11, pc}
+    SPLCOLOURS \p2b, \edges
     .balign 4
 91: .word   r3df_k2list
 92: .word   0xAAAAAAAB              @ 1 / 3
-94: .word   r3df_use_asm
-93: .word   .Lspl\w16\()\tr\()_0, 98b, .Lspl\w16\()\tr\()_4, 98b, .Lspl\w16\()\tr\()_8, 98b, .Lspl\w16\()\tr\()_12, 98b
+93: .word   .Lspl\w16\()\tr\()_0, 98b, .Lspl\w16\()\tr\()_4, 98b, .Lspl\w16\()\tr\()_8, 98b, 0, 0, .Lspl\w16\()\tr\()_12, 98b
     .size \name, . - \name
     .endm
 
@@ -331,6 +359,72 @@
     SPLENTRY r3df_s_mod_16w, 1, 0, r3df_p2b_mod_arm, r3df_edges_o, r3df_k_mod_16w
     SPLENTRY r3df_s_trans_8w, 0, 1, r3df_p2b_trans_arm, r3df_edges_t, r3df_k_trans_8w
     SPLENTRY r3df_s_transnd_8w, 0, 1, r3df_p2b_transnd_arm, r3df_edges_t, r3df_k_transnd_8w
+
+    @ the Z-buffered spans' entries. A translucent span of equal W, Z and T with a white polygon: r3df_k_trans_8p has a loop
+    @ for flat rows
+    .macro SPLZENTRY name, w16, tr, p2b, edges, fallback, flat=0
+    .global \name
+    .type \name, %function
+    .balign 32
+\name:
+    ldr     r12, [r0, #K_FLAGS]
+    ldr     r1, [r0, #K_DSH]
+    ldr     r2, [r0, #K_DLSH]
+    ldr     r3, [r0, #K_ONLYTRANS]
+    tst     r12, #KF_NOEND
+    beq     90f
+    eor     r1, r1, #8
+    orr     r1, r1, r2
+    orrs    r1, r1, r3
+    ldr     r3, [r0, #K_S]
+    ldr     r12, [r0, #K_DS]
+    bne     90f
+    orr     r12, r12, r3
+    tst     r12, #15
+    bne     90f
+    .if \flat
+    ldr     r1, [r0, #K_DDEN]
+    ldr     r2, [r0, #K_DT]
+    ldr     r3, [r0, #K_DD]
+    orr     r1, r1, r2
+    ldr     r2, [r0, #K_COLOR]
+    orr     r1, r1, r3
+    mvn     r3, #0xFF000000
+    eor     r2, r2, r3
+    orrs    r1, r1, r2
+    beq     90f
+    .endif
+    .if \tr
+    adr     r3, 93f
+    b       .Lsplsetz\w16
+    .else
+    ldr     r12, [r0, #K_OVER]
+    adr     r3, 93f
+    cmp     r12, #0
+    beq     .Lsplsetz\w16
+    @ over the clear plane: both ends nearer (the depth is linear)
+    ldr     r2, [r0, #K_D]
+    ldr     r1, [r0, #K_DD]
+    ldr     r12, [r0, #K_N]
+    cmn     r2, #0x100
+    bcs     .Lsplsetz\w16
+    mla     r2, r1, r12, r2
+    sub     r2, r2, r1
+    cmn     r2, #0x100
+    addcc   r3, r3, #8
+    b       .Lsplsetz\w16
+    .endif
+90: b       \fallback
+    SPLCOLOURS \p2b, \edges
+    .balign 4
+91: .word   r3df_k2list
+92: .word   0xAAAAAAAB              @ 1 / 3
+93: .word   .Lsplz\w16\()\tr, 98b
+    .if !\tr
+    .word   .Lsplzc\w16, 98b
+    .endif
+    .size \name, . - \name
+    .endm
 
     SPLLOOP .Lspl00_0, 0, 0, 0
     SPLLOOP .Lspl00_4, 0, 4, 0
@@ -352,7 +446,8 @@
     @ r9 0x3F03F, r10 / r12 scratch, r11 ca + 1, lr sum
     .macro MODLUT alpha
     .balign 32
-1:  .if \alpha
+1:
+    .if \alpha
     mov     r12, r2, lsr #18
     mul     r12, r11, r12
     and     r10, r2, #0x3F
@@ -530,5 +625,24 @@ r3df_fog_line_arm:
     str     r7, [r12, r1]
     b       7b
     .size r3df_fog_line_arm, . - r3df_fog_line_arm
+
+    @ the Z-buffered spans (behind everything: nothing of the W ones moves)
+    .section .palextz,"ax",%progbits
+    SPLSETUP 0, 1
+    SPLSETUP 1, 1
+    SPLZENTRY r3df_s_mod_8p, 0, 0, r3df_p2b_mod_arm, r3df_edges_o, r3df_k_mod_8p
+    SPLZENTRY r3df_s_mod_16p, 1, 0, r3df_p2b_mod_arm, r3df_edges_o, r3df_k_mod_16p
+    SPLZENTRY r3df_s_gour_8p, 0, 0, r3df_p2b_gour_arm, r3df_edges_o, r3df_k_gour_8p
+    SPLZENTRY r3df_s_gour_16p, 1, 0, r3df_p2b_gour_arm, r3df_edges_o, r3df_k_gour_16p
+    SPLZENTRY r3df_s_trans_8p, 0, 1, r3df_p2b_trans_arm, r3df_edges_t, r3df_k_trans_8p, 1
+    SPLZENTRY r3df_s_trans_16p, 1, 1, r3df_p2b_trans_arm, r3df_edges_t, r3df_k_trans_16p
+    SPLZENTRY r3df_s_transnd_8p, 0, 1, r3df_p2b_transnd_arm, r3df_edges_t, r3df_k_transnd_8p
+    SPLZENTRY r3df_s_transnd_16p, 1, 1, r3df_p2b_transnd_arm, r3df_edges_t, r3df_k_transnd_16p
+    SPLLOOP .Lsplz00, 0, 0, 0, 1
+    SPLLOOP .Lsplz10, 1, 0, 0, 1
+    SPLLOOP .Lsplz01, 0, 0, 1, 1
+    SPLLOOP .Lsplz11, 1, 0, 1, 1
+    SPLLOOP .Lsplzc0, 0, 0, 0, 1, 1
+    SPLLOOP .Lsplzc1, 1, 0, 0, 1, 1
 
     .section .note.GNU-stack,"",%progbits

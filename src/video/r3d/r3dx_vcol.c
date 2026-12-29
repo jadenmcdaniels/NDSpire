@@ -60,8 +60,9 @@ __attribute__((noinline, section(".palext"))) void r3df_k_vcol_w(r3df_kspan *k) 
     const uint32_t not = R3DF_KF_EQUAL | R3DF_KF_WRAPX | R3DF_KF_UNCACHED | R3DF_KF_TEX32 | R3DF_KF_DECAL | R3DF_KF_HIGHL |
         R3DF_KF_MASK | R3DF_KF_SHADOW | R3DF_KF_DIV | R3DF_KF_WHITE;
     if ((F & (must | not)) != must || !(F & (R3DF_KF_TEX8 | R3DF_KF_TEX16)) || !(F & (R3DF_KF_TOON | R3DF_KF_GOUR)) ||
-        (F & (R3DF_KF_TRANS | R3DF_KF_BLEND)) == R3DF_KF_TRANS || k->onlyTrans || k->dsk != 8 || k->dlsh > 8 || (k->dlsh & 3) ||
-        !r3df_use_asm) { r3df_k_generic(k); return; }
+        (F & (R3DF_KF_TRANS | R3DF_KF_BLEND)) == R3DF_KF_TRANS || k->onlyTrans || k->dsk != 8 || k->dlsh > 8 || (k->dlsh & 3)) {
+        r3df_k_generic(k); return;
+    }
     int flip = (F & R3DF_KF_FLIP) != 0;
     if (flip && k->n >= 4) flip = !r3df_unflip(k, k->c + (k->q - 256) * k->dden > 0 ? 255 : 256);
     item *const l = r3df_k2list;

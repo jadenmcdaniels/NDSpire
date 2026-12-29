@@ -52,6 +52,9 @@
     .equ SMF_GOUR, 8
     .equ SMF_TEX, 16
     .equ SMF_CW, 32
+    .equ SMF_FAR, 64                @ the clear plane is behind everything (r3df.h R3DF_CUT_FAR)
+    .equ SMF_SOLID, 128             @ opaque without a hole: r3df_full is wanted, if it is nearer than the clear plane
+    .equ SMF_NEAR, 256              @ (this file's) it is
     @ a side
     .equ SMS_HIDEL, 1
     .equ SMS_HIDER, 2
@@ -81,6 +84,7 @@
     .equ KS_ATTR, 140               @ attr, attrI, e0, e1
     .equ KS_FLAGS, 172              @ flags, onlyTrans
     .equ KS_CO, 188
+    .equ KS_OVER, 192
     .equ KF_NOEND, 1 << 21
     .equ LINE_BYTES, 3104
 
@@ -295,6 +299,10 @@ r3df_small_lines_arm:
     add     r0, r0, r11, lsl #2
     ldrb    r9, [r0, #2]
     ldrb    lr, [r0, #3]
+    sub     r8, r3, r2
+    cmp     r8, #4                  @ (r3dx_lin_arm.S r3df_l_few asks for nothing)
+    bhi     .Lsm_over
+.Lsm_over1:
     cmp     r2, r9
     strblo  r2, [r0, #2]
     cmp     ip, lr
@@ -530,15 +538,15 @@ r3df_small_lines_arm:
     ldr     r6, [r10, r7, lsl #2]   @ r7 the width, r6 its reciprocal
     sub     r8, r8, r0              @ pixels from x1
     @ (value on the left and right in r0, r1) << \p: the value at the first pixel and the step, away from the
-    @ smaller value's side (ceil_step)
+    @ smaller value's side (ceil_step, by the sign of the 32-bit difference: depths wrap in front of the near plane)
     .macro ACROSS p
     subs    r1, r1, r0
     mov     r0, r0, lsl #\p
     beq     9f
-    rsblt   r2, r1, #0
-    addgt   r3, r7, r1, lsl #\p
-    movlt   r3, r2, lsl #\p
-    subgt   r3, r3, #1
+    rsbmi   r2, r1, #0
+    addpl   r3, r7, r1, lsl #\p
+    movmi   r3, r2, lsl #\p
+    subpl   r3, r3, #1
     umull   r2, r4, r6, r3
     mul     r2, r7, r4
     sub     r3, r3, r2
@@ -811,4 +819,58 @@ r3df_small_lines_arm:
 .Lsm_coline:
     .word   r3df_coline_ref
     .size r3df_small_lines_arm, . - r3df_small_lines_arm
+
+    @ (r1, r4, r7 and r8 are free where it is asked)
+    .section .palextz, "ax", %progbits
+    .balign 32
+.Lsm_over:                          @ over the clear plane: nothing drawn on the line yet, or the span right or left of it all
+    ldr     r8, [sp, #SF_FL]        @ (r1 and r4 are on the stack, r7 is done with)
+    cmp     r9, lr
+    cmpls   r2, lr
+    cmpls   r9, ip
+    ldr     r1, [sp, #SF_K]
+    and     r7, r8, #SMF_FAR
+    movls   r7, #0
+    str     r7, [r1, #KS_OVER]
+    tst     r8, #SMF_SOLID
+    beq     .Lsm_over1
+    @ the groups of eight pixels it covers whole
+    add     r4, r2, #7
+    mov     r4, r4, lsr #3
+    rsbs    r1, r4, r3, lsr #3
+    ble     .Lsm_over1
+    tst     r8, #SMF_NEAR
+    beq     3f
+2:  mvn     r8, #0
+    rsb     r1, r1, #32
+    ldr     r7, .Lsm_full
+    mov     r8, r8, lsr r1
+    ldr     r1, [r7, r11, lsl #2]!
+    orr     r1, r1, r8, lsl r4
+    str     r1, [r7]
+    b       .Lsm_over1
+    @ the polygon's first such span: is every vertex nearer than the clear plane? (r3df_int.h r3df_poly_nearer; few polygons
+    @ of NSMB have a span of eight pixels, and reading all their vertices for it took 0.23 ms of nsmb-intro)
+3:  ldr     r7, [sp, #SF_SIZE4]
+    push    {r2, r3}
+    add     r2, sp, #(8 + SF_VT)
+    bic     r8, r8, #SMF_SOLID
+4:  ldr     r3, [r2], #4
+    subs    r7, r7, #4
+    ldr     r3, [r3, #VT_Z]
+    adds    r3, r3, #2
+    bcs     5f                      @ (-1, -2)
+    movs    r3, r3, lsr #24         @ (z + 2 of 25 bits, or more: 0xFFFFFE and past it)
+    bne     5f
+    cmp     r7, #0
+    bne     4b
+    orr     r8, r8, #(SMF_SOLID | SMF_NEAR)
+5:  pop     {r2, r3}
+    str     r8, [sp, #SF_FL]
+    tst     r8, #SMF_SOLID
+    bne     2b
+    b       .Lsm_over1
+    .balign 4
+.Lsm_full:
+    .word   r3df_full
     .section .note.GNU-stack, "", %progbits

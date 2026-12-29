@@ -1015,13 +1015,7 @@ static __attribute__((noinline)) int r3df_scan_frame(const r3d_ctx *c, uint32_t 
                 scan_lut_key *key = m->colors + ((((uintptr_t)j->lut >> 3) ^ (p->color * 2654435761u >> 26)) & 63);
                 if (key->lut != j->lut || key->mod != p->color) {
                     if ((size_t)(end - cursor) < ln) return 0;
-#if defined(__arm__)
-                    if (r3df_use_asm) r3df_mod_lut_arm(cursor, j->lut, p->color, ln);
-                    else { r3df_mod_lut(j->lut, p->color, ln); memcpy(cursor, modLut, ln * sizeof(uint32_t)); }
-#else
-                    r3df_mod_lut(j->lut, p->color, ln);
-                    memcpy(cursor, modLut, ln * sizeof(uint32_t));
-#endif
+                    r3df_mod_lut_to(cursor, j->lut, p->color, ln);
                     *key = (scan_lut_key){ j->lut, p->color, cursor };
                     cursor += ln;
                 }

@@ -135,9 +135,7 @@ int r3df_scan_sides_fast(scan_span *sp, const r3df_poly *p, int single);
 #define SCAN_SIDES(sp, p, single) r3df_scan_sides_fast(sp, p, single)
 const scan_curve *r3df_scan_profile_fast(uint32_t **cursor, uint32_t *end, const r3d_vertex *l, const r3d_vertex *b, int w0,
     int w1, int h, int isolated);
-#define SCAN_PROFILE(m, cursor, end, l, b, w0, w1, h, isolated) \
-    ((r3df_use_asm && (r3df_scan_stream & 4)) ? r3df_scan_profile_fast(cursor, end, l, b, w0, w1, h, isolated) \
-                                              : r3df_scan_profile(m, cursor, end, l, b, w0, w1, h, isolated))
+#define SCAN_PROFILE(m, cursor, end, l, b, w0, w1, h, isolated) r3df_scan_profile_fast(cursor, end, l, b, w0, w1, h, isolated)
 extern uint32_t r3df_rcp32_ref[513]; /* 0xFFFFFFFF / d */
 #define SCAN_CURVES ((scan_curve_key *)(void *)(r3df_ringmem + SCAN_CURVES_AT)) /* the frame's scan_mem.curves */
 #define SCAN_CURVES_AT 29232

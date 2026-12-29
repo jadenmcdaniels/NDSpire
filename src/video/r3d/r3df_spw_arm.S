@@ -3,8 +3,8 @@
 @ two-pass kernels it replaces are r3df_p1_w<ws>_arm + r3df_p2_white<8|16>_arm (r3df_arm.S) under k2_body.
 @ tests/suites/r3df checks it against r3df_spw_white_c and kern_body on random spans.
 @
-@ void r3df_spw_white<8|16>_arm(r3df_kspan *k): the entry checks what the loop assumes (spw_ok in r3df_span.c, and
-@ r3df_use_asm) and tail-calls the two-pass kernel r3df_k_white_<8|16>w otherwise; then picks the loop by depth shift
+@ void r3df_spw_white<8|16>_arm(r3df_kspan *k): the entry checks what the loop assumes (spw_ok in r3df_span.c)
+@ and tail-calls the two-pass kernel r3df_k_white_<8|16>w otherwise; then picks the loop by depth shift
 @ (dlsh 0/4/8) and R3DF_KF_OPAQUETEX (no alpha-0 texel: the depth is written at the test).
 @
 @ Loop registers: r0 dp (post-incremented by the depth load), r1 the pixels left in the segment less one << 17 | maskS
@@ -24,6 +24,10 @@
 @ r3df_spw<0|1>_loops (1: 16-bit indices): the loops, for a caller that makes the registers and the frame itself
 @ (r3df_w3_lines_arm: what the entry checks and most of the frame are the polygon's); r3df_spwc_loops: the ones for spans
 @ over the clear plane (SPWCLEAR).
+@
+@ void r3df_s_white_<8|16>p(r3df_kspan *k): the same loops for Z-buffered spans (\z 1): the depth is D >> 8, stepped by dD a
+@ pixel (word 56 of the frame, 64 bytes there) and not with the factor; r5 is -dden all the same, for the factor's second
+@ difference. With k->over the span lies over the clear plane: no depth test when all of it is nearer than 0xFFFFFF.
 
     .syntax unified
     .arm
@@ -57,14 +61,17 @@
     .equ K_FLAGS, 172
     .equ K_ONLYTRANS, 176
     .equ K_CO, 188
+    .equ K_OVER, 192
     .equ KF_NOEND, 0x200000
     .equ KF_OPAQUETEX, 0x100000
     .equ CUT_WPASS, 2
     .equ ONE, 1 << 17               @ one pixel in r1
 
 @ the W depth ((Dacc >> 8) << ws) into \rd
-    .macro SPWDEPTH rd, ws
-    .if \ws == 8
+    .macro SPWDEPTH rd, ws, z=0
+    .if \z
+    mov     \rd, r7, lsr #8
+    .elseif \ws == 8
     bic     \rd, r7, #0xFF
     .else
     mov     \rd, r7, asr #8
@@ -75,10 +82,10 @@
     .endm
 
 @ a span's set-up (one for the six loops of an index width); r0 = k, r1 = the loop (SPWLOOP's first pixel)
-    .macro SPWSETUP w16
+    .macro SPWSETUP w16, z=0
     push    {r4-r11, lr}
     ldr     r2, 94f
-    sub     sp, sp, #56
+    sub     sp, sp, #(56 + 8 * \z)
     str     r1, [sp, #48]
     str     r2, [sp, #52]
     @ the texture
@@ -157,10 +164,19 @@
     mul     r3, r11, lr             @ m dTsc
     mov     r9, r2
     mov     r11, r3
+    .if \z
+    ldr     r5, [r0, #K_DDEN]
+    ldr     r12, [r0, #K_DD]
+    ldr     r7, [r0, #K_D]          @ D
+    rsb     r5, r5, #0
+    str     r12, [sp, #56]
+    mul     r6, r5, lr              @ -m dden
+    .else
     ldr     r5, [r0, #K_DD]         @ dW
     ldr     r7, [r0, #K_D]
     mul     r6, r5, lr              @ m dW
     mla     r7, r5, r12, r7         @ Dacc
+    .endif
     ldr     r2, [r0, #K_R]          @ rem
     ldr     r3, [r0, #K_DEN]        @ den
     ldr     r4, [r0, #K_C]
@@ -199,7 +215,7 @@
     blne    .Lspwfillp\w16
     subs    r1, r1, #ONE
     .endm
-    .macro SPWFIX
+    .macro SPWFIX z=0
     @ corrections of q by one: the increment was larger (rem >= den) or smaller (rem < 0). m itself changes only when
     @ this pixel or the next one would need another (r3df_arm.S P1W: half as many corrections, EXP-0118)
 5:  ldr     r12, [sp, #20]          @ dS
@@ -208,7 +224,9 @@
     blt     6f
 51: sub     r2, r2, r3              @ rem -= den
     add     r4, r4, r5              @ delta -= dden
+    .if !\z
     add     r7, r7, r5
+    .endif
     add     r8, r8, r12
     add     r10, r10, lr
     cmp     r2, r3
@@ -228,7 +246,9 @@
     b       1b
 6:  adds    r2, r2, r3              @ rem += den
     sub     r4, r4, r5              @ delta += dden
+    .if !\z
     sub     r7, r7, r5
+    .endif
     sub     r8, r8, r12
     sub     r10, r10, lr
     bmi     62f
@@ -244,19 +264,27 @@
     blt     6b
     b       1b
     .endm
-    .macro SPWLOOP name, w16, ws, opq
+    .macro SPWLOOP name, w16, ws, opq, z=0
     @ the next pixel: the factor by the last increment, then corrected (r3df_arm.S P1W)
-4:  sub     r3, r3, r5              @ den += dden
+4:
+    .if \z
+    ldr     lr, [sp, #56]
+    .endif
+    sub     r3, r3, r5              @ den += dden
     add     r2, r2, r4              @ rem += delta
     add     r4, r4, r6, lsl #1      @ delta -= 2 m dden
+    .if \z
+    add     r7, r7, lr              @ D += dD
+    .else
     add     r7, r7, r6              @ Dacc += m dW
+    .endif
     add     r8, r8, r9              @ Sacc += m dS
     add     r10, r10, r11           @ Tsc += m dTsc
     cmp     r2, r3                  @ unsigned: rem >= den, or rem < 0
     bhs     5f
 \name:
 1:  ldr     r12, [r0], #4           @ the old depth
-    SPWDEPTH lr, \ws
+    SPWDEPTH lr, \ws, \z
     cmp     r12, lr
     ble     3f
     .if \opq
@@ -277,7 +305,7 @@
     .endif
     ldr     r12, [lr, r12, lsl #2]
     .if !\opq
-    SPWDEPTH lr, \ws
+    SPWDEPTH lr, \ws, \z
     tst     r12, #0xFC0000
     beq     3f                      @ alpha 0: not drawn
     str     lr, [r0, #-4]
@@ -296,24 +324,33 @@
 3:  SPWHOLE \w16
     bpl     4b
     b       9b
-    SPWFIX
+    SPWFIX \z
     .endm
     @ the same for a span over pixels nothing was drawn on (EXP-0118: outside the line's drawn range, over a clear plane at
     @ 0xFFFFFF): nearer than what is there, whatever its depth, so the old depth is not read (a data-cache miss every
     @ eight pixels) and no pixel is hidden
-    .macro SPWCLEAR name, w16, ws, opq
+    .macro SPWCLEAR name, w16, ws, opq, z=0
     .balign 32
-4:  sub     r3, r3, r5
+4:
+    .if \z
+    ldr     lr, [sp, #56]
+    .endif
+    sub     r3, r3, r5
     add     r2, r2, r4
     add     r4, r4, r6, lsl #1
+    .if \z
+    add     r7, r7, lr
+    .else
     add     r7, r7, r6
+    .endif
     add     r8, r8, r9
     add     r10, r10, r11
     cmp     r2, r3
     bhs     5f
 \name:
-1:  .if \opq
-    SPWDEPTH lr, \ws
+1:
+    .if \opq
+    SPWDEPTH lr, \ws, \z
     str     lr, [r0], #4
     .else
     add     r0, r0, #4
@@ -333,7 +370,7 @@
     .endif
     ldr     r12, [lr, r12, lsl #2]
     .if !\opq
-    SPWDEPTH lr, \ws
+    SPWDEPTH lr, \ws, \z
     tst     r12, #0xFC0000
     beq     3f
     str     lr, [r0, #-4]
@@ -352,10 +389,10 @@
     bpl     4b
     b       9b
     .endif
-    SPWFIX
+    SPWFIX \z
     .endm
 
-@ the entry: the checks (spw_ok and r3df_use_asm), then the loop for dlsh and the texture
+@ the entry: the checks (spw_ok), then the loop for dlsh and the texture
     .macro SPWCHECK                 @ to 90 when not; r2 dlsh, r12 the flags
     ldr     r12, [r0, #K_FLAGS]
     ldr     r2, [r0, #K_DD]
@@ -372,14 +409,10 @@
     cmp     r2, r3
     bgt     90f
     ldr     r2, 91f
-    ldr     r3, 92f
+    ldr     r3, [r0, #K_ONLYTRANS]
     ldr     r2, [r2]
-    ldr     r3, [r3]
     tst     r2, #CUT_WPASS
     beq     90f
-    cmp     r3, #0
-    beq     90f
-    ldr     r3, [r0, #K_ONLYTRANS]
     ldr     r2, [r0, #K_DLSH]
     cmp     r3, #0
     bxne    lr                      @ a white pixel is opaque: nothing to draw (no end state with NOEND)
@@ -405,7 +438,6 @@
 90: b       \fallback
     .balign 4
 91: .word   r3df_cuts
-92: .word   r3df_use_asm
 94: .word   98b
     .global r3df_spw\w16\()_loops
 r3df_spw\w16\()_loops:               @ [opaque texture][dlsh / 4]
@@ -489,7 +521,6 @@ r3df_spwc_loops:                    @ [16-bit indices][opaque texture][dlsh / 4]
 90: b       \plain
     .balign 4
 91: .word   r3df_cuts
-92: .word   r3df_use_asm
 93: .word   r3df_spwc_loops + 24 * \w16
 94: .word   98b
     .size \name, . - \name
@@ -508,3 +539,77 @@ r3df_spwc_loops:                    @ [16-bit indices][opaque texture][dlsh / 4]
     SPWCLEAR .Lspwc1_0_0, 1, 0, 0
     SPWCLEAR .Lspwc1_0_4, 1, 4, 0
     SPWCLEAR .Lspwc1_0_8, 1, 8, 0
+
+    .section .palextz,"ax",%progbits
+    @ the Z-buffered spans' entries: an end state wanted, a depth shift or a span of equal W, Z and T (r3df_k_white_8p has
+    @ loops for flat rows) go to \fallback
+    .macro SPZENTRY name, w16, fallback
+    .global \name
+    .type \name, %function
+    .balign 32
+\name:
+    ldr     r12, [r0, #K_FLAGS]
+    ldr     r1, [r0, #K_DSH]
+    ldr     r2, [r0, #K_DLSH]
+    tst     r12, #KF_NOEND
+    beq     90f
+    ldr     r3, [r0, #K_ONLYTRANS]
+    eor     r1, r1, #8
+    orrs    r1, r1, r2
+    bne     90f
+    cmp     r3, #0
+    bxne    lr                      @ a white pixel is opaque: nothing to draw
+    ldr     r1, [r0, #K_E0]
+    ldr     r2, [r0, #K_E1]
+    ldr     r3, [r0, #K_DD]
+    cmp     r1, r2
+    bgt     90f
+    .if !\w16
+    ldr     r1, [r0, #K_DDEN]
+    ldr     r2, [r0, #K_DT]
+    orr     r1, r1, r3
+    orrs    r1, r1, r2
+    beq     90f
+    .endif
+    ldr     r2, [r0, #K_OVER]
+    ldr     r1, 93f
+    tst     r12, #KF_OPAQUETEX
+    addne   r1, r1, #4
+    cmp     r2, #0
+    bne     2f
+1:  ldr     r1, [r1]
+    SPWSETUP \w16, 1
+98: add     sp, sp, #64
+    pop     {r4-r11, pc}
+2:  @ over the clear plane: both ends nearer (the depth is linear)
+    ldr     r2, [r0, #K_D]
+    ldr     r12, [r0, #K_N]
+    cmn     r2, #0x100
+    bcs     1b
+    mla     r2, r3, r12, r2
+    sub     r2, r2, r3
+    cmn     r2, #0x100
+    addcc   r1, r1, #8
+    b       1b
+90: b       \fallback
+    .balign 4
+93: .word   .Lspz\w16\()_loops
+94: .word   98b
+.Lspz\w16\()_loops:                 @ [over the clear plane][opaque texture]
+    .word   .Lspz\w16\()_0, .Lspz\w16\()_1, .Lspzc\w16\()_0, .Lspzc\w16\()_1
+    .size \name, . - \name
+    .endm
+    SPZENTRY r3df_s_white_8p, 0, r3df_k_white_8p
+    SPWCLEAR .Lspzc0_1, 0, 0, 1, 1
+    SPWCLEAR .Lspzc0_0, 0, 0, 0, 1
+    .balign 32
+    SPWLOOP .Lspz0_1, 0, 0, 1, 1
+    .balign 32
+    SPWLOOP .Lspz0_0, 0, 0, 0, 1
+    SPZENTRY r3df_s_white_16p, 1, r3df_k_white_16p
+    SPWCLEAR .Lspzc1_1, 1, 0, 1, 1
+    SPWCLEAR .Lspzc1_0, 1, 0, 0, 1
+    .balign 32
+    SPWLOOP .Lspz1_1, 1, 0, 1, 1
+    .balign 32
+    SPWLOOP .Lspz1_0, 1, 0, 0, 1

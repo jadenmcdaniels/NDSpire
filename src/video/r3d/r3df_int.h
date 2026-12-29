@@ -66,7 +66,7 @@ struct r3df_poly;
 void r3df_kspan_poly_ref(const struct r3df_poly *P, r3df_kspan *k);
 #if defined(__arm__)
 void r3df_kspan_poly_arm(const struct r3df_poly *P, r3df_kspan *k);
-#define r3df_kspan_poly(P, k) (r3df_use_asm ? r3df_kspan_poly_arm(P, k) : r3df_kspan_poly_ref(P, k))
+#define r3df_kspan_poly(P, k) r3df_kspan_poly_arm(P, k) /* (whatever r3df_use_asm is: the suite compares the two themselves) */
 #endif
 const r3df_tex *r3df_tex_get(const r3d_ctx *c, const r3d_poly *p);
 const r3df_tex *r3df_tex_overflow(void);
@@ -157,17 +157,34 @@ extern uint32_t r3df_dcov; /* a direct frame's lines' coverage (r3df_out.cov) wh
 typedef struct lnrange { uint8_t b1, a, lo, hi1; } lnrange;
 #define LN_NONE (lnrange){ 255, 0, 255, 0 }
 #define LN_NONE_W 0x00FF00FFu /* its word */
+/* in those frames too: a line's groups of eight pixels proved to hold opaque ones, a bit each. A span proves those it covers
+ * whole when its polygon is opaque without a hole and nearer than the clear plane: a pixel it does not write holds something
+ * nearer, and that is opaque. The walkers of the Z-buffered polygons fill it, whose lines are seldom drawn from an end on
+ * (delve: 1 line in 130 proved from the ends, and 3 of 4 groups so). That of the W-buffered ones keeps to the ends (85 lines
+ * of 100 on mkds, where the group with a seam that nearly every line has costs more). r3df_cov_arm reads neither */
+extern uint32_t r3df_full[192];
+/* a Z-buffered polygon that proves them: R3DF_SOLID and nearer. Its depths lie between its vertices', a span's a unit past them at most */
+R3DF_INLINE int r3df_poly_nearer(const r3df_poly *P) {
+    const r3d_vertex *v = P->ctx->verts + P->p->vertices;
+    uint32_t z = 0;
+    for (int i = P->p->size; i--; v++) if ((uint32_t)v->z > z) z = (uint32_t)v->z;
+    return z < 0xFFFFFE;
+}
+#define R3DF_SOLID(P) (!(P)->trans && !((P)->kflags & (R3DF_KF_EQUAL | R3DF_KF_MASK | R3DF_KF_SHADOW)) && \
+    ((P)->kflags & R3DF_KF_OPAQUETEX || !((P)->kflags & R3DF_KF_ANYTEX)))
 #define lnR r3df_lnR
 extern lnrange lnR[];
 /* a polygon-band in the frames without a stepping walker (r3dx_small.c, EXP-0118; r3df_small_poly elsewhere) */
 #if defined(__arm__)
 void r3df_small_poly_fast(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
 #define SMALL_POLY r3df_small_poly_fast
+#define R3DF_REST r3df_small_poly_fast /* the same for what the flat textured walker leaves of a polygon */
 /* a W-buffered polygon in the general walker's frames (r3dx_w3_set_arm.S, EXP-0118; r3df_w3_band_arm its reference) */
 int r3df_w3_poly_arm(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
 #define W3_BAND r3df_w3_poly_arm
 #else
 #define SMALL_POLY r3df_small_poly
+#define R3DF_REST r3df_band_poly
 #endif
 /* for r3df_cov_arm, a direct frame's lines without r3df_dcov: ln the lines whose a and b are made (or 0), fb the output's
  * first row, clear0 the clear alpha is 0.
@@ -222,9 +239,7 @@ _Static_assert(sizeof(void *) != 4 || sizeof r3df_vcu + sizeof r3df_edges + size
 /* a colour table modulated by a flat polygon's colour (r3dx_modlut.c): w made from src with col this frame (n words) */
 extern struct r3df_modlut { const uint32_t *src; uint32_t col, frame; uint16_t n; uint32_t w[256]; } r3df_ml;
 void r3df_mod_lut(const uint32_t *src, uint32_t c, uint32_t n);
-#if defined(__arm__)
-void r3df_mod_lut_arm(uint32_t *dst, const uint32_t *src, uint32_t colour, uint32_t n);
-#endif
+void r3df_mod_lut_to(uint32_t *dst, const uint32_t *src, uint32_t c, uint32_t n);
 /* line l's colour row: the ring's or, in a direct frame, fb[0]'s (r3df_raster.c) */
 #define COLP(l) ((uint32_t *)((uintptr_t)DEPR(l) + (uintptr_t)coLine[l]))
 /* the two-pass kernels' list: a pixel that passed the depth test, u the factor or the index, then its texel (r3df_span.c) */
@@ -241,8 +256,41 @@ void r3df_k_vcol_w(r3df_kspan *k);          /* r3dx_vcol.c: perspective spans of
     r3df_k_##c##_16p(r3df_kspan *), r3df_k_##c##_16p_f(r3df_kspan *), r3df_u_##c##_16p_f(r3df_kspan *), \
     r3df_k_##c##_16w(r3df_kspan *), r3df_k_##c##_16w_f(r3df_kspan *), r3df_u_##c##_16w_f(r3df_kspan *);
 R3DF_KNAMES1(white) R3DF_KNAMES1(mod) R3DF_KNAMES1(gour) R3DF_KNAMES1(trans) R3DF_KNAMES1(transnd)
-#define KROW2(k, u, s) { { { k##_8l, k##_8l_f }, { k##_8p, u##_8p_f }, { s##_8w, u##_8w_f } }, \
-                         { { k##_16l, k##_16l_f }, { k##_16p, u##_16p_f }, { s##_16w, u##_16w_f } } }
+#define KROW2(k, u, s, l, lf) { { { l##_8, lf##_8 }, { s##_8p, u##_8p_f }, { s##_8w, u##_8w_f } }, \
+                                { { l##_16, lf##_16 }, { s##_16p, u##_16p_f }, { s##_16w, u##_16w_f } } }
+/* the linear spans' (r3dx_lin_arm.S; the two-pass kernels elsewhere, and for the translucent classes) */
+#if defined(__arm__)
+void r3df_l_white_8(r3df_kspan *k), r3df_l_white_16(r3df_kspan *k), r3df_l_mod_8(r3df_kspan *k), r3df_l_mod_16(r3df_kspan *k);
+void r3df_l_gour_8(r3df_kspan *k), r3df_l_gour_16(r3df_kspan *k);
+void r3df_lf_white_8(r3df_kspan *k), r3df_lf_white_16(r3df_kspan *k), r3df_lf_mod_8(r3df_kspan *k), r3df_lf_mod_16(r3df_kspan *k);
+void r3df_lf_gour_8(r3df_kspan *k), r3df_lf_gour_16(r3df_kspan *k); /* mirrored or clamped */
+void r3df_l_tflat(r3df_kspan *k), r3df_l_tflatnd(r3df_kspan *k), r3df_l_tgour(r3df_kspan *k); /* no texture, blended */
+void r3df_l_oflat(r3df_kspan *k), r3df_l_ogour(r3df_kspan *k); /* no texture, opaque (r3dx_lin.c) */
+r3df_k2item *r3df_p1_l_arm(r3df_kspan *k, r3df_k2item *out);
+#else
+#define r3df_l_white_8 r3df_k_white_8l
+#define r3df_l_white_16 r3df_k_white_16l
+#define r3df_l_oflat r3df_k_flat_c
+#define r3df_l_ogour r3df_k_generic
+#define r3df_l_mod_8 r3df_k_mod_8l
+#define r3df_l_mod_16 r3df_k_mod_16l
+#define r3df_l_gour_8 r3df_k_gour_8l
+#define r3df_l_gour_16 r3df_k_gour_16l
+#define r3df_lf_white_8 r3df_k_white_8l_f
+#define r3df_lf_white_16 r3df_k_white_16l_f
+#define r3df_lf_mod_8 r3df_k_mod_8l_f
+#define r3df_lf_mod_16 r3df_k_mod_16l_f
+#define r3df_lf_gour_8 r3df_k_gour_8l_f
+#define r3df_lf_gour_16 r3df_k_gour_16l_f
+#endif
+#define r3df_lf_trans_8 r3df_k_trans_8l_f
+#define r3df_lf_trans_16 r3df_k_trans_16l_f
+#define r3df_lf_transnd_8 r3df_k_transnd_8l_f
+#define r3df_lf_transnd_16 r3df_k_transnd_16l_f
+#define r3df_l_trans_8 r3df_k_trans_8l
+#define r3df_l_trans_16 r3df_k_trans_16l
+#define r3df_l_transnd_8 r3df_k_transnd_8l
+#define r3df_l_transnd_16 r3df_k_transnd_16l
 /* the white class's perspective W spans without flip: r3df_spw_arm.S on ARM, spw_ok's choice in C elsewhere */
 #if defined(__arm__)
 #define r3df_kw_white_8w r3df_spw_white8_arm
@@ -267,6 +315,26 @@ void r3df_s_trans_8w(r3df_kspan *k), r3df_s_transnd_8w(r3df_kspan *k);
 #define r3df_s_trans_8w r3df_k_trans_8w
 #define r3df_s_transnd_8w r3df_k_transnd_8w
 #endif
+/* Z-buffered perspective spans: every textured class in one loop (r3df_spw_arm.S, r3dx_spl_arm.S) */
+#if defined(__arm__)
+void r3df_s_white_8p(r3df_kspan *k), r3df_s_white_16p(r3df_kspan *k), r3df_s_mod_8p(r3df_kspan *k), r3df_s_mod_16p(r3df_kspan *k);
+void r3df_s_gour_8p(r3df_kspan *k), r3df_s_gour_16p(r3df_kspan *k), r3df_s_trans_8p(r3df_kspan *k), r3df_s_trans_16p(r3df_kspan *k);
+void r3df_s_transnd_8p(r3df_kspan *k), r3df_s_transnd_16p(r3df_kspan *k);
+#else
+#define r3df_s_white_8p r3df_k_white_8p
+#define r3df_s_white_16p r3df_k_white_16p
+#define r3df_s_mod_8p r3df_k_mod_8p
+#define r3df_s_mod_16p r3df_k_mod_16p
+#define r3df_s_gour_8p r3df_k_gour_8p
+#define r3df_s_gour_16p r3df_k_gour_16p
+#define r3df_s_trans_8p r3df_k_trans_8p
+#define r3df_s_trans_16p r3df_k_trans_16p
+#define r3df_s_transnd_8p r3df_k_transnd_8p
+#define r3df_s_transnd_16p r3df_k_transnd_16p
+#endif
+/* k->over for a span of pixels [a, b) of line l, before the line's drawn range takes it in: it lies outside that range, in
+ * a frame whose clear plane is behind everything (r3df.h). 0 again before a span whose caller does not say */
+#define R3DF_OVER(l, a, b) ((r3df_cuts & R3DF_CUT_FAR) && ((b) <= (int)lnR[l].lo || (a) > (int)lnR[l].hi1 || lnR[l].lo > lnR[l].hi1))
 #define r3df_s_trans_16w r3df_k_trans_16w
 #define r3df_s_transnd_16w r3df_k_transnd_16w
 void r3df_kw_white_8w(r3df_kspan *k);

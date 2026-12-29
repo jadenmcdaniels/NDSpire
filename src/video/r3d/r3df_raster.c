@@ -920,6 +920,7 @@ static int32_t cap_dir(int kind, const r3df_kspan *k, int32_t stepQ, int32_t ste
     o[9] = k->S; o[10] = k->dS; o[11] = k->T; o[12] = k->q; o[13] = k->r; o[14] = k->den; o[15] = stepQ; o[16] = stepR;
     return 0;
 }
+static int capNoDirect; /* 1: no single-pass kernels (r3df_w3z_poly_arm leaves the flat rows to the kernel of the others) */
 static int32_t cap_white8(const r3df_kspan *k, int32_t stepQ, int32_t stepR) { return cap_dir(3, k, stepQ, stepR); }
 static int32_t cap_trans8(const r3df_kspan *k, int32_t stepQ, int32_t stepR) { return cap_dir(4, k, stepQ, stepR); }
 
@@ -931,7 +932,7 @@ R3DF_INLINE void r3df_band_consts(const r3df_poly *P, const r3df_kspan *ks, band
     c->kernP = P->kernP;
     c->kernL = P->kern;
     /* If r3df_kspan_poly pre-modulated the 8-bit LUT for a flat textured opaque polygon, promote KB_MOD -> KB_WHITE. */
-    if (ks && ks->color == 0xFFFFFFu && P->color != 0xFFFFFFu && P->cls == R3DF_CLS_TEX_FLAT &&
+    if (ks && ks->color == 0xFFFFFFu && P->color != 0xFFFFFFu && P->cls == R3DF_CLS_TEX_FLAT && c->kernP != r3df_k_generic &&
         !(P->kflags & (R3DF_KF_WHITE | R3DF_KF_EQUAL | R3DF_KF_UNCACHED | R3DF_KF_DECAL | R3DF_KF_TOON | R3DF_KF_HIGHL))) {
         const int fl = (P->kflags & R3DF_KF_FLIP) != 0;
         c->kflagsP |= R3DF_KF_WHITE;
@@ -1111,7 +1112,7 @@ typedef struct w2a {
     int32_t dsc;             /* shared sides: S apart by this */
     const intptr_t *coline;  /* coLine (the colour's offset per line, rfin) */
 } w2a;
-enum { W2F_SHARED = 1, W2F_LINL = 2, W2F_LINR = 4, W2F_NODIRECT = 8 };
+enum { W2F_SHARED = 1, W2F_LINL = 2, W2F_LINR = 4, W2F_NODIRECT = 8, W2F_FAR = 16 /* R3DF_CUT_FAR >> 1 */ };
 #if defined(__arm__)
 _Static_assert(sizeof(w2side) == 116 && offsetof(w2side, z) == 24 && offsetof(w2side, u) == 48 && offsetof(w2side, u.f.w0) == 72 &&
     offsetof(w2side, u.l.t) == 72 && offsetof(w2side, w0) == 96 &&
@@ -1121,8 +1122,8 @@ _Static_assert(sizeof(w2side) == 116 && offsetof(w2side, z) == 24 && offsetof(w2
     offsetof(w2a, flags) == 280 && offsetof(w2a, flagsL) == 284 && offsetof(w2a, kernP) == 288 && offsetof(w2a, kernL) == 292 &&
     offsetof(w2a, direct) == 296 && offsetof(w2a, dsc) == 300 && offsetof(w2a, coline) == 304 && sizeof(lblk) == 3104 && sizeof(lnrange) == 4 &&
     offsetof(lnrange, lo) == 2 && offsetof(lnrange, hi1) == 3 && sizeof(stR[0]) == 256 && RING == 64 &&
-    offsetof(r3df_kspan, onlyTrans) == 176 && offsetof(r3df_kspan, st) == 80 && offsetof(r3df_kspan, co) == 188,
-    "r3df_w2_lines_arm's offsets (r3df_arm.S)");
+    offsetof(r3df_kspan, onlyTrans) == 176 && offsetof(r3df_kspan, st) == 80 && offsetof(r3df_kspan, co) == 188 &&
+    offsetof(r3df_kspan, over) == 192 && W2F_FAR == R3DF_CUT_FAR >> 1, "r3df_w2_lines_arm's offsets (r3df_arm.S)");
 int r3df_w2_lines_arm(w2a *c);
 #define W2_ASM (!R3DF_COUNTING)
 #else
@@ -1294,7 +1295,7 @@ R3DF_INLINE int w2_run(const r3df_poly *P, int la, const int lb, uint32_t d3, r3
             if (!asmSeg) return l;
             for (int i = l; i < le; i++) stClear[i] = 0;
             A.l = l; A.le = le; A.dprow = RINGL(l).dep; A.dsc = dsc;
-            A.fl = (shared ? W2F_SHARED : S[1].mode ? 0 : W2F_LINR) | (S[0].mode ? 0 : W2F_LINL) | (bc.direct ? 0 : W2F_NODIRECT);
+            A.fl = (shared ? W2F_SHARED : S[1].mode ? 0 : W2F_LINR) | (S[0].mode ? 0 : W2F_LINL) | (bc.direct ? 0 : W2F_NODIRECT) | (r3df_cuts & R3DF_CUT_FAR) >> 1;
             const int l0 = l;
             l = r3df_w2_lines_arm(&A);
             if (walkCap) w2AsmMade += l - l0;
@@ -1683,7 +1684,7 @@ static __attribute__((noinline)) void r3df_draw_span(const r3df_poly *P, int lin
     const int slot = (int)RSLOT(line);
     int32_t *dp = RINGL(slot).dep; uint8_t *st = stR[slot];
     const r3df_kernel_fn fn = !persp ? P->kern : wide ? r3df_k_generic : P->kernP;
-    k->flags = kf | (persp ? R3DF_KF_PERSP : 0) | (persp && wide ? R3DF_KF_DIV : 0) | R3DF_KF_NOEND;
+    k->flags = kf | (persp ? R3DF_KF_PERSP : 0) | (persp && wide ? R3DF_KF_DIV : 0) | R3DF_KF_NOEND; k->over = 0;
     const uint32_t attrBase = ((uint32_t)p->fog << 13) | p->id;
 
     const uint32_t attrBase2 = attrBase;
@@ -1971,6 +1972,7 @@ R3DF_INLINE void small_run(const r3df_poly *P, int la, int lb, uint32_t d3, r3df
         if (vb <= va) continue;
         R3DF_CNT(r3df_st.classPx[P->cls] += (uint32_t)(vb - va));
         R3DF_CNT(cntDrawn |= 1u << (l % BAND));
+        k->over = R3DF_OVER(l, va, vb);
         if (va < lnR[l].lo) lnR[l].lo = (uint8_t)va;
         if (vb - 1 > lnR[l].hi1) lnR[l].hi1 = (uint8_t)(vb - 1);
         const int32_t k0 = va - (int)x1;
@@ -2442,13 +2444,19 @@ static void r3df_classify(r3df_poly *P, const r3d_ctx *c) {
         P->cls = R3DF_CLS_TRANS;
         if ((f & (R3DF_KF_TEX8 | R3DF_KF_TEX16)) && !(f & R3DF_KF_GOUR) && (f & R3DF_KF_BLEND))
             kb = (f & R3DF_KF_NEWD) ? R3DF_KB_TRANS_ND : R3DF_KB_TRANS;
+#if defined(__arm__)
+        else if (!(f & R3DF_KF_ANYTEX) && (f & R3DF_KF_BLEND)) {
+            P->kern = f & R3DF_KF_GOUR ? r3df_l_tgour : f & R3DF_KF_NEWD ? r3df_l_tflatnd : r3df_l_tflat;
+            if (!(f & (R3DF_KF_GOUR | R3DF_KF_WBUF))) P->kernP = P->kern; /* (one colour, and Z steps linearly) */
+        }
+#endif
     }
     else if (f & (R3DF_KF_TEX8 | R3DF_KF_TEX16)) {
         if (f & R3DF_KF_GOUR) { P->cls = R3DF_CLS_TEX_GOUR; kb = R3DF_KB_GOUR; }
         else { P->cls = R3DF_CLS_TEX_FLAT; kb = (f & R3DF_KF_WHITE) ? R3DF_KB_WHITE : R3DF_KB_MOD; }
     }
-    else if (f & R3DF_KF_GOUR) P->cls = R3DF_CLS_GOUR;
-    else { P->cls = R3DF_CLS_FLAT; P->kern = r3df_k_flat_c; }
+    else if (f & R3DF_KF_GOUR) { P->cls = R3DF_CLS_GOUR; P->kern = r3df_l_ogour; }
+    else { P->cls = R3DF_CLS_FLAT; P->kern = r3df_l_oflat; if (!(f & R3DF_KF_WBUF)) P->kernP = P->kern; } /* (Z steps linearly) */
     /* the specialised textured kernels cover Z and W, opaque formats, depth less */
     if (kb >= 0 && !(f & R3DF_KF_EQUAL)) {
         int w16 = (f & R3DF_KF_TEX16) != 0;
@@ -2464,6 +2472,9 @@ static void r3df_classify(r3df_poly *P, const r3d_ctx *c) {
         else if (P->cls == R3DF_CLS_FLAT && (f & R3DF_KF_WBUF)) P->kernP = r3df_k_flat_pw_c;
         else P->kernP = r3df_k_vcol_w;
     }
+#if defined(__arm__)
+    if (!r3df_use_asm) P->kern = P->kernP = r3df_k_generic; /* (tests: all in C) */
+#endif
 }
 
 #if R3DF_COUNTING
@@ -3085,7 +3096,7 @@ int r3df_frame(const r3d_ctx *c, int count, int firstLine) {
                 lw = r3df_w2_band(P, la, lb, d3, &ks);
             }
             R3DF_CNT(r3df_st.w2Back[w2go ? 1 : 0] += (uint32_t)(lb - lw));
-            if (lw < lb) r3df_band_poly(P, lw, lb, d3, &ks);
+            if (lw < lb) R3DF_REST(P, lw, lb, d3, &ks);
         }
         R3DF_CNT(r3df_st.linesDrawn += (uint32_t)__builtin_popcount(cntDrawn));
         /* what the band's lines hold now: their drawn ranges (fog on the clear plane makes a whole line dirty when
@@ -3362,11 +3373,18 @@ R3DF_SMALL_TEST int r3df_test_small(const r3d_ctx *c, int count, int first, int 
 }
 #endif
 
+#if defined(__arm__) && W3_C
+/* (r3df_test_walk3: what r3df_w3z_poly_arm leaves, by the band walker with its calls recorded) */
+extern void (*r3df_z_rest_cap)(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
+int r3df_w3z_poly_arm(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
+static long w3zRest;
+static void w3z_rest_cap(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k) { w3zRest += lb - la; r3df_band_poly_test(P, la, lb, d3, k); }
+#endif
 /* tests/suites/r3df: the general stepping walker (r3df_w3_band) on every polygon of c's list, as r3df_test_walk2:
  * mode 0 every line it makes against the per-line walk; mode 1 every polygon-band drawn with it (and the band walker
  * from the line where it stops) against the band walker alone, the kernel calls recorded (made[0] calls, made[1]
- * lines it made). kf: per polygon, kernel flags to add. The polygon's record as r3df_classify makes the fields the
- * walkers read: trans for shadows, the mask and shadow flags, Gouraud, W-buffer */
+ * lines it made; of them made[2] by r3df_w3_lines_arm, made[3] by r3df_w3z_poly_arm). kf: per polygon, kernel flags to add.
+ * The record as r3df_classify makes the fields the walkers read: trans for shadows, the mask and shadow flags, Gouraud, W-buffer */
 #if W3_C
 int r3df_test_walk3(const r3d_ctx *c, int count, int first, int mode, const uint32_t *kf, long *made) {
     enum { CAPMAX = CAP_W * 4 * BAND };
@@ -3404,6 +3422,7 @@ int r3df_test_walk3(const r3d_ctx *c, int count, int first, int mode, const uint
             r3df_kspan ks;
             int nA, lw = a;
             walkCap = 1; capMax = CAPMAX; capEdge = c->disp3DCnt & 0x20 ? -1 : 0; capAttr = capEdge | ~0x4000; capSt = p->mode == 3 ? -1 : 0;
+            capNoDirect = W2_ASM && !p->wBuffer && r3df_use_asm;
             for (int pass = 0; pass < 2; pass++) {
                 for (int l = a; l < b; l++) { lnR[l].lo = 255; lnR[l].hi1 = 0; stClear[l] = (uint8_t)((l * 7 + i) & 1); }
                 capBuf = pass ? capB : capA; capN = 0;
@@ -3411,6 +3430,15 @@ int r3df_test_walk3(const r3d_ctx *c, int count, int first, int mode, const uint
                 if (pass) {
 #if W2_ASM
                     if (p->wBuffer && r3df_use_asm) lw = r3df_w3_band_arm_cap(&P, a, b, c->disp3DCnt, &ks); else
+                    if (r3df_use_asm) {
+                        w3zRest = 0; r3df_z_rest_cap = w3z_rest_cap;
+                        P.kernP = cap_kernP;
+                        r3df_w3z_poly_arm(&P, a, b, c->disp3DCnt, &ks);
+                        P.kernP = cap_kernL;
+                        r3df_z_rest_cap = 0; lw = b;
+                        if (made) made[3] += b - a - w3zRest;
+                    }
+                    else
 #endif
                     lw = r3df_w3_band_cap(&P, a, b, c->disp3DCnt, &ks);
                     if (made) { made[0] += capN / CAP_W; made[1] += lw - a; made[2] += w3AsmMade; }
@@ -3422,7 +3450,7 @@ int r3df_test_walk3(const r3d_ctx *c, int count, int first, int mode, const uint
                     memcpy(lnA, lnR + a, (size_t)(b - a) * sizeof lnA[0]); memcpy(stA, stClear + a, (size_t)(b - a));
                 }
             }
-            walkCap = 0; capEdge = capAttr = capSt = -1;
+            walkCap = 0; capEdge = capAttr = capSt = -1; capNoDirect = 0;
             int d = nA != capN || nA > CAPMAX || memcmp(capA, capB, (size_t)(nA > CAPMAX ? 0 : nA) * sizeof capA[0]) ||
                 memcmp(lnA, lnR + a, (size_t)(b - a) * sizeof lnA[0]) || memcmp(stA, stClear + a, (size_t)(b - a));
             if (d && bad++ < 4) {

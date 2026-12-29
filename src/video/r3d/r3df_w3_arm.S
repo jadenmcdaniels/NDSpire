@@ -8,6 +8,21 @@
 @ sides' factors (0 .. 512) sit in one register and the values are v + ((d << 7) f >> 16) = v + (d f >> 9), one
 @ SMLAWB / SMLAWT each (the deltas are kept << 7, w3_side_body). A white polygon's span goes straight into
 @ r3df_spw_arm.S's loop registers; no other line of its needs the r3df_kspan.
+@
+@ W3Z 1 (r3dx_wz_arm.S): the Z-buffered polygons' instance, r3df_w3z_lines_arm. The sides have their depths (S_Z, r3dx_w3_set_arm.S),
+@ the span's is stepped between them (ceil_step), every span goes through its kernel and is told whether it lies over the
+@ clear plane (K_OVER). It draws in frames whose rows are cleared whole and whose edge pass reads whole lines: no
+@ R3DF_CUT_LAZY, no r3df_edges. A span of more than 256 pixels is not made.
+#ifndef W3Z
+#define W3Z 0
+#endif
+#if W3Z
+#define W3_LINES r3df_w3z_lines_arm
+#define W3_COLD .palextz
+#else
+#define W3_LINES r3df_w3_lines_arm
+#define W3_COLD .palextx
+#endif
 
     .syntax unified
     .arm
@@ -45,6 +60,7 @@
     .equ S_T0, 72
     .equ S_R0, 80
     .equ S_XE1, 104                 @ the per-line factor: xe1 xe2 bh wa
+    .equ S_Z, 136                   @ (W3Z) along Y: v r R K d0 d1; along X: v z1 z2
 @ w3a
     .equ W3_S1, 304
     .equ W3_K, 608
@@ -161,7 +177,8 @@
     .endm
 @ side \off's factor at xe (w3_fdirect: \x on an X-major side, else the line) into its q: 0 / 512 at and past the
 @ ends, else (A (xe - xe1) << 9) / (B (xe2 - xe) + wa (xe - xe1)), A <= wa, so at most 512; A (K - 1) < 2^23 and B or
-@ wa not 0 (W3S_NOASM otherwise). r2 r5 r10 r11 lr change (reciprocal multiply, exact with at most two corrections)
+@ wa not 0 (W3S_NOASM otherwise). r2 r5 r10 r11 lr change. (Not by r3d_recip_table: 28,000 instructions a frame less on
+@ mkds, and 0.2 ms more, as the table's line is out of the cache at every other line)
     .macro W3FLINE off, x, xmaj, fline
     tst     r7, #\fline
     beq     9f
@@ -180,34 +197,217 @@
     ldr     lr, [r4, #\off + S_XE1 + 12]
     mul     r11, r10, r11
     ldr     r10, [r4, #\off + S_W0]
-    mla     r11, lr, r5, r11        @ den = B (xe2 - xe) + wa (xe - xe1)
+    mla     r11, lr, r5, r11
     mov     r10, r10, lsr #1        @ A
-    mul     r2, r10, r5             @ A (xe - xe1)
-    clz     r5, r11
-    mov     r2, r2, lsl #9          @ n = (A (xe - xe1)) << 9
-    mov     r10, r11, lsl r5
-    mov     r10, r10, lsr #23
-    and     r10, r10, #255
-    ldr     lr, .Lw3_rec
-    ldr     lr, [lr, r10, lsl #2]
-    rsb     r5, r5, #31
-    umull   r10, lr, r2, lr
-    mov     r10, lr, lsr r5         @ q
-    mul     lr, r11, r10
-    sub     r2, r2, lr
-    cmp     r2, r11
-    subhs   r2, r2, r11
-    addhs   r10, r10, #1
-    cmp     r2, r11
-    addhs   r10, r10, #1
-    mov     r2, r10
+    mul     r10, r5, r10
+    rsb     r11, r11, #0
+    DIVBITS 9, r2, r10, r11
+    adds    r10, r10, r11
+    adc     r2, r2, #0
 8:  str     r2, [r4, #\off + S_F]
 9:
     .endm
 
+    @ the span through c->kernP
+    .macro W3KSPAN
+.Lkspan:
+#if W3Z
+    @ over the clear plane: nothing drawn on the line yet, or the span right or left of it all
+    ldr     r11, [sp, #F_LN]
+    add     r12, r1, r0
+    sub     r12, r12, #1            @ the last pixel
+    mov     r5, r11, lsr #24        @ hi1
+    and     r11, r11, #0xFF0000     @ lo
+    cmp     r5, r11, lsr #16
+    cmphs   r5, r1
+    cmphs   r12, r11, lsr #16
+    ldr     r5, [r4, #W3_K]
+    and     r11, r7, #PF_FAR
+    movhs   r11, #0
+    str     r11, [r5, #K_OVER]
+#else
+    tst     r7, #PF_OVER
+    bne     .Lkover
+.Lkspan1:
+#endif
+    ldr     r11, [sp, #F_COB]
+    ldr     r5, [sp, #F_DCO]
+    add     r12, r8, r1, lsl #2
+    mla     r11, r6, r5, r11
+    ldr     r5, [r4, #W3_K]
+    str     r0, [r5, #K_N]
+    str     r12, [r5, #K_DP]
+    tst     r7, #(PF_EDGE | PF_ST)
+    str     r11, [r5, #K_CO]
+    bne     .Lkedge
+.Lkseg:
+    @ D = wl << 8, dD = wr - wl; the factor at va: q r den c dden m
+#if W3Z
+    @ (the depth: D = zl << 8 + k0 dD, dD = ceil((zr - zl << 8) / W), or -floor((zl - zr << 8) / W); W <= 256)
+    ldr     r12, [r4, #S_Z]
+    ldr     r11, [r4, #W3_S1 + S_Z]
+    subs    r1, r11, r12
+    mov     r12, r12, lsl #8
+    beq     3f
+    ldr     r0, 88f
+    ldr     r0, [r0, r3, lsl #2]
+    rsbmi   r1, r1, #0
+    mov     r1, r1, lsl #8
+    addpl   r1, r1, r3
+    subpl   r1, r1, #1
+    str     r12, [r5, #K_D]
+    umull   r11, r12, r0, r1
+    mul     r11, r12, r3
+    sub     r1, r1, r11
+    bmi     1f
+    cmp     r1, r3
+    addhs   r12, r12, #1
+    subhs   r1, r1, r3
+    cmphs   r1, r3
+    addhs   r12, r12, #1
+    b       2f
+1:  cmp     r1, r3
+    addhs   r12, r12, #1
+    subhs   r1, r1, r3
+    cmphs   r1, r3
+    addhs   r12, r12, #1
+    rsb     r12, r12, #0
+2:  mov     r1, r12
+    ldr     r12, [r5, #K_D]
+    mla     r12, r1, r2, r12
+3:  str     r12, [r5, #K_D]
+    str     r1, [r5, #K_D + 4]
+    ldr     r12, [sp, #F_MT]
+    mov     r0, r9, lsl #8
+    ldrb    r12, [r12, r3]
+    subs    r1, r10, r9
+#else
+    ldr     r12, [sp, #F_MT]
+    cmp     r3, #256
+    ldrbls  r12, [r12, r3]
+    movhi   r12, #0
+    mov     r0, r9, lsl #8
+    subs    r1, r10, r9
+    str     r0, [r5, #K_D]
+    str     r1, [r5, #K_D + 4]
+#endif
+    beq     .Lkeq
+    cmp     r2, #0
+    rsb     r11, r1, #0             @ dden
+    bne     .Lkk0
+    mul     r2, r10, r3             @ from x1: den = wr W, c = wl << 8
+    mov     r3, r0
+    mov     r0, #0
+    mov     r1, #0
+.Lkfactor:
+    add     r9, r5, #K_Q
+    stmia   r9, {r0-r3, r11, r12}
+    @ S T dS dT, R G B dR dG dB
+    tst     r7, #PF_TEX
+    beq     40f
+    ldr     r0, [r4, #S_S0]
+    ldr     r1, [r4, #S_S0 + 4]
+    ldr     r2, [r4, #W3_S1 + S_S0]
+    ldr     r3, [r4, #W3_S1 + S_S0 + 4]
+    smlawb  r0, r1, lr, r0
+    smlawt  r2, r3, lr, r2
+    ldr     r1, [r4, #S_T0]
+    ldr     r3, [r4, #S_T0 + 4]
+    ldr     r9, [r4, #W3_S1 + S_T0]
+    ldr     r10, [r4, #W3_S1 + S_T0 + 4]
+    smlawb  r1, r3, lr, r1
+    smlawt  r3, r10, lr, r9
+    sub     r2, r2, r0
+    mov     r0, r0, lsl #12
+    sub     r3, r3, r1
+    mov     r1, r1, lsl #12
+    mov     r2, r2, lsl #4
+    mov     r3, r3, lsl #4
+    stmia   r5, {r0-r3}
+40: tst     r7, #PF_GOUR
+    beq     41f
+    add     r12, r4, #S_R0
+    ldmia   r12, {r0-r3, r9, r10}
+    smlawb  r0, r1, lr, r0
+    smlawb  r1, r3, lr, r2
+    smlawb  r2, r10, lr, r9
+    add     r12, r4, #W3_S1 + S_R0
+    ldmia   r12!, {r3, r9, r10, r11}
+    smlawt  r3, r9, lr, r3
+    smlawt  r9, r11, lr, r10
+    ldmia   r12, {r10, r11}
+    sub     r3, r3, r0
+    sub     r9, r9, r1
+    smlawt  r10, r11, lr, r10
+    mov     r0, r0, lsl #12
+    mov     r1, r1, lsl #12
+    sub     r10, r10, r2
+    mov     r2, r2, lsl #12
+    mov     r3, r3, lsl #4
+    mov     r9, r9, lsl #4
+    mov     r10, r10, lsl #4
+    add     r12, r5, #K_RED
+    stmia   r12, {r0-r3, r9, r10}
+41: ldr     r3, [sp, #F_KERN]
+    mov     r0, r5
+    blx     r3
+    .endm
+
+#if W3Z
+@ a depth along Y to the next line (W3STEP)
+    .macro W3ZSTEP side, xmaj
+    tst     r7, #\xmaj
+    bne     1f
+    add     r9, \side, #S_Z
+    ldmia   r9, {r0-r3, r12, lr}
+    adds    r1, r1, r2
+    subpl   r1, r1, r3
+    movpl   r12, lr
+    add     r0, r0, r12
+    stmia   r9, {r0, r1}
+1:
+    .endm
+@ side \off's depth on the line, along X at \x: r3df_raster.c ilin_c. r2 r5 r10 r11 lr change
+    .macro W3ZLINE off, x, xmaj
+    tst     r7, #\xmaj
+    beq     9f
+    ldr     r5, [r4, #\off + S_XE1]
+    ldr     r10, [r4, #\off + S_XE1 + 4]
+    ldr     r11, [r4, #\off + S_Z + 4]
+    subs    r2, \x, r5              @ x - x1
+    ldr     lr, [r4, #\off + S_Z + 8]
+    bls     8f
+    cmp     \x, r10
+    movhs   r11, lr
+    bhs     8f
+    sub     r5, r10, r5             @ K
+    subs    lr, lr, r11
+    mulpl   r2, lr, r2
+    bpl     1f
+    sub     r2, r10, \x
+    add     r11, r11, lr            @ from the nearer end
+    rsb     lr, lr, #0
+    mul     r2, lr, r2
+1:  ldr     r10, 88f
+    ldr     r10, [r10, r5, lsl #2]
+    umull   lr, r10, r2, r10
+    mul     lr, r10, r5
+    sub     r2, r2, lr
+    cmp     r2, r5
+    addhs   r10, r10, #1
+    subhs   r2, r2, r5
+    cmphs   r2, r5
+    addhs   r10, r10, #1
+    add     r11, r11, r10
+8:  str     r11, [r4, #\off + S_Z]
+9:
+    .endm
+    .section .palextz,"ax",%progbits
+#else
     .section .text.r3df_w3_lines_arm,"ax",%progbits
-    .global r3df_w3_lines_arm
-    .type r3df_w3_lines_arm, %function
+#endif
+    .global W3_LINES
+    .type W3_LINES, %function
     .balign 32
 @ int r3df_w3_lines_arm(w3a *c): the lines c->l .. c->le - 1 of a W-buffered polygon (one pair of sides), each a
 @ perspective span through c->kernP. Returns the line it stopped at: c->le, the sides stepped to it (not at c->lb,
@@ -216,7 +416,7 @@
 @ nothing of it written.
 @ r4 c, r6 the line, r7 the bits, r8 the line's depth row; a line's: r0 n, r1 va, r2 k0 = va - x1, r3 W, r9 wl, r10 wr,
 @ lr the factors, left | right << 16
-r3df_w3_lines_arm:
+W3_LINES:
     push    {r3-r11, lr}
     sub     sp, sp, #F_SIZE
     mov     r4, r0
@@ -261,11 +461,13 @@ r3df_w3_lines_arm:
     str     r3, [sp, #F_DCO]
     sub     r2, r2, r1
     str     r2, [sp, #F_COB]
+#if !W3Z
     tst     r7, #PF_SOLID
     bne     .Lsolpoly
 .Lpoly:
     tst     r7, #PF_SPW
     bne     .Lwpoly
+#endif
 .Lw3line:
     @ the X bounds (w3_side_x, drawPolygon's fixes): r9 x1, r10 x2, r11 x3, r12 x4
     ldr     r0, [r4]
@@ -284,6 +486,10 @@ r3df_w3_lines_arm:
     @ the span [va, vb): hidden edge pixels clip it
     add     lr, r12, #1             @ x4e
     sub     r3, lr, r9              @ W = x4 + 1 - x1
+#if W3Z
+    cmp     r3, #256
+    bhi     .Lw3out
+#endif
     cmp     lr, #256
     movls   r0, lr
     movhi   r0, #256
@@ -345,6 +551,10 @@ r3df_w3_lines_arm:
 .Lgrown:
     tst     r7, #PF_SOLID
     bne     .Lsolid
+#if W3Z
+.Lspan2:
+    W3KSPAN
+#else
 .Lspan2:
     tst     r7, #PF_SPW
     beq     .Lkspan
@@ -442,6 +652,7 @@ r3df_w3_lines_arm:
     ldr     r6, [sp, #F_L]
     ldr     r8, [sp, #F_DPR]
 
+#endif
 .Lw3next:
     ldr     r0, [r4, #W3_LB]
     add     r6, r6, #1
@@ -461,6 +672,10 @@ r3df_w3_lines_arm:
     add     r9, r4, #S_F
     W3FSTEP r9
 42: add     r10, r4, #W3_S1
+#if W3Z
+    W3ZSTEP r4, L_XMAJ
+    W3ZSTEP r10, R_XMAJ
+#endif
     W3STEP  r10, R_XMAJ
     tst     r7, #R_FSTEP
     beq     43f
@@ -474,92 +689,10 @@ r3df_w3_lines_arm:
     add     sp, sp, #F_SIZE
     pop     {r3-r11, pc}
 
-    @ the span through c->kernP
-.Lkspan:
-    tst     r7, #PF_OVER
-    bne     .Lkover
-.Lkspan1:
-    ldr     r11, [sp, #F_COB]
-    ldr     r5, [sp, #F_DCO]
-    add     r12, r8, r1, lsl #2
-    mla     r11, r6, r5, r11
-    ldr     r5, [r4, #W3_K]
-    str     r0, [r5, #K_N]
-    str     r12, [r5, #K_DP]
-    tst     r7, #(PF_EDGE | PF_ST)
-    str     r11, [r5, #K_CO]
-    bne     .Lkedge
-.Lkseg:
-    @ D = wl << 8, dD = wr - wl; the factor at va: q r den c dden m
-    ldr     r12, [sp, #F_MT]
-    cmp     r3, #256
-    ldrbls  r12, [r12, r3]
-    movhi   r12, #0
-    mov     r0, r9, lsl #8
-    subs    r1, r10, r9
-    str     r0, [r5, #K_D]
-    str     r1, [r5, #K_D + 4]
-    beq     .Lkeq
-    cmp     r2, #0
-    rsb     r11, r1, #0             @ dden
-    bne     .Lkk0
-    mul     r2, r10, r3             @ from x1: den = wr W, c = wl << 8
-    mov     r3, r0
-    mov     r0, #0
-    mov     r1, #0
-.Lkfactor:
-    add     r9, r5, #K_Q
-    stmia   r9, {r0-r3, r11, r12}
-    @ S T dS dT, R G B dR dG dB
-    tst     r7, #PF_TEX
-    beq     40f
-    ldr     r0, [r4, #S_S0]
-    ldr     r1, [r4, #S_S0 + 4]
-    ldr     r2, [r4, #W3_S1 + S_S0]
-    ldr     r3, [r4, #W3_S1 + S_S0 + 4]
-    smlawb  r0, r1, lr, r0
-    smlawt  r2, r3, lr, r2
-    ldr     r1, [r4, #S_T0]
-    ldr     r3, [r4, #S_T0 + 4]
-    ldr     r9, [r4, #W3_S1 + S_T0]
-    ldr     r10, [r4, #W3_S1 + S_T0 + 4]
-    smlawb  r1, r3, lr, r1
-    smlawt  r3, r10, lr, r9
-    sub     r2, r2, r0
-    mov     r0, r0, lsl #12
-    sub     r3, r3, r1
-    mov     r1, r1, lsl #12
-    mov     r2, r2, lsl #4
-    mov     r3, r3, lsl #4
-    stmia   r5, {r0-r3}
-40: tst     r7, #PF_GOUR
-    beq     41f
-    add     r12, r4, #S_R0
-    ldmia   r12, {r0-r3, r9, r10}
-    smlawb  r0, r1, lr, r0
-    smlawb  r1, r3, lr, r2
-    smlawb  r2, r10, lr, r9
-    add     r12, r4, #W3_S1 + S_R0
-    ldmia   r12!, {r3, r9, r10, r11}
-    smlawt  r3, r9, lr, r3
-    smlawt  r9, r11, lr, r10
-    ldmia   r12, {r10, r11}
-    sub     r3, r3, r0
-    sub     r9, r9, r1
-    smlawt  r10, r11, lr, r10
-    mov     r0, r0, lsl #12
-    mov     r1, r1, lsl #12
-    sub     r10, r10, r2
-    mov     r2, r2, lsl #12
-    mov     r3, r3, lsl #4
-    mov     r9, r9, lsl #4
-    mov     r10, r10, lsl #4
-    add     r12, r5, #K_RED
-    stmia   r12, {r0-r3, r9, r10}
-41: ldr     r3, [sp, #F_KERN]
-    mov     r0, r5
-    blx     r3
+#if !W3Z
+    W3KSPAN
     b       .Lw3next
+#endif
 
     @ equal W: den W, c 256, dden 0
 .Lkeq:
@@ -594,6 +727,7 @@ r3df_w3_lines_arm:
     mov     r0, r10
     b       .Lkfactor
 
+#if !W3Z
     @ (white) the same, into the loop's registers
 .Lwk0:
     mul     r0, r9, r2
@@ -608,6 +742,7 @@ r3df_w3_lines_arm:
     adc     r6, r6, #0
     mla     r7, r5, r6, r7          @ D + q dW
     b       .Lwst
+#endif
 
 .Lequal:
     tst     r9, #0x7F
@@ -685,10 +820,12 @@ r3df_w3_lines_arm:
 .Lfline:
     W3FLINE 0, r9, L_XMAJ, L_FLINE
     W3FLINE W3_S1, r12, R_XMAJ, R_FLINE
+#if W3Z
+    W3ZLINE 0, r9, L_XMAJ
+    W3ZLINE W3_S1, r12, R_XMAJ
+#endif
     sub     r2, r1, r9
     b       .Lfactors
-.Lw3_rec:
-    .word   r3d_recip_table
 
     @ edge marking: all edge on the polygon's first and last lines and where x3 <= x2 + 1; else [e0, e1) is the
     @ interior, e0 = x2 + 1 - va, e1 = x3 - va (no edge word when they hold the whole span)
@@ -702,6 +839,9 @@ r3df_w3_lines_arm:
     str     r11, [r5, #K_ST]
     tst     r7, #PF_EDGE
     beq     .Lkseg
+#if W3Z
+1:  str     lr, [sp, #F_DP]
+#else
     @ its units of 8 pixels into the line's word (r3df_edges.m): all from the first pixel's to the last's, but for a wide
     @ span not those between its edges (.Lkwide)
 1:  mvn     r11, #0
@@ -721,6 +861,7 @@ r3df_w3_lines_arm:
     ldr     r5, [r4, #W3_K]
     orr     lr, lr, r11
     str     lr, [r12, r6, lsl #2]
+#endif
     ldr     lr, [r4, #W3_TOP]
     ldr     r12, [r4, #W3_BOTM1]
     ldr     r11, [r4, #W3_ATTRI]
@@ -752,6 +893,7 @@ r3df_w3_lines_arm:
     str     r12, [r5, #K_ATTR + 12]
     ldr     lr, [sp, #F_DP]
     b       .Lkseg
+#if !W3Z
     @ (white) the segments: r1 the first one's count; e0 >= 1, as nothing is clipped with edge marking
 .Lwedge:
     mov     r7, lr                  @ (r7 is made again)
@@ -795,6 +937,7 @@ r3df_w3_lines_arm:
     str     r0, [sp, #F_NEXT]
     mov     r1, r12
     b       .Lwseg
+#endif
 
     @ the drawn range grows (r11 its word << 8)
 .Lgrow:
@@ -804,6 +947,9 @@ r3df_w3_lines_arm:
     mov     r11, r11, lsl #8
     cmp     r1, r11, lsr #24
     strblo  r1, [r12, #2]
+#if W3Z
+    b       .Lgrown
+#else
     tst     r7, #PF_LAZY
     beq     .Lgrown
     b       .Lrows
@@ -826,7 +972,26 @@ r3df_w3_lines_arm:
     movlt   r11, #0
 1:  str     r11, [r5, #K_OVER]
     b       .Lkspan1
+#endif
 
+#if W3Z
+    @ the pixels r1 .. r5 are opaque from here on: the groups of eight among them (r3df_full)
+.Lsolid:
+    add     r11, r1, #7
+    add     r5, r5, #1
+    mov     r11, r11, lsr #3        @ the first whole one
+    rsbs    r5, r11, r5, lsr #3     @ their number
+    ble     .Lspan2
+    mvn     r12, #0
+    rsb     r5, r5, #32
+    mov     r12, r12, lsr r5
+    mov     r11, r12, lsl r11
+    ldr     r12, 99f
+    ldr     r5, [r12, r6, lsl #2]!
+    orr     r5, r5, r11
+    str     r5, [r12]
+    b       .Lspan2
+#else
     @ the pixels r1 .. r5 are opaque from here on: the ends proved so far grow by a span that touches them (a at most 255
     @ and b1 at least 0: the whole line is a 255, b1 0)
 .Lsolid:
@@ -848,6 +1013,8 @@ r3df_w3_lines_arm:
     movmi   r5, #0
     strb    r5, [r12]
     b       .Lspan2
+#endif
+#if !W3Z
     @ such a polygon: opaque without a hole, no depth-equal test, a depth nearer than the clear plane's 0xFFFFFF
 .Lsolpoly:
     tst     r0, #KF_OPAQUETEX
@@ -937,7 +1104,13 @@ r3df_w3_lines_arm:
     tst     r3, #KF_OPAQUETEX       @ (r3df_u_white_*w_f clears the span when it does not write it whole)
     orrne   r7, r7, #PF_FULL
     b       .Lw3line
+#endif
     .balign 4
+#if W3Z
+88: .word   r3df_rcp32_ref
+94: .word   .Lmtab
+99: .word   r3df_full
+#else
 89: .word   r3df_edges + 4         @ .m
 90: .word   r3df_spw_white8_arm
 91: .word   r3df_spw_white16_arm
@@ -948,6 +1121,7 @@ r3df_w3_lines_arm:
 96: .word   r3df_spwc_loops
 97: .word   r3df_u_white_8w_f
 98: .word   r3df_u_white_16w_f
+#endif
     @ rcp32[W] >> 24, W <= 256: 255 / W, 0 for W < 2 (the first guess of the factor's increment)
 .Lmtab:
     .byte   0, 0
@@ -957,10 +1131,11 @@ r3df_w3_lines_arm:
     .set    w3w, w3w + 1
     .endr
     .balign 4
-    .size r3df_w3_lines_arm, .-r3df_w3_lines_arm
+    .size W3_LINES, .-W3_LINES
 
+#if !W3Z
     @ the units of a wide span (r11): without those between its edges, except on the polygon's first and last lines
-    .section .palextx,"ax",%progbits
+    .section W3_COLD,"ax",%progbits
     .macro  EDGEWIDE done, m, a, b, t
     ldr     \a, [r4, #W3_TOP]
     ldr     \b, [r4, #W3_BOTM1]
@@ -1003,9 +1178,10 @@ r3df_w3_lines_arm:
     bx      lr
     .balign 4
 89: .word   r3df_edges + 4
+#endif
 
     @ the line ring's end: 64 blocks of 3,104 bytes back; a direct frame's colour rows go on, their offset with them
-    .section .palextx,"ax",%progbits
+    .section W3_COLD,"ax",%progbits
 .Lw3wrap:
     ldr     r1, [sp, #F_DCO]
     sub     r8, r8, #0x30000
@@ -1017,9 +1193,10 @@ r3df_w3_lines_arm:
     strne   r1, [sp, #F_COB]
     b       .Lw3wrapped
 
+#if !W3Z
     @ (R3DF_CUT_LAZY) the pixels the range takes in are cleared: from the old one to the span and the span's own ones
     @ outside it, but not those of a span wholly outside it whose loop writes them all (PF_FULL)
-    .section .palextx,"ax",%progbits
+    .section W3_COLD,"ax",%progbits
     .balign 32
 .Lrows:
     push    {r0-r3, r5, r11, r12, lr}
@@ -1083,6 +1260,7 @@ r3df_w3_lines_arm:
     pop     {r4, r5, r11, pc}
     .balign 4
 9:  .word   r3df_lz
+#endif
 
     .section .note.GNU-stack,"",%progbits
 
@@ -1092,7 +1270,7 @@ r3df_w3_lines_arm:
 @ was there: up to 8 of them, else and for shadows the line is C's. (EXP-0118: 167 lines a frame on nsmb-map, 84 on
 @ sm64ds, 2,300 cycles each)
 @ in .Lspan's registers: r0 the span's end, r1 its first pixel, r9 x1, lr the end of what is on the screen, r3 the width
-    .section .palextx,"ax",%progbits
+    .section W3_COLD,"ax",%progbits
     .balign 32
 .Lclipped:
     ldr     r5, 87f
@@ -1167,11 +1345,12 @@ r3df_w3_clip_arm:
     pop     {r4-r11, pc}
     .size r3df_w3_clip_arm, . - r3df_w3_clip_arm
 
+#if !W3Z
 @ A white span over drawn pixels whose first one is hidden by something nearer than the whole span: the run of such pixels
 @ at its start is taken off. (EXP-0118: a hidden pixel costs the loop 28 cycles; of its 11,500 a frame on zeldaph this
 @ takes 4,600, of 12,300 on nsmb-map 2,500: the others are nearer than their own pixel only, not than the span's nearest.)
 @ r12 the smaller W, r11 dlsh; r0 pixels, r1 the first, r2 k0; r5 r6 r8 r11 r12 go
-    .section .palextx,"ax",%progbits
+    .section W3_COLD,"ax",%progbits
     .balign 32
 .Lwtrim:
     push    {r7, r9}
@@ -1225,3 +1404,4 @@ r3df_w3_clip_arm:
     str     r5, [sp, #F_NEXT + 4]
     str     r8, [sp, #F_NEXT + 8]
     b       .Lwseg
+#endif

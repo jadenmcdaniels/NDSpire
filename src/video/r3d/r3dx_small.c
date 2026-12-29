@@ -1,6 +1,7 @@
-/* The polygon-bands of the frames without a stepping walker (NSMB's; EXP-0118): a flat-on polygon, its vertices all at
- * one W, by r3df_small_lines_arm (r3dx_small_arm.S), every other one by r3df_small_poly (r3df_raster.c, the reference:
- * small_run up to R3DF_SMALL_LINES lines, else the band walker). Out of line in .palext. */
+/* The polygon-bands of the Z-buffered frames (EXP-0118), but for those of the flat textured walker (r3df_w2_band_arm): a
+ * flat-on polygon, its vertices all at one W (NSMB's), by r3df_small_lines_arm (r3dx_small_arm.S), every other one by
+ * r3df_w3z_poly_arm (r3dx_wz_arm.S), and what that leaves by r3df_small_poly (r3df_raster.c, the reference: small_run up
+ * to R3DF_SMALL_LINES lines, else the band walker). Out of line in .palext. */
 #include <stddef.h>
 #include "r3df_int.h"
 #if defined(__arm__)
@@ -18,15 +19,35 @@ _Static_assert(offsetof(r3df_kspan, S) == 0 && offsetof(r3df_kspan, T) == 4 && o
     offsetof(r3df_kspan, e1) == 152 && offsetof(r3df_kspan, flags) == 172 && offsetof(r3df_kspan, onlyTrans) == 176 &&
     offsetof(r3df_kspan, co) == 188 && offsetof(lnrange, lo) == 2 && offsetof(lnrange, hi1) == 3 && sizeof(lnrange) == 4 &&
     R3DF_KF_NOEND == 1 << 21, "r3df_small_lines_arm's kernel record");
-enum { SMF_EDGE = 1, SMF_TRANS = 2, SMF_ALLTRANS = 4, SMF_GOUR = 8, SMF_TEX = 16, SMF_CW = 32 };
+enum { SMF_EDGE = 1, SMF_TRANS = 2, SMF_ALLTRANS = 4, SMF_GOUR = 8, SMF_TEX = 16, SMF_CW = 32, SMF_FAR = 64 /* R3DF_CUT_FAR << 1 */, SMF_SOLID = 128 };
+_Static_assert(SMF_FAR == R3DF_CUT_FAR << 1 && offsetof(r3df_kspan, over) == 192, "r3df_small_lines_arm's spans over the clear plane");
 int r3df_small_lines_arm(const r3df_poly *P, int la, int lb, uint32_t features, r3df_kspan *k, r3df_kernel_fn kernL, uint32_t flagsL);
 void r3df_small_poly_ref(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
+int r3df_w3z_poly_arm(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
+#define SM_FN __attribute__((noinline, section(".palext")))
+#if defined(_TINSPIRE) || defined(NDS_TNS_PARITY)
+#define Z_CAP 0
+#else
+#define Z_CAP 1
+void (*r3df_z_rest_cap)(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k); /* (tests: the calls recorded) */
+#endif
 
-__attribute__((noinline, section(".palext"))) void r3df_small_poly_fast(const r3df_poly *P, int la, int lb, uint32_t d3,
-    r3df_kspan *k) {
+/* the lines from la on that r3df_w3z_poly_arm does not make: a linear side or span, sides that cross, a wireframe .. */
+SM_FN void r3df_z_rest(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k) {
+#if Z_CAP
+    if (r3df_z_rest_cap) { r3df_z_rest_cap(P, la, lb, d3, k); return; }
+#endif
+    r3df_small_poly_ref(P, la, lb, d3, k);
+}
+
+/* (No look at the vertices' W before r3df_small_lines_arm is asked, which looks itself: it saves jamclown 0.2 to 0.3 ms and
+ * costs nsmb-intro, with 1,750 such polygons a frame, 0.15 ms, remembered from polygon to polygon or not) */
+SM_FN void r3df_small_poly_fast(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k) {
     const r3d_poly *p = P->p;
-    if (r3df_use_asm && !R3DF_COUNTING && !p->wBuffer && p->mode != 3 && p->alpha && !(r3df_walk2 & R3DF_SMALL_OFF)) {
-        uint32_t f = (d3 >> 5 & 1) * SMF_EDGE;
+    if (!r3df_use_asm || R3DF_COUNTING || p->wBuffer || (r3df_walk2 & R3DF_SMALL_OFF)) { r3df_small_poly_ref(P, la, lb, d3, k); return; }
+    const uint32_t solid = r3df_solid.ln && R3DF_SOLID(P); /* (if it is nearer than the clear plane) */
+    if (p->mode != 3 && p->alpha) {
+        uint32_t f = (d3 >> 5 & 1) * SMF_EDGE | (r3df_cuts & R3DF_CUT_FAR) << 1 | solid * SMF_SOLID;
         if (P->trans) f |= SMF_TRANS | (p->alpha < 31 && (d3 & 8) ? SMF_ALLTRANS : 0);
         if (!P->flat) f |= SMF_GOUR;
         if (P->kflags & R3DF_KF_ANYTEX) f |= SMF_TEX;
@@ -41,6 +62,7 @@ __attribute__((noinline, section(".palext"))) void r3df_small_poly_fast(const r3
         }
         if (r3df_small_lines_arm(P, la, lb, f, k, kern, flags)) return;
     }
-    r3df_small_poly_ref(P, la, lb, d3, k);
+    if (r3df_walk2 & R3DF_W3_OFF) r3df_small_poly_ref(P, la, lb, d3, k);
+    else r3df_w3z_poly_arm(P, la, lb, d3 | (uint32_t)(solid && r3df_poly_nearer(P)) << 31, k);
 }
 #endif

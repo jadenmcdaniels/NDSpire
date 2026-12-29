@@ -112,6 +112,7 @@ RW_FN static void edge_line(int line, int haveUp, uint32_t m) {
 
 /* r3df_prep_band, in its place: walker 1 in the general walker's sparse frames */
 RW_FN void r3df_prep_rows(int L0, uint32_t lm, uint32_t ccol, int32_t cdep, uint32_t cat, int walker) {
+    if (r3df_solid.ln) memset(r3df_full + L0, 0, 32 * sizeof *r3df_full);
     if (!walker || !r3df_use_asm || !(r3df_cuts & R3DF_CUT_ROWS)) {
         r3df_cuts &= ~R3DF_CUT_LAZY;
         r3df_lz.lines = 0;

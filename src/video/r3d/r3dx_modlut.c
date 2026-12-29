@@ -26,12 +26,15 @@ ML_FN void r3df_mod_lut_c(uint32_t *dst, const uint32_t *src, uint32_t c, uint32
     }
 }
 
-ML_FN void r3df_mod_lut(const uint32_t *src, uint32_t c, uint32_t n) {
+/* the table into dst: a job's own copy (r3df_scan_frame), or r3df_ml's */
+ML_FN void r3df_mod_lut_to(uint32_t *dst, const uint32_t *src, uint32_t c, uint32_t n) {
 #if defined(__arm__)
-    if (r3df_use_asm) r3df_mod_lut_arm(r3df_ml.w, src, c, n);
-    else r3df_mod_lut_c(r3df_ml.w, src, c, n);
-#else
-    r3df_mod_lut_c(r3df_ml.w, src, c, n);
+    if (r3df_use_asm) { r3df_mod_lut_arm(dst, src, c, n); return; }
 #endif
+    r3df_mod_lut_c(dst, src, c, n);
+}
+
+ML_FN void r3df_mod_lut(const uint32_t *src, uint32_t c, uint32_t n) {
+    r3df_mod_lut_to(r3df_ml.w, src, c, n);
     r3df_ml.src = src; r3df_ml.col = c; r3df_ml.frame = r3df_st.frames; r3df_ml.n = (uint16_t)n;
 }

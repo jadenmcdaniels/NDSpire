@@ -13,6 +13,21 @@
 @ n <= 511 * 64 * 192 and d <= 511. (d = 1: rcp32 + 1 is 0; a one-line side meets n = 0 there, but for an X-major
 @ side's step, which is made apart, and for a Y-major side's, which nobody takes.)
 @ AAPCS: 36 bytes pushed and BF_SIZE: sp stays a multiple of 8 at the calls.
+@
+@ W3Z 1 (r3dx_wz_arm.S assembles this file and r3df_w3_arm.S again so): the Z-buffered polygons' instance, r3df_w3z_poly_arm.
+@ d3's bit 31: the polygon proves groups of pixels opaque (r3df_int.h r3df_full). A side has its depth besides: along Y stepped, v + or
+@ - floor or ceil(D k / K) as w3_side_body's (S_Z: v r R K d0 d1); along X interpolated a line at a time from its two ends
+@ (S_Z: this line's, then z1 z2). What is not made here goes to r3df_z_rest, from its line on.
+#ifndef W3Z
+#define W3Z 0
+#endif
+#if W3Z
+#define W3_POLY r3df_w3z_poly_arm
+#define W3_LINES r3df_w3z_lines_arm
+#else
+#define W3_POLY r3df_w3_poly_arm
+#define W3_LINES r3df_w3_lines_arm
+#endif
     .syntax unified
     .arm
     .arch armv5te
@@ -25,6 +40,7 @@
     .equ S_R0, 80                   @ r0 dr g0 dg b0 db
     .equ S_XE1, 104                 @ xe1 xe2 bh wa
     .equ S_HIDE, 120                @ (here: PF_HL or PF_HR)
+    .equ S_Z, 136
     .equ S_BYTES, 304
     @ w3a, at sp
     .equ W3_K, 608                  @ k l le attrI top botm1 pf lnbase dprow stbase lb flags kernP stclr coline
@@ -65,6 +81,7 @@
     .equ W3S_FSTEP, 16
     .equ W3S_FLINE, 32
 
+    .equ VT_Z, 8
     .equ VT_W, 12
     .equ VT_S, 16
     .equ VT_T, 18
@@ -99,14 +116,20 @@
     .equ KF_NOWHITE2, 0xC000
     .equ CLS_TEX_FLAT, 1
     .equ CUTS_PF, 0xE2              @ R3DF_CUT_WPASS | R3DF_CUT_SOLID | R3DF_CUT_FAR | R3DF_CUT_LAZY
+    .equ CUTS_PFZ, 0x20             @ R3DF_CUT_FAR
+    .equ PF_SOLID, 0x400000
     .equ W3_NOXMAJ, 0x40
     .equ LINE_BYTES, 3104
 
+#if W3Z
+    .section .palextz, "ax", %progbits
+#else
     .section .palext, "ax", %progbits
+#endif
     .balign 32
-    .global r3df_w3_poly_arm
-    .type r3df_w3_poly_arm, %function
-r3df_w3_poly_arm:
+    .global W3_POLY
+    .type W3_POLY, %function
+W3_POLY:
     push    {r4-r11, lr}
     sub     sp, sp, #BF_SIZE
     ldr     ip, [r0]
@@ -152,7 +175,13 @@ r3df_w3_poly_arm:
     ldr     r5, .Lwp_walk2
     ldr     r0, [r0]
     ldr     r5, [r5]
+#if W3Z
+    and     r0, r0, #CUTS_PFZ
+    cmp     r3, #0
+    orrmi   r2, r2, #PF_SOLID
+#else
     and     r0, r0, #CUTS_PF
+#endif
     orr     r2, r2, r0, lsl #16
     tst     r5, #W3_NOXMAJ
     bne     .Lwp_ref
@@ -351,7 +380,7 @@ r3df_w3_poly_arm:
     mov     r0, sp
     add     r3, r3, #1024
     str     r3, [sp, #W3_DPROW]
-    bl      r3df_w3_lines_arm
+    bl      W3_LINES
     ldr     r1, [sp, #W3_LE]
     mov     r11, r0
     cmp     r0, r1
@@ -370,7 +399,12 @@ r3df_w3_poly_arm:
     ldr     r2, [sp, #W3_LB]
     ldr     r3, [sp, #BF_D3]
     str     r4, [sp]
+#if W3Z
+    bic     r3, r3, #0x80000000
+    bl      r3df_z_rest
+#else
     bl      r3df_w3_band_rows
+#endif
     b       .Lwp_ret
 
 .Lwp_shadow:                        @ a shadow (polygon ID 0: its mask) writes the stencil
@@ -401,10 +435,15 @@ r3df_w3_poly_arm:
     tst     r9, #KF_NOWHITE1
     tsteq   r9, #KF_NOWHITE2
     bne     .Lwp_kernel
-    ldr     lr, .Lwp_ktabw          @ r3df_ktab[R3DF_KB_WHITE][0][2]
+    ldr     lr, .Lwp_ktabw          @ r3df_ktab[R3DF_KB_WHITE][0][2] (Z: [1])
     tst     r9, #KF_FLIP
+#if W3Z
+    ldreq   r10, [lr, #8]
+    ldrne   r10, [lr, #12]
+#else
     ldreq   r10, [lr, #16]
     ldrne   r10, [lr, #20]
+#endif
     orr     r9, r9, #KF_WHITE
     b       .Lwp_kernel
 
@@ -540,6 +579,77 @@ r3df_w3_poly_arm:
     @ the values from p0 r1 to p1 r2, along r3 .. r4; r5 the W3S_* so far, lr the hidden edge
 .Lwp_values:
     str     lr, [r0, #S_HIDE]
+#if W3Z
+    ldr     r6, [r1, #VT_Z]
+    ldr     r7, [r2, #VT_Z]
+    orr     r8, r6, r7
+    movs    r8, r8, lsr #24
+    bne     .Lwp_ref                @ in front of the near plane: below 0, a large number to the formulas
+    tst     r5, #W3S_XMAJ
+    bne     .Lwp_zalong
+    push    {r1-r5}
+    sub     r8, r4, r3              @ K
+    sub     r9, r11, r3             @ k
+    ldr     r1, [r10, r8, lsl #2]
+    subs    ip, r7, r6
+    mov     r2, ip
+    rsbmi   r2, r2, #0              @ D
+    umull   r3, r4, r2, r8
+    mul     r5, r2, r9              @ D k
+    cmp     r4, #0
+    bne     .Lwp_zfar               @ D K past 32 bits: the formula's product wraps
+    umull   r3, r4, r1, r2
+    umull   r3, r7, r1, r5
+    mul     r3, r4, r8
+    sub     r2, r2, r3
+    mul     r3, r7, r8
+    sub     r5, r5, r3
+    cmp     r2, r8                  @ D / K = r4, D % K = r2
+    addhs   r4, r4, #1
+    subhs   r2, r2, r8
+    cmp     r2, r8
+    addhs   r4, r4, #1
+    subhs   r2, r2, r8
+    cmp     r5, r8                  @ D k / K = r7, D k % K = r5
+    addhs   r7, r7, #1
+    subhs   r5, r5, r8
+    cmp     r5, r8
+    addhs   r7, r7, #1
+    subhs   r5, r5, r8
+    cmp     ip, #0
+    bge     1f
+    cmp     r5, #0                  @ to the nearer end: the ceiling
+    addne   r7, r7, #1
+    subne   r5, r5, #1
+    subeq   r5, r8, #1
+    sub     r6, r6, r7
+    rsb     ip, r4, #0
+    mvn     lr, r4
+    b       2f
+1:  add     r6, r6, r7
+    mov     ip, r4
+    add     lr, r4, #1
+2:  sub     r5, r5, r8
+    str     r6, [r0, #S_Z]
+    str     r5, [r0, #(S_Z + 4)]
+    str     r2, [r0, #(S_Z + 8)]
+    str     r8, [r0, #(S_Z + 12)]
+    str     ip, [r0, #(S_Z + 16)]
+    str     lr, [r0, #(S_Z + 20)]
+    pop     {r1-r5}
+    mov     lr, #0
+    b       .Lwp_zmade
+.Lwp_zfar:
+    pop     {r1-r5}
+    b       .Lwp_ref
+.Lwp_zalong:                        @ (this line's: where nothing varies, p0's)
+    str     r6, [r0, #S_Z]
+    str     r6, [r0, #(S_Z + 4)]
+    str     r7, [r0, #(S_Z + 8)]
+    eor     lr, r6, r7
+.Lwp_zmade:
+    str     lr, [r0, #S_F]          @ (a depth that varies along X wants the line loop's per-line part)
+#endif
     ldr     r8, [r1, #VT_W]
     ldr     r9, [r2, #VT_W]
     ldr     ip, [sp, #BF_WSHIFT]
@@ -584,6 +694,10 @@ r3df_w3_poly_arm:
     str     r7, [r0, #(S_W0 + 20)]
     orr     r9, r9, r6
     orr     r9, r9, r7              @ does anything vary
+#if W3Z
+    ldr     r6, [r0, #S_F]
+    orr     r9, r9, r6
+#endif
     tst     lr, #PF_GOUR
     bne     .Lwp_colours
 1:  cmp     r9, #0
@@ -699,7 +813,8 @@ r3df_w3_poly_arm:
     .word   r3df_ktab
 .Lwp_recip:
     .word   r3d_recip_table
-    .size r3df_w3_poly_arm, . - r3df_w3_poly_arm
+    .size W3_POLY, . - W3_POLY
+#if !W3Z
     .section .note.GNU-stack, "", %progbits
 
 @ void r3df_kspan_poly_arm(const r3df_poly *P, r3df_kspan *k): the constant fields of a polygon's spans, the stepped ones 0
@@ -1073,3 +1188,4 @@ r3df_setup_loop_arm:
 .Lsl_solid:
     .word   r3df_solid
     .size r3df_setup_loop_arm, . - r3df_setup_loop_arm
+#endif

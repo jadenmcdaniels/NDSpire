@@ -25,7 +25,7 @@
  *     range is not the whole line, and 3 where the walker has proved it: the spans of opaque polygons without a hole
  *     cover the line, all nearer than the clear plane. A pixel such a span does not write holds something nearer, and
  *     that is opaque: the polygons with a translucent pixel are drawn after all the others (r3df_frame_setup). What
- *     they blend over alpha 63 keeps it. Else the row is read, but for the ends that are proved. */
+ *     they blend over alpha 63 keeps it. Else the row is read, but for the ends and the groups of pixels that are proved. */
 _Static_assert(sizeof(void *) != 4 || (offsetof(struct r3df_solid, fb) == 4 && offsetof(struct r3df_solid, clear0) == 8),
     "r3df_cov_arm's offsets");
 uint32_t r3df_dframe, r3df_dcov;
@@ -41,6 +41,7 @@ static const uint32_t *ringFor;
 void *r3df_ringp = r3df_ringmem;
 /* v35_capture.inc's tables, 7 x 1 KB: here because the ring's slack is as large, and r3df_raster.c's data keeps its size */
 uint32_t r3df_ovl_lut[7][256];
+uint32_t r3df_full[192];
 _Static_assert(sizeof r3df_ovl_lut == R3DF_RING_SLACK, "r3df_raster.c's .bss");
 BD_FN static void ring_place(const uint32_t *fb) {
     ringFor = fb;

@@ -71,12 +71,12 @@ UF_FN static void unflip_end(r3df_kspan *k, r3df_kernel_fn plain, r3df_kernel_fn
         else if (r3df_unflip(k, u1)) plain(k); \
         else flip(k); \
     }
-/* (the W spans' plain kernels: the white class's single-pass one, r3df_kw_white_*, and the others' r3df_s_*) */
-#define UF(cls, w) \
-    UF1(r3df_u_##cls##_8p_f, r3df_k_##cls##_8p, r3df_k_##cls##_8p_f) \
-    UF1(r3df_u_##cls##_8w_f, w##_8w, r3df_k_##cls##_8w_f) \
-    UF1(r3df_u_##cls##_16p_f, r3df_k_##cls##_16p, r3df_k_##cls##_16p_f) \
-    UF1(r3df_u_##cls##_16w_f, w##_16w, r3df_k_##cls##_16w_f)
+/* (the plain kernels: the white class's single-pass W ones, r3df_kw_white_*, and r3df_s_*) */
+#define UF(cls) \
+    UF1(r3df_u_##cls##_8p_f, r3df_s_##cls##_8p, r3df_k_##cls##_8p_f) \
+    UF1(r3df_u_##cls##_8w_f, r3df_s_##cls##_8w, r3df_k_##cls##_8w_f) \
+    UF1(r3df_u_##cls##_16p_f, r3df_s_##cls##_16p, r3df_k_##cls##_16p_f) \
+    UF1(r3df_u_##cls##_16w_f, r3df_s_##cls##_16w, r3df_k_##cls##_16w_f)
 /* (the white class's: over the clear plane, k->over, its loops without a depth test) */
 #if defined(__arm__)
 /* a span of an opaque texture over the clear plane has rows that were not cleared (R3DF_CUT_LAZY, r3df_w3_arm.S PF_FULL):
@@ -87,10 +87,10 @@ UF_FN static void unflip_end(r3df_kspan *k, r3df_kernel_fn plain, r3df_kernel_fn
 #define UFW_RAW(k, over) 0
 #define UFW_CLEAR(k) (void)0
 #endif
-#define UFW_LOOPS(k) (r3df_use_asm && (r3df_cuts & R3DF_CUT_WPASS) && (k)->dsh == 8 && !((k)->dlsh & 3) && (k)->dlsh <= 8 && \
+#define UFW_LOOPS(k) ((r3df_cuts & R3DF_CUT_WPASS) && (k)->dsh == 8 && !((k)->dlsh & 3) && (k)->dlsh <= 8 && \
     (k)->dden == -(int32_t)(k)->dD && (k)->e0 <= (k)->e1 && !(k)->onlyTrans)
 #define UFW(bits) \
-    UF1(r3df_u_white_##bits##p_f, r3df_k_white_##bits##p, r3df_k_white_##bits##p_f) \
+    UF1(r3df_u_white_##bits##p_f, r3df_s_white_##bits##p, r3df_k_white_##bits##p_f) \
     UF_FN void r3df_u_white_##bits##w_f(r3df_kspan *k) { \
         const uint32_t over = k->over; \
         k->over = 0; \
@@ -104,7 +104,7 @@ UF_FN static void unflip_end(r3df_kspan *k, r3df_kernel_fn plain, r3df_kernel_fn
     }
 UFW(8)
 UFW(16)
-UF(mod, r3df_s_mod)
-UF(gour, r3df_s_gour)
-UF(trans, r3df_s_trans)
-UF(transnd, r3df_s_transnd)
+UF(mod)
+UF(gour)
+UF(trans)
+UF(transnd)

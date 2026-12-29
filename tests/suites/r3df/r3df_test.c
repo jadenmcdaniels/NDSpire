@@ -173,12 +173,19 @@ static void sparse_frame(const char *name, int wv, uint32_t wc) {
 static void *envD;
 static uint64_t dr_frames, dr_direct, dr_lines, dr_diff, dr_flag, dr_cov;
 static int dr_printed;
-static uint64_t dr_proved, dr_whole; /* lines the walker proved opaque; lines of coverage 3 over a clear plane that is not */
+/* a line's groups of eight pixels proved opaque: from its ends (r3df_lnR) or each by itself (r3df_full) */
+static uint32_t DR_PROVED(int l) {
+    uint32_t m = r3df_full[l];
+    for (int q = 0; q < 32; q++) if (q * 8 + 8 <= r3df_lnR[l].a || q * 8 > r3df_lnR[l].b1) m |= 1u << q;
+    return m;
+}
+static uint64_t dr_proved, dr_whole, dr_false; /* groups of eight pixels the walkers proved opaque on the lines of coverage 3 over a clear plane that is not; those lines; proved groups with a pixel that is not opaque */
 static void direct_frame(const char *name, int wv, uint32_t wc, int sp) {
     r3d_test_scene(envD, polys, npoly, verts, tex, pal);
     r3d_test_regs(envD, R.d3, R.edge, R.clear, R.clearD, R.fogC, R.fogO, R.fogT, R.toon);
     r3df_sparse = sp;
     static const r3df_out *oa, *ob;
+    int drawn = 0;
     for (int v = 215; v < 215 + 263; v++) {
         const int V = v % 263, L = (V + 48) % 263;
         if (V == wv) { r3d_test_write_clear(envD, 0, wc); r3d_test_write_clear(envD, 1, wc); }
@@ -189,7 +196,7 @@ static void direct_frame(const char *name, int wv, uint32_t wc, int sp) {
             if (r3df_st.frames != f0) oa = r3df_test_last_out(&dir);
             f0 = r3df_st.frames;
             r3df_direct = 1; r3d_test_draw_line(envD, 1, L);
-            if (r3df_st.frames != f0) { ob = r3df_test_last_out(&dir); dr_direct += dir != 0; }
+            if (r3df_st.frames != f0) { ob = r3df_test_last_out(&dir); dr_direct += dir != 0; drawn = 1; }
         }
         if (V < 192) {
             int ua = 0, ub = 0;
@@ -201,9 +208,9 @@ static void direct_frame(const char *name, int wv, uint32_t wc, int sp) {
                     name, V, ua, ub, oa ? oa->cov[V] : -1, ob ? ob->cov[V] : -1, x, a[x], b[x], sp);
             }
             dr_diff += d; dr_flag += f; dr_cov += cv; dr_lines++;
-            if (r3df_solid.ln && ob) {
-                dr_proved += r3df_solid.ln[V].a > r3df_solid.ln[V].b1 && !ub;
-                dr_whole += ob->cov[V] == 3 && !ub;
+            if (r3df_solid.ln && drawn) { /* (r3df_full is this scene's: a frame without a polygon is not the renderer's) */
+                if (ob->cov[V] == 3 && !ub) { dr_whole++; dr_proved += (uint64_t)__builtin_popcount(DR_PROVED(V)); }
+                if (!ub) for (int x = 0; x < 256; x++) dr_false += (DR_PROVED(V) >> (x >> 3) & 1) && (b[x] & 0xFC0000) != 0xFC0000;
             }
         }
     }
@@ -607,6 +614,277 @@ static void spl_tests(void) {
 
 /* EXP-0118: W spans whose far W is 0: the factor is 256 all along, and not 255 at most (r3dx_unflip.c). S and T are put next
  * to a texture edge, so that the texel at 255 is on one side of it and the one at 256 on the other in half of the spans */
+/* EXP-0118: linear spans (r3dx_lin_arm.S) with R3DF_KF_NOEND, as the walkers call them, against kern_body: every textured
+ * class, 8 and 16-bit indices, plain, mirrored and clamped, texture sizes from 1 to 64 KB of texels, a constant and a
+ * stepped depth, spans of one pixel to whole lines, hidden pixels at the ends and between, edge pixels anywhere; and the
+ * translucent polygons without a texture, one colour and Gouraud, over opaque, empty and translucent pixels, the same
+ * polygon ID among them. A sixth of the spans have a depth shift, no NOEND or only translucent pixels to draw: the C
+ * kernel's */
+static void lin_tests(void) {
+    long bad = 0, runs = 0, few = 0, kinds[3] = { 0 };
+    static uint8_t big8[256 * 256]; static uint16_t big16[256 * 256];
+    for (int i = 0; i < 256 * 256; i++) { big8[i] = (uint8_t)rnd(); big16[i] = (uint16_t)(rnd() & 1023); }
+    for (int rep = 0; rep < 40000; rep++) {
+        const int plain = rnd() % 4 == 0, kb = rr(0, R3DF_KB_COUNT - 1), w16 = rnd() & 1, fl = rnd() % 3 == 0, gour = rnd() & 1;
+        const int trans = plain || kb >= R3DF_KB_TRANS, nd = rnd() & 1;
+        uint32_t F = plain ? R3DF_KF_TRANS | R3DF_KF_BLEND | (nd ? R3DF_KF_NEWD : 0) | (gour ? R3DF_KF_GOUR : 0) :
+            r3df_ktab_flags[kb] | (fl ? R3DF_KF_FLIP : 0) | (w16 ? R3DF_KF_TEX16 : R3DF_KF_TEX8);
+        F |= R3DF_KF_NOEND;
+        for (int i = 0; i < 1024; i++) if (!(rep & 255) || (i & 63) == (rep & 63))
+            lutk[i] = (rnd() & 0x3FFFF) | (rnd() % 3 == 0 ? 0u : !trans ? 0x3Fu : rnd() & 0x3F) << 18;
+        for (int i = 0; i < 1024; i++) if (!trans && (lutk[i] & 0xFC0000)) lutk[i] |= 0xFC0000;
+        r3df_kspan ka, kc, k0s;
+        do rand_span(&k0s, 0, F); while (rnd() % 4 && k0s.n > 40);
+        if (rnd() % 3 == 0 && k0s.n > 4) { k0s.n = (uint32_t)rr(1, 4); k0s.e0 = rr(0, (int)k0s.n); k0s.e1 = rr(k0s.e0, (int)k0s.n); }
+        k0s.flags = F; k0s.onlyTrans = 0; k0s.dlsh = 0;
+        few += k0s.n <= 4;
+        if (!trans) k0s.color |= 0x3Fu << 18;
+        if (!plain && kb == R3DF_KB_WHITE) k0s.color = 0xFFFFFF;
+        if (plain) k0s.color = (k0s.color & 0x3FFFF) | (uint32_t)rr(1, 62) << 18;
+        if (rnd() & 1) k0s.attrI = k0s.attr;
+        if (rnd() % 8 == 0) { k0s.e0 -= rr(0, 3); k0s.e1 += rr(0, 3); }
+        const int lS = rr(0, 8), lT = rr(0, 8);
+        k0s.tex8 = big8; k0s.tex16 = big16;
+        k0s.maskS = (1u << lS) - 1; k0s.maskT = (1u << lT) - 1; k0s.shT = (uint32_t)lS;
+        if (k0s.fbS) k0s.fbS = 1 << lS;
+        if (k0s.fbT) k0s.fbT = 1 << lT;
+        if (!k0s.loS) k0s.hiS = (int32_t)k0s.maskS;
+        if (!k0s.loT) k0s.hiT = (int32_t)k0s.maskT;
+        const int n = (int)k0s.n, x0 = rr(0, 256 - n), still = rnd() & 1;
+        if (still) k0s.dD = 0;
+        else { const int32_t z1 = rr(0, 0xFFFFFF); k0s.D = (uint32_t)rr(0, 0xFFFFFF) << 8; k0s.dD = (uint32_t)(((int64_t)z1 * 256 - (int64_t)k0s.D) / n); }
+        const int why = rnd() % 18;
+        if (why == 0) k0s.flags &= ~R3DF_KF_NOEND;
+        else if (why == 1) k0s.onlyTrans = 1;
+        else if (why == 2) k0s.dlsh = 4;
+        const int a = rnd() & 1 ? 0 : rr(0, n), b = rnd() & 1 ? 0 : rr(0, n), far = rnd() & 1;
+        for (int i = 0; i < 256; i++) {
+            const int x = i - x0;
+            const int32_t d = (int32_t)((k0s.D + k0s.dD * (uint32_t)(x < 0 ? 0 : x >= n ? n - 1 : x)) >> 8 << k0s.dlsh);
+            lb_a[i] = (rnd() & 0x3FFFF) | (rnd() % 4 ? 0x3Fu : rnd() & 0x3F) << 18 | 0x4000000;
+            if (rnd() % 8 == 0) lb_a[i] &= ~0xFC0000u;
+            lb_a[256 + i] = (uint32_t)(x < a || x >= n - b ? d - (int32_t)(rnd() % 3) * 5 : far ? 0xFFFFFFF : d + rr(-1, 2));
+            lb_a[512 + i] = (rnd() & 0x37FFF) & ~(rnd() & 1 ? 0x1000u : 0);
+            if (rnd() % 4 == 0) lb_a[512 + i] = (lb_a[512 + i] & ~0xFC0u) | 0x1000 | k0s.polyId << 6;
+        }
+        memcpy(lb_b, lb_a, sizeof lb_a);
+        ka = kc = k0s;
+        ka.dp = (int32_t *)lb_a + 256 + x0; ka.st = st_a + x0;
+        kc.dp = (int32_t *)lb_b + 256 + x0; kc.st = st_b + x0;
+        pick_co(&ka, &kc, x0);
+#if defined(__arm__)
+        if (plain) (gour ? r3df_l_tgour : nd ? r3df_l_tflatnd : r3df_l_tflat)(&ka);
+        else
+#else
+        if (plain) r3df_k_generic(&ka);
+        else
+#endif
+            r3df_ktab[kb][w16][0][fl](&ka);
+        kc.flags &= ~R3DF_KF_NOEND;
+        r3df_k_generic(&kc);
+        const int same = !memcmp(lb_a, lb_b, sizeof lb_a) && CB_SAME && ka.color == k0s.color &&
+            ((k0s.flags & R3DF_KF_NOEND) || (ka.D == kc.D && (plain || (ka.S == kc.S && ka.T == kc.T)) &&
+             (!(F & R3DF_KF_GOUR) || (ka.R == kc.R && ka.G == kc.G && ka.B == kc.B))));
+        if (!same && bad++ < 8)
+            printf("  r3df linear: plain %d class %d w16 %d flip %d gour %d nd %d n %d e %d %d dD %d why %d: differs\n", plain, kb, w16, fl, gour, nd, n, k0s.e0, k0s.e1, (int)k0s.dD, why);
+        runs++; kinds[plain ? 2 : fl]++;
+    }
+    printf("  r3df linear: %ld spans, %ld plain, %ld mirrored or clamped, %ld without a texture, %ld of 1 to 4 pixels; %ld differ\n", runs, kinds[0], kinds[1], kinds[2], few, bad);
+    CHECK(bad == 0 && few > 10000);
+}
+
+/* EXP-0118: a span with k->over (nothing drawn on its pixels yet: r3df.h) by a kernel against the C reference, over the clear
+ * plane; and, on ARM, whether the kernel read the old depth: over the nearest depth, where a depth test lets no pixel through,
+ * it draws the same. `seen` counts the spans with a drawn pixel, `blind` those of them drawn without a test. 1: equal */
+static int over_span(const r3df_kspan *k0, r3df_kernel_fn fn, r3df_kernel_fn ref, long *seen, long *blind) {
+    static uint32_t lb_c[768], lb_d[768];
+    const int n = (int)k0->n, x0 = rr(0, 256 - n);
+    for (int i = 0; i < 256; i++) {
+        lb_a[i] = rnd() & 0xFFFFFF; /* (colours no drawn pixel has: bit 26) */
+        lb_a[256 + i] = i >= x0 && i < x0 + n ? 0xFFFFFF : rnd() & 0xFFFFFF;
+        lb_a[512 + i] = rnd() & 0x6FFF;
+    }
+    memcpy(lb_b, lb_a, sizeof lb_a); memcpy(lb_c, lb_a, sizeof lb_a);
+    r3df_kspan ka = *k0, kb = *k0, kc = *k0;
+    ka.over = 1; kb.over = 0; kc.over = 1;
+    ka.dp = (int32_t *)lb_a + 256 + x0; kb.dp = (int32_t *)lb_b + 256 + x0; kc.dp = (int32_t *)lb_c + 256 + x0;
+    ka.st = kb.st = kc.st = st_a + x0; ka.co = kb.co = kc.co = -1024;
+    fn(&ka);
+    ref(&kb);
+    const int same = !memcmp(lb_a, lb_b, sizeof lb_a);
+#if defined(__arm__)
+    for (int i = 0; i < n; i++) lb_c[256 + x0 + i] = 0;
+    memcpy(lb_d, lb_c, sizeof lb_d);
+    fn(&kc);
+    int drew = 0, as = 1;
+    for (int i = 0; i < 768; i++) {
+        const int in = i >= 256 && i < 512 && i - 256 >= x0 && i - 256 < x0 + n;
+        drew |= in && lb_b[i] != 0xFFFFFF;
+        as &= lb_c[i] == (in && lb_b[i] == 0xFFFFFF ? 0 : lb_b[i]);
+    }
+    *seen += drew; *blind += drew && as;
+    if (!(drew && as) && memcmp(lb_c, lb_d, sizeof lb_d)) return 0; /* (neither the one nor the other) */
+#else
+    (void)lb_d; (void)kc; (void)seen; (void)blind;
+#endif
+    return same;
+}
+
+/* EXP-0118: the Z-buffered perspective spans (r3df_spw_arm.S and r3dx_spl_arm.S, \\z 1: depth, texel and, for the white class,
+ * the write in one loop) against kern_body, bit for bit: every textured class, index width, mirrored and clamped axes, texture
+ * sizes, with and without alpha-0 texels, constant and stepped depths up to the far plane, equal W, flat rows, hidden ends,
+ * edge ranges, 1 to 255 pixels; the opaque ones over the clear plane too. And spans that are the two-pass kernels' (an end
+ * state wanted, a depth shift, fractions below 1/4096, onlyTrans): those write the factor's end state, the one loop never */
+static void spz_tests(void) {
+    static uint32_t lutq[1024];
+    long runs = 0, bad = 0, own = 0, taken = 0, over = 0, overBad = 0, seen = 0, blind = 0, nearer = 0;
+    for (int i = 0; i < 64 * 64; i++) { t8[i] = (uint8_t)rnd(); t16[i] = (uint16_t)(rnd() & 1023); }
+    for (int rep = 0; rep < 40000; rep++) {
+        const int kb = rr(0, R3DF_KB_COUNT - 1), w16 = rnd() & 1, fl = rnd() % 3 == 0, trans = kb >= R3DF_KB_TRANS, opq = !trans && (rnd() & 1);
+        const uint32_t F = r3df_ktab_flags[kb] | (fl ? R3DF_KF_FLIP : 0) | (w16 ? R3DF_KF_TEX16 : R3DF_KF_TEX8) | R3DF_KF_PERSP | R3DF_KF_NOEND |
+            (opq ? R3DF_KF_OPAQUETEX : 0);
+        for (int i = 0; i < 1024; i++) if (!(rep & 255) || (i & 63) == (rep & 63)) {
+            lutk[i] = (rnd() & 0x3FFFF) | (rnd() % 3 == 0 ? 0u : !trans ? 0x3Fu : rnd() & 0x3F) << 18;
+            lutq[i] = lutk[i] | 0xFC0000;
+        }
+        for (int i = 0; i < 1024; i++) if (!trans && (lutk[i] & 0xFC0000)) lutk[i] |= 0xFC0000;
+        r3df_kspan ka, kc, k0s;
+        do rand_span(&k0s, 1, F); while (rnd() % 4 && k0s.n > 40);
+        if (rnd() % 3 == 0 && k0s.n > 4) { k0s.n = (uint32_t)rr(1, 4); k0s.e0 = rr(0, (int)k0s.n); k0s.e1 = rr(k0s.e0, (int)k0s.n); }
+        const int n = (int)k0s.n, kind = rnd() % 8;
+        if (opq) k0s.lut = lutq;
+        k0s.flags = F; k0s.onlyTrans = 0; k0s.dlsh = 0;
+        if (kb == R3DF_KB_WHITE) k0s.color = 0xFFFFFF;
+        else if (!trans) k0s.color |= 0x3Fu << 18;
+        else if (rnd() & 1) k0s.color = 0xFFFFFF;
+        /* the depth at both ends, each the far plane or 0 at times */
+        const int32_t z0 = rnd() % 16 == 0 ? 0xFFFFFF - rr(0, 2) : rnd() % 16 == 0 ? 0 : rr(0, 0xFFFFFF);
+        const int32_t z1 = kind < 3 ? z0 : rnd() % 16 == 0 ? 0xFFFFFF - rr(0, 2) : rnd() % 16 == 0 ? 0 : rr(0, 0xFFFFFF);
+        k0s.D = (uint32_t)z0 << 8; k0s.dD = n > 1 ? (uint32_t)(((int64_t)(z1 - z0) * 256 + (z1 >= z0 ? n - 2 : 2 - n)) / (n - 1)) : 0;
+        if (kind == 0 || kind == 4) { /* equal W (kind 0: and one depth and T, a flat row) */
+            const int W = rr(n, 256), k0 = rr(0, W - n);
+            k0s.den = W; k0s.c = 256; k0s.dden = 0; k0s.q = (k0 << 8) / W; k0s.r = (k0 << 8) % W; k0s.m = 256 / W;
+            if (!kind) k0s.dT = 0;
+        }
+        if (rnd() & 1) k0s.attrI = k0s.attr;
+        const int lS = rr(0, 6), lT = rr(0, 6);
+        k0s.maskS = (1u << lS) - 1; k0s.maskT = (1u << lT) - 1; k0s.shT = (uint32_t)lS;
+        if (k0s.fbS) k0s.fbS = 1 << lS;
+        if (k0s.fbT) k0s.fbT = 1 << lT;
+        if (!k0s.loS) k0s.hiS = (int32_t)k0s.maskS;
+        if (!k0s.loT) k0s.hiT = (int32_t)k0s.maskT;
+        if (fl && (rnd() & 1)) { k0s.dS >>= 6; k0s.dT >>= 6; k0s.dS &= ~15; k0s.dT &= ~15; } /* (crosses no texture edge) */
+        const int why = rnd() % 16;
+        int mine = !fl && !(kind == 0 && ((kb == R3DF_KB_WHITE && !w16) || (kb == R3DF_KB_TRANS && !w16 && k0s.color == 0xFFFFFF)));
+        if (why == 0) { k0s.flags &= ~R3DF_KF_NOEND; mine = 0; }
+        else if (why == 1 && kb != R3DF_KB_WHITE) { k0s.S += rr(1, 15); mine = 0; }
+        else if (why == 2 && kb != R3DF_KB_WHITE) { k0s.dS += rr(1, 15); mine = 0; }
+        else if (why == 3) { k0s.onlyTrans = 1; mine = 0; }
+        else if (why == 4) { k0s.dlsh = 4; mine = 0; }
+        if (!trans && !k0s.onlyTrans && !k0s.dlsh && rnd() % 3 == 0) {
+            /* over the clear plane; the loops without a test want both ends nearer than it */
+            const uint32_t end = k0s.D + (uint32_t)(n - 1) * k0s.dD;
+            const int near = mine && k0s.D < 0xFFFFFF00u && end < 0xFFFFFF00u;
+            long s = 0, b = 0;
+            if (!over_span(&k0s, r3df_ktab[kb][w16][1][fl], r3df_ktab_ref[kb][w16][1][fl], &s, &b) && overBad++ < 6)
+                printf("  r3df spz: over the clear plane: class %d w16 %d flip %d n %d D %08X dD %d kind %d why %d: differs\n", kb, w16, fl, n, k0s.D, (int)k0s.dD, kind, why);
+            over++; nearer += near;
+            if (near) { seen += s; blind += b; }
+            continue;
+        }
+        const int x0 = rr(0, 256 - n), far = rnd() & 1, a = rnd() & 1 ? 0 : rr(0, n), b = rnd() & 1 ? 0 : rr(0, n);
+        for (int i = 0; i < 256; i++) {
+            const int x = i - x0;
+            const int32_t d = (int32_t)((k0s.D + k0s.dD * (uint32_t)(x < 0 ? 0 : x >= n ? n - 1 : x)) >> 8 << k0s.dlsh);
+            lb_a[i] = (rnd() & 0x3FFFF) | (rnd() % 4 ? 0x3Fu : rnd() & 0x3F) << 18 | 0x4000000;
+            if (rnd() % 8 == 0) lb_a[i] &= ~0xFC0000u;
+            lb_a[256 + i] = (uint32_t)(x < a || x >= n - b ? d - (int32_t)(rnd() % 3) * 5 : far ? 0xFFFFFFF : d + rr(-1, 2));
+            lb_a[512 + i] = (rnd() & 0x37FFF) & ~(rnd() & 1 ? 0x1000u : 0);
+            if (rnd() % 4 == 0) lb_a[512 + i] = (lb_a[512 + i] & ~0xFC0u) | 0x1000 | k0s.polyId << 6;
+        }
+        memcpy(lb_b, lb_a, sizeof lb_a);
+        ka = kc = k0s;
+        ka.dp = (int32_t *)lb_a + 256 + x0; ka.st = st_a + x0;
+        kc.dp = (int32_t *)lb_b + 256 + x0; kc.st = st_b + x0;
+        pick_co(&ka, &kc, x0);
+        r3df_ktab[kb][w16][1][fl](&ka);
+        r3df_ktab_ref[kb][w16][1][fl](&kc);
+        const int same = !memcmp(lb_a, lb_b, sizeof lb_a) && CB_SAME && ((k0s.flags & R3DF_KF_NOEND) ||
+            (ka.D == kc.D && ka.q == kc.q && ka.r == kc.r && ka.den == kc.den && ka.c == kc.c && ka.S == kc.S && ka.T == kc.T));
+        if (!same && bad++ < 6)
+            printf("  r3df spz: class %d w16 %d flip %d opaque %d n %d e %d %d D %08X dD %d kind %d why %d: differs\n", kb, w16, fl, opq, n, k0s.e0, k0s.e1, k0s.D, (int)k0s.dD, kind, why);
+        runs++;
+        const int canMove = kc.q != k0s.q || kc.r != k0s.r || kc.den != k0s.den || kc.D != k0s.D;
+        if (mine && canMove) { own++; taken += ka.q == k0s.q && ka.r == k0s.r && ka.den == k0s.den && ka.D == k0s.D; }
+    }
+    printf("  r3df spz: %ld Z spans of the textured classes, %ld of %ld in the one loop, %ld differ; %ld over the clear plane, %ld differ, %ld of %ld drawn without a depth test\n",
+        runs, taken, own, bad, over, overBad, blind, seen);
+    CHECK(bad == 0 && overBad == 0);
+#if defined(__arm__)
+    CHECK(own > 8000 && own == taken);
+    CHECK(nearer > 1500 && seen > 1500 && blind == seen);
+#endif
+}
+
+/* EXP-0118: the opaque polygons without a texture (r3dx_lin.c), one colour and Gouraud, linear spans; and k->over with them and
+ * with the textured opaque classes' linear kernels */
+static void opaque_tests(void) {
+    long bad = 0, runs = 0, over = 0, overBad = 0, seen = 0, blind = 0, flatRuns = 0;
+    for (int i = 0; i < 64 * 64; i++) { t8[i] = (uint8_t)rnd(); t16[i] = (uint16_t)(rnd() & 1023); }
+    for (int rep = 0; rep < 24000; rep++) {
+        const int tex = rnd() & 1, kb = tex ? rr(0, R3DF_KB_GOUR) : -1, w16 = rnd() & 1, gour = tex ? kb == R3DF_KB_GOUR : rnd() & 1;
+        const uint32_t F = (tex ? r3df_ktab_flags[kb] | (w16 ? R3DF_KF_TEX16 : R3DF_KF_TEX8) : gour ? R3DF_KF_GOUR : 0) | R3DF_KF_NOEND;
+        for (int i = 0; i < 1024; i++) if (!(rep & 255) || (i & 63) == (rep & 63)) lutk[i] = (rnd() & 0x3FFFF) | (rnd() % 3 ? 0xFC0000 : 0);
+        for (int i = 0; i < 1024; i++) if (lutk[i] & 0xFC0000) lutk[i] |= 0xFC0000;
+        r3df_kspan ka, kc, k0s;
+        do rand_span(&k0s, 0, F); while (rnd() % 4 && k0s.n > 40);
+        if (rnd() % 4 == 0 && k0s.n > 6) { k0s.n = (uint32_t)rr(1, 6); k0s.e0 = rr(0, (int)k0s.n); k0s.e1 = rr(k0s.e0, (int)k0s.n); }
+        k0s.flags = F; k0s.onlyTrans = 0; k0s.dlsh = 0;
+        k0s.color = kb == R3DF_KB_WHITE ? 0xFFFFFF : k0s.color | 0xFC0000;
+        if (rnd() & 1) k0s.attrI = k0s.attr;
+        if (rnd() % 8 == 0) { k0s.e0 -= rr(0, 3); k0s.e1 += rr(0, 3); }
+        const int n = (int)k0s.n, x0 = rr(0, 256 - n);
+        const int32_t z0 = rnd() % 16 == 0 ? 0xFFFFFF - rr(0, 2) : rr(0, 0xFFFFFF), z1 = rnd() & 1 ? z0 : rnd() % 16 == 0 ? 0xFFFFFF : rnd() % 16 == 0 ? 0 : rr(0, 0xFFFFFF);
+        k0s.D = (uint32_t)z0 << 8; k0s.dD = n > 1 ? (uint32_t)(((int64_t)(z1 - z0) * 256 + (z1 >= z0 ? n - 2 : 2 - n)) / (n - 1)) : 0;
+        const r3df_kernel_fn fn = tex ? r3df_ktab[kb][w16][0][0] : gour ? r3df_l_ogour : r3df_l_oflat;
+        if (rnd() & 1) {
+            const uint32_t end = k0s.D + (uint32_t)(n - 1) * k0s.dD;
+            long s = 0, b = 0;
+            if (!over_span(&k0s, fn, r3df_k_generic, &s, &b) && overBad++ < 6)
+                printf("  r3df opaque: over the clear plane: tex %d class %d w16 %d gour %d n %d D %08X dD %d: differs\n", tex, kb, w16, gour, n, k0s.D, (int)k0s.dD);
+            over++;
+            if (k0s.D < 0xFFFFFF00u && end < 0xFFFFFF00u && (tex ? n > 4 : !gour && !k0s.dD)) { seen += s; blind += b; }
+            continue;
+        }
+        const int why = rnd() % 16, a = rnd() & 1 ? 0 : rr(0, n), b = rnd() & 1 ? 0 : rr(0, n), far = rnd() & 1;
+        if (why == 0) k0s.flags &= ~R3DF_KF_NOEND;
+        else if (why == 1) k0s.onlyTrans = 1;
+        else if (why == 2) k0s.dlsh = 4;
+        for (int i = 0; i < 256; i++) {
+            const int x = i - x0;
+            const int32_t d = (int32_t)((k0s.D + k0s.dD * (uint32_t)(x < 0 ? 0 : x >= n ? n - 1 : x)) >> 8 << k0s.dlsh);
+            lb_a[i] = rnd() & 0x7FFFFFF; lb_a[512 + i] = rnd() & 0x37FFF;
+            lb_a[256 + i] = (uint32_t)(x < a || x >= n - b ? d - (int32_t)(rnd() % 3) * 5 : far ? 0xFFFFFFF : d + rr(-1, 2));
+        }
+        memcpy(lb_b, lb_a, sizeof lb_a);
+        ka = kc = k0s;
+        ka.dp = (int32_t *)lb_a + 256 + x0; ka.st = st_a + x0;
+        kc.dp = (int32_t *)lb_b + 256 + x0; kc.st = st_b + x0;
+        pick_co(&ka, &kc, x0);
+        fn(&ka);
+        r3df_k_generic(&kc);
+        if ((memcmp(lb_a, lb_b, sizeof lb_a) || !CB_SAME) && bad++ < 6)
+            printf("  r3df opaque: tex %d class %d w16 %d gour %d n %d e %d %d dD %d why %d: differs\n", tex, kb, w16, gour, n, k0s.e0, k0s.e1, (int)k0s.dD, why);
+        runs++; flatRuns += !tex;
+    }
+    printf("  r3df opaque: %ld linear spans (%ld without a texture), %ld differ; %ld over the clear plane, %ld differ, %ld of %ld drawn without a depth test\n",
+        runs, flatRuns, bad, over, overBad, blind, seen);
+    CHECK(bad == 0 && overBad == 0 && flatRuns > 4000);
+#if defined(__arm__)
+    CHECK(seen > 4000 && blind == seen);
+#endif
+}
+
 static void unflip_tests(void) {
     static uint32_t tab[2][1024]; /* (an opaque class never has a translucent texel) */
     long bad = 0, across = 0;
@@ -851,6 +1129,83 @@ static void vcol_tests(void) {
  * are taken away, written and put back (the count goes up), swapped, or left alone; every answer against the hash of the
  * bytes. Without counts every texture with a mapped slot is hashed as before */
 uint32_t r3df_source_hash_ref(const r3d_ctx *c, const r3d_poly *p, const r3df_tex *e);
+/* EXP-0118: textures without a palette kept as indices (r3df_index_colours): every texel, through the entry's table, against
+ * r3df_tex_read_vram. Direct colour of 1 to 4,096 colours about the counts where the kind changes (256 and 2,048, or half
+ * the texels), with and without transparent texels, whose 32,768 colours are all one; and textures of every format that
+ * lie across two slots of VRAM (read texel by texel, then indexed), one of them unmapped at times */
+static void index_tests(void) {
+    static uint8_t slot[3][0x20000], palette[6][0x4000];
+    uint8_t *tex[4] = { slot[0], slot[1], slot[2], NULL }, *pal[6];
+    static r3df_out out;
+    r3d_ctx c;
+    memset(&c, 0, sizeof c);
+    for (int i = 0; i < 6; i++) { pal[i] = palette[i]; for (int j = 0; j < 0x4000; j += 4) *(uint32_t *)(palette[i] + j) = rnd(); }
+    c.tex3D = tex; c.pal3D = pal; c.out = &out;
+    const struct r3df_vram was = r3df_vram;
+    r3df_vram.banks = NULL; r3df_vram.gen = NULL;
+    const int opened = !r3df_ready();
+    if (opened) r3df_open(R3DF_ARENA_DEFAULT);
+    r3df_invalidate();
+    static const int counts[] = { 1, 2, 17, 255, 256, 257, 300, 1023, 1024, 2047, 2048, 2049, 4096 };
+    long wrong = 0, texels = 0, kinds[4] = { 0 }, across = 0, kindBad = 0, room = 0;
+    for (int rep = 0; rep < 700; rep++) {
+        r3d_poly p;
+        memset(&p, 0, sizeof p);
+        const int straddle = rep % 3 == 0;
+        p.sizeS = (uint16_t)(8 << rnd() % 6); p.sizeT = (uint16_t)(8 << rnd() % 6);
+        const uint32_t n = (uint32_t)p.sizeS * p.sizeT;
+        p.textureFmt = (uint8_t)(straddle ? 1 + rnd() % 7 : 7);
+        p.transparent0 = rnd() & 1; p.paletteAddr = (rnd() % 5) * 0x4000 + (rnd() & 0xFF0);
+        p.repeatS = p.repeatT = 1;
+        int want = -1;
+        if (straddle) {
+            static const uint8_t bpp[8] = { 0, 8, 2, 4, 8, 2, 8, 16 };
+            const uint32_t len = n * bpp[p.textureFmt] / 8;
+            p.textureAddr = (uint32_t)(1 + rnd() % 2) * 0x20000 - (len / 2 & ~7u);
+            tex[2] = rnd() % 4 ? slot[2] : NULL;
+            for (int i = 0; i < 0x20000; i += 4) { const uint32_t v = rnd(); *(uint32_t *)(slot[0] + i) = v; *(uint32_t *)(slot[1] + i) = rnd() & 0x83FF83FF; *(uint32_t *)(slot[2] + i) = v ^ 0x5A; }
+            across++;
+        }
+        else {
+            const int nc = counts[rnd() % (sizeof counts / sizeof *counts)], holes = rnd() & 1;
+            uint16_t *const t = (uint16_t *)slot[0];
+            for (uint32_t i = 0; i < n; i++) {
+                const uint32_t k = i < (uint32_t)nc ? i : rnd() % (uint32_t)nc; /* (every colour there, if there is room) */
+                t[i] = holes && k == 0 ? (uint16_t)(rnd() & 0x7FFF) : (uint16_t)(0x8000 | (k * 2657u & 0x7FFF));
+            }
+            const uint32_t have = (uint32_t)nc < n ? (uint32_t)nc : n, most = n / 2 <= 256 ? 256 : n / 2 < 2048 ? n / 2 : 2048;
+            want = have <= 256 ? R3DF_TEX_IDX8 : have <= most ? R3DF_TEX_IDX16 : R3DF_TEX_RAW32;
+        }
+        r3df_invalidate();
+        r3df_tex_frame_open(&c);
+        const r3df_tex *const e = r3df_tex_get(&c, &p);
+        if (!e) { wrong++; continue; }
+        /* (what the next texture gets starts behind this one) */
+        r3d_poly q = p; q.sizeS = q.sizeT = 8; q.textureFmt = 4; q.textureAddr = 0; q.paletteAddr = 0;
+        const r3df_tex *const f = r3df_tex_get(&c, &q);
+        const uint8_t *const end = (const uint8_t *)e->data + (e->kind == R3DF_TEX_IDX8 ? n + 1024 : e->kind == R3DF_TEX_IDX16 ? n * 2 : n * 4);
+        if (!f || (const uint8_t *)f->data < end) room++;
+        kinds[e->kind]++;
+        if (want >= 0 && e->kind != want) kindBad++;
+        int opaque = 1;
+        for (uint32_t i = 0; i < n; i++) {
+            const uint32_t v = r3df_tex_read_vram(&c, &p, (int)(i % p.sizeS), (int)(i / p.sizeS));
+            const uint32_t x = e->kind == R3DF_TEX_IDX8 ? e->lut[((const uint8_t *)e->data)[i]] :
+                e->kind == R3DF_TEX_IDX16 ? e->lut[((const uint16_t *)e->data)[i]] : ((const uint32_t *)e->data)[i];
+            if (x >> 18 != v >> 18 || (v >> 18 && x != v) || (e->kind == R3DF_TEX_IDX8 && e->lutN && ((const uint8_t *)e->data)[i] >= e->lutN)) wrong++;
+            opaque &= v >> 18 == 63;
+        }
+        if (e->opaque && !opaque) wrong++;
+        texels += n;
+    }
+    printf("  r3df index: 700 textures, %ld across two slots, %ld texels: %ld as 8-bit indices, %ld as 16-bit ones, %ld as words; %ld texels wrong, %ld kinds, %ld without their room\n",
+        across, texels, kinds[R3DF_TEX_IDX8], kinds[R3DF_TEX_IDX16], kinds[R3DF_TEX_RAW32], wrong, kindBad, room);
+    CHECK(wrong == 0 && kindBad == 0 && room == 0 && kinds[R3DF_TEX_IDX8] > 100 && kinds[R3DF_TEX_IDX16] > 50 && kinds[R3DF_TEX_RAW32] > 50);
+    r3df_invalidate();
+    if (opened) r3df_close();
+    r3df_vram = was;
+}
+
 static void texgen_tests(void) {
     static uint8_t bank[0x98000];
     static const uint32_t at[7] = { 0, 0x20000, 0x40000, 0x60000, 0x80000, 0x90000, 0x94000 };
@@ -1396,9 +1751,10 @@ static void kernels(void) {
                         runs++;
                     }
     /* the shadow mask and shadow kernels (perspective W): with the asm (MASKW, pass 1 + shadow pass 2) against kern_body */
-    extern int r3df_use_asm;
     void r3df_k_mask_pw(r3df_kspan *k);
     void r3df_k_shadow_pw(r3df_kspan *k);
+    void r3df_r_mask_pw(r3df_kspan *k);
+    void r3df_r_shadow_pw(r3df_kspan *k);
     for (int which = 0; which < 2; which++)
         for (int rep = 0; rep < 300; rep++) {
             r3df_kspan ka, kc;
@@ -1415,9 +1771,8 @@ static void kernels(void) {
             ka.dp = (int32_t *)lb_a + 256 + x0; ka.st = st_a + x0;
             kc.dp = (int32_t *)lb_b + 256 + x0; kc.st = st_b + x0;
             pick_co(&ka, &kc, x0);
-            r3df_use_asm = 1; (which ? r3df_k_shadow_pw : r3df_k_mask_pw)(&ka);
-            r3df_use_asm = 0; (which ? r3df_k_shadow_pw : r3df_k_mask_pw)(&kc);
-            r3df_use_asm = 1;
+            (which ? r3df_k_shadow_pw : r3df_k_mask_pw)(&ka);
+            (which ? r3df_r_shadow_pw : r3df_r_mask_pw)(&kc);
             int same = !memcmp(lb_a, lb_b, sizeof(lb_a)) && CB_SAME && !memcmp(st_a, st_b, sizeof(st_a)) && ka.q == kc.q && ka.r == kc.r &&
                 ka.den == kc.den && ka.c == kc.c;
             if (!same && runs < 1000000) printf("  r3df %s kernel differs (n %u)\n", which ? "shadow" : "mask", ka.n);
@@ -1580,9 +1935,8 @@ static void kernels(void) {
                         ka.dp = (int32_t *)lb_a + 256 + x0; ka.st = st_a + x0;
                         kc.dp = (int32_t *)lb_b + 256 + x0; kc.st = st_b + x0;
                         pick_co(&ka, &kc, x0);
-                        r3df_use_asm = 1; r3df_k_mask_pw(&ka);
-                        r3df_use_asm = 0; r3df_k_mask_pw(&kc);
-                        r3df_use_asm = 1;
+                        r3df_k_mask_pw(&ka);
+                        r3df_r_mask_pw(&kc);
                         int same = !memcmp(lb_a, lb_b, sizeof(lb_a)) && CB_SAME && !memcmp(st_a, st_b, sizeof(st_a)) && ka.q == kc.q &&
                             ka.r == kc.r && ka.den == kc.den && ka.c == kc.c;
                         CHECK(same);
@@ -1931,6 +2285,7 @@ static int gen_walk_polys(r3d_poly *wp, r3d_vertex *wv, uint32_t *kf, int small,
             }
             if (v->w < 1) v->w = 1;
             v->z = zkind == 0 ? zb : zkind == 1 ? (int)((hy >> 8) & 0xFFFFFF) : (int)(hv & 0xFFFFFF);
+            if (hv >> 26 == 5) v->z = -1 - (int)(hv & 0xFF); /* (in front of the near plane: seen in scenes) */
             v->t = (int16_t)(zkind == 3 ? (int)(hv % 4000) - 2000 : tb + (int)((hy >> 4) % 512));
             v->s = (int16_t)(sb + (int)((hy >> 12) % 700) + (side[j] ? sof : 0) + (zkind == 2 ? (int)(hv % 9) : 0));
             v->color = ckind == 0 ? cbase : ckind == 1 ? (rnd() & 0x3FFFF) : ckind == 2 ? ((hv >> 3) & 0x3FFFF) :
@@ -2050,7 +2405,7 @@ static void walk3_tests(void) {
     r3d_ctx c;
     memset(&c, 0, sizeof c);
     c.polys = wp; c.verts = wv;
-    long made[3] = { 0, 0, 0 }, madeC[3] = { 0, 0, 0 }, lines0 = 0, bad0 = 0, bad1 = 0, bad2 = 0, polyLines = 0;
+    long made[4] = { 0, 0, 0, 0 }, madeC[4] = { 0, 0, 0, 0 }, lines0 = 0, bad0 = 0, bad1 = 0, bad2 = 0, polyLines = 0;
     static uint8_t t8[64 * 32];
     static uint16_t t16[64 * 32];
     static uint32_t tl[768];
@@ -2093,6 +2448,8 @@ static void walk3_tests(void) {
 #if defined(__arm__)
     printf("  r3df walk3: %ld of those lines made by r3df_w3_lines_arm (W-buffered polygons; the lines it does not make by the C body); with the C body alone: %ld calls on %ld lines, %ld bands differ\n",
         made[2], madeC[0], madeC[1], bad2);
+    printf("  r3df walk3: %ld lines of the Z-buffered polygons made by r3df_w3z_poly_arm (of %ld)\n", made[3], 2 * (polyLines - cls[0]));
+    CHECK(made[3] > (polyLines - cls[0]) / 2);
     CHECK(bad2 == 0);
     CHECK(made[2] > polyLines / 4);
     CHECK(madeC[1] > polyLines / 2 && madeC[2] == 0);
@@ -2114,6 +2471,7 @@ static void walk3_tests(void) {
 typedef struct { uint32_t w[32]; } small_call;
 static small_call smallRec[2][400];
 static int smallN, smallOn;
+static uint8_t smallOver[2][400];
 static void small_rec(r3df_kspan *k) {
     if (smallN >= 400) { smallN++; return; }
     uint32_t *o = smallRec[smallOn][smallN++].w;
@@ -2127,9 +2485,47 @@ static void small_rec(r3df_kspan *k) {
     /* the interior: none, or [e0, e1) inside the span (all pixels alike: whatever it is) */
     if (k->attr != k->attrI) { o[17] = (uint32_t)k->e0; o[18] = (uint32_t)k->e1; }
     o[19] = k->flags; o[20] = k->onlyTrans; o[21] = (uint32_t)k->co; o[22] = k->color; o[23] = k->fbS; o[24] = (uint32_t)(uintptr_t)k->poly;
+    smallOver[smallOn][smallN - 1] = k->over != 0 && k->n > 4 && !(k->flags & R3DF_KF_TRANS); /* (nobody else asks) */
     /* (a kernel may leave its stepped values behind) */
     k->S = k->T = (int32_t)0x55555555; k->D = 0x55555555;
 }
+/* EXP-0118: a line's coverage (r3df_cov_arm) from its words and from what was proved of it, the ends (r3df_lnR) and the groups
+ * of eight pixels (r3df_full), against a look at every word. What is claimed proved is opaque, as the walkers' claims are */
+static void cov_tests(void) {
+    extern uint32_t r3df_cov_arm(const uint32_t *, const uint32_t *row, int n);
+    static uint32_t rows[4 * 256];
+    const struct r3df_solid was = r3df_solid;
+    const uint32_t dcovWas = r3df_dcov;
+    long bad = 0, by[4] = { 0 }, some = 0;
+    for (int rep = 0; rep < 40000; rep++) {
+        const int l = rep & 3, kind = rnd() % 4, holes = kind == 0 ? 0 : kind == 1 ? 1 : rr(1, 12);
+        uint32_t *const row = rows + l * 256;
+        for (int x = 0; x < 256; x++) row[x] = (rnd() & 0x3FFFF) | 0xFC0000 | 0x4000000;
+        for (int i = 0; i < holes; i++) row[rnd() & 255] &= ~(rnd() & 1 ? 0xFC0000u : (uint32_t)rr(1, 63) << 18);
+        int cov = 3, a = 0, b1 = 255;
+        uint32_t whole = 0;
+        for (int x = 0; x < 256; x++) if (!(row[x] & 0xFC0000)) cov = 1; else if ((row[x] >> 18 & 63) != 63 && cov == 3) cov = 2;
+        while (a < 256 && (row[a] >> 18 & 63) == 63) a++;
+        while (b1 >= 0 && (row[b1] >> 18 & 63) == 63) b1--;
+        for (int q = 0; q < 32; q++) { int o = 1; for (int x = q * 8; x < q * 8 + 8; x++) o &= (row[x] >> 18 & 63) == 63; whole |= (uint32_t)o << q; }
+        if (a > 255) a = 255;
+        if (b1 < 0) b1 = 0;
+        /* (a claim is some of it; the whole line from the ends is a > b1) */
+        if (cov != 3 || (rnd() & 1)) { a = rnd() & 1 ? rr(0, a) : 0; b1 = rnd() & 1 ? rr(b1, 255) : 255; if (cov == 3 && a > b1) b1 = 255; }
+        lnR[l].a = (uint8_t)a; lnR[l].b1 = (uint8_t)b1; lnR[l].lo = 0; lnR[l].hi1 = 255;
+        r3df_full[l] = rnd() % 4 == 0 ? 0 : whole & (rnd() % 3 ? rnd() | rnd() | rnd() : 0xFFFFFFFFu);
+        r3df_solid.ln = rnd() % 8 ? lnR : 0; r3df_solid.fb = rows; r3df_solid.clear0 = rnd() & 1; r3df_dcov = 0;
+        some += r3df_solid.ln && r3df_full[l] && (a || b1 < 255);
+        const uint32_t got = r3df_cov_arm(row, row, 256);
+        if (got != (uint32_t)cov && bad++ < 4) printf("  r3df cov: a %d b1 %d groups %08X (whole %08X): %u for %d\n", a, b1, r3df_full[l], whole, got, cov);
+        by[cov]++;
+    }
+    r3df_solid = was; r3df_dcov = dcovWas;
+    memset(r3df_full, 0, sizeof r3df_full);
+    printf("  r3df cov: 40000 lines (with a hole %ld, a translucent pixel %ld, opaque %ld; %ld with both proofs), %ld wrong\n", by[1], by[2], by[3], some, bad);
+    CHECK(bad == 0 && by[1] > 5000 && by[2] > 5000 && by[3] > 5000 && some > 5000);
+}
+
 static void small_arm_tests(void) {
     extern void r3df_small_poly_ref(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
     extern int r3df_small_lines_arm(const r3df_poly *P, int la, int lb, uint32_t features, r3df_kspan *k, r3df_kernel_fn kernL,
@@ -2144,7 +2540,10 @@ static void small_arm_tests(void) {
     c.verts = v;
     for (int l = 0; l < 192; l++) r3df_coline_ref[l] = -1024 - 4096 * (intptr_t)l;
     int bad = 0, taken = 0, refused = 0, wrong = 0;
-    long calls = 0, ones = 0, parts = 0, crossed = 0, lines = 0;
+    long calls = 0, ones = 0, parts = 0, crossed = 0, lines = 0, proved = 0, unproved = 0, wrongFull = 0, over[2] = { 0, 0 }, wrongOver = 0;
+    extern int r3df_cuts;
+    const int cuts = r3df_cuts;
+    r3df_cuts |= R3DF_CUT_FAR;
     for (int rep = 0; rep < 24000; rep++) {
         memset(&p, 0, sizeof p); memset(&P, 0, sizeof P);
         const int kind = rnd() % 8, sz = rnd() % 4 ? rr(3, 4) : rr(3, 10), box = kind < 4 ? rr(0, 6) : kind < 7 ? 40 : 256;
@@ -2159,6 +2558,7 @@ static void small_arm_tests(void) {
             if (kind == 2 && i) y = v[0].y;
             v[i].x = x < 0 ? 0 : x > 256 ? 256 : x; v[i].y = y < 0 ? 0 : y > 192 ? 192 : y;
             v[i].z = zflat ? zz : (int32_t)(rnd() & 0xFFFFFF);
+            if (rnd() % 64 == 0) v[i].z = rnd() & 1 ? 0xFFFFFF - rr(0, 3) : -rr(1, 80); /* (the clear plane's depth; in front of the near plane) */
             v[i].w = (int32_t)(ws >= 0 ? w << ws : w >> -ws << 0);
             if (ws < 0) v[i].w = (int32_t)(w);
             if (!flatw && i == sz - 1) v[i].w += rr(1, 900);
@@ -2171,7 +2571,7 @@ static void small_arm_tests(void) {
         p.crossed = rnd() % 4 == 0; p.clockwise = rnd() & 1; p.id = rnd() & 63; p.fog = rnd() & 1;
         p.alpha = rnd() % 3 ? 31 : (uint8_t)rr(0, 63); p.sizeS = p.sizeT = 64;
         P.p = &p; P.ctx = &c; P.top = (int16_t)top; P.bot = (int16_t)bot; P.flat = (uint8_t)flat; P.trans = rnd() & 1;
-        P.kflags = (rnd() % 4 ? R3DF_KF_TEX8 : 0) | (flat ? 0 : R3DF_KF_GOUR) | (P.trans ? R3DF_KF_TRANS : 0);
+        P.kflags = (rnd() % 4 ? R3DF_KF_TEX8 : 0) | (flat ? 0 : R3DF_KF_GOUR) | (P.trans ? R3DF_KF_TRANS : 0) | (rnd() & 1 ? R3DF_KF_OPAQUETEX : 0);
         P.color = 0xFFFFFF; P.kern = P.kernP = small_rec;
         const uint32_t d3 = (uint32_t)(((rnd() & 1) ? 0x20 : 0) | ((rnd() & 1) ? 8 : 0));
         const int la = rnd() % 4 ? top : rr(top, bot - 1);
@@ -2180,7 +2580,11 @@ static void small_arm_tests(void) {
         if (lb > (la | 31) + 1) lb = (la | 31) + 1; /* (inside a band, as r3df_frame's) */
         if (la >= lb) continue;
         r3df_kspan k;
-        lnrange rg[2][192];
+        lnrange rg[2][192], before[192]; /* (what other polygons drew on the lines: nothing on half of them) */
+        for (int l = 0; l < 192; l++) {
+            before[l] = LN_NONE;
+            if (rep & 1) { before[l].lo = (uint8_t)rr(0, 255); before[l].hi1 = (uint8_t)rr(before[l].lo, 255); }
+        }
         uint8_t sc[2][192];
         int n[2];
         const uint32_t ww = ws >= 0 ? (uint32_t)v[0].w >> ws : (uint32_t)v[0].w << -ws;
@@ -2189,11 +2593,43 @@ static void small_arm_tests(void) {
         n[0] = n[1] = 0;
         /* (a refused one is not drawn: its perspective spans would read a texture) */
         for (int s = 0; s < 2 && want; s++) {
-            for (int l = 0; l < 192; l++) { lnR[l].lo = 255; lnR[l].hi1 = 0; r3df_stclear_ref[l] = 1; }
+            memcpy(lnR, before, sizeof before);
+            for (int l = 0; l < 192; l++) r3df_stclear_ref[l] = 1;
             memset(&k, 0, sizeof k);
             k.color = 0xFFFFFF; k.poly = &P;
             smallOn = s; smallN = 0;
+            const lnrange *const solidWas = r3df_solid.ln;
+            r3df_solid.ln = rep & 3 ? lnR : 0;
+            memset(r3df_full, 0, sizeof r3df_full);
             if (s) r3df_small_poly_fast(&P, la, lb, d3, &k); else r3df_small_poly_ref(&P, la, lb, d3, &k);
+            r3df_solid.ln = solidWas;
+            /* k->over, which takes a kernel's depth test away: only for a span outside what its line held */
+            for (int i = 0; i < smallN && i < 400; i++) {
+                const uint32_t *const o = smallRec[s][i].w;
+                const int l = (-1024 - (int32_t)o[21]) / 4096;
+                const int x = (int)((o[13] - (uint32_t)(uintptr_t)r3df_ringp - (uint32_t)(l * 3 & 63) * 3104u - 1024u) >> 2), e = x + (int)o[12];
+                if (!smallOver[s][i]) continue;
+                over[s]++;
+                wrongOver += !(before[l].lo > before[l].hi1 || e <= before[l].lo || x > before[l].hi1);
+            }
+            if (s) { /* r3df_full: the groups of eight pixels its spans cover whole, when it is opaque and nearer than the clear plane
+                      * (a wireframe, alpha 0, is the C walker's: none) */
+                uint32_t want8[192];
+                memset(want8, 0, sizeof want8);
+                int near = (rep & 3) && p.alpha && !P.trans && (P.kflags & R3DF_KF_OPAQUETEX || !(P.kflags & R3DF_KF_TEX8));
+                int all = 1;
+                for (int i = 0; i < sz; i++) all &= (uint32_t)v[i].z < 0xFFFFFE;
+                near &= all;
+                wrongFull += r3df_poly_nearer(&P) != all; /* (r3df_w3z_poly_arm's polygons) */
+                for (int i = 0; i < smallN && i < 400; i++) {
+                    const uint32_t *const o = smallRec[1][i].w;
+                    const int l = (-1024 - (int32_t)o[21]) / 4096;
+                    const int x = (int)((o[13] - (uint32_t)(uintptr_t)r3df_ringp - (uint32_t)(l * 3 & 63) * 3104u - 1024u) >> 2), e = x + (int)o[12];
+                    for (int q = 0; near && q < 32; q++) if (x <= q * 8 && e >= q * 8 + 8) want8[l] |= 1u << q;
+                }
+                wrongFull += memcmp(want8, r3df_full, sizeof want8) != 0;
+                for (int l = la; l < lb; l++) { proved += __builtin_popcount(r3df_full[l]); unproved += !near && lnR[l].hi1 > lnR[l].lo + 16; }
+            }
             n[s] = smallN;
             memcpy(rg[s], lnR, sizeof rg[s]); memcpy(sc[s], r3df_stclear_ref, sizeof sc[s]);
         }
@@ -2215,8 +2651,11 @@ static void small_arm_tests(void) {
         if (got) taken++; else refused++;
     }
     printf("  r3df small arm: %d flat-on polygons (%d others refused), %ld lines, %ld kernel calls (%ld of one pixel, %ld hidden"
-        " parts); %d differ, %d wrongly taken or refused\n", taken, refused, lines, calls, ones, parts, bad, wrong);
-    CHECK(bad == 0 && wrong == 0);
+        " parts); %d differ, %d wrongly taken or refused; %ld groups of eight pixels proved opaque, %ld wide lines of others, %ld polygons' wrong;"
+        " over the clear plane %ld / %ld spans, %ld wrongly\n", taken, refused, lines, calls, ones, parts, bad, wrong, proved, unproved, wrongFull, over[0], over[1], wrongOver);
+    r3df_cuts = cuts;
+    CHECK(wrongOver == 0 && over[0] > 10000 && over[1] > 10000);
+    CHECK(bad == 0 && wrong == 0 && wrongFull == 0 && proved > 10000 && unproved > 1000);
     CHECK(taken > 20000 && refused > 200 && ones > 2000 && parts > 1000);
 }
 #endif
@@ -4162,16 +4601,17 @@ static void suite_lines(void) {
     dr_frames = dr_direct = dr_lines = dr_diff = dr_flag = dr_cov = 0;
     scenes_solid(800);
     printf("  r3df solid: %llu frames (%llu direct), %llu lines: %llu differ, %llu with another uniform flag, %llu with another"
-        " coverage; %llu lines opaque over a clear plane that is not, %llu of them proved by the walker\n",
+        " coverage; %llu lines opaque over a clear plane that is not, %llu of their %llu groups of pixels proved by the walkers, %llu wrongly\n",
         (unsigned long long)dr_frames, (unsigned long long)dr_direct, (unsigned long long)dr_lines, (unsigned long long)dr_diff,
-        (unsigned long long)dr_flag, (unsigned long long)dr_cov, (unsigned long long)dr_whole, (unsigned long long)dr_proved);
+        (unsigned long long)dr_flag, (unsigned long long)dr_cov, (unsigned long long)dr_whole, (unsigned long long)dr_proved,
+        (unsigned long long)dr_whole * 32, (unsigned long long)dr_false);
     CHECK(dr_diff == 0);
     CHECK(dr_flag == 0);
     CHECK(dr_cov == 0);
     CHECK(dr_direct > 400);
 #if defined(__arm__)
-    CHECK(dr_proved > 10000);
-    CHECK(dr_proved <= dr_whole);
+    CHECK(dr_proved > dr_whole * 16);
+    CHECK(dr_false == 0);
 #endif
 }
 
@@ -4222,8 +4662,12 @@ void suite_run(void) {
         trim_tests();
         vcol_tests();
         spl_tests();
+        lin_tests();
+        spz_tests();
+        opaque_tests();
         unflip_tests();
         texgen_tests();
+        index_tests();
         setup_tests(); modlut_tests();
         bands_tests();
         wide_tests();
@@ -4246,6 +4690,7 @@ void suite_run(void) {
         small_tests();
 #if defined(__arm__)
         small_arm_tests();
+        cov_tests();
         w3_set_tests();
 #endif
         w2class_tests();
