@@ -3,6 +3,9 @@
 Base: `ccf98d0` (main `6aa0cfc` + PR #54). Every one was reproduced, or shown in the code, except where it says otherwise. Bugs that belong to one subsystem and were found on the way
 are in that subsystem's report too.
 
+**Corrected on 28 December 2026** after a check against main `03be469`: B1 (the fix), B4 (what is patched today), B5 (the PM flag), B7 (textures too, and higher slots), T2 (other stops). Found since, and not part of this audit: [#107] (BIOS tables), [#109] (Pokémon Black 2).
+The order of all open issues is in [#108].
+
 | # | Bug | Effect | Seen in a game? |
 |---|---|---|---|
 | B1 | A save is lost when the calculator is full | **data loss**, no message | reproduced with the real `saves.c` |
@@ -11,7 +14,7 @@ are in that subsystem's report too.
 | B4 | The scan for homebrew disk drivers runs past its buffer | heap overwritten when a ROM is opened | reproduced with a made-up file |
 | B5 | The clock: "time only", the weekday, the PM flag | games read a wrong time; always Sunday | Mario Kart reads it at boot |
 | B6 | The comma key cannot be bound | the action has no key after a restart | reproduced |
-| B7 | Palette address past 96 KB in the exact 3D renderer | wild pointer | not seen |
+| B7 | Palette address past 96 KB, or a texture past the last slot, in the exact 3D renderer | wild pointer | not seen |
 | B8 | Microphone sample | division by zero in unoptimised builds | Zelda PH samples the microphone |
 | B9 | Small deviations found by reading or by random tests (a to d) | none seen in a game | a DMA with count 0 comes up once in each boot scene, without effect |
 | T1-T15 | The measuring tools and tests | wrong or missing numbers, untested code | see below |
@@ -29,8 +32,8 @@ For a game on the calculator nothing is shown either: `say_once` is only called 
 
 **Shown.** Real `saves.c`, a file size limit as the full disk: the player saves, both writes fail, room comes back, 6,000 more frames, the menu, the game's end: the file still holds the old save, `saves_flush_wait` returned 0.
 
-**Fix.** `flush_core`: `bj.retry = r != 0` after the write. Keep retrying at the 60-frame rule with a growing pause (a full disk does not empty itself in a second). Tell the player once: "Calculator full: the save is not written", in `saves_flush()` for both kinds of game, and before leaving the game if the last try failed, with a choice to go back.
-**Test.** Turn the reproduction above into a case of `usb_saves` or `fe_units`: step job fails and whole write fails; whole write succeeds and rename fails; room comes back; game closed while still full (message, no silent exit).
+**Fix.** `flush_core`: `bj.retry = r != 0` after the write, and `bj.retry = 0` in `saves_open`: the flag is not tied to a game, so without the second half a game closed while the calculator is full makes the *next* game write over its own file, though it never saved. (Possible today too, when a game dies between a failed step job and its retry: `saves_drop` leaves the flag set.) Keep retrying at the 60-frame rule with a growing pause (a full disk does not empty itself in a second). Tell the player once: "Calculator full: the save is not written", in `saves_flush()` for both kinds of game, and before leaving the game if the last try failed, with a choice to go back.
+**Test.** Turn the reproduction above into a case of `usb_saves` or `fe_units`: step job fails and whole write fails; whole write succeeds and rename fails; room comes back; game closed while still full (message, no silent exit); another game opened after each failure, its file unchanged. The fake `nds_core_backup_flush` of `fe_units` ignores a failed `fclose`: correct that first.
 
 ## B2. An imported save of another size
 
@@ -65,9 +68,9 @@ sanitizer found that a self-intersecting quad can leave more than 10 ([`gpu_3d.h
 
 Issue: [#94] (B4).
 
-**Where.** `Dldi::patchRom` ([`dldi.cpp:29`]), called for every section loaded ([`cartridge.cpp:95`]). It looks for a driver header at every word up to `size` and then reads and writes up to 0x97 bytes behind it without asking whether they are there. The app streams its ROMs, so the buffer is the first 0x5000 bytes of the file: a header in the last 0x98 of them writes into the heap behind. With a file whose size is no multiple of 4 the scan itself reads up to 3 bytes too far.
+**Where.** `Dldi::patchRom` ([`dldi.cpp:29`]), called for every section loaded ([`cartridge.cpp:95`]). It looks for a driver header at every word up to `size` and then reads and writes up to 0x97 bytes behind it without asking whether they are there. The app streams its ROMs, so the buffers are the first 0x5000 bytes of the file and then the whole ARM9 and ARM7 programs (`cartridge.cpp:305`): a header in the last 0x98 of any of them writes into the heap behind. With a file whose size is no multiple of 4 the scan itself reads up to 3 bytes too far.
 **Shown.** ASan with a made-up 32 KB file, nothing in it but a header at 0x4FE0, and `rom=stream`.
-**Fix.** Loop while `i + 0x98 <= size`. Because a header may lie across the end, a streamed ROM's scan should also overlap the next section, or be done on the ARM9 binary after it is loaded into main RAM; today a driver behind 0x5000 is not patched at all in the app.
+**Fix.** Loop while `i + 0x98 <= size`. Because a header may lie across the end, a streamed ROM's scan should also overlap the next section, or be done on the ARM9 binary after it is loaded into main RAM; only such a header is missed today: a driver behind 0x5000 is patched when the ARM9 program is loaded.
 **Test.** Headers at 0x4F68 (last that fits), 0x4F6C, 0x4FFC; a file of odd size. It also unblocks 12 unit suites under the sanitizers (T2).
 
 ## B5. The real-time clock
@@ -77,7 +80,7 @@ Issue: [#95] (B5).
 **Where.** `src/noods/core/io/rtc.cpp`.
 1. Command 3, "time only", sends hour, minute, second. Line 171 reads `dateTime[(writeCount / 8) - 5]`, that is index -4 to -2: the fields in front of the array. It must be `+ 3` (elements 4 to 6). The GBA branch has the same line.
 2. The weekday, `dateTime[3]`, is never set (line 113: "most things don't care"): every day is a Sunday. Set it from `tm_wday`. Games with weekday events will see a change (not checked in a game).
-3. In 12-hour mode the hour is reduced (`tm_hour %= 12`) *before* the test for the PM flag (`tm_hour >= 12`), so the flag is never set. Take the flag first.
+3. In 12-hour mode the hour is reduced (`tm_hour %= 12`) *before* the test for the PM flag (`tm_hour >= 12`), so the flag is never set in that mode (in 24-hour mode it is right). Take the flag first. In GBA mode it is never set at all: `BIT(6 << gbaMode)` is bit 12, which a byte does not hold; the GBA's flag is bit 7.
 **Shown.** Reading the clock as the ARM7 does: command 2 gives 26-01-01 and the time, command 3 gives 01:10:67.
 **Trap.** The PC builds use a fixed date (`rtc_fixed.cpp`), so frame hashes stay comparable, but a game that reads command 3 (Mario Kart does at boot, probably for its random seed) will get other values: its reference hashes have to be made again.
 **Test.** The clock read as the ARM7 reads it, as a unit test: both commands agree, 12 and 24 hours, before and after noon, all weekdays.
@@ -92,7 +95,7 @@ Issue: [#96] (B6).
 
 Issue: [#97] (B7).
 
-`Gpu3DRenderer::getPalette` ([`gpu_3d_renderer.cpp:692`]) and `get_pal` ([`r3d_raster.c:161`]) index `pal3D[address >> 14]`; the array has 6 entries and a palette base can reach index 7. The fast renderer checks ([`r3df_tex.c:94`]). The exact one runs in the app when the fast one gets no memory. **Fix:** treat 6 and 7 as not mapped, as the fast one does. **Test:** a palette base of 0x18000 and more in `r3d`.
+`Gpu3DRenderer::getPalette` ([`gpu_3d_renderer.cpp:692`]) and `get_pal` ([`r3d_raster.c:161`]) index `pal3D[address >> 14]`; the array has 6 entries, a palette base can reach index 7, and a compressed texture's own offset index 11. `getTexture` and `get_tex` have the same fault: `tex3D[address >> 17]` has 4 entries, and a large texture near the end reaches index 19. The fast renderer checks ([`r3df_tex.c:94`]). The exact one runs in the app when the fast one gets no memory. **Fix:** treat palette slots of 6 and more and texture slots of 4 and more as not mapped, as the fast one does. **Test:** in `r3d`, a palette base of 0x18000 and more, a compressed texture whose palette offset goes past the last slot, and a texture that runs past slot 3.
 
 ## B8. Microphone sample
 
@@ -123,7 +126,7 @@ Issues: T1 [#100]; T2, T13 [#101]; T3 [#102]; T4 to T7, T12 [#103]; T10, T15 [#1
 
 **T1. The noise bands are old.** `tools/speed/noise.txt` was measured on 22 December at `4899092`, before the on-chip re-rank, the geometry kernels, the new profile and PR #54. Five layouts today: sm64ds 0.36 ms (file: 2.94), rockwrestler 4.5 (file: 15.2), platinum 0.07 (0.086, still right). A loss of 2.9 ms on sm64ds would be called noise. The file's own header asks for a new measurement after such changes. **Do:** `tools/speed/noise_band.sh`, and note the commit range it is valid for.
 
-**T2. `SAN=1` does not link most unit suites,** and CI never uses it. The host suite rule compiles and links with `HOST_TEST_CFLAGS` ([`Makefile:366`]), which lacks `$(PC_SAN)`. Adding it is one word (build with `BUILD=build/san SAN=1`). With that and B4 bounded, 33 host suites ran: 0 failures. The only other stop was the `v2d` test reading 8 words past its own `src[256]` (`v2d.c:40, 95`). **Do:** fix both, add a CI job for the short suites.
+**T2. `SAN=1` does not link most unit suites,** and CI never uses it. The host suite rule compiles and links with `HOST_TEST_CFLAGS` ([`Makefile:366`]), which lacks `$(PC_SAN)`. Adding it is one word (build with `BUILD=build/san SAN=1`). With that and B4 bounded, 33 host suites ran: 0 failures. (How many suites link depends on which test ROMs are set.) A later run also stopped in `jit_swi7` ([#107]). The only other stop here was the `v2d` test reading 8 words past its own `src[256]` (`v2d.c:40, 95`). **Do:** fix both, add a CI job for the short suites.
 
 **T3. `make` keeps an old program when a source file leaves a list or a flag changes.** Shown: add a source, build, remove it, build: same program. `ARM_OPT=-O2` on a built tree changes nothing. This silently spoils A/B measurements (it did so twice in this audit). **Do:** write the link's object list and the flags to a file that is only touched when they change, as `layout.txt` does for the seed, and make the objects and the link depend on it.
 
@@ -172,6 +175,9 @@ Issue: [#106].
 [#104]: https://github.com/jadenmcdaniels/NDSpire/issues/104
 [#105]: https://github.com/jadenmcdaniels/NDSpire/issues/105
 [#106]: https://github.com/jadenmcdaniels/NDSpire/issues/106
+[#107]: https://github.com/jadenmcdaniels/NDSpire/issues/107
+[#108]: https://github.com/jadenmcdaniels/NDSpire/issues/108
+[#109]: https://github.com/jadenmcdaniels/NDSpire/issues/109
 [#91]: https://github.com/jadenmcdaniels/NDSpire/issues/91
 [#92]: https://github.com/jadenmcdaniels/NDSpire/issues/92
 [#93]: https://github.com/jadenmcdaniels/NDSpire/issues/93
