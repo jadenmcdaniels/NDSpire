@@ -363,7 +363,7 @@ $(TEST_ROMS_STAMP): FORCE
 	@cmp -s $@.new $@ || mv -f $@.new $@
 HARNESS_SRC := tests/harness/main.c
 TEST_INC := -Itests/harness -Isrc/common -Isrc/fe
-HOST_TEST_CFLAGS = -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter $(TEST_INC) $(TEST_ROM_DEFS)
+HOST_TEST_CFLAGS = -std=gnu11 -O2 -g $(PC_SAN) -Wall -Wextra -Wno-unused-parameter $(TEST_INC) $(TEST_ROM_DEFS)
 HOST_BINS = $(foreach s,$(SEL_SET),$(if $(filter host,$(SUITE_$(s)_TARGET)),$(BUILD)/tests/host/$(s)/$(s)))
 ARM_BINS  = $(foreach s,$(SEL_SET),$(if $(filter arm,$(SUITE_$(s)_TARGET)),$(BUILD)/tests/arm/$(s)/$(s).elf))
 
@@ -393,9 +393,9 @@ suite-run-plan:
 	@$(foreach s,$(SEL_SET),$(if $(SUITE_$(s)_TARGET),,$(error No targets for suite $(s)))echo '$(s)|$(SUITE_$(s)_TARGET)|$(SUITE_$(s)_PROBES)|$(SUITE_$(s)_RESOURCE)$(if $(strip $(SUITE_$(s)_SPLIT)),|split)';)
 
 test:
-	@tests/run_all.sh
+	@BUILD=$(BUILD) SAN=$(SAN) tests/run_all.sh
 test-games:
-	@tests/run_all.sh --games
+	@BUILD=$(BUILD) SAN=$(SAN) tests/run_all.sh --games
 
 .PHONY: docs-check
 docs-check:

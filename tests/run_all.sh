@@ -5,8 +5,11 @@ if [ -z "$CAPMEM_IN" ]; then d=$(cd "$(dirname "$0")" && pwd); while [ ! -x "$d/
 # arm-none-eabi-gcc, runs arm suites under qemu-arm -cpu arm926 (never the default CPU), prints one line
 # per suite "<name> N checks, F failed" and a total, exits 1 on any failure or build error.
 cd "$(dirname "$0")/.." || exit 2
+BUILD=${BUILD:-build}
 # qemu-arm: $QEMU, else the one on PATH, else the toolchain folder's own build
 QEMU=${QEMU:-$(command -v qemu-arm || echo "$HOME/nspire/build/tools/qemu/root/usr/bin/qemu-arm")}
+MAKE_ARGS=(BUILD="$BUILD")
+[ -n "$SAN" ] && MAKE_ARGS+=(SAN="$SAN")
 
 run_suite() {
     local s=$1 targets=$2 probes=$3 report=$4 split=$5
@@ -18,8 +21,16 @@ run_suite() {
     t0=$(date +%s%N)
     # Each target's exit status goes to REPORT.TARGET.rc. With SUITE_<name>_SPLIT the targets write different files
     # (the ARM run's carry an "arm-" prefix) and run at the same time; otherwise one after the other, as before.
+    if [ -n "$TARGETS" ]; then
+        local filtered=""
+        for t in $targets; do
+            case " $TARGETS " in *" $t "*) filtered+="$t ";; esac
+        done
+        targets=$filtered
+        probes=$(case " $TARGETS " in *" arm "*) printf '%s' "$probes";; esac)
+    fi
     for t in $targets; do
-        if [ "$t" = host ]; then cmd=(build/tests/host/"$s"/"$s"); else cmd=(qemu_slot "$QEMU" -cpu arm926 build/tests/arm/"$s"/"$s".elf); fi
+        if [ "$t" = host ]; then cmd=("$BUILD"/tests/host/"$s"/"$s"); else cmd=(qemu_slot "$QEMU" -cpu arm926 "$BUILD"/tests/arm/"$s"/"$s".elf); fi
         : > "$report.$t.rc"
         if [ -n "$split" ]; then
             { "${cmd[@]}" > "$report.$t.log" 2>&1; echo $? > "$report.$t.rc"; } &
@@ -44,7 +55,7 @@ run_suite() {
     # Extra ARM runs must exit with the specified status. Each is one check.
     for p in $probes; do
         arg=${p%%:*}; want=${p##*:}
-        ( ulimit -c 0; qemu_slot "$QEMU" -cpu arm926 build/tests/arm/"$s"/"$s".elf "$arg" >/dev/null 2>&1 ) 2>/dev/null; rc=$?
+        ( ulimit -c 0; qemu_slot "$QEMU" -cpu arm926 "$BUILD"/tests/arm/"$s"/"$s".elf "$arg" >/dev/null 2>&1 ) 2>/dev/null; rc=$?
         checks=$((checks+1))
         if [ "$rc" != "$want" ]; then failed=$((failed+1)); detail+="  probe $arg: exit $rc, wanted $want"$'\n'; fi
     done
@@ -94,16 +105,16 @@ if ! command -v arm-none-eabi-gcc >/dev/null; then
     [ -r "$NSPIRE_TOOLS" ] && . "$NSPIRE_TOOLS"
     command -v arm-none-eabi-gcc >/dev/null || { echo "arm-none-eabi-gcc not on PATH (set NSPIRE_TOOLS to a script that puts it there)" >&2; exit 2; }
 fi
-reports=build/tests/reports/$MODE
+reports=$BUILD/tests/reports/$MODE
 mkdir -p "$reports" || exit 1
 # Separate invocations in the same checkout share build products, saves and screenshots.
-exec 8>build/tests/runner.lock || exit 1
+exec 8>"$BUILD/tests/runner.lock" || exit 1
 flock 8 || exit 1
-slot_dir=build/tests/reports
+slot_dir=$BUILD/tests/reports
 mkdir -p "$slot_dir" || exit 1
-plan=$(make -s MODE=$MODE SUITE="$SUITE" suite-run-plan) || exit 1
+plan=$(make -s "${MAKE_ARGS[@]}" MODE=$MODE SUITE="$SUITE" suite-run-plan) || exit 1
 # Suites whose ROM folders are not set (Makefile SUITE_<name>_ROMS): one line each, not counted
-skipped=$(make -s MODE=$MODE SUITE="$SUITE" suite-skip-list) || exit 1
+skipped=$(make -s "${MAKE_ARGS[@]}" MODE=$MODE SUITE="$SUITE" suite-skip-list) || exit 1
 while IFS='|' read -r s need; do
     [ -n "$s" ] || continue
     why=""
@@ -125,8 +136,8 @@ fi
 if [ -z "$plan" ]; then
     echo "no suites selected (MODE=$MODE SUITE=$SUITE)"; [ "$MODE" = games ] || [ -n "$skipped" ] && exit 0; exit 1
 fi
-if ! make -s -j"$JOBS" MODE=$MODE SUITE="$SUITE" test-build >build/tests/build.log 2>&1; then
-    echo "BUILD FAILED, see build/tests/build.log:"; grep -E 'error|Error' build/tests/build.log | head -10; exit 1
+if ! make -s -j"$JOBS" "${MAKE_ARGS[@]}" MODE=$MODE SUITE="$SUITE" test-build >"$BUILD/tests/build.log" 2>&1; then
+    echo "BUILD FAILED, see $BUILD/tests/build.log:"; grep -E 'error|Error' "$BUILD/tests/build.log" | head -10; exit 1
 fi
 
 names=(); files=()

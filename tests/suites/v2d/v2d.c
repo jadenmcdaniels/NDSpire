@@ -16,12 +16,15 @@ int v2d_defer_nkinds(void);
 int v2d_defer(int kind, unsigned seed, const char **name);
 int v2d_palette(int mode);
 void v2d_batch565_check(long *diff, long *batches, long *lines);
+void v2d_batch565_fuzz(int nseeds, long *diff, long *batches, long *lines, long *eng_b_batches);
 
 #define ROM NDSPIRE_TESTROMS_DIR "nmap.nds"   /* only to construct the Core */
 #ifdef __arm__
 #define RANDOM_LINES 24
+#define BATCH_FUZZ_SEEDS 250
 #else
 #define RANDOM_LINES 96   /* every other line compared, the others check g2d_skip_line */
+#define BATCH_FUZZ_SEEDS 1500
 #endif
 
 /* the ARM kernels against their C references on random input (g2d_int.h; host: C against itself) */
@@ -37,7 +40,7 @@ static void kernels_agree(void)
 {
     static const uint8_t *pg[256];
     static uint16_t map[64];
-    static uint32_t a[264 + 8], b[264 + 8], src[256];
+    static uint32_t a[264 + 8], b[264 + 8], src[264];
     int bad = 0;
     for (int p = 0; p < 16; p++)
         for (int i = 0; i < 4096; i++) kpages[p][i] = (krnd() & 3) ? (uint8_t) krnd() : 0;
@@ -65,7 +68,7 @@ static void kernels_agree(void)
         if (k8) { g2d_run8f_c(a, map, n, &c); g2d_run8f(b, map, n, &c); }
         else { g2d_run4f_c(a, map, n, &c); g2d_run4f(b, map, n, &c); }
         bad += memcmp(a, b, sizeof a) != 0;
-        for (int i = 0; i < 256; i++) {
+        for (int i = 0; i < 264; i++) {
             uint32_t al = (krnd() % 3) ? 0 : (krnd() & 1) ? 63 : krnd() % 64;
             src[i] = (1u << 26) | (al << 18) | (krnd() & 0x3FFFF);
         }
@@ -300,6 +303,18 @@ void suite_run(void)
         CHECK(g2d_turn8_calls - t8 >= 20);   /* raster-census: the 8-line turn was taken (and matched, bdiff) */
         fprintf(stderr, "v2d: batch565: %ld batches (%ld lines): %ld differing pixels; %u 8-line turns\n", bbatches,
                 blines, bdiff, (unsigned) (g2d_turn8_calls - t8));
+    }
+    {
+        long fdiff = 0, fbatches = 0, flines = 0, fb_b = 0;
+        v2d_batch565_fuzz(BATCH_FUZZ_SEEDS, &fdiff, &fbatches, &flines, &fb_b);
+        CHECK_EQ_U32(fdiff, 0);
+#ifdef __arm__
+        CHECK(fbatches >= 40 && flines >= 2000 && fb_b >= 10);
+#else
+        CHECK(fbatches >= 250 && flines >= 15000 && fb_b >= 80);
+#endif
+        fprintf(stderr, "v2d: batch565 fuzz (%d seeds): %ld batches (%ld engine B, %ld lines): %ld errors\n",
+                BATCH_FUZZ_SEEDS, fbatches, fb_b, flines, fdiff);
     }
     for (int mode = 0; mode < 9; mode++) CHECK(v2d_palette(mode));   /* 5..8: EXP-0113 */
     long tot = 0, fb = 0;

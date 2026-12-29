@@ -981,6 +981,51 @@ extern "C" void v2d_batch565_check(long *diff, long *batches, long *lines)
     *diff = d; *batches = nb; *lines = nl;
 }
 
+/* Issue #101 (T13): helpers for the shipped 2D strip-path fuzzer (V2DPaletteTest::fuzz below). */
+static void fuzz_vram_layout(int kind)
+{
+    static const uint8_t lay[6][9] = {
+        { 0x81, 0x89, 0x91, 0x99, 0x82, 0x84, 0x8C, 0x81, 0x82 },   /* 0: 512 KB A BG, E A OBJ, F/G A ext, H/I B */
+        { 0x81, 0x82, 0x84, 0x84, 0x84, 0x85, 0x00, 0x82, 0x83 },   /* 1: 128 KB A BG/OBJ, C/D B, ext palettes */
+        { 0x00, 0x82, 0x84, 0x84, 0x82, 0x81, 0x89, 0x81, 0x82 },   /* 2: 32 KB A BG (F+G), 32 KB B BG (H), partial */
+        { 0x81, 0x00, 0x84, 0x00, 0x82, 0x00, 0x81, 0x81, 0x00 },   /* 3: sparse / partially unmapped banks */
+        { 0x81, 0x89, 0x84, 0x82, 0x84, 0x85, 0x8C, 0x81, 0x82 },   /* 4: mixed A/B with ext palettes */
+        { 0x81, 0x81, 0x84, 0x84, 0x84, 0x85, 0x00, 0x82, 0x83 },   /* 5: overlapping A BG banks (must decline) */
+    };
+    for (int i = 0; i < 9; i++) C->memory.writeVramCnt(i, lay[kind][i]);
+}
+
+static void fuzz_rand_oam(int e, int n, int bitmap_only, int allow_semi)
+{
+    uint32_t base = 0x7000000 + e * 0x400;
+    for (int i = 0; i < 128; i++) {
+        uint16_t a0 = rnd(), a1 = rnd(), a2 = rnd();
+        if (i >= n) {
+            a0 = 0x200;   /* disabled */
+        } else if (bitmap_only) {
+            uint32_t mode = rn(3) ? 0 : (rn(2) ? 1 : 3);
+            a0 = (a0 & ~0x0F00u) | (mode << 8) | (3u << 10);   /* type 3 = bitmap */
+            a0 = (a0 & ~0xC000u) | ((uint32_t) rn(3) << 14);
+            a0 = (a0 & 0xFF00u) | rn(192);
+            a1 = (a1 & 0xFE00u) | (uint16_t) ((rn(300) - 40) & 0x1FF);
+            if ((a2 & 0xF000u) == 0) a2 |= (uint16_t) ((1 + rn(15)) << 12);   /* non-zero bitmap alpha */
+        } else {
+            uint32_t type = rn(4);   /* normal, semi-transparent, OBJ window, bitmap */
+            if (type == 1 && !allow_semi) type = 0;
+            uint32_t mode = rn(4);
+            if (mode == 2) mode = 0;
+            a0 = (a0 & ~0x0F00u) | (mode << 8) | (type << 10);
+            if (rn(8)) a0 = (a0 & ~0xC000u) | ((uint32_t) rn(3) << 14);
+            a0 = (a0 & 0xFF00u) | rn(192);
+            a1 = (a1 & 0xFE00u) | (uint16_t) ((rn(300) - 40) & 0x1FF);
+        }
+        W16(base + i * 8, a0);
+        W16(base + i * 8 + 2, a1);
+        W16(base + i * 8 + 4, a2);
+        if (i < 32) W16(base + i * 32 + 6, (uint16_t) rparam());   /* affine matrix params */
+    }
+}
+
 /* Synthetic r3df output, with no dependency on a game's choice of textures or the
  * producer's eligibility checks. Feed identical pixels to both paths. */
 struct V2DPaletteTest {
@@ -1088,6 +1133,280 @@ struct V2DPaletteTest {
         else out.fb565 = ref;
         return ok && g2d_batch_565(&e, 0, 192, &out) && !memcmp(got, ref, sizeof got);
     }
+
+    static void pack_3d(Gpu3DRenderer &gpu, const uint32_t *pal_src, const uint32_t *idx_src, const uint8_t *cov_src) {
+        r3df_out_reset(&gpu.fastOut);
+        uint32_t *layer = gpu.framebuffer[0], *pal = layer + R3DF_PALETTE_OFFSET;
+        memcpy(pal, pal_src, 1024 * sizeof(uint32_t));
+        memcpy(layer, idx_src, 192 * 128 * sizeof(uint32_t));
+        memcpy(gpu.fastOut.cov, cov_src, 192);
+        gpu.fastOut.palette = 1;
+    }
+
+    static void fuzz(int nseeds, long *diff, long *batches, long *lines, long *eng_b_batches) {
+        static uint32_t ref32[192][256];
+        static uint16_t ref565[192][256];
+        static uint16_t lin_raw[(192 + 2) * 256];
+        static uint16_t turn_raw[256 * 240 + 512];
+        static uint8_t dwin[192];
+        static uint32_t pk_pal[1024], pk_idx[192 * 128];
+        static uint8_t pk_cov[192];
+        long d = 0, nb = 0, nl = 0, nbb = 0;
+
+        for (int s = 1; s <= nseeds; s++) {
+            rs = (uint32_t) s * 2654435761u + 17u;
+            int lay = (s % 19 == 0) ? 5 : (int) rn(5);
+            int eng = (int) (rn(2));
+            fill_memory();
+            fuzz_vram_layout(lay);
+            int nobj = 20 + (int) rn(100);
+            int bmp_only = (s % 5 == 0);
+            int allow_semi = (s % 3 == 0);
+            fuzz_rand_oam(eng, nobj, bmp_only, allow_semi);
+
+            int use_packed = (eng == 0 && (s % 4 == 0));
+            Gpu3DRenderer &gpu = C->gpu3DRenderer;
+            r3df_out_reset(&gpu.fastOut);
+            if (use_packed) {
+                uint32_t *fb = gpu.framebuffer[0];
+                for (int i = 0; i < 1024; i++) {
+                    uint32_t al = (i == 0) ? 0u : (i == 1) ? (1u + rn(62)) : 63u;
+                    pk_pal[i] = BIT(26) | (al << 18) | (rnd() & 0x3FFFFu);
+                }
+                for (int y = 0; y < 192; y++) {
+                    int cov = (y % 11 == 0) ? 1 : (y % 7 == 0) ? 2 : 3;
+                    pk_cov[y] = (uint8_t) cov;
+                    gpu.fastOut.cov[y] = (uint8_t) cov;
+                    for (int x = 0; x < 256; x += 2) {
+                        unsigned a = (cov == 1 && rn(16) == 0) ? 0u : (cov == 2 && rn(16) == 0) ? 1u : (2u + rn(1022));
+                        unsigned b = (cov == 1 && rn(16) == 0) ? 0u : (cov == 2 && rn(16) == 0) ? 1u : (2u + rn(1022));
+                        pk_idx[y * 128 + x / 2] = a | (b << 16);
+                        fb[y * 256 + x] = pk_pal[a];
+                        fb[y * 256 + x + 1] = pk_pal[b];
+                    }
+                }
+            } else {
+                static const int k3d[5] = { 0, 1, 3, 4, 5 };
+                fill_3d(k3d[rn(5)]);
+                if (rn(2)) set_cov();
+            }
+
+            Regs r;
+            zero_regs(r);
+            uint32_t bgmode = (s % 23 == 0) ? (6u + rn(2)) : (rn(3) ? (rn(2) ? 0u : 5u) : rn(6));
+            uint32_t dispmode = (s % 29 == 0) ? rn(4) : 1u;
+            uint32_t dc = (dispmode << 16) | bgmode | (rn(2) ? BIT(4) : 0u) | (rn(2) ? BIT(30) : 0u) | (rn(2) ? BIT(31) : 0u);
+            dc |= (rnd() & 0x1F00u);                        /* random BG0-3 + OBJ enables */
+            if ((dc & 0x1F00u) == 0) dc |= 0x1F00u;
+            if (eng == 0 && rn(2)) dc |= BIT(3) | BIT(8);   /* 3D on BG0 */
+            if (rn(2)) dc |= (rnd() & 0xE000u);             /* windows on in half */
+            r.dispcnt = dc;
+            for (int b = 0; b < 4; b++) {
+                r.bgcnt[b] = (uint16_t) rnd();
+                if (rn(4)) r.bgcnt[b] &= ~BIT(6);           /* mosaic off in 3/4 of BGs */
+                r.hofs[b] = (uint16_t) (rnd() & 0x1FF);
+                r.vofs[b] = (uint16_t) (rnd() & 0x1FF);
+            }
+            for (int i = 0; i < 2; i++) {
+                if (rn(3)) { r.pa[i] = 0x100; r.pb[i] = 0; r.pc[i] = 0; r.pd[i] = 0x100; }
+                else { r.pa[i] = rparam(); r.pb[i] = rparam(); r.pc[i] = rparam(); r.pd[i] = rparam(); }
+                r.x[i] = rn(2) ? (int32_t) (rn(0x40000) - 0x20000) : (int32_t) rnd();
+                r.y[i] = rn(2) ? (int32_t) (rn(0x40000) - 0x20000) : (int32_t) rnd();
+            }
+            r.win0h = (uint16_t) rnd(); r.win1h = (uint16_t) rnd();
+            r.win0v = (uint16_t) rnd(); r.win1v = (uint16_t) rnd();
+            r.winin = (uint16_t) (rnd() & 0x3F3F);
+            r.winout = (uint16_t) (rnd() & 0x3F3F);
+            r.mosaic = rn(3) ? 0 : (uint16_t) rnd();
+            int bld_pick = (int) rn(6);
+            if (bld_pick < 3) r.bldcnt = 0;
+            else if (bld_pick == 3) r.bldcnt = 0x3F40;      /* 3D alpha over all second targets */
+            else r.bldcnt = (uint16_t) (rnd() & 0x3FFF);
+            r.bldalpha = (uint16_t) rnd();
+            r.bldy = (uint16_t) rnd();
+            r.mbright = rn(4) ? 0 : (uint16_t) ((rn(3) << 14) | rn(20));
+
+            apply(eng, r);
+            for (int l = 0; l < 263; l++) C->gpu2D[eng].updateWindows(l);
+            C->gpu2D[eng].reloadRegisters();
+            for (int l = 0; l < 192; l++) {
+                C->gpu2D[eng].updateWindows(l);
+                C->gpu2D[eng].g2dSync();
+                g2d_engine *e = C->gpu2D[eng].g2dState();
+                dwin[l] = (uint8_t) (e->winvflag[0] | (e->winvflag[1] << 1));
+            }
+
+            int y_from = (s % 3 == 0) ? 0 : (int) rn(160);
+            int n = (s % 3 == 0) ? 192 : (1 + (int) rn((uint32_t) (192 - y_from)));
+            int ty0 = y_from & ~1;
+            int tn = ((y_from + n) - ty0) & ~1;
+
+            /* Reference for linear [y_from, y_from + n) starting from start_e (on unpacked gpu.framebuffer[0]) */
+            C->gpu2D[eng].reloadRegisters();
+            C->gpu2D[eng].g2dSync();
+            g2d_engine start_e = *C->gpu2D[eng].g2dState();
+            g2d_engine ref_e = start_e;
+            int ref_ok = 1;
+            for (int y = y_from; y < y_from + n; y++) {
+                ref_e.winvflag[0] = dwin[y] & 1;
+                ref_e.winvflag[1] = (dwin[y] >> 1) & 1;
+                ref_e.fbflag24 = 0;
+                ref_e.allow_direct3d = 1;
+                int rr = g2d_draw_line(&ref_e, y, ref32[y], nullptr);
+                ref_e.allow_direct3d = 0;
+                if (!rr) { ref_ok = 0; break; }
+                const uint32_t *src = (rr == 3) ? ref_e.direct_row : ref32[y];
+                g2d_row565(src, ref565[y]);
+            }
+            /* Reference for turned [ty0, ty0 + tn) starting from start_e (only needed if range differs) */
+            static uint16_t tref565[192][256];
+            g2d_engine tref_e = start_e;
+            int tref_ok = ref_ok;
+            if (ref_ok && tn >= 2) {
+                if (ty0 == y_from && tn == n) {
+                    tref_e = ref_e;
+                    memcpy(&tref565[ty0][0], &ref565[ty0][0], (size_t) tn * 256 * sizeof(uint16_t));
+                } else {
+                    for (int y = ty0; y < ty0 + tn; y++) {
+                        tref_e.winvflag[0] = dwin[y] & 1;
+                        tref_e.winvflag[1] = (dwin[y] >> 1) & 1;
+                        tref_e.fbflag24 = 0;
+                        tref_e.allow_direct3d = 1;
+                        int rr = g2d_draw_line(&tref_e, y, ref32[y], nullptr);
+                        tref_e.allow_direct3d = 0;
+                        if (!rr) { tref_ok = 0; break; }
+                        const uint32_t *src = (rr == 3) ? tref_e.direct_row : ref32[y];
+                        g2d_row565(src, tref565[y]);
+                    }
+                }
+            }
+
+            /* Linear output in 1..4 random pieces, with guard bands before line 0 and after line 191 */
+            if (use_packed) pack_3d(gpu, pk_pal, pk_idx, pk_cov);
+            g2d_engine bat_e = start_e;
+            g2d_fast_clear_held(&bat_e);
+            for (int i = 0; i < (192 + 2) * 256; i++) lin_raw[i] = 0xCAFEu;
+            uint16_t *fb565 = lin_raw + 256;
+            uint32_t d3now[6] = {};
+            g2d_batch_out bout = {};
+            bout.fb565 = fb565;
+            bout.due_win = dwin;
+            bout.d3_now = d3now;
+            int npieces = 1 + (int) rn(4);
+            int pos = y_from, end = y_from + n, lin_ok = 1;
+            for (int p = 0; p < npieces && pos < end; p++) {
+                int rem = end - pos;
+                int take = (p == npieces - 1 || rem <= 1) ? rem : (1 + (int) rn((uint32_t) (rem - 1)));
+                uint32_t *pk = use_packed ? gpu.packedLayer() : nullptr;
+                if (!g2d_batch_565_layer(&bat_e, pos, take, &bout, pk)) { lin_ok = 0; break; }
+                pos += take;
+            }
+            for (int i = 0; i < 256; i++) {
+                if (lin_raw[i] != 0xCAFEu || lin_raw[(192 + 1) * 256 + i] != 0xCAFEu) {
+                    if (d < 5) fprintf(stderr, "batch565 fuzz lin guard corrupt s=%d eng=%d i=%d\n", s, eng, i);
+                    d++;
+                }
+            }
+            if (lin_ok) {
+                if (!ref_ok) {
+                    if (d < 5) fprintf(stderr, "batch565 fuzz accepted overlapping/invalid batch s=%d lay=%d\n", s, lay);
+                    d++;
+                } else {
+                    nb++;
+                    nl += n;
+                    if (eng == 1) nbb++;
+                    for (int y = 0; y < 192; y++) {
+                        for (int x = 0; x < 256; x++) {
+                            uint16_t want = (y >= y_from && y < end) ? ref565[y][x] : 0xCAFEu;
+                            if (fb565[y * 256 + x] != want) {
+                                if (d < 5) fprintf(stderr, "batch565 fuzz lin diff s=%d eng=%d dc=%08X y=%d x=%d got=%04X ref=%04X\n",
+                                                   s, eng, dc, y, x, fb565[y * 256 + x], want);
+                                d++;
+                            }
+                        }
+                    }
+                    if (bat_e.ix[0] != ref_e.ix[0] || bat_e.ix[1] != ref_e.ix[1] ||
+                        bat_e.iy[0] != ref_e.iy[0] || bat_e.iy[1] != ref_e.iy[1]) {
+                        if (d < 5) fprintf(stderr, "batch565 fuzz lin affine diff s=%d eng=%d\n", s, eng);
+                        d++;
+                    }
+                    if (!use_packed && (nb % 4 == 1)) {
+                        C->gpu2D[eng].reloadRegisters();
+                        for (int y = 0; y < y_from; y++) C->gpu2D[eng].updateWindows(y);
+                        for (int y = y_from; y < end; y++) {
+                            C->gpu2D[eng].updateWindows(y);
+                            int nd = C->gpu2D[eng].g2dCheckLine(y, d < 3, 0);
+                            if (nd != 0) {
+                                if (d < 5) fprintf(stderr, "batch565 fuzz NooDS diff s=%d eng=%d y=%d nd=%d\n", s, eng, y, nd);
+                                d += (nd < 0) ? 1 : nd;
+                            }
+                        }
+                    }
+                }
+            }
+
+            /* Portrait-turned output in 1..4 random pieces (including odd splits exercising held565) */
+            if (lin_ok && tref_ok && tn >= 2) {
+                if (use_packed) pack_3d(gpu, pk_pal, pk_idx, pk_cov);
+                bat_e = start_e;
+                g2d_fast_clear_held(&bat_e);
+                for (int i = 0; i < 256 * 240 + 512; i++) turn_raw[i] = 0x5A5Au;
+                uint16_t *tbase = turn_raw + 256;
+                g2d_batch_out tout = {};
+                tout.turn_at = tbase + 215;
+                tout.turn_pitch_bytes = 240 * 2;
+                tout.due_win = dwin;
+                tout.d3_now = d3now;
+                int tpos = ty0, tend = ty0 + tn, turn_ok = 1;
+                int tpieces = 1 + (int) rn(4);
+                for (int p = 0; p < tpieces && tpos < tend; p++) {
+                    int rem = tend - tpos;
+                    int take = (p == tpieces - 1 || rem <= 1) ? rem : (1 + (int) rn((uint32_t) (rem - 1)));
+                    uint32_t *pk = use_packed ? gpu.packedLayer() : nullptr;
+                    if (!g2d_batch_565_layer(&bat_e, tpos, take, &tout, pk)) { turn_ok = 0; break; }
+                    tpos += take;
+                }
+                g2d_fast_clear_held(&bat_e);
+                for (int i = 0; i < 256; i++) {
+                    if (turn_raw[i] != 0x5A5Au || turn_raw[256 + 256 * 240 + i] != 0x5A5Au) {
+                        if (d < 5) fprintf(stderr, "batch565 fuzz turn guard corrupt s=%d eng=%d i=%d\n", s, eng, i);
+                        d++;
+                    }
+                }
+                if (!turn_ok) {
+                    if (d < 5) fprintf(stderr, "batch565 fuzz turn declined accepted linear batch s=%d eng=%d\n", s, eng);
+                    d++;
+                } else {
+                    for (int x = 0; x < 256; x++) {
+                        for (int coly = 0; coly < 240; coly++) {
+                            int y = 215 - coly;
+                            uint16_t want = (y >= ty0 && y < tend) ? tref565[y][x] : 0x5A5Au;
+                            uint16_t got = tbase[x * 240 + coly];
+                            if (got != want) {
+                                if (d < 5) fprintf(stderr, "batch565 fuzz turn diff s=%d eng=%d y=%d x=%d got=%04X ref=%04X\n",
+                                                   s, eng, y, x, got, want);
+                                d++;
+                            }
+                        }
+                    }
+                    if (bat_e.ix[0] != tref_e.ix[0] || bat_e.ix[1] != tref_e.ix[1] ||
+                        bat_e.iy[0] != tref_e.iy[0] || bat_e.iy[1] != tref_e.iy[1]) {
+                        if (d < 5) fprintf(stderr, "batch565 fuzz turn affine diff s=%d eng=%d\n", s, eng);
+                        d++;
+                    }
+                }
+            }
+            if (use_packed) r3df_out_reset(&gpu.fastOut);
+        }
+        *diff = d;
+        *batches = nb;
+        *lines = nl;
+        *eng_b_batches = nbb;
+    }
 };
 
 extern "C" int v2d_palette(int mode) { return V2DPaletteTest::run(mode); }
+extern "C" void v2d_batch565_fuzz(int nseeds, long *diff, long *batches, long *lines, long *eng_b_batches)
+{
+    V2DPaletteTest::fuzz(nseeds, diff, batches, lines, eng_b_batches);
+}

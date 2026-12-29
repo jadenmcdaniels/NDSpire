@@ -14,10 +14,10 @@ ifneq ($(CPU),block)
 BI_INC := $(filter-out -DNDS_CPU_BLOCK,$(INCLUDES)) -DNDS_CPU_BLOCK -DNDS_LOCKSTEP
 $(BUILD)/pc/obj-block/%.o: %.cpp
 	@mkdir -p $(dir $@)
-	$(PC_CXX) $(PC_OPT) -std=c++11 -w $(BI_INC) -MMD -MP -c $< -o $@
+	$(PC_CXX) $(PC_OPT) $(PC_SAN) -std=c++11 -w $(BI_INC) -MMD -MP -c $< -o $@
 $(BUILD)/pc/obj-block/%.o: %.c
 	@mkdir -p $(dir $@)
-	$(PC_CC) -std=gnu11 $(PC_OPT) -w $(BI_INC) -MMD -MP -c $< -o $@
+	$(PC_CC) -std=gnu11 $(PC_OPT) $(PC_SAN) -w $(BI_INC) -MMD -MP -c $< -o $@
 -include $(BI_BLOCK_OBJS:.o=.d)
 endif
 $(BI_ORA_LIB): $(addprefix $(BI_ORA_DIR)/,$(addsuffix .cpp,$(BI_ORA_CPP))) $(wildcard $(BI_ORA_DIR)/*.h $(BI_ORA_DIR)/shim/*.h)
