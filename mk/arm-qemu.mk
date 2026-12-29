@@ -29,7 +29,7 @@ $(ARM_OBJ)/%.o: %.c
 	$(ARM_CC) -std=gnu11 $(ARM_CFLAGS) -Wall -Wextra -Wno-unused-parameter $(INCLUDES) -MMD -MP -c $< -o $@
 $(ARM_OBJ)/%.o: %.S
 	@mkdir -p $(dir $@)
-	$(ARM_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -c $< -o $@
+	$(ARM_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -MMD -MP -c $< -o $@
 # M4 JIT: the offsets jit_stubs.S uses, generated from interp_cpu_t (src/core/jit/jit_offsets.c is compiled to
 # assembly only; its JITDEF lines become #defines). One header for the arm-qemu and the calculator builds (same ABI).
 $(BUILD)/gen/jit_offsets.h: src/core/jit/jit_offsets.c src/core/cpu/interp.h src/core/cpu/analyze.h src/core/jit/jit.h src/core/jit/jit_config.h src/core/jit/jit_int.h

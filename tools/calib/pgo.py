@@ -3,8 +3,12 @@
     tools/calib/pgo.py           # calibration only, build/feed
     tools/calib/pgo.py --paired  # calibration + calculator, build/paired
     tools/calib/pgo.py --export  # --paired, then the calculator profile into pgo/ (mk/pgo.mk: make tns uses it)
+    tools/calib/pgo.py --export r3df_raster r3df_span   # the same, but only these modules' counters are new
+With modules named, every other one keeps the counters in pgo/, so its code stays the same to the byte: a change of
+one part of the program retrains that part. (A full retrain after a change of the rasteriser alone also moved 2,325 of
+the 3,277 other functions to other sets of the instruction cache, and speedtrap, acww and mph lost 0.2 to 0.7 ms.)
 Requires the existing build/ndz-usb/{platinum,nsmb,mkds}.ndz and
-build/ckpt/on-{p,n,m}.state fixtures. Each run trains afresh under build/
+build/ckpt/on-{p,n,m}.state fixtures, and jamclown.nds in $NDSPIRE_TESTROMS. Each run trains afresh under build/
 and publishes only after the requested links pass the layout checks.
 Keep these outputs private. Never link QEMU objects into a calculator build
 (_TINSPIRE changes the JIT and raster code).
@@ -41,6 +45,10 @@ SCENES = [
     ('plat-walk-t0', 'platinum', 'p', 19123, 500, 'tools/speed/games/plat-walk-long.keys', 0),
     ('nsmb-t0', 'nsmb', 'n', 3400, 300, 'tools/speed/games/nsmb.keys', 0),
     ('mkds-t1', 'mkds', 'm', 2160, 300, 'tools/speed/games/mkds.keys', 1),
+    # A freely published ROM from its boot (tools/speed/scenes.txt), for what the three games no longer run since their
+    # polygons go to kernels in assembler: the band walker in C and its sides. A few stray polygons in training are worse
+    # than none: GCC takes the code for cold (jamclown lost 4.5 ms a frame so, EXP-0118).
+    ('jamclown-t0', 'jamclown', None, 400, 300, None, 0),
 ]
 
 
@@ -72,6 +80,8 @@ def ordering(training, order=BUILD / 'gen/hot_sections_arm.ld', paired=False):
             line = f'    *(.text.{name})\n'
             edit(line, '')
             anchor = '    *(.text._ZN5Gpu3D10skimStreamEPKhRPKjjj)\n'
+            if name.startswith('r3df_'):   # (its room, as in hot_sections.ld)
+                line = f'    nds_shapes_room = .;\n{line}    . = MAX(., nds_shapes_room + 0xa84);\n'
             edit(anchor, anchor + line)
         if paired:
             # PGO shrinks the hot stretch by ~2 KB vs PGO=0 (Dma::transfer, lazyEnd, interp_glue),
@@ -85,6 +95,12 @@ def ordering(training, order=BUILD / 'gen/hot_sections_arm.ld', paired=False):
                  '    *(.text.interp_scan_block)')
             edit('  *(.text._ZN3Gpu11scanline355Ev)\n',
                  '  *(.text._ZN3Gpu11scanline355Ev)\n  *(.text.jit_head.constprop.0)\n  *(.text.v35_decode)\n')
+            # On-chip in place of the rasteriser's polygon record in C (712 bytes), which only the tests run since its kernel
+            # is in assembler (r3df_kspan_poly_arm): the JIT's slow store, called in every game. It is 404 bytes with the
+            # profile, 2,200 without. What is behind either keeps its place.
+            edit('  *(.text.r3df_kspan_poly)\n',
+                 '  nds_kspan_room = .;\n  *(.text.jit_g_write)\n  . = MAX(., nds_kspan_room + 0x2c8);\n')
+            edit('    *(.text.jit_g_write)\n', '    . = . + 0x194;\n')
             # Keep clipPolygonSlow's inner lambda (1,000 B) right after nds_hot_end rather than
             # inside the 64 KB stretch: leaves >1 KB spare (0xfbe8 <= 0x10000) while preserving
             # the exact addresses of the post-stretch helpers (memo_irq etc.) and unlisted tail.
@@ -146,20 +162,39 @@ def build(out, commands, link, training, base=BUILD):
     return elf
 
 
+def scene_rom(game, key):
+    """The scene's source: the packed dump, or the published ROM (packed into the run's folder: the training program reads .ndz)."""
+    if key:
+        return f'build/ndz-usb/{game}.ndz'
+    return sp.check_output(['tools/romdir.sh'], text=True).strip() + f'/{game}.nds'
+
+
+def scene_words(game):
+    for line in Path('tools/speed/scenes.txt').read_text().splitlines():
+        if line.split()[:1] == [game]:
+            return ' '.join(line.split()[4:])
+    sys.exit(f'No scene {game} in tools/speed/scenes.txt')
+
+
 def train(out, elf, modules=MODULES):
     qemu = Path.home() / 'nspire/build/tools/qemu-plugins/qemu-10.2.1/build/qemu-arm'
     # Serial runs accumulate in the same counters. No concurrent writers or profile filtering.
     for label, game, key, start, count, keys, turn in SCENES:
         args = out / f'{label}.args'
-        args.write_text('\n'.join(f"""measure={start} args={keys}
+        rom = scene_rom(game, key)
+        if not key:
+            sp.check_call([sys.executable, 'tools/ndz.py', '-o', out, rom], stdout=sp.DEVNULL)
+            rom = out / f'{game}.ndz'
+        # the scene's keys and where it starts: a file and a state, or its line in scenes.txt and the ROM's boot
+        begin = f'args={keys} loadstate=build/ckpt/on-{key}.state' if key else scene_words(game)
+        args.write_text('\n'.join(f"""measure={start} {begin}
             r3d=fast shown=top render=1 slices=1 jit=1 geomskip=1 spusilent=0 audio=1
-            out565=1 sram=2 rom=stream cache=2304 sndhle=3 turn={turn}
-            loadstate=build/ckpt/on-{key}.state quiet=1""".split()) + '\n')
+            out565=1 sram=2 rom=stream cache=2304 sndhle=3 turn={turn} quiet=1""".split()) + '\n')
         print('Training', label, flush=True)
         log = out / f'{label}.log'
         with log.open('w') as stream:
             sp.check_call(['tools/speed/qemu_guest.sh', qemu, '-cpu', 'arm926', '--',
-                           elf, f'build/ndz-usb/{game}.ndz', str(start + count), f'args={args}'],
+                           elf, rom, str(start + count), f'args={args}'],
                           stdout=stream, stderr=sp.STDOUT)
         data = log.read_text()
         require(f'done frames={start + count} ' in data and 'profiling error' not in data,
@@ -274,6 +309,18 @@ def verify_calculator(out):
     sp.check_call([sys.executable, 'tools/cpu/core_stack_audit.py', elf, linkmap])
 
 
+def kept_profile(dest=Path('pgo')):
+    """The dump folder of the profile in pgo/: a partial retrain runs in one of the same name, as GCC keys local functions
+    on it, and the counters that stay must be found beside the new ones."""
+    return Path(re.search(r'^PGO_DUMPDIR := (\S+?)/?$', (dest / 'profile.mk').read_text(), re.M).group(1))
+
+
+def keep_counters(out, only, dest=Path('pgo')):
+    """After the training: the modules that are not retrained get the counters of pgo/ back."""
+    for name in sorted(PAIRED - only):
+        shutil.copyfile(dest / f'{name}.gcda', out / f'{name}.gcda')
+
+
 def export_profile(out, commands, dest=Path('pgo')):
     """The calculator half of a paired run as sources: its counters, link order and per-object flags. mk/pgo.mk
     copies the counters back to the same dump folder, so the default make tns compiles exactly as calculator()."""
@@ -302,24 +349,34 @@ def export_profile(out, commands, dest=Path('pgo')):
 def main():
     if not os.getenv('CAPMEM_IN'):
         os.execv('tools/capmem.sh', ['tools/capmem.sh', sys.executable, *sys.argv])
-    export = sys.argv[1:] == ['--export']
+    export = sys.argv[1:2] == ['--export']
+    only = set(sys.argv[2:]) if export else set()
     paired = export or sys.argv[1:] == ['--paired']
     if sys.argv[1:] and not paired:
         sys.exit(__doc__)
+    require(only <= PAIRED, f'Not a profiled module: {" ".join(sorted(only - PAIRED))}')
     Path('build/tmp').mkdir(parents=True, exist_ok=True)
     os.environ['TMPDIR'] = str(Path('build/tmp').resolve())
     for _, game, key, *_ in SCENES:
-        for path in (f'build/ndz-usb/{game}.ndz', f'build/ckpt/on-{key}.state'):
+        for path in (scene_rom(game, key), *([f'build/ckpt/on-{key}.state'] if key else [])):
             require(Path(path).is_file(), f'Missing local fixture {path}')
     feed = BUILD / ('paired' if paired else 'feed')
     require(not feed.exists() or feed.is_symlink(), f'{feed} already exists as a directory or file')
     # Relative, so the dump path GCC keys local functions on is one any checkout can reproduce (export)
-    out = Path(tempfile.mkdtemp(prefix='pgo-', dir='build')).relative_to(Path.cwd())
+    if only:
+        out = kept_profile()
+        require(out.parent == BUILD and out.name.startswith('pgo-') and not out.is_symlink(), f'Not a dump folder: {out}')
+        shutil.rmtree(out, ignore_errors=True)   # (an earlier run's, or mk/pgo.mk's copy of the counters)
+        out.mkdir()
+    else:
+        out = Path(tempfile.mkdtemp(prefix='pgo-', dir='build')).relative_to(Path.cwd())
     print('Working in', out, flush=True)
     base = out if paired else BUILD
     sp.check_call(['make', '-s', '-j4', 'PGO=0', f'BUILD={base}', 'calib-model'])
     commands, link = recipes(out, paired)
     train(out, build(out, commands, link, True, base), commands)
+    if only:
+        keep_counters(out, only)
     elf = build(out, commands, link, False, base)
     check(elf, link)
     if paired:

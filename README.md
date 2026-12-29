@@ -158,7 +158,9 @@ The profile is regenerated with `tools/calib/pgo.py --export`, from the root aft
 paired run (the calibration build and the calculator build) that writes the calculator's counters, link order and
 `pgo/profile.mk` into `pgo/`. It requires the existing local fixtures `build/ndz-usb/{platinum,nsmb,mkds}.ndz` and
 `build/ckpt/on-{p,n,m}.state`, which are not part of the tree; each run trains afresh under `build/` and publishes only
-after the links it builds pass the layout checks. Without the fixtures, keep the warning (or build with `PGO=0`) and
+after the links it builds pass the layout checks. With module names after `--export` (`--export r3df_raster r3df_span`) only
+those get new counters and the others keep theirs, which is what a change to a few files wants: a full run moves code all
+over the program. One training scene, `jamclown`, is packed from its published ROM (`NDSPIRE_TESTROMS`). Without the fixtures, keep the warning (or build with `PGO=0`) and
 leave the retraining to whoever makes the release.
 
 ### Tests

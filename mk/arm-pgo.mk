@@ -31,7 +31,7 @@ $(ARMP_OBJ)/%.o: %.cpp
 $(ARMP_OBJ)/src/core/jit/jit_stubs.o $(ARMP_OBJ)/src/core/jit/jit_tpl_arm.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h src/core/jit/jit_tpl.h
 $(ARMP_OBJ)/%.o: %.S
 	@mkdir -p $(dir $@)
-	$(ARM_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -c $< -o $@
+	$(ARM_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -MMD -MP -c $< -o $@
 ARMP_WRAP_OBJ  := $(patsubst $(ARM_OBJ)/%,$(ARMP_OBJ)/%,$(CS_WRAP_OBJ))
 ARMP_LINK_OBJS := $(patsubst $(ARM_OBJ)/%,$(ARMP_OBJ)/%,$(ARM_LINK_OBJS))   # (in LAYOUT_SEED's order)
 $(BUILD)/arm-pgo/nds4nspire.elf: $(ARMP_OBJS) $(ARMP_WRAP_OBJ) $(SHIMS) $(BUILD)/arm-qemu/cpu.txt $(BUILD)/arm-qemu/layout.txt $(HOT_LD_ARMP)
