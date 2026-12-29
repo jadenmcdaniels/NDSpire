@@ -22,19 +22,19 @@ $(ARMP_OBJ)/src/video/r3d/r3df_raster.o: ARM_CFLAGS += -DNDS_TNS_PARITY
 $(ARMP_OBJ)/src/core/cpu/interp_glue.o: ARM_CXXFLAGS += -DNDS_TNS_PARITY
 $(ARMP_PGO_OBJS): $(ARMP_MK)   # (as mk/pgo.mk: a flag changed in profile.mk compiles them again)
 $(ARMP_PGO_OBJS): private PGO_CC = tools/pgo_cc.sh lenient $(if $(filter %.cpp,$<),-w) --
-$(ARMP_OBJ)/%.o: %.c
+$(ARMP_OBJ)/%.o: %.c $(ARMP_OBJ)/.cflags
 	@mkdir -p $(dir $@)
 	$(PGO_CC) $(ARM_CC) -std=gnu11 $(ARM_CFLAGS) -Wall -Wextra -Wno-unused-parameter $(INCLUDES) -MMD -MP -c $< -o $@
-$(ARMP_OBJ)/%.o: %.cpp
+$(ARMP_OBJ)/%.o: %.cpp $(ARMP_OBJ)/.cxxflags
 	@mkdir -p $(dir $@)
 	$(PGO_CC) $(ARM_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
 $(ARMP_OBJ)/src/core/jit/jit_stubs.o $(ARMP_OBJ)/src/core/jit/jit_tpl_arm.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h src/core/jit/jit_tpl.h
-$(ARMP_OBJ)/%.o: %.S
+$(ARMP_OBJ)/%.o: %.S $(ARMP_OBJ)/.asflags
 	@mkdir -p $(dir $@)
 	$(ARM_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -MMD -MP -c $< -o $@
 ARMP_WRAP_OBJ  := $(patsubst $(ARM_OBJ)/%,$(ARMP_OBJ)/%,$(CS_WRAP_OBJ))
 ARMP_LINK_OBJS := $(patsubst $(ARM_OBJ)/%,$(ARMP_OBJ)/%,$(ARM_LINK_OBJS))   # (in LAYOUT_SEED's order)
-$(BUILD)/arm-pgo/nds4nspire.elf: $(ARMP_OBJS) $(ARMP_WRAP_OBJ) $(SHIMS) $(BUILD)/arm-qemu/cpu.txt $(BUILD)/arm-qemu/layout.txt $(HOT_LD_ARMP)
+$(BUILD)/arm-pgo/nds4nspire.elf: $(ARMP_OBJS) $(ARMP_WRAP_OBJ) $(SHIMS) $(BUILD)/arm-qemu/cpu.txt $(BUILD)/arm-qemu/layout.txt $(HOT_LD_ARMP) $(BUILD)/arm-pgo/nds4nspire.elf.link
 	$(ARM_LINK) $(ARMP_LINK_OBJS) $(ARMP_WRAP_OBJ) $(SHIMS) $(subst $(HOT_LD_ARM),$(HOT_LD_ARMP),$(ARM_LDFLAGS)) \
 	    -Wl,--wrap=fwrite,--wrap=fread $(CS_WRAP_LD) -o $@
 .PHONY: arm-pgo
@@ -48,12 +48,12 @@ arm-pgo: $(BUILD)/arm-pgo/nds4nspire.elf
 ARMA_DIR  := $(BUILD)/arm-autotest
 ARMA_ROM  := $(patsubst %.c,$(ARMA_DIR)/%.o,src/fe/headless_main.c $(AUTOTEST_ROM))
 ARMA_LINK := $(filter-out $(ARMP_OBJ)/src/fe/headless_main.o $(ARMP_OBJ)/src/fe/rom_flat.o,$(ARMP_LINK_OBJS))
-$(ARMA_DIR)/%.o: %.c
+$(ARMA_DIR)/%.o: %.c $(ARMA_DIR)/.cflags
 	@mkdir -p $(dir $@)
 	$(ARM_CC) -std=gnu11 $(ARM_CFLAGS) -Wall -Wextra -Wno-unused-parameter $(INCLUDES) $(APP_INCLUDES) -DNDS_AUTOTEST -MMD -MP -c $< -o $@
 .PHONY: arm-autotest
 arm-autotest: $(ARMA_DIR)/nds4nspire.elf
-$(ARMA_DIR)/nds4nspire.elf: $(ARMP_OBJS) $(ARMP_WRAP_OBJ) $(SHIMS) $(HOT_LD_ARMP) $(ARMA_ROM)
+$(ARMA_DIR)/nds4nspire.elf: $(ARMP_OBJS) $(ARMP_WRAP_OBJ) $(SHIMS) $(HOT_LD_ARMP) $(ARMA_ROM) $(ARMA_DIR)/nds4nspire.elf.link
 	$(ARM_LINK) $(ARMA_ROM) $(ARMA_LINK) $(ARMP_WRAP_OBJ) $(SHIMS) $(subst $(HOT_LD_ARM),$(HOT_LD_ARMP),$(ARM_LDFLAGS)) \
 	    -Wl,--wrap=fwrite,--wrap=fread $(CS_WRAP_LD) -o $@
 -include $(wildcard $(ARMA_DIR)/src/*/*.d)

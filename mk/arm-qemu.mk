@@ -24,10 +24,10 @@ SHIMS      := $(BUILD)/arm-qemu/shim/newlib_shim.o $(BUILD)/arm-qemu/shim/atomic
 TEST_SHIMS := $(BUILD)/arm-qemu/shim/newlib_shim.o $(BUILD)/arm-qemu/shim/atomic_shim.o $(BUILD)/arm-qemu/shim/arena_shim_test.o
 
 arm-qemu: $(BUILD)/arm-qemu/nds4nspire.elf
-$(ARM_OBJ)/%.o: %.c
+$(ARM_OBJ)/%.o: %.c $(ARM_OBJ)/.cflags
 	@mkdir -p $(dir $@)
 	$(ARM_CC) -std=gnu11 $(ARM_CFLAGS) -Wall -Wextra -Wno-unused-parameter $(INCLUDES) -MMD -MP -c $< -o $@
-$(ARM_OBJ)/%.o: %.S
+$(ARM_OBJ)/%.o: %.S $(ARM_OBJ)/.asflags
 	@mkdir -p $(dir $@)
 	$(ARM_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -MMD -MP -c $< -o $@
 # M4 JIT: the offsets jit_stubs.S uses, generated from interp_cpu_t (src/core/jit/jit_offsets.c is compiled to
@@ -37,7 +37,7 @@ $(BUILD)/gen/jit_offsets.h: src/core/jit/jit_offsets.c src/core/cpu/interp.h src
 	$(ARM_CC) -std=gnu11 $(ARCH) -O2 $(INT32) -S -o - $< | sed -n 's/^JITDEF \([A-Z_0-9]*\) #\{0,1\}\(-\{0,1\}[0-9]*\)$$/#define \1 \2/p' > $@.tmp
 	@test -s $@.tmp && mv $@.tmp $@
 $(ARM_OBJ)/src/core/jit/jit_stubs.o $(ARM_OBJ)/src/core/jit/jit_tpl_arm.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h src/core/jit/jit_tpl.h
-$(ARM_OBJ)/%.o: %.cpp
+$(ARM_OBJ)/%.o: %.cpp $(ARM_OBJ)/.cxxflags
 	@mkdir -p $(dir $@)
 	$(ARM_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
 # malloc and friends for newlib under qemu (Ndless provides them on the calculator): no builtins
@@ -72,6 +72,6 @@ ARM_LINK_OBJS := $(ARM_OBJS)
 endif
 $(shell mkdir -p $(BUILD)/arm-qemu; echo '$(filter-out 0,$(LAYOUT_SEED))' | cmp -s - $(BUILD)/arm-qemu/layout.txt || \
         echo '$(filter-out 0,$(LAYOUT_SEED))' > $(BUILD)/arm-qemu/layout.txt)
-$(BUILD)/arm-qemu/nds4nspire.elf: $(ARM_OBJS) $(CS_WRAP_OBJ) $(SHIMS) $(BUILD)/arm-qemu/cpu.txt $(BUILD)/arm-qemu/layout.txt $(HOT_LD_ARM)
+$(BUILD)/arm-qemu/nds4nspire.elf: $(ARM_OBJS) $(CS_WRAP_OBJ) $(SHIMS) $(BUILD)/arm-qemu/cpu.txt $(BUILD)/arm-qemu/layout.txt $(HOT_LD_ARM) $(BUILD)/arm-qemu/nds4nspire.elf.link
 	$(ARM_LINK) $(ARM_LINK_OBJS) $(CS_WRAP_OBJ) $(SHIMS) $(ARM_LDFLAGS) -Wl,--wrap=fwrite,--wrap=fread $(CS_WRAP_LD) -o $@   # (M7 L2-1: sram_io_check)
 -include $(ARM_OBJS:.o=.d)

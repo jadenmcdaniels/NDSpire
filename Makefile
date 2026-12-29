@@ -286,6 +286,8 @@ ARM_L3_OBJS := $(ARM_OBJ)/src/core/sram/sram.o $(if $(ARMP_OBJ),$(ARMP_OBJ)/src/
 $(ARM_L3_OBJS): private ARM_CFLAGS += $(L3_DEF)
 $(ARM_L3_OBJS): $(BUILD)/gen/sram_l3.txt
 
+include mk/stamps.mk
+
 # ---- the ARM926 cache-model plugin for qemu-arm (tools/calc_speed/arm926.c, forked in WI-3) ------
 QEMU_PLUGIN_DIR ?= $(HOME)/nspire/build/tools/qemu-plugins/qemu-10.2.1/build
 QEMU_INC        ?= $(QEMU_PLUGIN_DIR)/../include/qemu
@@ -368,11 +370,15 @@ HOST_BINS = $(foreach s,$(SEL_SET),$(if $(filter host,$(SUITE_$(s)_TARGET)),$(BU
 ARM_BINS  = $(foreach s,$(SEL_SET),$(if $(filter arm,$(SUITE_$(s)_TARGET)),$(BUILD)/tests/arm/$(s)/$(s).elf))
 
 define SUITE_RULES
-$$(BUILD)/tests/host/$(1)/$(1): $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) tests/harness/check.h $$(SUITE_$(1)_HOSTOBJS) $$(TEST_ROMS_STAMP)
+$$(BUILD)/tests/host/$(1)/.flags: FORCE
+	$$(call STAMP_UPDATE,$$(HOST_TEST_CFLAGS) $$(SUITE_$(1)_CFLAGS) $$(SUITE_$(1)_INC) $$(SUITE_$(1)_SRCS) $$(SUITE_$(1)_HOSTOBJS) $$(SUITE_$(1)_LIBS))
+$$(BUILD)/tests/host/$(1)/$(1): $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) tests/harness/check.h $$(SUITE_$(1)_HOSTOBJS) $$(TEST_ROMS_STAMP) $$(BUILD)/tests/host/$(1)/.flags
 	@mkdir -p $$(dir $$@)
 	gcc $$(HOST_TEST_CFLAGS) $$(SUITE_$(1)_CFLAGS) $$(addprefix -I,$$(SUITE_$(1)_INC)) -DSUITE_NAME='"$(1)"' \
 	    $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) $$(SUITE_$(1)_HOSTOBJS) $$(SUITE_$(1)_LIBS) -o $$@
-$$(BUILD)/tests/arm/$(1)/$(1).elf: $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) tests/harness/check.h $$(TEST_SHIMS) $$(SHIMS) $$(SUITE_$(1)_ARMOBJS) $$(TEST_ROMS_STAMP)
+$$(BUILD)/tests/arm/$(1)/.flags: FORCE
+	$$(call STAMP_UPDATE,$$(ARM_CC) $$(ARM_CFLAGS) $$(TEST_ROM_DEFS) $$(SUITE_$(1)_CFLAGS) $$(SUITE_$(1)_INC) $$(SUITE_$(1)_SRCS) $$(SUITE_$(1)_ARMOBJS) $$(SUITE_$(1)_BIGHEAP) $$(ARM_LDFLAGS) $$(SUITE_$(1)_LIBS))
+$$(BUILD)/tests/arm/$(1)/$(1).elf: $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) tests/harness/check.h $$(TEST_SHIMS) $$(SHIMS) $$(SUITE_$(1)_ARMOBJS) $$(TEST_ROMS_STAMP) $$(BUILD)/tests/arm/$(1)/.flags
 	@mkdir -p $$(dir $$@)
 	$$(ARM_CC) $$(ARM_CFLAGS) -std=gnu11 -Wall -Wextra -Wno-unused-parameter $$(TEST_INC) $$(TEST_ROM_DEFS) $$(SUITE_$(1)_CFLAGS) \
 	    $$(addprefix -I,$$(SUITE_$(1)_INC)) -DSUITE_NAME='"$(1)"' $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) \

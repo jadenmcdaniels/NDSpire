@@ -56,7 +56,7 @@ $(BUILD)/pc/app/src/app/dev/%.o $(BUILD)/pc/app/third_party/%.o: XFLAGS = $(DEV_
 # nspire_drive.c as on the calculator (PocketSNES Makefile:72-74: NSPIRE_HOST is gpSP's own PC harness's image switch)
 $(BUILD)/pc/app/src/app/dev/nspire_drive.o: XFLAGS = $(DEV_XFLAGS)
 $(BUILD)/pc/app/$(MS_DIR)/%.o: XFLAGS = $(DEV_XFLAGS) -Wno-unused-parameter -Wno-implicit-fallthrough
-$(BUILD)/pc/app/%.o: %.c $(BUILD)/pc/app/.sound
+$(BUILD)/pc/app/%.o: %.c $(BUILD)/pc/app/.sound $(BUILD)/pc/app/.cflags
 	@mkdir -p $(dir $@)
 	$(PC_CC) -std=gnu11 $(PC_CFLAGS) $(APP_INCLUDES) $(XFLAGS) -c $< -o $@
 # switching SOUND rebuilds the objects (make doesn't see changed flags; PocketSNES's DEV_STAMP idea: the stamp is
@@ -75,7 +75,7 @@ $(BUILD_ID_H): FORCE
 	@cmp -s $@.new $@ || mv -f $@.new $@
 $(BUILD)/pc/app/src/app/proflog.o: $(BUILD_ID_H)
 $(BUILD)/pc/app/src/app/proflog.o: XFLAGS = -I$(BUILD)/gen
-$(BUILD)/pc/app/$(BUILD)/gen/%.o: $(BUILD)/gen/%.c
+$(BUILD)/pc/app/$(BUILD)/gen/%.o: $(BUILD)/gen/%.c $(PC_OBJ)/.cflags
 	@mkdir -p $(dir $@)
 	$(PC_CC) -std=gnu11 $(PC_CFLAGS) -c $< -o $@
 -include $(APP_PC_OBJS:.o=.d)
