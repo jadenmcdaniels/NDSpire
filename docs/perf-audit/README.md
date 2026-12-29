@@ -108,9 +108,9 @@ Details, reproductions, fixes and tests for all: [`bugs.md`](bugs.md).
 | B2 | **An imported save of another size** changes the save chip, or is refused silently and then written over | NSMB stops with "Could not erase data"; a `.dsv` file is replaced by the game's next save | reproduced with NSMB | [#92] |
 | B3 | **A polygon of 11 or more corners** overruns a list of 10 in the general fast rasterizer and in the exact one (Platinum's own path is safe) | crash | reproduced through the renderer; the clipper can make up to 16; none above 6 in 12 game scenes. Still there in `fd90fde` | [#93] |
 | B4 | **The scan for homebrew disk drivers runs past its buffer** | heap overwritten when a ROM is opened | reproduced with a made-up file | [#94] |
-| B5 | **The clock:** the "time only" command returns garbage, every day is a Sunday, the PM flag is never set | wrong time in games; Mario Kart reads it at boot | reproduced | [#95] |
+| B5 | **The clock:** the "time only" command returns garbage, every day is a Sunday, the PM flag is never set in 12-hour mode | wrong time in games; Mario Kart reads it at boot | reproduced | [#95] |
 | B6 | **The comma key cannot be bound** | the action has no key after a restart | reproduced | [#96] |
-| B7 | **Palette address past 96 KB** in the exact 3D renderer | wild pointer | in the code; not seen | [#97] |
+| B7 | **Palette address past 96 KB, or a texture past the last slot,** in the exact 3D renderer | wild pointer | reproduced with made-up addresses; no game seen to do it | [#97] |
 | B8 | **Microphone:** division by zero, one read past the buffer | stops debug builds (Zelda PH) | reproduced | [#98] |
 | B9 | **Four small deviations:** DMA with count 0 moves nothing; the silent sound driver misreads command 29 of older drivers; a sound's end is kept in a byte; a store into words already fetched | none seen in a game | read in the code, or 1 to 2 of 11,207 random runs | [#99] |
 
@@ -245,7 +245,7 @@ So that nobody repeats them.
 - **Baseline:** 26 scenes, all pictures match the PC build, times equal to PR #54's published table.
 - **The final 2D, geometry, sound and store prototypes were built a second time from their patches alone** and timed again. All gains came out the same.
 - **Every group's final program was compared with the base program: every picture, all sound, a save state at the end.** Equal in every scene tried: 2D 11 scenes (pictures and sound in all 26 on the PC), geometry 14, sound 26 (21 of them on the PC), stores 26, JIT 14, the DMA of 1.10 11, 2D and stores together 8. The first version of 2.1 failed this check and was corrected.
-- **Sanitizers:** 24 game scenes, with two screens and turned too: only B5, B8 and harmless reports. 33 unit suites: only B4 and one fault in a test.
+- **Sanitizers:** 24 game scenes, with two screens and turned too: only B5, B8 and harmless reports. 33 unit suites: only B4 and one fault in a test; a later run also stopped in `jit_swi7` ([#107]).
 - **Not done:** a calculator; `make test` as a whole, `GEOM=check`, `jit_determinism` and `make tns` with any prototype; layout 1 for many scenes (each report says which); all groups in one program.
 
 ## What is in this folder
@@ -276,6 +276,7 @@ So that nobody repeats them.
 [#104]: https://github.com/jadenmcdaniels/NDSpire/issues/104
 [#105]: https://github.com/jadenmcdaniels/NDSpire/issues/105
 [#106]: https://github.com/jadenmcdaniels/NDSpire/issues/106
+[#107]: https://github.com/jadenmcdaniels/NDSpire/issues/107
 [#56]: https://github.com/jadenmcdaniels/NDSpire/issues/56
 [#57]: https://github.com/jadenmcdaniels/NDSpire/issues/57
 [#58]: https://github.com/jadenmcdaniels/NDSpire/issues/58
