@@ -103,11 +103,12 @@ extern int r3df_sparse;
  * the pictures are the same either way (headless: r3dwalk2=0). Bits 4 and up switch the general stepping walker
  * (r3df_walk3.h) or one of its classes off (r3dwalk2=17: the general walker off, 33: its Gouraud polygons, ...) */
 extern int r3df_walk2;
-#define R3DF_W3_OFF      0x10 /* the general walker (it takes W-buffered polygons only, in frames r3d6's assembler does
-                                 * not take: r3df_frame's w3on) */
+#define R3DF_W3_OFF      0x10 /* the general walker (W-buffered polygons, r3df_frame's w3on; Z-buffered ones that r3d6's
+                                 * assembler and r3df_small_lines_arm do not take, r3dx_small.c) */
 #define R3DF_W3_NOGOUR   0x20 /* Gouraud polygons */
 #define R3DF_W3_NOXMAJ   0x40 /* X-major sides */
 #define R3DF_W3_NOSHADOW 0x80 /* shadows and their masks */
+#define R3DF_W3_NOCLIP   0x800 /* (tests) a translucent span with hidden ends to r3df_draw_span, not r3df_w3_clip_arm */
 #define R3DF_W3_ONLY     0x200 /* (tests) r3d6's walker off: every polygon the general walker's */
 #define R3DF_SMALL_OFF   0x400 /* perf/small-poly: the small-polygon path off (r3df_raster.c r3df_small_poly: a
                                  * polygon-band of at most R3DF_SMALL_LINES lines in the frames without a walker made by
@@ -125,6 +126,12 @@ extern int r3df_cuts;
 #define R3DF_CUT_ORDER 0x8 /* bounded front-to-back order inside packed bands */
 #define R3DF_CUT_SCAN 0x4  /* dense indexed Z scenes, r3df_scan.h, r3dcuts=3 to compare */
 #define R3DF_CUT_BIAS 0x1  /* item 2: r3df_p1_z_eqw_arm's remainder kept biased (rem - den) */
+#define R3DF_CUT_SOLID 0x40 /* not a switch: r3df_frame_open's, the frames in which lines are proved opaque (EXP-0118) */
+#define R3DF_CUT_ROWS 0x400 /* rows cleared as the drawn ranges grow (r3dx_rows.c, EXP-0118) */
+#define R3DF_CUT_LAZY 0x80 /* not a switch: r3df_prep_rows's, the bands of R3DF_CUT_ROWS where it does */
+#define R3DF_CUT_FOG 0x200   /* the fog pass only on the lines of polygons with fog (r3dx_bands.c, EXP-0118) */
+#define R3DF_CUT_CLEAR 0x100 /* opaque spans outside a line's drawn range without a depth test (r3df_int.h R3DF_OVER, EXP-0118) */
+#define R3DF_CUT_FAR 0x20  /* not a switch: r3df_frame_open's, the frames of R3DF_CUT_CLEAR whose clear plane is behind everything */
 #define R3DF_CUT_WPASS 0x2 /* dec11 wpass: the white W-buffered textured spans (8/16-bit indices, no flip) in one pass
                             * (r3df_span.c spw_white, r3df_spw_arm.S) instead of k2_body's two; r3dcuts=1 turns it off */
 /* raster-mem: where the packed scan path (r3df_scan.h) keeps its depth ring and translucent ID rows (scan_rows):
@@ -139,7 +146,13 @@ void *r3df_rows(void);
 /* Rasterise the frame described by c (lists, registers, slots; c->fb[0] receives the colour words exactly as
  * Gpu3DRenderer::framebuffer[0] holds them) from band (firstLine / 4) down to line 191, finish passes included */
 int r3df_frame(const r3d_ctx *c, int polyCount, int firstLine); /* returns R3DF_USES_* */
-int r3df_same_textures(const r3d_ctx *c);
+int r3df_same_textures(const r3d_ctx *c); int r3df_same_textures_now(const r3d_ctx *c); /* (_now: r3dx_texgen.c) */
+/* r3df_frame and r3df_same_textures_now for a Gpu3DRenderer's own r3d_ctx (r3dx_vram.cpp) */
+int r3dx_frame(const r3d_ctx *c, int polyCount, int firstLine); int r3dx_same_textures(const r3d_ctx *c);
+/* Memory's VRAM banks (vramA on) and their mapping changes by bank (nds_vram_gen), or 0: r3dx_texgen.c. Not in r3d_ctx: that
+ * is a member of Core, and every member behind it would move (its code, too) */
+extern struct r3df_vram { const uint8_t *banks; const uint32_t *gen; } r3df_vram;
+extern uint32_t r3df_texknown[2]; /* textures not hashed again; r3dwatch=1 on the PC: those that had changed */
 #define R3DF_USES_UNCACHED 2
 #define R3DF_USES_TOON 1 /* a toon/highlight polygon was drawn: the toon table matters */
 /* nds_r3d_watch: called at the frame's last 3D line; compares the frame's texture sources with the batch's */
@@ -185,7 +198,11 @@ typedef struct r3df_kspan {
     /* (rfin) the colour word of a pixel: co bytes from its depth word. -1024 (the ring's colour plane, lblk) or, in a
      * frame drawn straight into the output (r3df_direct), the distance from the line's depth row to its fb[0] row */
     intptr_t co;
+    uint32_t over; /* not 0: a span over the clear plane (R3DF_CUT_CLEAR); r3df_u_white_*w_f zeroes it (r3dx_unflip.c) */
+    uint32_t dsk;  /* 8: a dsh the assembler W kernels take, 8 or 12 (and more than 8 else): R3DF_DSK. The kernels' own test (r3df_span.c)
+                    * stays the comparison with 8 that their profile and size are from */
 } r3df_kspan;
+#define R3DF_DSK(dsh) (8u | ((dsh) & 16u))
 
 /* generic kernel flags */
 #define R3DF_KF_TEX8    0x0001
@@ -209,7 +226,7 @@ typedef struct r3df_kspan {
 #define R3DF_KF_TEX16   0x20000  /* 16-bit indices (4x4 with many palette sets) */
 #define R3DF_KF_FLIP    0x40000  /* flip and clamp: s = ~s where s & fbS (repeat with flip), then s clamped to [loS, hiS]
                                     * (clamping axes; INT32_MIN/MAX on repeating ones), then the masks */
-#define R3DF_KF_DIV     0x80000  /* perspective spans with max W * width >= 2^23: the factor divided per pixel as NooDS
+#define R3DF_KF_DIV     0x80000  /* perspective spans that are R3DF_WIDE (r3df_int.h): the factor divided per pixel as NooDS
                                     * does (q = x - x1, den = width, c / dden = the edge W values; generic kernel only) */
 #define R3DF_KF_OPAQUETEX 0x100000 /* decoded texture has no alpha-0 entries in its LUT (skips per-pixel alpha test) */
 #define R3DF_KF_NOEND   0x200000 /* caller discards stepped end-state k->q/r/den/c/m/D after kernel return */
@@ -241,6 +258,7 @@ int r3df_test_kernel(int which, int useAsm, r3df_kspan *k);
 int r3df_test_walk(const r3d_ctx *c, int count, int first);
 int r3df_test_walk2(const r3d_ctx *c, int count, int first, int mode, const uint32_t *kf, long *made);
 int r3df_test_walk3(const r3d_ctx *c, int count, int first, int mode, const uint32_t *kf, long *made);
+int r3df_test_walk3_white(const r3d_ctx *c, int count, const uint8_t *tex8, const uint16_t *tex16, const uint32_t *lut, long *made);
 /* perf/small-poly: the small-polygon path against the band walker on c's polygon-bands of at most maxLines lines, the
  * kernel calls recorded (made[0] calls, made[1] lines); returns the bands that differ (-1 in the calculator build) */
 int r3df_test_small(const r3d_ctx *c, int count, int first, int maxLines, const uint32_t *kf, long *made);

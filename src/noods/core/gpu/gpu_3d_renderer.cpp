@@ -467,7 +467,7 @@ void Gpu3DRenderer::drawFast(int line) {
             bool same = batchMapGen == core->memory.mapGen;
             if (!same && !(batchUses & R3DF_USES_UNCACHED) && !(disp3DCnt & BIT(14))) {
                 syncR3d();
-                same = r3df_same_textures(&r3d);
+                same = r3dx_same_textures(&r3d);
             }
             if (same) {
                 batchMapGen = core->memory.mapGen;
@@ -481,7 +481,7 @@ void Gpu3DRenderer::drawFast(int line) {
         batchMapGen = core->memory.mapGen;
         batchGeomGen = core->gpu3D.geomListGen;
         batchCfg = cfg;
-        batchUses = r3df_frame(&r3d, core->gpu3D.polygonCountOut, line);
+        batchUses = r3dx_frame(&r3d, core->gpu3D.polygonCountOut, line);
         fastValid = (line == 0);
         bumpFrameGen();
     }
@@ -492,7 +492,7 @@ void Gpu3DRenderer::drawFast(int line) {
         if (redo) {
             r3df_st.rerenders++;
             syncR3d();
-            batchUses = r3df_frame(&r3d, core->gpu3D.polygonCountOut, line - 1);
+            batchUses = r3dx_frame(&r3d, core->gpu3D.polygonCountOut, line - 1);
             fastValid = false; // mid-frame register split: next frame cannot reuse as a uniform line-0 frame
             bumpFrameGen();
         }

@@ -71,8 +71,8 @@ void suite_run(void)
     unsigned long l3b = sym("nds_l3_begin"), l3d = sym("nds_l3_data"), l3p = sym("nds_l3_pf"), l3e = sym("nds_l3_end");
     CHECK(!l3b == !l3d && !l3b == !l3p && !l3b == !l3e);
     if (l3b) {
-        static const char *const in[] = { "g2d_strip", "r3d_recip_table", "_ZN5Gpu3D11paramCountsE", "_ZL6logTab", "k2list",
-            "modLut", "rcp32", "geom_arm_data", "nds_jit_memreg", "_ZN8ExactDiv10recipTableE", "r3df_st", "_ZN3Spu8deferMixEj" };
+        static const char *const in[] = { "g2d_strip", "r3d_recip_table", "_ZN5Gpu3D11paramCountsE", "_ZL6logTab", "r3df_k2list",
+            "r3df_ml", "r3df_lnR", "rcp32", "geom_arm_data", "nds_jit_memreg", "_ZN8ExactDiv10recipTableE", "r3df_st", "_ZN3Spu8deferMixEj" };
         CHECK(l3b >= he && l3b - he < 0x40 && l3d == ((he + 0xFFF) & ~0xFFFul) && l3e < 0x80000);
         for (unsigned k = 0; k < sizeof in / sizeof in[0]; k++) {
             unsigned long a = sym(in[k]);

@@ -29,7 +29,7 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
     r3df_kernel_fn kernP = P->kernP;
     r3df_kernel_fn kernL = P->kern;
     /* If r3df_kspan_poly pre-modulated the 8-bit LUT for a flat textured opaque polygon, promote KB_MOD -> KB_WHITE. */
-    if (ks && ks->color == 0xFFFFFFu && P->color != 0xFFFFFFu && P->cls == R3DF_CLS_TEX_FLAT &&
+    if (ks && ks->color == 0xFFFFFFu && P->color != 0xFFFFFFu && P->cls == R3DF_CLS_TEX_FLAT && kernP != r3df_k_generic &&
         !(P->kflags & (R3DF_KF_WHITE | R3DF_KF_EQUAL | R3DF_KF_UNCACHED | R3DF_KF_DECAL | R3DF_KF_TOON | R3DF_KF_HIGHL))) {
         const int fl = (P->kflags & R3DF_KF_FLIP) != 0;
         kflagsP |= R3DF_KF_WHITE;
@@ -42,7 +42,7 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
     /* the single-pass kernels' polygons, drawn by the kernels (ARM) or, in the tests, recorded */
 #if BP_TEST || defined(__arm__)
 #if BP_TEST
-    const int dOK = walkCap;
+    const int dOK = walkCap && !capNoDirect;
 #else
     const int dOK = r3df_use_asm;
 #endif
@@ -140,10 +140,10 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                      * interior range */
                     const uint32_t we0 = (uint32_t)sv[0].w[i], we1 = (uint32_t)sv[1].w[i];
                     const uint32_t W = x4 + 1 - x1, mx = we0 > we1 ? we0 : we1;
-                    /* the incremental factor needs max W * width < 2^23 (m * den in 31 bits); wider spans divide per
+                    /* the incremental factor needs max W * width in its bounds (R3DF_WIDE); wider spans divide per
                      * pixel (r3df_draw_span) */
                     const int32_t w0s = (int32_t)we0, w1s = (int32_t)we1;
-                    const int wide = (uint64_t)mx * W >= (1u << 23);
+                    const int wide = R3DF_WIDE(mx, W);
                     int va = (int)x1, vb = x4 + 1 < 256 ? (int)x4 + 1 : 256;
                     const int xend = vb;
                     if (!edgeMark && !allTrans) { if ((int)x1e > va) va = (int)x1e; if ((int)x4e < vb) vb = (int)x4e; }
@@ -153,8 +153,9 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                         if (vb <= va) { WK(6, 0); continue; }
                         R3DF_CNT(r3df_st.classPx[P->cls] += (uint32_t)(vb - va));
                         R3DF_CNT(cntDrawn |= 1u << (l % BAND));
-                        if (va < lnR[l].lo) lnR[l].lo = (uint16_t)va;
-                        if (vb > lnR[l].hi) lnR[l].hi = (uint16_t)vb;
+                        ks->over = R3DF_OVER(l, va, vb);
+                        if (va < lnR[l].lo) lnR[l].lo = (uint8_t)va;
+                        if (vb - 1 > lnR[l].hi1) lnR[l].hi1 = (uint8_t)(vb - 1);
                         const int32_t k0 = va - (int)x1;
                         const uint32_t kn = (uint32_t)(vb - va);
                         uint32_t kattr, kattrI;
@@ -201,7 +202,7 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                                 const int32_t s0 = sv[0].s[i], s1 = sv[1].s[i];
                                 k->S = s0 << 12; k->dS = (s1 - s0) << 4; k->T = sv[0].t[i] << 12;
                                 k->e0 = e0; k->e1 = e1; k->n = kn;
-                                k->dp = ringB[slot].dep + va; k->co = coLine[l];
+                                k->dp = RINGL(slot).dep + va; k->co = coLine[l];
                                 k->D = D;
                                 k->q = q; k->r = r; k->den = den;
                                 k->flags = kflagsP | R3DF_KF_NOEND;
@@ -227,7 +228,7 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                             if (k0) {
                                 uint32_t a = (uint32_t)w0s * (uint32_t)k0;
                                 den = (int32_t)((uint32_t)w1s * (uint32_t)(W - (uint32_t)k0) + a);
-                                q = (int32_t)r3df_udiv(a << 8, (uint32_t)den); r = (int32_t)(a << 8) - q * den;
+                                q = (int32_t)r3df_udiv(a << 8, (uint32_t)den); r = (int32_t)((a << 8) - (uint32_t)q * (uint32_t)den);
                             }
                             cc = (w0s << 8) - q * dden;
                         }
@@ -242,7 +243,7 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                             k->B = sv[0].b[i] << 12; k->dB = (sv[1].b[i] - sv[0].b[i]) << 4;
                         }
                         k->e0 = e0; k->e1 = e1; k->n = kn;
-                        k->dp = ringB[slot].dep + va; k->st = stR[slot] + va; k->co = coLine[l];
+                        k->dp = RINGL(slot).dep + va; k->st = stR[slot] + va; k->co = coLine[l];
                         k->D = D; k->dD = dD;
                         k->q = q; k->r = r; k->den = den; k->dden = dden; k->m = m;
                         k->c = cc;
@@ -260,8 +261,9 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                         WK(3, vb - va);
                         R3DF_CNT(r3df_st.classPx[P->cls] += (uint32_t)(vb - va));
                         R3DF_CNT(cntDrawn |= 1u << (l % BAND));
-                        if (va < lnR[l].lo) lnR[l].lo = (uint16_t)va;
-                        if (vb > lnR[l].hi) lnR[l].hi = (uint16_t)vb;
+                        ks->over = R3DF_OVER(l, va, vb);
+                        if (va < lnR[l].lo) lnR[l].lo = (uint8_t)va;
+                        if (vb - 1 > lnR[l].hi1) lnR[l].hi1 = (uint8_t)(vb - 1);
                         const int32_t k0 = va - (int)x1;
                         const uint32_t kn = (uint32_t)(vb - va);
                         uint32_t kattr, kattrI;
@@ -303,7 +305,7 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                         }
                         else { k->R = k->G = k->B = 0; k->dR = k->dG = k->dB = 0; }
                         k->e0 = e0; k->e1 = e1; k->n = kn;
-                        k->dp = ringB[RSLOT(l)].dep + va; k->st = stR[RSLOT(l)] + va; k->co = coLine[l];
+                        k->dp = RINGL(l).dep + va; k->st = stR[RSLOT(l)] + va; k->co = coLine[l];
                         k->flags = (kflagsP & ~R3DF_KF_PERSP) | R3DF_KF_NOEND;
                         k->onlyTrans = 0; k->attrI = kattrI; k->attr = kattr;
                         OCC_CALL(kernL(k), P, k, l, !k->dD);

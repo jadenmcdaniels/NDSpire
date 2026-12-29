@@ -59,7 +59,7 @@ flowchart TD
     W1C["W1.3: Direct SRAM-to-screen 3D emit (done, EXP-0113)"]
     W1D["W1.4: View-cache fast polygon digest & cheaper store (1.0-2.0 ms walks)"]
     W2A["W2.1: Level-3 SRAM 13 unused pages for hot data (built, EXP-0116; passed on a CX II, -0.9 ms there)"]
-    W2B["W2.2: Remaining SDK routines (done, EXP-0117, -0.6 ms) + W2.3: 3D inner-loop polish (0.2-0.5 ms)"]
+    W2B["W2.2: Remaining SDK routines (done, EXP-0117, -0.6 ms) + W2.3: 3D inner loops (done, EXP-0118, -0.7 ms; MKDS -16.9, NSMB map -18)"]
     W3A["W3.1: Shifted-frame incremental 3D - Idea 7b (2.5-5.0+ ms heavy scrolling)"]
     W3B["W3.2: Guest MMU fastmem (0.6-0.7 ms Plat; 1.3 ms NSMB; 1.9 ms MKDS)"]
 
@@ -246,13 +246,19 @@ flowchart TD
 - **What limits it is the instruction cache:** larger templates with fewer instructions were slower. `NNS_G3dGeBufferOP_N3`, and the handler and
   DMA set-up as other games have them, were built and taken out for that reason.
 
-#### W2.3 — 3D Rasterizer Inner-Loop Polish
-- **Follow-up to:** [EXP-0110](experiments/EXP-0110-palette-trans-and-flip-arm.md), [EXP-0094](experiments/EXP-0094-tile-depth-groups.md),
-  [EXP-0095](experiments/EXP-0095-indexed-texture-rows.md).
-- **Targets:** Peel left/right edge checks out of `.Llvl` / `.Lpsp` in `src/video/r3d/r3df_palette_arm.S`, route constant-S
-  `TILE_PAIRS` rows (`r7 == 0`) into `.Luniform`, profile `r3df_scan_sides` (`0.70 ms` avg / `1.68 ms` heavy), and check
-  whether `EXP-0094`/`0095` (`-0.12 ms` each) fit cleanly now that `.palext` solves link-shift regressions.
-- **Estimated upside:** **`0.2–0.5 ms/frame`**.
+#### W2.3 — 3D Rasterizer Inner-Loop Polish (Done: [EXP-0118](experiments/EXP-0118-rasterizer-inner-loops.md))
+- **Estimated `0.2–0.5 ms/frame` on Platinum, measured `-0.71 / -0.68 ms`** (`-0.61 / -0.62` with `turn=1`). The larger gain is in the games that do not take the packed
+  path: the general one, which Platinum never runs, was 45–80% of the frame in most of their 3D scenes.
+- **Measured, model, layouts 0 / 1:** `platinum` `-0.71 / -0.68`, `plat-walk-long` `-0.30 / -0.28`, `plat-door` `-0.31 / -0.30`, `mkds` `-16.87 / -16.84`, `nsmb` `-2.27 / -2.30`, `nsmb-map`
+  `-18.16 / -18.07`, `nsmb-intro` `-20.03 / -20.01`, `zeldaph` `-26.13 / -25.85`, `sm64ds` `-50.25 / -52.87`, `jamclown` `-55.51 / -54.50`, `delve` `-12.16 / -12.35`, `minecraftds` `-7.05 / -6.90`; 16 of 28 scenes
+  faster past their band at both layouts, none slower past its band; pictures, sound and save states exact. Not run on a calculator yet.
+- **Packed path (Platinum):** `.Llvl` / `.Lpsp` in two passes with the edge pixels as runs of their own, [EXP-0094](experiments/EXP-0094-tile-depth-groups.md)'s groups of four, `r3df_scan_sides` and the
+  depth profiles in assembler, a material run cache in `r3df_scan_frame`, and the pack and the write to the screen in one pass at both `turn=0` and `turn=1`.
+- **The rest of [EXP-0095](experiments/EXP-0095-indexed-texture-rows.md) has no headroom left:** repeated rows, built again, save `0.02–0.03 ms`.
+- **General path:** the W-buffered line loop and its set-up, the same for Z-buffered polygons (with direct white-span loop entry), NSMB's flat-on small polygons, the frame set-up, kernels for span classes that ran in generic C (linear
+  spans, polygons and textures without a palette), lines drawn straight into the output, and a texture cache that emptied itself every frame (`sm64ds`, `-42.5 ms` alone).
+- **Left:** a depth bound per line for hidden spans (about `0.4 ms` on `nsmb-map`). Sparse Z-buffered lazy row clearing was measured and dropped (regressed `nsmb-intro` by `+0.90 ms`).
+- **For the next change here:** retrain only the modules it touches (`pgo.py --export MODULE…`) and run `tools/speed/moved.py` on both programs: a full retrain moved two thirds of the other functions.
 
 ---
 
@@ -321,12 +327,12 @@ flowchart TD
 1. **W2.1, what is left** — the pages passed on one CX II and Platinum is `0.93 ms` faster there
    ([EXP-0116](experiments/EXP-0116-sram-level3-hot-data.md)). Open: the program itself at level 3 in a long session, the cable pulled by
    hand, NSMB and MKDS on the calculator, and then whether `SRAM_L3=1fff` becomes the default.
-2. **W2.3** — 3D rasterizer inner-loop polish (`0.2–0.5 ms`).
-3. **Wave 0** *(parallel, anytime on CX II)* — 3–5 min continuous Platinum hardware run to check steady-state ROM read ms and
+2. **Wave 0** *(parallel, anytime on CX II)* — 3–5 min continuous Platinum hardware run to check steady-state ROM read ms and
    real 396 MHz frame times.
 
 Done: **W1.2** ([EXP-0114](experiments/EXP-0114-geometry-kernels.md)), then the **clean PGO retrain and SRAM re-rank**
-([EXP-0115](experiments/EXP-0115-pgo-retrain-sram-rerank.md)), and **W2.2** ([EXP-0117](experiments/EXP-0117-native-sdk-routines.md)).
+([EXP-0115](experiments/EXP-0115-pgo-retrain-sram-rerank.md)), **W2.2** ([EXP-0117](experiments/EXP-0117-native-sdk-routines.md)), and **W2.3**
+([EXP-0118](experiments/EXP-0118-rasterizer-inner-loops.md)).
 
 ---
 
@@ -343,7 +349,7 @@ Done: **W1.2** ([EXP-0114](experiments/EXP-0114-geometry-kernels.md)), then the 
 | [EXP-0074](experiments/EXP-0074-geom-lazy-lighting-early-culling.md) | geom | Lazy lighting `~0.23 ms` Platinum / **`0.96 ms` MKDS** | `1.5 ms` bar | W1.2 |
 | [EXP-0086](experiments/EXP-0086-band-pipe.md) | r3d/g2d | Direct SRAM→screen emit: **shipped** in `EXP-0113` (`-0.62..-0.67 ms` Platinum at `turn=0`, `-0.18..-0.25` at `turn=1`) | Old full-band pipe failed; reframed | Done |
 | [EXP-0088](experiments/EXP-0088-core-stack-in-sram.md) | sram | Core stack's top page in SRAM: **already shipped** since NDSpire 1.0 (`core_stack.h`) | Listed in error; already in `main` | Done |
-| [EXP-0094](experiments/EXP-0094-tile-depth-groups.md) / [0095](experiments/EXP-0095-indexed-texture-rows.md) | r3d | Tile depth groups / indexed texture rows (`~0.12 ms` each) | Link-shift guard before `.palext` | W2.3 |
+| [EXP-0094](experiments/EXP-0094-tile-depth-groups.md) / [0095](experiments/EXP-0095-indexed-texture-rows.md) | r3d | Tile depth groups: **shipped** in `EXP-0118` (`-0.12 ms` Platinum). Indexed texture rows: built again and dropped (`-0.02..-0.03 ms`; its uniform rows were already in) | Link-shift guard before `.palext` | Done |
 | [EXP-0102](experiments/EXP-0102-sdk-routines-first-count.md) | jit | Unbuilt SDK routines: **shipped** in `EXP-0117` (`-0.61 ms` Platinum, `-1.34` MKDS, `-0.17` NSMB) | `2.0 ms` bar | Done |
 | [EXP-0103](experiments/EXP-0103-guest-mmu-count.md) | jit | Guest MMU `0.59–0.74 ms` Plat, **`1.30` NSMB, `1.87` MKDS** | `1.5 ms` bar + freeze risk | W3.2 |
 | [EXP-0105](experiments/EXP-0105-view-store-cost.md) / [0106](experiments/EXP-0106-view-picture-match.md) | r3d | **`-1.44 ms`** walk polygon match + `~30–34%` cheaper encode | `2.0 ms` bar + 5 ms raw rebuild | W1.4 |

@@ -22,7 +22,7 @@
 #include <cstdint>
 #include "../defines.h"
 #include "../../../video/geom/geom_g3probe.h"
-
+#include "../../../video/r3d/r3dx_vram.h"
 class Core;
 #ifdef NDS_CPU_BLOCK
 // nds4nspire M3a block interpreter hooks (src/core/cpu/interp_glue.cpp): a store into a host page that holds decoded
@@ -161,7 +161,7 @@ public:
     template <typename T> void write(bool arm7, uint32_t address, T value, bool tcm = true);
 
     uint32_t readDmaFill(int channel) { return dmaFill[channel]; }
-    uint8_t readVramCnt(int block) { return vramCnt[block]; }
+    uint8_t readVramCnt(int block) { return vramCnt[block]; } const uint8_t *vramBanks() const { return vramA; }
     uint8_t readVramStat() { return vramStat; }
     uint8_t readWramCnt() { return wramCnt; }
     uint8_t readHaltCnt() { return haltCnt; }

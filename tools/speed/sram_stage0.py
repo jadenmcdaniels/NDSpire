@@ -16,11 +16,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 QEMU = os.environ.get('QEMU', os.path.expanduser('~/nspire/build/tools/qemu-plugins/qemu-10.2.1/build/qemu-arm'))
 P = 4096
 # name: (pages as (object, first byte, bytes), harness arguments)
-JOBS = ('ringB', 0x7B40)     # r3df_raster.c: scan_mem overlays ringB, its jobs[512] start here
+JOBS = ('r3df_ringmem', 0x7B40)     # r3df_raster.c: scan_mem overlays r3df_ringmem, its jobs[512] start here
 VARIANTS = {
     'as-is': ([], []),
     'jobs6': ([JOBS + (6 * P,)], []),
-    'jobs13': ([('ringB', 0, 13 * P)], []),
+    'jobs13': ([('r3df_ringmem', 0, 13 * P)], []),
     'g2d': ([('g2d_strip', 0, 0x880), ('g2d_fstate', 0x7400, 0xA00), ('g2d_fstate', 0xA400, 0x800)], []),
     'stack-off': ([], ['sramdata=0x1c6']),
     'gpu3d-off': ([], ['sramdata=0x5c4']),   # the 3D engine's page, alone in its megabyte: what it gives after its walks

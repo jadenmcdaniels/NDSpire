@@ -132,14 +132,16 @@
     *(.text._ZNK9GeomDiv323divEx)
     *(.text.jit_exit_at)
     *(.text.geom_matmul33_in_arm)
-    *(.text.r3df_w3_cross_span)
+    nds_ras1 = .;
+    *(.text.r3df_w3_cross_span .text.r3df_w3_cross_span.*)
+    . = MAX(., nds_ras1 + 0x48);
     *(.text.jit_c_hle_la)
     *(.text._Z17blk_on_code_writeP4CorePhij)
     *(.text._ZN5Gpu3D10rgb5ToRgb6Et)
     *(.text._ZN5Gpu3D10skipMatrixEjjj)
     *(.text._ZN6Timers8overflowEi)
     *(.text._ZN6Timers11writeTmCntHEitt)
-    *(.text.r3df_k_mod_8l)
+    *(.text.r3df_k_mod_8l .text.r3df_k_mod_8l.*)
   /* Warm groups (December 5): code that is not in the fast stretch but runs every line or polygon, kept together in a
      fixed order so that unrelated code no longer moves it around the 16 KB instruction cache (FINDINGS "Placement of
      warm code"). Normal memory; not part of the remapped pages. Indented by four spaces on purpose:
@@ -149,38 +151,38 @@
      group at its end. */
     . = ALIGN(0x1000);
   /* Raster walker, frame setup and span kernels. Keep the W side helpers with the stepping loop. */
-    *(.text.r3df_band_poly)
-    *(.text.r3df_factor_run)
-    *(.text.r3df_lin_run)
-    *(.text.r3df_side_values)
-    *(.text.r3df_walk_line)
-    *(.text.r3df_draw_span)
+    *(.text.r3df_band_poly .text.r3df_band_poly.*)
+    *(.text.r3df_factor_run .text.r3df_factor_run.*)
+    *(.text.r3df_lin_run .text.r3df_lin_run.*)
+    *(.text.r3df_side_values .text.r3df_side_values.*)
+    *(.text.r3df_walk_line .text.r3df_walk_line.*)
+    *(.text.r3df_draw_span .text.r3df_draw_span.*)
     *(.text.r3df_w2_lines_arm)
-    *(.text.r3df_w2_side_vals.isra.0)
-    *(.text.r3df_w2_side_x)
-    *(.text.r3df_pal_blend)
+    *(.text.r3df_w2_side_vals .text.r3df_w2_side_vals.*)
+    *(.text.r3df_w2_side_x .text.r3df_w2_side_x.*)
+    *(.text.r3df_pal_blend .text.r3df_pal_blend.*)
     *(.text.r3df_w2_band_arm)
-    *(.text.r3df_k_gour_8l)
-    *(.text.r3df_k_white_8p)
-    *(.text.r3df_k_white_8w_f)
-    *(.text.r3df_k_gour_8w_f)
-    *(.text.r3df_k_white_8l)
-    *(.text.r3df_k_white_16w)
-    *(.text.r3df_k_gour_8w)
-    *(.text.r3df_k_white_8w)
-    *(.text.r3df_k_trans_8p)
+    *(.text.r3df_k_gour_8l .text.r3df_k_gour_8l.*)
+    *(.text.r3df_k_white_8p .text.r3df_k_white_8p.*)
+    *(.text.r3df_k_white_8w_f .text.r3df_k_white_8w_f.*)
+    *(.text.r3df_k_gour_8w_f .text.r3df_k_gour_8w_f.*)
+    *(.text.r3df_k_white_8l .text.r3df_k_white_8l.*)
+    *(.text.r3df_k_white_16w .text.r3df_k_white_16w.*)
+    *(.text.r3df_k_gour_8w .text.r3df_k_gour_8w.*)
+    *(.text.r3df_k_white_8w .text.r3df_k_white_8w.*)
+    *(.text.r3df_k_trans_8p .text.r3df_k_trans_8p.*)
     *(.text.r3df_p1_z_arm)
     /* EXP-0115: a fixed offset in the 4 KB page (one way of the instruction cache), whatever the code before it weighs */
     . = ALIGN(0x1000) - 0x1000 + 0xaf0 >= . ? ALIGN(0x1000) - 0x1000 + 0xaf0 : ALIGN(0x1000) + 0xaf0;
-    *(.text.r3df_frame)
-    *(.text.r3df_w3_side_vals_w)
+    *(.text.r3df_frame .text.r3df_frame.*)
+    *(.text.r3df_w3_side_vals_w .text.r3df_w3_side_vals_w.*)
     *(.text.r3df_w3_lines_arm)
-    *(.text.r3df_w3_side_step_c)
+    *(.text.r3df_w3_side_step_c .text.r3df_w3_side_step_c.*)
     *(.text.r3df_trans8_eqw_flatzt_arm)
     *(.text.r3df_spw_white8_arm)
     *(.text.r3df_spw_white16_arm)
-    *(.text.r3df_k_gour_16w)
-    *(.text.r3df_k_white_16w_f)
+    *(.text.r3df_k_gour_16w .text.r3df_k_gour_16w.*)
+    *(.text.r3df_k_white_16w_f .text.r3df_k_white_16w_f.*)
     . = ALIGN(0x1000);
   /* 2d */
     *(.text.g2d_draw_line)
@@ -244,58 +246,70 @@
      heaviest calls, densest first). The first group was reordered for cache conflicts between the W walker,
      span setup and indexed band loop. The rest of plain .text follows in the link's own
      order. text_order.py writes this group anew after a re-rank (TESTING "Code layout"). */
+    nds_ras2 = .;
     *(.text.r3df_p2b_gour_arm)
     *(.text.r3df_mask_w0_arm)
-    *(.text.r3df_tex_reset_happened)
+    *(.text.r3df_tex_reset_happened .text.r3df_tex_reset_happened.*)
     *(.text.r3df_p2b_white_arm)
     *(.text.r3df_p1_w0_arm)
-    *(.text.r3df_p1_w4_arm)
     *(.text.r3df_p2a_o16_arm)
+    *(.text.r3df_p2a_o8f_arm)
+    . = MAX(., nds_ras2 + 0x500);
     *(.text.g2d_row565_arm)
-    *(.text.r3df_scan_slow)
+    nds_ras3 = .;
+    *(.text.r3df_scan_slow .text.r3df_scan_slow.*)
     *(.text.r3df_fill_words_arm)
     *(.text.r3df_scan_band_arm)
     *(.text.r3df_p1_w8_arm)
-    *(.text.r3df_p2a_o8f_arm)
-    *(.text.r3df_copy_cov_arm)
+    *(.text.r3df_p1_w4_arm)
+    . = MAX(., nds_ras3 + 0x11a4);
     *(.text._ZN5Gpu3D11texCoordCmdEj)
-    *(.text.r3df_scan_finish)
+    nds_ras4 = .;
+    *(.text.r3df_scan_finish .text.r3df_scan_finish.*)
     *(.text.r3df_p2b_mod_arm)
-    *(.text.r3df_scan_insert.constprop.0)
+    *(.text.r3df_scan_insert .text.r3df_scan_insert.*)
+    . = MAX(., nds_ras4 + 0x4b0);
     *(.text.jit_block_at)
     *(.text.r3df_w3_band_arm)
-    *(.text.r3df_w2_step_init)
-    *(.text.r3df_w3_side_make_w)
+    *(.text.r3df_w2_step_init .text.r3df_w2_step_init.*)
+    *(.text.r3df_w3_side_make_w .text.r3df_w3_side_make_w.*)
+    *(.text.r3df_copy_cov_arm)
     . = ALIGN(0x1000) - 0x1000 + 0x5ac >= . ? ALIGN(0x1000) - 0x1000 + 0x5ac : ALIGN(0x1000) + 0x5ac;
     *(.text._ZN5Gpu3D14lightVectorCmdEj)
-    *(.text.r3df_scan_opaque)
-    *(.text.r3df_udiv)
+    nds_ras5 = .;
+    *(.text.r3df_scan_opaque .text.r3df_scan_opaque.*)
+    *(.text.r3df_udiv .text.r3df_udiv.*)
     *(.text.r3df_p2a_t8f_arm)
-    *(.text.r3df_build_mod_lut)
-    *(.text.r3df_scan_edge)
-    *(.text.r3df_scan_level)
-    *(.text.r3df_frame_setup)
     *(.text.r3df_p2a_o8_arm)
+    *(.text.r3df_copy_band .text.r3df_copy_band.*)
+    *(.text.r3df_scan_edge .text.r3df_scan_edge.*)
+    *(.text.r3df_scan_level .text.r3df_scan_level.*)
+    *(.text.r3df_frame_setup .text.r3df_frame_setup.*)
     *(.text.r3df_palette_band_arm)
-    *(.text.r3df_classify.isra.0)
-    *(.text.r3df_source_hash)
-    *(.text.r3df_scan_profile.constprop.0)
+    *(.text.r3df_classify .text.r3df_classify.*)
+    *(.text.r3df_source_hash .text.r3df_source_hash.*)
+    *(.text.r3df_prep_band .text.r3df_prep_band.*)
+    . = MAX(., nds_ras5 + 0x2ecc);
     *(.text.memcmp)
     *(.text._ZN6Memory12onVideoWriteEbj)
+    nds_ras6 = .;
     *(.text.r3df_p2b_trans_arm)
     *(.text.r3df_p2a_o16f_arm)
-    *(.text.r3df_scan_sides)
-    *(.text.r3df_tex_frame_begin)
-    *(.text.r3df_scan_quad)
+    *(.text.r3df_scan_sides .text.r3df_scan_sides.*)
+    *(.text.r3df_tex_frame_begin .text.r3df_tex_frame_begin.*)
+    *(.text.r3df_scan_quad .text.r3df_scan_quad.*)
     *(.text.r3df_scan_reduce_arm)
+    . = MAX(., nds_ras6 + 0x1210);
     /* Keep r3df_side_make clear of r3df_sp_ilin/r3df_sp_vals/r3df_small_poly I-cache sets. */
     *(.text._ZN5Gpu3D11replayQuadsEPNS_7DlChunkEPKhPKj)
     . = ALIGN(0x1000) - 0x1000 + 0x400 >= . ? ALIGN(0x1000) - 0x1000 + 0x400 : ALIGN(0x1000) + 0x400;
-    *(.text.r3df_side_make)
+    nds_ras7 = .;
+    *(.text.r3df_side_make .text.r3df_side_make.*)
+    . = MAX(., nds_ras7 + 0x350);
     *(.text._ZNK6SndDrv4dbsqEj.isra.0)
     *(.text._ZL17intersectionPlanePK6VertexS1_iii)
     *(.text._ZN3Spu9chanBatchEijPi)
-    *(.text.r3df_hash_tex_range)
+    *(.text.r3df_hash_tex_range .text.r3df_hash_tex_range.*)
     /* Keep the display-list replay chain on a 1 KB boundary. */
     . = ALIGN(0x400);
     *(.text._ZN5Gpu3D11replayDlRefEjiPKhS1_PKj)
@@ -303,18 +317,24 @@
     *(.text._ZN5Gpu3D14dlApplySummaryERKNS_6DlExitEj)
     *(.text._ZNK5Gpu3D17dlNextBreaksStripEPKhS1_PKj)
     *(.text._ZN5Gpu3D10finishListEv)
-    *(.text.r3df_scan_frame)
+    nds_ras8 = .;
+    *(.text.r3df_scan_frame .text.r3df_scan_frame.*)
     *(.text.r3df_scan_shapes.constprop.0)
+    . = MAX(., nds_ras8 + 0x1124);
     *(.text.g2d_f_d3_is_full)
-    *(.text.r3df_k_mask_pw_c)
+    *(.text.r3df_k_mask_pw_c .text.r3df_k_mask_pw_c.*)
     /* Start the next group on a cache way boundary even when replay changes size. */
     . = ALIGN(0x1000);
+    nds_ras9 = .;
     *(.text.r3df_mask_w4_arm)
+    . = MAX(., nds_ras9 + 0xe4);
     *(.text.interp_an_fetch)
     *(.text.geom_skim_stream)
     *(.text._ZN5Gpu3D9skimEnterEv.part.0)
-    *(.text.r3df_finish_line)
-    *(.text.r3df_out_drawn.isra.0)
+    nds_ras10 = .;
+    *(.text.r3df_finish_line .text.r3df_finish_line.*)
+    *(.text.r3df_w2_mask .text.r3df_w2_mask.*)
+    . = MAX(., nds_ras10 + 0x2f8);
     *(.text._ZN3Gpu14batchIdleLinesEjjRj)
     *(.text._ZN10EventQueue6removeE9SchedTask.isra.0)
     *(.text._ZN6Memory13writeFallbackIjEEvbjT_)
@@ -322,10 +342,14 @@
     *(.text._Z16blk_on_vram_slotP4Coreijj)
     *(.text.interp_tlb_clear)
     *(.text._ZN11Interpreter11getOpcode16Ev)
-    *(.text.r3df_prep_band)
-    *(.text.r3df_scan_general)
+    nds_ras11 = .;
+    *(.text.r3df_out_drawn .text.r3df_out_drawn.*)
+    *(.text.r3df_scan_general .text.r3df_scan_general.*)
+    . = MAX(., nds_ras11 + 0x13ac);
     *(.text._localeconv_r)
-    *(.text.r3df_tex_get)
+    nds_ras12 = .;
+    *(.text.r3df_tex_get .text.r3df_tex_get.*)
+    . = MAX(., nds_ras12 + 0x1814);
     *(.text.codes)
     *(.text._ZN10EventQueue12insertSortedERK10SchedEvent)
     *(.text.__sfvwrite_r)
@@ -340,7 +364,9 @@
     *(.text.g2d_f_fill8)
     *(.text.g2d_f_obj_win_spr.constprop.0)
     *_aeabi_ldivmod.o(.text)
-    *(.text.r3df_walk_init.isra.0)
+    nds_ras13 = .;
+    *(.text.r3df_walk_init .text.r3df_walk_init.*)
+    . = MAX(., nds_ras13 + 0x418);
     *(.text.geom_skim_loop)
     *(.text.jit_memo_slice)
     *(.text.interp_run9)
@@ -356,13 +382,18 @@
     . = ALIGN(0x1000) - 0x1000 + 0xc1c >= . ? ALIGN(0x1000) - 0x1000 + 0xc1c : ALIGN(0x1000) + 0xc1c;
     *(.text.jit_g_read)
     *(.text._ZN12CartridgeNds13readRomDataInEb)
-    *(.text.r3df_k_generic)
+    nds_ras14 = .;
+    *(.text.r3df_k_trans_8l_f .text.r3df_k_trans_8l_f.*)   /* (r3df_k_generic was here: no scene spends time in it any more) */
+    *(.text.r3df_k_gour_16l_f .text.r3df_k_gour_16l_f.*)
+    . = MAX(., nds_ras14 + 0xdd4);
     *(.text.r3d_udiv_var)
     *(.text.g2d_f_emit_strip)
     *(.text.g2d_f_emit_single)
     *(.text.interp_find_slow)
     *(.text.interp_decode_raw)
-    *(.text.r3df_k_mod_16w)
+    nds_ras15 = .;
+    *(.text.r3df_k_mod_16w .text.r3df_k_mod_16w.*)
+    . = MAX(., nds_ras15 + 0x554);
     *(.text.jit_c_block)
     *(.text.jit_g_write)
     *(.text._ZN13Gpu3DRenderer14writeToonTableEitt)
@@ -377,12 +408,14 @@
     *(.text.dp)
     *(.text.jit_ioblk)
     *(.text.rotate_block)
+    nds_ras16 = .;
     *(.text.r3df_p2_white8_arm)
+    . = MAX(., nds_ras16 + 0x10c);
     *(.text.an_scan)
     *(.text.an_decode_thumb)
     *(.text.thumb_class)
     *(.text.thumb_to_arm)
-    *(.text.r3df_w2_mask)
+    . = . + 0x168;   /* EXP-0118: a function of the rasteriser was here: what follows keeps its place */
     *(.text.jit_heat_end)
     *(.text.jit_kill_copy)
     *(.text.emit_addi.constprop.0)
@@ -457,7 +490,9 @@
     *(.text.jit_sys_mem.constprop.0)
     *(.text.jit_leave_slow)
     *_divsi3.o(.text)
+    nds_ras17 = .;
     *(.text.r3df_p2a_t8_arm)
+    . = MAX(., nds_ras17 + 0x0);
     *(.text._ZN6Memory7ioRead9IjEET_j)
     *(.text._ZN5Gpu3D12writeMtxPushEjj)
     *(.text._ZN3Spu8deferRunEj.part.0)
@@ -468,15 +503,22 @@
     *(.text.emit_bx)
     *(.text.emit_indirect)
     *(.text._ZN5Gpu3D13writeMtxScaleEjj)
-    *(.text.r3df_w3_line_c)
+    nds_ras18 = .;
+    *(.text.r3df_scan_profile .text.r3df_scan_profile.*)
+    *(.text.r3df_finish_direct .text.r3df_finish_direct.*)
+    . = MAX(., nds_ras18 + 0xb34);
     *(.text.g2d_f_ext565)
     *(.text._ZN5Gpu3D15runCommandsSkipEv)
     *(.text.cond_close.part.0)
-    *(.text.r3df_k_mod_8w_f)
+    nds_ras19 = .;
+    *(.text.r3df_k_mod_8w_f .text.r3df_k_mod_8w_f.*)
+    . = MAX(., nds_ras19 + 0x594);
     *(.text.interp_spsr)
     *(.text._ZN12CartridgeNds14writeAuxSpiCntEbtt)
     *(.text.timing_frame_mark)
-    *(.text.r3df_k_gour_8l_f)
+    nds_ras20 = .;
+    *(.text.r3df_k_gour_8l_f .text.r3df_k_gour_8l_f.*)
+    . = MAX(., nds_ras20 + 0x4fc);
     *(.text._write)
     . = ALIGN(0x1000) - 0x1000 + 0x338 >= . ? ALIGN(0x1000) - 0x1000 + 0x338 : ALIGN(0x1000) + 0x338;
     *(.text._ZN3Gpu15scanline256FullEv)
@@ -565,14 +607,18 @@
     *(.text._Znaj)
     *(.text._Znwj)
     *(.text.rom_cache_read)
-    *(.text.r3df_k_mod_8w)
+    nds_ras21 = .;
+    *(.text.r3df_k_mod_8w .text.r3df_k_mod_8w.*)
+    . = MAX(., nds_ras21 + 0x518);
     *(.text._ZN6Memory10updateVramEv)
     *(.text._ZN7HleArm78fastSyncEv)
     *(.text._ZN7HleArm714applyFastStateEbh)
     *(.text.spu_arm_pcm)
     *(.text._ZN3Spu7stepPcmEij)
     *(.text._ZN13Gpu3DRenderer16drawScanlineFullEi)
-    *(.text.r3df_ready)
+    nds_ras22 = .;
+    *(.text.r3df_ready .text.r3df_ready.*)
+    . = MAX(., nds_ras22 + 0x18);
     *(.text._ZN13Gpu3DRenderer8drawFastEi)
     *(.text._ZN5Gpu3D11writeSpeEmiEjj)
     *(.text._ZN5Gpu3D11writeDifAmbEjj)
@@ -583,7 +629,9 @@
     . = ALIGN(0x1000) - 0x1000 + 0xc4c >= . ? ALIGN(0x1000) - 0x1000 + 0xc4c : ALIGN(0x1000) + 0xc4c;
     *(.text.interp_drive)
     *(.text._ZN6Memory7ioRead9ItEET_j)
-    *(.text.r3df_k_mask_c)
+    nds_ras23 = .;
+    *(.text.r3df_k_mask_c .text.r3df_k_mask_c.*)
+    . = MAX(., nds_ras23 + 0x114);
     *(.text.jit_memo_slice_c)
     *(.text._ZN5Gpu3D11swapBuffersEv)
     *(.text.platform_present_turned)
@@ -614,26 +662,31 @@
     *(.text._ZN5Gpu3D9recToRingEv)
     *(.text.__wrap_localtime)
     /* Keep the shadow fallback here, then group indexed finish and setup on a cache way boundary. */
-    *(.text.r3df_k_shadow_pw_c)
+    nds_ras24 = .;
+    *(.text.r3df_k_shadow_pw_c .text.r3df_k_shadow_pw_c.*)
+    . = MAX(., nds_ras24 + 0x77c);
     *(.text.interp_scan_block .text.jit_head .text.jit_head.*)   /* EXP-0102: in the room before the next boundary */
     . = ALIGN(0x1000);
+    nds_ras25 = .;
     *(.text.r3df_pal_uniform_arm)
     *(.text.r3df_pal_pack_arm)
+    *(.text.r3df_pal_pack_lcd_flat_arm)
     *(.text.r3df_pal_edge_arm)
-    *(.text.r3df_pal_frame.constprop.0)
-    *(.text.r3df_pal_quad)
-    *(.text.r3df_pal_general)
-    *(.text.r3df_pal_edges)
-    *(.text.r3df_pal_pack)
-    *(.text.r3df_pal_intern)
-    *(.text.r3df_pal_build.constprop.0)
+    *(.text.r3df_pal_frame .text.r3df_pal_frame.*)
+    *(.text.r3df_pal_quad .text.r3df_pal_quad.*)
+    *(.text.r3df_pal_general .text.r3df_pal_general.*)
+    *(.text.r3df_pal_edges .text.r3df_pal_edges.*)
+    *(.text.r3df_pal_pack .text.r3df_pal_pack.*)
+    *(.text.r3df_pal_intern .text.r3df_pal_intern.*)
+    *(.text.r3df_pal_build .text.r3df_pal_build.*)
     /* EXP-0113's direct output (r3df_lcd.h): the band's loop, its edge marking and the row kernels, in call order. */
-    *(.text.r3df_pal_lcd_band.constprop.0)
+    *(.text.r3df_pal_lcd_band .text.r3df_pal_lcd_band.*)
     *(.text.r3df_pal_edge_lcd_arm)
     *(.text.r3df_lcd_rows_flat_arm)
     *(.text.r3df_lcd_rows_arm)
     *(.text.r3df_lcd_tokens_flat_arm)
     *(.text.r3df_lcd_tokens_arm)
+    . = MAX(., nds_ras25 + 0x3afc);
     /* the rest of the text too */
     . = ALIGN(0x1000) - 0x1000 + 0xd7c >= . ? ALIGN(0x1000) - 0x1000 + 0xd7c : ALIGN(0x1000) + 0xd7c;
 }

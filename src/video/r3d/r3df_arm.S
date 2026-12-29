@@ -43,6 +43,8 @@
     .equ K_E1, 152
     .equ K_POLYID, 156
     .equ K_FOGBIT, 160
+    .equ K_DSH, 164
+    .equ K_DLSH, 168
     .equ K_FLAGS, 172
     .equ K_ROWFLAGS, 184
     .equ K_CO, 188                  @ the colour word: K_CO bytes from the depth word (r3df.h, rfin)
@@ -60,24 +62,44 @@
 @   m_dden = m * dden, delta = c - m * den - m_dden, Dacc = D0 + dW * q, m_dW = m * dW.
 @ r0 q, r1 n, r2 dp, r3 old_depth / scratch, r4 rem, r5 den, r6 delta, r7 m, r8 dden,
 @ r9 m_dden, r10 Dacc, r11 out, r12 m_dW, lr depth; [sp, #0] k, [sp, #4] dW
+@ q steps by m, corrected by one where the increment is another. The increments go between two neighbouring numbers, so
+@ m follows them only when the next pixel (or this one still) would need the same correction again (EXP-0118): one
+@ correction for each of the rarer of the two, not one at every change from one to the other.
+@ A span of 16 pixels or more whose first or last pixel is hidden by something nearer than the whole span: the hidden
+@ runs at its ends are taken off first (r3df_p1_trim_arm, EXP-0118; in nsmb-map 64% of these kernels' pixels are hidden,
+@ and all but 0.2% of them by something nearer than the whole span).
     .macro P1W name, ws
+    .if \ws >= 0
     .section .text.\name,"ax",%progbits
     .global \name
+    .else
+    .section .palextx,"ax",%progbits
+    .endif
     .type \name, %function
     .balign 32
 \name:
+    .if \ws >= 0
     push    {r4-r11, lr}
     ldr     lr, [r0, #K_DD]         @ dW
-    push    {r0, lr}                @ [sp, #0] = k, [sp, #4] = dW
     mov     r11, r1                 @ out
+    ldr     r1, [r0, #K_N]          @ n
+    push    {r0, lr}                @ [sp, #0] = k, [sp, #4] = dW
+    ldr     r2, [r0, #K_DP]         @ dp
+    cmp     r1, #16
+    blhs    r3df_p1_trim_arm        @ (r1, r2 and k's factor changed; or it returns for this kernel)
+    .endif
+    .if \ws == 0
+    ldr     r3, [r0, #K_DSH]
+    cmp     r3, #8
+    bne     r3df_p1_wm4             @ dsh 12
+    .endif
+    ldr     lr, [sp, #4]
     ldr     r3, [r0, #K_D]          @ D0
     ldr     r4, [r0, #K_R]          @ rem
     ldr     r5, [r0, #K_DEN]        @ den
     ldr     r6, [r0, #K_C]          @ c
     ldr     r7, [r0, #K_M]          @ m
     ldr     r8, [r0, #K_DDEN]       @ dden
-    ldr     r1, [r0, #K_N]          @ n
-    ldr     r2, [r0, #K_DP]         @ dp
     ldr     r0, [r0, #K_Q]          @ q
     mul     r9, r8, r7              @ m_dden = dden * m
     mul     r12, lr, r7             @ m_dW = dW * m
@@ -96,6 +118,8 @@
 1:  ldr     r3, [r2]                @ old depth
     .if \ws == 8
     bic     lr, r10, #0xFF          @ ((Dacc >> 8) << 8) == Dacc & ~0xFF
+    .elseif \ws < 0
+    mov     lr, r10, asr #(8 - (\ws))
     .else
     mov     lr, r10, asr #8
     .if \ws
@@ -120,25 +144,36 @@
 5:  cmp     r4, #0
     blt     6f
     ldr     r3, [sp, #4]            @ dW
-51: add     r0, r0, #1              @ the increment was larger: q++, m++
-    add     r7, r7, #1
+51: add     r0, r0, #1              @ the increment was larger: q++
     sub     r4, r4, r5
-    add     r9, r9, r8              @ m_dden += dden
-    sub     r6, r6, r5              @ delta -= den + 2 * dden
-    sub     r6, r6, r8, lsl #1
+    sub     r6, r6, r8              @ delta -= dden
     add     r10, r10, r3            @ Dacc += dW
+    cmp     r4, r5
+    bge     52f
+    add     lr, r4, r6              @ the next pixel's: rem + delta >= den + dden
+    sub     lr, lr, r8
+    cmp     lr, r5
+    blt     1b
+52: add     r7, r7, #1              @ m++
+    sub     r6, r6, r5              @ delta -= den + dden
+    sub     r6, r6, r8
+    add     r9, r9, r8              @ m_dden += dden
     add     r12, r12, r3            @ m_dW += dW
     cmp     r4, r5
     bge     51b
     b       1b
 6:  ldr     r3, [sp, #4]            @ dW
-61: sub     r0, r0, #1              @ smaller: q--, m--
-    sub     r7, r7, #1
-    add     r4, r4, r5
-    sub     r9, r9, r8              @ m_dden -= dden
-    add     r6, r6, r5              @ delta += den + 2 * dden
-    add     r6, r6, r8, lsl #1
+61: adds    r4, r4, r5
+    sub     r0, r0, #1              @ smaller: q--
+    add     r6, r6, r8              @ delta += dden
     sub     r10, r10, r3            @ Dacc -= dW
+    bmi     62f
+    adds    lr, r4, r6              @ the next pixel's: rem + delta < 0
+    bpl     1b
+62: sub     r7, r7, #1              @ m--
+    add     r6, r6, r5              @ delta += den + dden
+    add     r6, r6, r8
+    sub     r9, r9, r8              @ m_dden -= dden
     sub     r12, r12, r3            @ m_dW -= dW
     cmp     r4, #0
     blt     61b
@@ -146,7 +181,100 @@
     .size \name, . - \name
     .endm
 
+@ For P1W, in its frame: r0 k, r1 n, r2 dp, r11 out. Takes the pixels hidden by something nearer than the whole span off
+@ both ends: r1 the pixels left and r2 the first one's depth word, with k's q, r, den and c that pixel's (m, a guess,
+@ stays); with none left, P1W's return. Only where nobody reads the span's end state (R3DF_KF_NOEND). The span's nearest
+@ depth (r12) is at one of its ends, as 0 <= q <= 256.
+@ The factor of pixel k0 of a span is 256 w0 k0 / den, so both numerators here are multiples of 256, and w0 k0 <= den.
+    .section .palextx,"ax",%progbits
+    .global r3df_p1_trim_arm
+    .type r3df_p1_trim_arm, %function
+    .balign 32
+r3df_p1_trim_arm:
+    ldr     r5, [sp, #4]            @ dW
+    ldr     r12, [r0, #K_D]
+    ldr     r6, [r0, #K_DLSH]
+    cmp     r5, #0
+    addlt   r12, r12, r5, lsl #8
+    add     r9, r2, r1, lsl #2      @ the end
+    ldr     r3, [r0, #K_DSH]
+    ldr     r4, [r2]
+    ldr     r5, [r9, #-4]
+    mov     r12, r12, asr r3
+    mov     r12, r12, lsl r6
+    cmp     r4, r12
+    cmpgt   r5, r12
+    bxgt    lr
+    ldr     r3, [r0, #K_FLAGS]
+    tst     r3, #0x200000           @ R3DF_KF_NOEND
+    bxeq    lr
+    cmp     r5, r12
+    bgt     3f
+1:  sub     r3, r9, r2
+    cmp     r3, #16
+    blo     2f
+    ldmdb   r9!, {r3-r6}
+    cmp     r3, r12
+    cmple   r4, r12
+    cmple   r5, r12
+    cmple   r6, r12
+    ble     1b
+    add     r9, r9, #16
+2:  cmp     r9, r2
+    beq     6f
+    ldr     r3, [r9, #-4]!
+    cmp     r3, r12
+    ble     2b
+    add     r9, r9, #4
+3:  mov     r8, r2                  @ the first pixel; the last one left is not hidden, which ends the loops
+4:  sub     r3, r9, r8
+    cmp     r3, #16
+    blo     5f
+    ldmia   r8!, {r3-r6}
+    cmp     r3, r12
+    cmple   r4, r12
+    cmple   r5, r12
+    cmple   r6, r12
+    ble     4b
+    sub     r8, r8, #16
+5:  ldr     r3, [r8], #4
+    cmp     r3, r12
+    ble     5b
+    sub     r8, r8, #4
+    subs    r7, r8, r2
+    sub     r1, r9, r8
+    mov     r1, r1, lsr #2
+    bxeq    lr                      @ the first pixel is still that one
+    mov     r2, r8
+    mov     r7, r7, lsr #2          @ the pixels taken off in front
+    add     r9, r0, #K_Q
+    ldmia   r9, {r3-r6, r10}        @ q r den c dden
+    mla     r6, r3, r10, r6         @ 256 w0 = c + q dden
+    mla     r4, r3, r5, r4          @ the numerator, q den + r
+    mla     r4, r7, r6, r4          @ at the new first pixel
+    mla     r5, r7, r10, r5         @ and the denominator
+    mov     r4, r4, lsr #8
+    rsb     r8, r5, #0
+    mov     r3, #0
+    .rept   8
+    adds    r4, r8, r4, lsl #1
+    subcc   r4, r4, r8
+    adc     r3, r3, r3
+    .endr
+    adds    r7, r4, r8              @ (w1 0: the factor is 256)
+    movcs   r4, r7
+    adc     r3, r3, #0
+    mul     r7, r3, r10
+    sub     r6, r6, r7              @ c = 256 w0 - q dden
+    stmia   r9, {r3-r6}
+    bx      lr
+6:  add     sp, sp, #8              @ all of it hidden: no items
+    mov     r0, r11
+    pop     {r4-r11, pc}
+    .size r3df_p1_trim_arm, . - r3df_p1_trim_arm
+
     P1W r3df_p1_w0_arm, 0
+    P1W r3df_p1_wm4, -4
     P1W r3df_p1_w4_arm, 4
     P1W r3df_p1_w8_arm, 8
 
@@ -203,21 +331,32 @@ r3df_p1_z_arm:
     pop     {r4-r11, pc}
 5:  cmp     r4, #0
     blt     6f
-51: add     r0, r0, #1
-    add     r7, r7, #1
+51: add     r0, r0, #1              @ (as in P1W)
     sub     r4, r4, r5
-    add     r12, r12, r8
+    sub     r6, r6, r8
+    cmp     r4, r5
+    bge     52f
+    add     lr, r4, r6
+    sub     lr, lr, r8
+    cmp     lr, r5
+    blt     1b
+52: add     r7, r7, #1
     sub     r6, r6, r5
-    sub     r6, r6, r8, lsl #1
+    sub     r6, r6, r8
+    add     r12, r12, r8
     cmp     r4, r5
     bge     51b
     b       1b
-6:  sub     r0, r0, #1
-    sub     r7, r7, #1
-    add     r4, r4, r5
-    sub     r12, r12, r8
+6:  adds    r4, r4, r5
+    sub     r0, r0, #1
+    add     r6, r6, r8
+    bmi     62f
+    adds    lr, r4, r6
+    bpl     1b
+62: sub     r7, r7, #1
     add     r6, r6, r5
-    add     r6, r6, r8, lsl #1
+    add     r6, r6, r8
+    sub     r12, r12, r8
     cmp     r4, #0
     blt     6b
     b       1b
@@ -885,6 +1024,96 @@ r3df_edge_mark_arm:
     .size r3df_edge_mark_arm, . - r3df_edge_mark_arm
 
 @ ---------------------------------------------------------------------------------------------------------------
+@ void r3df_edge_units_arm(const uint32_t *at, intptr_t dU, intptr_t dD, const uint32_t *edge6, uint32_t m, intptr_t fbOff)
+@ (EXP-0118) The same marks, of a line's units of 8 pixels in m (bit x >> 3) alone: a cache line of attribute words each,
+@ and the others are never read. dU, dD: from at to the attribute words of the lines above and below, less 4. (Pixels 0
+@ and 255 have a neighbour outside the line: r3dx_rows.c does them and takes their bit 14 off first.)
+@ r0 the unit's end, r1 dU, r2 dD, r3 edge6, r10 m, r11 fbOff - 4, r9 the next pixel, r8 at
+    .section .palextx,"ax",%progbits
+    .global r3df_edge_units_arm
+    .type r3df_edge_units_arm, %function
+    .balign 32
+r3df_edge_units_arm:
+    push    {r4-r11, lr}
+    ldr     r10, [sp, #36]
+    ldr     r11, [sp, #40]
+    mov     r8, r0
+    sub     r11, r11, #4
+1:  clz     r4, r10                 @ from the right
+    rsb     r4, r4, #31
+    mov     r5, #1
+    bic     r10, r10, r5, lsl r4
+    add     r9, r8, r4, lsl #5
+    add     r0, r9, #16
+    ldmia   r9, {r4, r5, r6, r7}
+    orr     r4, r4, r5
+    orr     r6, r6, r7
+    orr     r4, r4, r6
+    tst     r4, #0x4000
+    bne     3f
+2:  tst     r0, #31                 @ the second half (at is a multiple of 32: r0 one: it was)
+    beq     6f
+    mov     r9, r0
+    add     r0, r0, #16
+    ldmia   r9, {r4, r5, r6, r7}
+    orr     r4, r4, r5
+    orr     r6, r6, r7
+    orr     r4, r4, r6
+    tst     r4, #0x4000
+    beq     6f
+3:  ldr     r4, [r9], #4
+    tst     r4, #0x4000
+    bne     5f
+4:  cmp     r9, r0
+    bne     3b
+    b       2b
+5:  and     r5, r4, #0x3F           @ id
+    ldr     r6, [r9, #-8]           @ at[x - 1]
+    ldr     r7, [r9]                @ at[x + 1]
+    ldr     r12, [r9, r1]           @ atU[x]
+    ldr     lr, [r9, r2]            @ atD[x]
+    eor     r6, r6, r5
+    eor     r7, r7, r5
+    eor     r12, r12, r5
+    eor     lr, lr, r5
+    orr     r4, r6, r7
+    orr     r4, r4, r12
+    orr     r4, r4, lr
+    tst     r4, #0x3F
+    beq     4b                      @ the polygon's own on all four sides
+    ldr     r4, [r9, #-1028]        @ d = dp[x]
+    tst     r6, #0x3F
+    beq     51f
+    ldr     r6, [r9, #-1032]        @ dp[x - 1]
+    cmp     r4, r6
+    blt     54f
+51: tst     r7, #0x3F
+    beq     52f
+    ldr     r7, [r9, #-1024]        @ dp[x + 1]
+    cmp     r4, r7
+    blt     54f
+52: tst     r12, #0x3F
+    beq     53f
+    add     r12, r9, r1
+    ldr     r12, [r12, #-1024]      @ dpU[x]
+    cmp     r4, r12
+    blt     54f
+53: tst     lr, #0x3F
+    beq     4b
+    add     lr, r9, r2
+    ldr     lr, [lr, #-1024]        @ dpD[x]
+    cmp     r4, lr
+    bge     4b
+54: mov     r7, r5, lsr #3
+    ldr     r7, [r3, r7, lsl #2]
+    str     r7, [r9, r11]           @ fb[x] = edge6[id >> 3]
+    b       4b
+6:  cmp     r10, #0
+    bne     1b
+    pop     {r4-r11, pc}
+    .size r3df_edge_units_arm, . - r3df_edge_units_arm
+
+@ ---------------------------------------------------------------------------------------------------------------
 @ void r3df_fill_words_arm(uint32_t *dst, uint32_t val, int n)
 @ 4-byte aligned word fill with 8-word stmia bursts.
     .section .text.r3df_fill_words_arm,"ax",%progbits
@@ -921,11 +1150,14 @@ r3df_fill_words_arm:
 @ uint32_t r3df_copy_cov_arm(uint32_t *dst, const uint32_t *src, int n)
 @ 4-byte aligned copy of n RGBA6 words, returning coverage:
 @   3 = all words have alpha == 63 (0xFC0000), 2 = all have alpha != 0 (some < 63), 1 = some has alpha == 0.
+@ dst == src: a direct frame's row (EXP-0118), its coverage alone (r3df_cov_arm).
     .section .text.r3df_copy_cov_arm,"ax",%progbits
     .global r3df_copy_cov_arm
     .type r3df_copy_cov_arm, %function
     .balign 32
 r3df_copy_cov_arm:
+    cmp     r0, r1
+    beq     r3df_cov_arm
     push    {r4-r11, lr}
     mov     r3, #3
     mov     r12, #0xFC0000
@@ -973,6 +1205,140 @@ r3df_copy_cov_arm:
 9:  mov     r0, r3
     pop     {r4-r11, pc}
     .size r3df_copy_cov_arm, . - r3df_copy_cov_arm
+
+@ ---------------------------------------------------------------------------------------------------------------
+@ uint32_t r3df_cov_arm(const uint32_t *, const uint32_t *row, int n): the coverage of n words (r3df_copy_cov_arm's
+@ answer) without a copy: r3df_dcov when that is known; 1 for less than a line over a clear plane of alpha 0; 3 for a
+@ line the walker proved opaque, and else the words it did not prove are read (r3df_solid, r3df_full). Out of line: the
+@ copy's code stays put
+    .section .palextx,"ax",%progbits
+    .global r3df_cov_arm
+    .type r3df_cov_arm, %function
+    .balign 32
+r3df_cov_arm:
+    ldr     r3, 9f
+    ldr     r0, [r3]
+    cmp     r0, #0
+    bxne    lr                      @ known
+    push    {r4-r10, lr}
+    ldr     r3, 9f + 4
+    ldmia   r3, {r4, r6, r7}        @ r3df_solid: ln fb clear0
+    cmp     r2, #256
+    bne     7f
+    cmp     r4, #0
+    beq     8f
+    sub     r6, r1, r6
+    ldr     r4, [r4, r6, lsr #8]    @ the line's b1 | a << 8 | ...: a word for 1,024 bytes
+    mov     r0, #3
+    and     r5, r4, #0xFF
+    and     r4, r4, #0xFF00
+    cmp     r5, r4, lsr #8
+    poplo   {r4-r10, pc}            @ a > b1
+    mov     r4, r4, lsr #8          @ a .. b1 are not proved: the groups of eight they lie in are read, no others
+    bic     r4, r4, #7
+    orr     r5, r5, #7
+    add     r1, r1, r4, lsl #2
+    sub     r2, r5, r4
+    add     r2, r2, #1
+    b       .Lcovgroups
+7:  cmp     r7, #0
+    movne   r0, #1
+    popne   {r4-r10, pc}
+.Lcovall:
+8:
+    mov     r12, #0xFC0000
+    mov     r3, r12                 @ the AND of every alpha
+    mov     r0, #3
+    subs    r2, r2, #8
+    blt     2f
+1:  ldmia   r1!, {r4-r10, lr}
+    tst     r4, r12
+    tstne   r5, r12
+    tstne   r6, r12
+    tstne   r7, r12
+    tstne   r8, r12
+    tstne   r9, r12
+    tstne   r10, r12
+    tstne   lr, r12
+    beq     5f                      @ an alpha of 0: 1, whatever follows
+    and     r3, r3, r4
+    and     r3, r3, r5
+    and     r3, r3, r6
+    and     r3, r3, r7
+    and     r3, r3, r8
+    and     r3, r3, r9
+    and     r3, r3, r10
+    and     r3, r3, lr
+    subs    r2, r2, #8
+    bge     1b
+2:  adds    r2, r2, #8
+    beq     4f
+3:  ldr     r4, [r1], #4
+    tst     r4, r12
+    beq     5f
+    and     r3, r3, r4
+    subs    r2, r2, #1
+    bne     3b
+4:  cmp     r3, r12
+    movne   r0, #2
+    pop     {r4-r10, pc}
+5:  mov     r0, #1
+    pop     {r4-r10, pc}
+9:  .word   r3df_dcov
+    .word   r3df_solid
+    .size r3df_cov_arm, . - r3df_cov_arm
+    @ from the first pixel r4 (row r1) r2 pixels are not proved from the ends: those in groups with their bit in r3df_full
+    @ are not read either; r6 1,024 times the line
+    .section .palextz,"ax",%progbits
+    .balign 32
+.Lcovgroups:
+    ldr     r7, 9f
+    ldr     r7, [r7, r6, lsr #8]
+    mvn     r5, #0
+    cmp     r7, #0
+    beq     .Lcovall
+    sub     r1, r1, r4, lsl #2      @ the row
+    mov     r2, r2, lsr #3          @ (1 .. 32)
+    mov     r4, r4, lsr #3
+    rsb     r2, r2, #32
+    mov     r5, r5, lsr r2
+    mov     r5, r5, lsl r4
+    bics    r2, r5, r7              @ the groups to read
+    popeq   {r4-r10, pc}            @ (r0 3)
+    mov     r12, #0xFC0000
+    mov     r3, r12
+1:  rsb     r0, r2, #0              @ the lowest of them
+    and     r0, r0, r2
+    eor     r2, r2, r0
+    clz     r0, r0
+    rsb     r0, r0, #31
+    add     r0, r1, r0, lsl #5
+    ldmia   r0, {r4-r10, lr}
+    tst     r4, r12
+    tstne   r5, r12
+    tstne   r6, r12
+    tstne   r7, r12
+    tstne   r8, r12
+    tstne   r9, r12
+    tstne   r10, r12
+    tstne   lr, r12
+    moveq   r0, #1                  @ an alpha of 0
+    popeq   {r4-r10, pc}
+    and     r3, r3, r4
+    and     r3, r3, r5
+    and     r3, r3, r6
+    and     r3, r3, r7
+    and     r3, r3, r8
+    and     r3, r3, r9
+    and     r3, r3, r10
+    and     r3, r3, lr
+    cmp     r2, #0
+    bne     1b
+    cmp     r3, r12
+    moveq   r0, #3
+    movne   r0, #2
+    pop     {r4-r10, pc}
+9:  .word   r3df_full
 
 @ ---------------------------------------------------------------------------------------------------------------
 @ void r3df_p2_white<8|16>_arm(const r3df_kspan *k, k2item *it, int count): the white class (modulation by
@@ -1086,7 +1452,7 @@ r3df_copy_cov_arm:
 @ p, d}). The C wrapper (r3df_span.c k2_body) sets the edge bit afterwards, as for the white kernel.
 @ non-flip registers: r0 item, r1 end, r2 S, r3 dS, r4 Tsc, r5 dTsc, r6 maskS, r7 maskT << shT, r8 tex, r9 lut,
 @ r10 u / t, r11 s / texel, r12 p, lr d / scratch; flip: [sp] fbS fbT loS hiS loT hiT shT, r4 T, r5 dT, r7 maskT
-    .macro P2A name, w16, flip, trans
+    .macro P2A name, w16, trans
     .section .text.\name,"ax",%progbits
     .global \name
     .type \name, %function
@@ -1105,25 +1471,9 @@ r3df_copy_cov_arm:
     ldr     r6, [r0, #K_MASKS]
     ldr     r7, [r0, #K_MASKT]
     ldr     r10, [r0, #K_SHT]
-    .if \flip
-    str     r10, [sp, #24]
-    ldr     r10, [r0, #K_FBS]
-    str     r10, [sp, #0]
-    ldr     r10, [r0, #K_FBT]
-    str     r10, [sp, #4]
-    ldr     r10, [r0, #K_LOS]
-    str     r10, [sp, #8]
-    ldr     r10, [r0, #K_HIS]
-    str     r10, [sp, #12]
-    ldr     r10, [r0, #K_LOT]
-    str     r10, [sp, #16]
-    ldr     r10, [r0, #K_HIT]
-    str     r10, [sp, #20]
-    .else
     mov     r4, r4, lsl r10
     mov     r5, r5, lsl r10
     mov     r7, r7, lsl r10
-    .endif
     .if \w16
     ldr     r8, [r0, #K_TEX16]
     .else
@@ -1136,38 +1486,10 @@ r3df_copy_cov_arm:
     bhs     9f
 1:  ldmia   r0!, {r10, r12, lr}     @ u, p, d
     mla     r11, r3, r10, r2        @ S + dS * u
-    .if \flip
-    mov     r11, r11, asr #16
-    mla     r10, r5, r10, r4        @ T + dT * u
-    mov     r10, r10, asr #16
-    ldr     lr, [sp, #0]
-    tst     r11, lr
-    mvnne   r11, r11
-    ldr     lr, [sp, #8]
-    cmp     r11, lr
-    movlt   r11, lr
-    ldr     lr, [sp, #12]
-    cmp     r11, lr
-    movgt   r11, lr
-    and     r11, r11, r6
-    ldr     lr, [sp, #4]
-    tst     r10, lr
-    mvnne   r10, r10
-    ldr     lr, [sp, #16]
-    cmp     r10, lr
-    movlt   r10, lr
-    ldr     lr, [sp, #20]
-    cmp     r10, lr
-    movgt   r10, lr
-    and     r10, r10, r7
-    ldr     lr, [sp, #24]
-    add     r11, r11, r10, lsl lr
-    .else
     and     r11, r6, r11, lsr #16
     mla     r10, r5, r10, r4        @ Tsc + dTsc * u
     and     r10, r7, r10, lsr #16
     add     r11, r11, r10
-    .endif
     .if \w16
     mov     r11, r11, lsl #1
     ldrh    r11, [r8, r11]
@@ -1179,9 +1501,6 @@ r3df_copy_cov_arm:
     str     r11, [r0, #-12]         @ {texel, p, d}
     .else
     tst     r11, #0xFC0000
-    .if \flip
-    ldrne   lr, [r0, #-4]
-    .endif
     strne   lr, [r12]               @ the depth of a pixel that will be drawn
     str     r11, [r0, #-4]          @ {u, p, texel}
     .endif
@@ -1192,14 +1511,100 @@ r3df_copy_cov_arm:
     .size \name, . - \name
     .endm
 
-    P2A r3df_p2a_o8_arm, 0, 0, 0
-    P2A r3df_p2a_o16_arm, 1, 0, 0
-    P2A r3df_p2a_o8f_arm, 0, 1, 0
-    P2A r3df_p2a_o16f_arm, 1, 1, 0
-    P2A r3df_p2a_t8_arm, 0, 0, 1
-    P2A r3df_p2a_t16_arm, 1, 0, 1
-    P2A r3df_p2a_t8f_arm, 0, 1, 1
-    P2A r3df_p2a_t16f_arm, 1, 1, 1
+@ The same for a texture that is mirrored or clamped on either axis (EXP-0118). One form does all three, in registers:
+@   t = s & T ? ~(s >> sh) : s, then t & mask      (s the coordinate in 16.16, >> with its sign)
+@ mirrored: T the period's bit, sh 0; clamped: T the bits above the mask, sh 31 (~-1 = 0 below, ~0 = the mask above);
+@ repeated: T 0. sh is in the mask's low byte, where a register shift takes it from; the bits it lets through are
+@ shifted out (16 for S; 16 - shT, 6 at least, for T: sh has 5). The list's count - 1 is in bits 8-15 of S's mask.
+@ r0 item, r1/lr scratch, r2 S, r3 dS, r4 T, r5 dT, r6 maskS << 16 | (count - 1) << 8 | shS, r7 maskT << 16 | shT,
+@ r8 texels, r9 lut, r10 T of S, r11 T of T, r12 16 - K_SHT
+    .macro P2AF name, w16, trans
+    .section .text.\name,"ax",%progbits
+    .global \name
+    .type \name, %function
+    .balign 32
+\name:
+    subs    r12, r2, #1
+    bxlt    lr
+    push    {r4-r11, lr}
+    ldr     r6, [r0, #K_MASKS]
+    ldr     r7, [r0, #K_MASKT]
+    ldr     r10, [r0, #K_FBS]
+    ldr     r11, [r0, #K_FBT]
+    ldr     r2, [r0, #K_LOS]
+    ldr     r3, [r0, #K_LOT]
+    mov     r6, r6, lsl #16
+    mov     r7, r7, lsl #16
+    mov     r10, r10, lsl #16
+    mov     r11, r11, lsl #16
+    cmp     r2, #0                  @ (clamped: 0, else INT32_MIN)
+    eoreq   r10, r6, #0xFF000000
+    eoreq   r10, r10, #0xFF0000
+    orreq   r6, r6, #31
+    cmp     r3, #0
+    eoreq   r11, r7, #0xFF000000
+    eoreq   r11, r11, #0xFF0000
+    orreq   r7, r7, #31
+    orr     r6, r6, r12, lsl #8
+    ldr     r12, [r0, #K_SHT]
+    ldr     r2, [r0, #K_S]
+    ldr     r3, [r0, #K_DS]
+    ldr     r4, [r0, #K_T]
+    ldr     r5, [r0, #K_DT]
+    .if \w16
+    ldr     r8, [r0, #K_TEX16]
+    .else
+    ldr     r8, [r0, #K_TEX8]
+    .endif
+    ldr     r9, [r0, #K_LUT]
+    rsb     r12, r12, #16
+    mov     r0, r1
+1:  ldr     r1, [r0], #12           @ u
+    mla     lr, r3, r1, r2          @ S + dS * u
+    mla     r1, r5, r1, r4          @ T + dT * u
+    tst     lr, r10
+    mvnne   lr, lr, asr r6
+    tst     r1, r11
+    mvnne   r1, r1, asr r7
+    and     lr, lr, r6
+    and     r1, r1, r7
+    mov     lr, lr, lsr #16
+    add     lr, lr, r1, lsr r12
+    .if \w16
+    add     lr, lr, lr
+    ldrh    lr, [r8, lr]
+    .else
+    ldrb    lr, [r8, lr]
+    .endif
+    .if \trans
+    tst     r6, #0xFF00
+    sub     r6, r6, #0x100
+    ldr     lr, [r9, lr, lsl #2]
+    str     lr, [r0, #-12]          @ {texel, p, d}
+    .else
+    ldr     r1, [r0, #-4]           @ d
+    ldr     lr, [r9, lr, lsl #2]
+    str     lr, [r0, #-4]           @ {u, p, texel}
+    tst     lr, #0xFC0000
+    ldrne   lr, [r0, #-8]           @ p
+    strne   r1, [lr]                @ the depth of a pixel that will be drawn
+    tst     r6, #0xFF00
+    sub     r6, r6, #0x100
+    .endif
+    bne     1b
+    pop     {r4-r11, pc}
+    .size \name, . - \name
+    .endm
+
+    P2A r3df_p2a_o8_arm, 0, 0
+    P2A r3df_p2a_o16_arm, 1, 0
+    P2AF r3df_p2a_o8f_arm, 0, 0
+    P2AF r3df_p2a_o16f_arm, 1, 0
+    P2A r3df_p2a_t8_arm, 0, 1
+    P2A r3df_p2a_t16_arm, 1, 1
+    P2AF r3df_p2a_t8f_arm, 0, 1
+    P2AF r3df_p2a_t16f_arm, 1, 1
+    .space  68                      @ (EXP-0118: what the two unlisted loops, this one and transnd, lost: the code behind keeps its place)
 
 @ void r3df_p2b_white_arm(const r3df_kspan *k, const k2item *it, int count): items {u, p, texel}
     .section .text.r3df_p2b_white_arm,"ax",%progbits
@@ -1278,77 +1683,121 @@ r3df_p2b_mod_arm:
 9:  pop     {r4-r11, pc}
     .size r3df_p2b_mod_arm, . - r3df_p2b_mod_arm
 
-@ void r3df_p2b_gour_arm(const r3df_kspan *k, const k2item *it, int count): items {u, p, texel}; the Gouraud colour
+@ void r3df_p2b_gour_arm(const r3df_kspan *k, k2item *it, int count): items {u, p, texel}; the Gouraud colour
 @ c = (C + dC * u) >> 15 per channel, modulated: ((t + 1) * (c + 1) - 1) >> 6 = (t * c + t + c) >> 6; alpha 63
-@ r0 item, r1 end, r2 R, r3 dR, r4 texel, r5 u, r6/r7/lr scratch, r8 G, r9 dG, r10 B, r11 dB, r12 p; [sp] attrI,
-@ [sp, #4] co (the colour's offset from the depth, rfin)
+@ The three channels stay at their places in the texel (12-bit products at bits 0, 6 and 12) and are shifted down together,
+@ no result is used by the next instruction, and a transparent item behind the last one ends the loop (the list has room
+@ for one more than a line), so the pixels drawn have no test for the end (EXP-0118).
+@ r0 item, r1 attrI, r2 R, r3 G, r8 B, r9 dR, r10 dG, r11 dB, r4 u / green / scratch, r5 p, r6 texel, r7 red / blue,
+@ r12 blue / green, lr red; [sp] the end, [sp, #4] co (the colour's offset from the depth, rfin)
     .section .text.r3df_p2b_gour_arm,"ax",%progbits
     .global r3df_p2b_gour_arm
     .type r3df_p2b_gour_arm, %function
     .balign 32
 r3df_p2b_gour_arm:
     push    {r4-r11, lr}
-    ldr     r12, [r0, #K_ATTRI]
-    ldr     lr, [r0, #K_CO]
-    push    {r12, lr}
     add     r12, r1, r2, lsl #3
     add     r12, r12, r2, lsl #2
-    ldr     r2, [r0, #K_RED]
-    ldr     r3, [r0, #K_DRED]
-    ldr     r8, [r0, #K_GREEN]
-    ldr     r9, [r0, #K_DGREEN]
-    ldr     r10, [r0, #K_BLUE]
-    ldr     r11, [r0, #K_DBLUE]
+    ldr     lr, [r0, #K_CO]
+    push    {r12, lr}
+    str     r2, [r12, #8]           @ (the count: no alpha bits)
+    add     r12, r0, #K_RED
+    ldmia   r12, {r2, r3, r8-r11}
     mov     r0, r1
-    mov     r1, r12
-    cmp     r0, r1
-    bhs     9f
-1:  ldmia   r0!, {r5, r12}
-    ldr     r4, [r0], #4
-    tst     r4, #0xFC0000
-    beq     2f
-    mla     r6, r3, r5, r2          @ red
-    and     r7, r4, #0x3F
-    mov     r6, r6, asr #15
-    mla     lr, r7, r6, r7
-    add     lr, lr, r6
-    mov     lr, lr, lsr #6
-    mla     r6, r9, r5, r8          @ green
-    and     r7, r4, #0xFC0
-    mov     r6, r6, asr #15
-    mla     r7, r6, r7, r7          @ (t * c + t) << 6
-    add     r7, r7, r6, lsl #6
+    ldr     r1, [r12, #(K_ATTRI - K_RED)]
+    cmp     r2, r3                  @ grey along the span?
+    cmpeq   r3, r8
+    cmpeq   r9, r10
+    cmpeq   r10, r11
+    bne     3f
+    b       r3df_p2b_grey
+    .balign 32
+1:  mla     r7, r9, r4, r2
+    mla     r12, r11, r4, r8
+    mla     r4, r10, r4, r3
+    mov     r7, r7, asr #15         @ red
+    and     lr, r6, #0x3F
+    mla     lr, r7, lr, lr
+    mov     r12, r12, asr #15       @ blue
+    add     lr, lr, r7
+    and     r7, r6, #0x3F000
+    mla     r7, r12, r7, r7
+    mov     r4, r4, asr #15         @ green
+    add     r7, r7, r12, lsl #12
+    and     r12, r6, #0xFC0
+    mla     r12, r4, r12, r12
+    and     r7, r7, #0xFC0000
+    orr     r7, r7, lr
+    add     r12, r12, r4, lsl #6
+    and     r12, r12, #0x3F000
+    ldr     r4, [sp, #4]
+    orr     r7, r7, r12
     mov     r7, r7, lsr #6
-    bic     r7, r7, #0x3F
-    orr     lr, lr, r7
-    mla     r6, r11, r5, r10        @ blue
-    and     r7, r4, #0x3F000
-    mov     r6, r6, asr #15
-    mla     r7, r6, r7, r7
-    add     r7, r7, r6, lsl #12
-    mov     r7, r7, lsr #6
-    and     r7, r7, #0x3F000
-    orr     lr, lr, r7
-    ldr     r7, [sp, #4]            @ co
-    orr     lr, lr, #0xFC0000
-    orr     lr, lr, #0x4000000
-    str     lr, [r12, r7]
-    ldr     lr, [sp]
-    str     lr, [r12, #1024]
-2:  cmp     r0, r1
-    blo     1b
-9:  add     sp, sp, #8
+    orr     r7, r7, #0xFC0000
+    orr     r7, r7, #0x4000000
+    str     r7, [r5, r4]
+    str     r1, [r5, #1024]
+3:  ldmia   r0!, {r4, r5, r6}
+    tst     r6, #0xFC0000
+    bne     1b
+    ldr     r4, [sp]
+    cmp     r0, r4                  @ (past it: that was the item behind the last)
+    bls     3b
+    add     sp, sp, #8
     pop     {r4-r11, pc}
     .size r3df_p2b_gour_arm, . - r3df_p2b_gour_arm
+
+@ ... with one colour for the three channels (every Gouraud span of mkds, all but 1 in 700 of zeldaph's): one
+@ interpolation c, then t (c + 1) + c in two multiplications, red and blue in their places in one word (12-bit products
+@ at bits 0 and 12), green in the other. Entered from r3df_p2b_gour_arm, with its frame.
+@ r0 item, r1 attrI, r2 C, r9 dC, r3 0x3F03F, r8 co, r10 0xFC0FC0, r11 bit 26 | alpha 63, r4 u / c, r5 p, r6 texel, r7 / r12
+    .section .palextx,"ax",%progbits
+    .type r3df_p2b_grey, %function
+    .balign 32
+r3df_p2b_grey:
+    ldr     r8, [sp, #4]
+    mov     r3, #0x3F
+    orr     r3, r3, #0x3F000
+    mov     r10, r3, lsl #6
+    mov     r11, #0xFC0000
+    orr     r11, r11, #0x4000000
+    b       3f
+1:  mla     r4, r9, r4, r2
+    and     r7, r6, r3              @ red and blue
+    and     r12, r6, #0xFC0
+    mov     r4, r4, asr #15
+    mla     r7, r4, r7, r7
+    mla     r12, r4, r12, r12
+    add     r7, r7, r4
+    add     r7, r7, r4, lsl #12
+    add     r12, r12, r4, lsl #6
+    and     r7, r7, r10
+    and     r12, r12, #0x3F000
+    orr     r7, r7, r12
+    orr     r7, r11, r7, lsr #6
+    str     r7, [r5, r8]
+    str     r1, [r5, #1024]
+3:  ldmia   r0!, {r4, r5, r6}
+    tst     r6, #0xFC0000
+    bne     1b
+    ldr     r4, [sp]
+    cmp     r0, r4
+    bls     3b
+    add     sp, sp, #8
+    pop     {r4-r11, pc}
+    .size r3df_p2b_grey, . - r3df_p2b_grey
 
 @ void r3df_p2b_trans[nd]_arm(const r3df_kspan *k, const k2item *it, int count): items {texel, p, d}; translucent
 @ classes with blending on (DISP3DCNT bit 3), never onlyTrans: col = modulate(texel, colour) with the alpha; alpha 0
 @ skipped, 63 written opaque (attrI; the edge bit afterwards), else drawn unless the old pixel is translucent with
 @ the same polygon ID: blended with icolor63 when the old pixel's alpha is not 0, attribute (a & (0x403F | fog)) |
 @ 0x1000 | id << 6, the depth only with nd (transNewDepth)
-@ [sp]: 0 cr+1, 4 cr, 8 cg+1, 12 cg<<6, 16 cb+1, 20 cb<<12, 24 ca+1, 28 ca, 32 attrI, 36 keep mask, 40 id<<6|0x1000,
-@ 44 id << 6 (the compare value), 48 end, 52 the loop's address, 56 co (the colour's offset from the depth, rfin)
-@ r0 item, r1..r11 scratch, r12 p, lr d
+@ The blend (icolor63) per channel is v1 + (v2 - v1) a / 63 or v2 + (v1 - v2) (63 - a) / 63, rounded down: both are
+@ N / 63 with N = v1 (63 - a) + v2 a <= 3969, and N / 63 = (N + (N >> 6) + 1) >> 6 for these N (checked for every v1, v2
+@ and a, EXP-0118). A field needs 12 bits, so red and blue go through one MUL and one MLA in their places in the word;
+@ alpha max(old, a). A polygon colour that is not white (rare: r3df_build_mod_lut) is taken into the texels first.
+@ r0 item, r1 end, r2 co (the colour's offset from the depth, rfin), r3 0x3F03F, r4 the new colour, r5 a, r6 / r7 / r10 /
+@ r11 scratch, r8 the old colour, r9 the old attributes, r12 p, lr d; [sp]: 0 keep mask, 4 id << 6 | 0x1000, 8 attrI
     .macro P2BTRANS name, nd
     .section .text.\name,"ax",%progbits
     .global \name
@@ -1358,206 +1807,282 @@ r3df_p2b_gour_arm:
     cmp     r2, #0
     bxle    lr
     push    {r4-r11, lr}
-    sub     sp, sp, #64
-    add     r12, r1, r2, lsl #3
-    add     r12, r12, r2, lsl #2
-    str     r12, [sp, #48]
-    ldr     r2, [r0, #K_ATTRI]
-    str     r2, [sp, #32]
-    ldr     r2, [r0, #K_CO]
-    str     r2, [sp, #56]
-    ldr     r2, [r0, #K_FOGBIT]
-    ldr     r3, =0x403F
-    orr     r2, r2, r3
-    str     r2, [sp, #36]
-    ldr     r2, [r0, #K_POLYID]
-    mov     r2, r2, lsl #6
-    str     r2, [sp, #44]
-    orr     r2, r2, #0x1000
-    str     r2, [sp, #40]
-    ldr     r6, [r0, #K_COLOR]
+    sub     sp, sp, #12
+    ldr     r4, [r0, #K_FOGBIT]
+    ldr     r5, [r0, #K_POLYID]
+    ldr     r6, [r0, #K_ATTRI]
+    orr     r4, r4, #0x4000
+    orr     r4, r4, #0x3F
+    mov     r5, r5, lsl #6
+    orr     r5, r5, #0x1000
+    stmia   sp, {r4, r5, r6}
+    ldr     r5, [r0, #K_COLOR]
+    ldr     r7, [r0, #K_CO]
     mov     r0, r1
-    mov     r1, r12
-    ldr     r2, =0xFFFFFF
-    cmp     r6, r2
-    bne     15f
-    adr     r2, 10f
-    str     r2, [sp, #52]
-10: ldmia   r0!, {r4, r12, lr}      @ fast path: white RGB + polygon alpha 63
+    add     r1, r1, r2, lsl #3
+    add     r1, r1, r2, lsl #2      @ the end
+    mvn     r6, #0xFF000000
+    cmp     r5, r6
+    bne     10f
+9:  mov     r2, r7
+    mov     r3, #0x3F
+    orr     r3, r3, #0x3F000
+1:  ldmia   r0!, {r4, r12, lr}
     ands    r5, r4, #0xFC0000
-    beq     101f
-    cmp     r5, #0xFC0000
-    bne     102f
-    ldr     r3, [sp, #56]
-    orr     r10, r4, #0x4000000
-    str     r10, [r12, r3]
-    str     lr, [r12]
-    ldr     r2, [sp, #32]
-    str     r2, [r12, #1024]
-101:
-    cmp     r0, r1
-    blo     10b
-    b       9f
-102:
-    mov     r5, r5, lsr #18
-    bic     r10, r4, #0xFC0000
-    b       3f
-15: mov     r3, r6, lsr #18
-    and     r3, r3, #0x3F
-    add     r2, r3, #1
-    str     r2, [sp, #24]
-    str     r3, [sp, #28]
-    ldr     r2, =0x3FFFF
-    and     r3, r6, r2
-    cmp     r3, r2
-    bne     16f
-    adr     r2, 11f
-    str     r2, [sp, #52]
-11: ldmia   r0!, {r4, r12, lr}      @ fast path: white RGB + polygon alpha < 63
-    and     r5, r4, #0xFC0000
-    mov     r5, r5, lsr #18
-    ldr     r6, [sp, #24]
-    ldr     r7, [sp, #28]
-    mla     r5, r6, r5, r7
-    movs    r5, r5, lsr #6
-    beq     111f
-    bic     r10, r4, #0xFC0000
-    cmp     r5, #0x3F
-    bne     3f
-    ldr     r3, [sp, #56]
-    orr     r10, r10, #0xFC0000
-    orr     r10, r10, #0x4000000
-    str     r10, [r12, r3]
-    str     lr, [r12]
-    ldr     r2, [sp, #32]
-    str     r2, [r12, #1024]
-111:
-    cmp     r0, r1
-    blo     11b
-    b       9f
-16: and     r3, r6, #0x3F
-    add     r2, r3, #1
-    str     r2, [sp, #0]
-    str     r3, [sp, #4]
-    and     r3, r6, #0xFC0
-    mov     r2, r3, lsr #6
-    add     r2, r2, #1
-    str     r2, [sp, #8]
-    str     r3, [sp, #12]
-    and     r3, r6, #0x3F000
-    mov     r2, r3, lsr #12
-    add     r2, r2, #1
-    str     r2, [sp, #16]
-    str     r3, [sp, #20]
-    adr     r2, 1f
-    str     r2, [sp, #52]
-1:  ldmia   r0!, {r4, r12, lr}      @ texel, p, d
-    and     r5, r4, #0xFC0000       @ alpha: (ta * (ca + 1) + ca) >> 6
-    mov     r5, r5, lsr #18
-    ldr     r6, [sp, #24]
-    ldr     r7, [sp, #28]
-    mla     r5, r6, r5, r7
-    movs    r5, r5, lsr #6
     beq     8f
-    ldmia   sp, {r2, r3, r6, r7, r8, r9}    @ cr+1, cr, cg+1, cg<<6, cb+1, cb<<12
-    and     r10, r4, #0x3F
-    mla     r10, r2, r10, r3
-    and     r11, r4, #0xFC0
-    mla     r11, r6, r11, r7
-    mov     r10, r10, lsr #6
-    mov     r11, r11, lsr #6
-    bic     r11, r11, #0x3F
-    orr     r10, r10, r11
-    and     r11, r4, #0x3F000
-    mla     r11, r8, r11, r9
-    mov     r11, r11, lsr #6
-    and     r11, r11, #0x3F000
-    orr     r10, r10, r11           @ r10 = modulated rgb, r5 = a6
-    cmp     r5, #0x3F
-    bne     3f
-    ldr     r3, [sp, #56]
-    orr     r10, r10, #0xFC0000     @ opaque texel: written as an opaque pixel
-    orr     r10, r10, #0x4000000
-    str     r10, [r12, r3]
-    str     lr, [r12]
-    ldr     r2, [sp, #32]
-    str     r2, [r12, #1024]
-    b       8f
-3:  ldr     r9, [r12, #1024]        @ old attributes
+    cmp     r5, #0xFC0000
+    beq     7f
+    ldr     r9, [r12, #1024]
+    mov     r5, r5, lsr #18
+    and     r6, r4, r3
     tst     r9, #0x1000
-    beq     4f
-    and     r2, r9, #0xFC0
-    ldr     r3, [sp, #44]
-    cmp     r2, r3
-    beq     8f                      @ translucent with the same polygon ID: not drawn
-4:  ldr     r8, [sp, #56]
-    ldr     r8, [r12, r8]           @ old colour
+    bne     6f
+2:  ldr     r8, [r12, r2]
+    mul     r6, r5, r6
+    rsb     r10, r5, #63
     tst     r8, #0xFC0000
     beq     5f
-    @ icolor63(old, col, a6): per channel v1 + (v2 - v1) * a / 63 (v1 <= v2) or v2 + (v1 - v2) * (63 - a) / 63,
-    @ / 63 as * 0x8209 >> 21; alpha max(old, a6)
-    ldr     r2, =0x8209
-    mul     r6, r5, r2              @ a * 0x8209
-    rsb     r7, r5, #0x3F
-    mul     r7, r2, r7              @ (63 - a) * 0x8209
-    and     r2, r8, #0x3F           @ red: v1
-    and     r3, r10, #0x3F          @ v2
-    subs    r4, r3, r2
-    mulge   r11, r4, r6
-    addge   r11, r2, r11, lsr #21
-    rsblt   r4, r4, #0
-    mullt   r1, r4, r7
-    addlt   r11, r3, r1, lsr #21
-    and     r2, r8, #0xFC0          @ green
-    mov     r2, r2, lsr #6
-    and     r3, r10, #0xFC0
-    mov     r3, r3, lsr #6
-    subs    r4, r3, r2
-    mulge   r1, r4, r6
-    addge   r1, r2, r1, lsr #21
-    rsblt   r4, r4, #0
-    mullt   r1, r4, r7
-    addlt   r1, r3, r1, lsr #21
-    orr     r11, r11, r1, lsl #6
-    and     r2, r8, #0x3F000        @ blue
-    mov     r2, r2, lsr #12
-    and     r3, r10, #0x3F000
-    mov     r3, r3, lsr #12
-    subs    r4, r3, r2
-    mulge   r1, r4, r6
-    addge   r1, r2, r1, lsr #21
-    rsblt   r4, r4, #0
-    mullt   r1, r4, r7
-    addlt   r1, r3, r1, lsr #21
-    orr     r11, r11, r1, lsl #12
-    and     r2, r8, #0xFC0000       @ alpha: max
-    cmp     r2, r5, lsl #18
-    movlo   r2, r5, lsl #18
-    orr     r10, r11, r2
-    ldr     r1, [sp, #48]
-    b       6f
-5:  orr     r10, r10, r5, lsl #18   @ over an empty pixel: the colour as it is
-6:  ldr     r2, [sp, #56]
-    orr     r10, r10, #0x4000000
-    str     r10, [r12, r2]
+    and     r7, r8, r3
+    mla     r6, r10, r7, r6         @ red and blue: N
+    and     r7, r4, #0xFC0
+    mul     r7, r5, r7
+    and     r11, r8, #0xFC0
+    mla     r7, r10, r11, r7        @ green: N << 6
+    and     r11, r3, r6, lsr #6
+    add     r6, r6, r11
+    add     r6, r6, #0x1000
+    add     r6, r6, #1
+    and     r6, r3, r6, lsr #6
+    and     r11, r7, #0x3F000
+    add     r7, r7, r11, lsr #6
+    add     r7, r7, #0x40
+    and     r7, r7, #0x3F000
+    orr     r6, r6, r7, lsr #6
+    and     r8, r8, #0xFC0000
+    cmp     r8, r5, lsl #18
+    movlo   r8, r5, lsl #18
+    orr     r6, r6, r8
+3:  ldmia   sp, {r10, r11}
+    orr     r6, r6, #0x4000000
+    str     r6, [r12, r2]
     .if \nd
     str     lr, [r12]
     .endif
-    ldr     r2, [sp, #36]
-    and     r9, r9, r2
-    ldr     r2, [sp, #40]
-    orr     r9, r9, r2
+    and     r9, r9, r10
+    orr     r9, r9, r11
     str     r9, [r12, #1024]
 8:  cmp     r0, r1
-    ldrlo   pc, [sp, #52]
-9:  add     sp, sp, #64
+    blo     1b
+    add     sp, sp, #12
     pop     {r4-r11, pc}
-    .ltorg
+5:  mov     r6, r4                  @ over an empty pixel: the colour as it is
+    b       3b
+6:  ldr     r11, [sp, #4]           @ translucent already: not drawn with the same polygon ID
+    eor     r7, r9, r11
+    tst     r7, #0xFC0
+    bne     2b
+    b       8b
+7:  ldr     r9, [sp, #8]            @ written opaque (attrI; the edge bit afterwards)
+    orr     r4, r4, #0x4000000
+    str     r4, [r12, r2]
+    str     lr, [r12]
+    str     r9, [r12, #1024]
+    b       8b
+    @ every texel modulated by the colour r5: (t (c + 1) + c) >> 6 per channel. r6 / r8 cr + 1, cr, r9 / r10 cg + 1,
+    @ cg << 6, r11 / r12 cb + 1, cb << 12, lr ca + 1
+10: push    {r0, r7}
+    and     r8, r5, #0x3F
+    add     r6, r8, #1
+    and     r10, r5, #0xFC0
+    mov     r9, r10, lsr #6
+    add     r9, r9, #1
+    and     r12, r5, #0x3F000
+    mov     r11, r12, lsr #12
+    add     r11, r11, #1
+    mov     lr, r5, lsr #18
+    and     lr, lr, #0x3F
+    add     lr, lr, #1
+11: ldr     r4, [r0]
+    and     r3, r4, #0x3F
+    mla     r2, r6, r3, r8
+    and     r3, r4, #0xFC0
+    mla     r5, r9, r3, r10
+    mov     r2, r2, lsr #6
+    and     r3, r4, #0x3F000
+    mov     r5, r5, lsr #6
+    bic     r5, r5, #0x3F
+    orr     r2, r2, r5
+    mla     r5, r11, r3, r12
+    and     r3, r4, #0xFC0000
+    mov     r3, r3, lsr #18
+    mov     r5, r5, lsr #6
+    and     r5, r5, #0x3F000
+    orr     r2, r2, r5
+    mla     r5, lr, r3, lr
+    sub     r5, r5, #1
+    mov     r5, r5, lsr #6
+    orr     r2, r2, r5, lsl #18
+    str     r2, [r0], #12
+    cmp     r0, r1
+    blo     11b
+    pop     {r0, r7}
+    b       9b
     .size \name, . - \name
     .endm
 
     P2BTRANS r3df_p2b_trans_arm, 0
     P2BTRANS r3df_p2b_transnd_arm, 1
+    .space  296                     @ (as r3df_p2a_t16f_arm)
+
+@ ---------------------------------------------------------------------------------------------------------------
+@ The vertex colours of the classes without a pass of their own (r3dx_vcol.c, EXP-0118): the texel of every item
+@ {texel, p, d} is replaced by the pixel's colour, which r3df_p2b_trans[nd]_arm then writes or blends.
+@ void r3df_vc_u_arm(const k2item *it, int count, int32_t *us): the items' u kept for them (count > 0)
+@ void r3df_vc_<gour|toon>_arm(const r3df_kspan *k, k2item *it, int count, const int32_t *us)
+@   gour: the texel modulated by (C + dC u) >> 15 per channel
+@   toon: by the toon table's colour for the red (R + dR u) >> 15, >> 1
+@   the alpha both by the polygon's: (ta (ca + 1) + ca) >> 6
+@ r0 item, r1 end, r2 R, r3 dR, r4 texel, r5 u, r6 / r7 / lr scratch, r8 G, r9 dG, r10 B, r11 dB, r12 us; [sp] ca + 1
+    .section .palextx,"ax",%progbits
+    .global r3df_vc_u_arm
+    .type r3df_vc_u_arm, %function
+    .balign 32
+r3df_vc_u_arm:
+    push    {r4, lr}
+    subs    r1, r1, #2
+    blt     2f
+1:  ldr     r3, [r0], #12
+    ldr     r4, [r0], #12
+    subs    r1, r1, #2
+    str     r3, [r2], #4
+    str     r4, [r2], #4
+    bge     1b
+2:  adds    r1, r1, #2
+    ldrne   r3, [r0]
+    strne   r3, [r2]
+    pop     {r4, pc}
+    .size r3df_vc_u_arm, . - r3df_vc_u_arm
+
+    .global r3df_vc_gour_arm
+    .type r3df_vc_gour_arm, %function
+    .balign 32
+r3df_vc_gour_arm:
+    push    {r4-r11, lr}
+    mov     r12, r3
+    ldr     r4, [r0, #K_COLOR]
+    mov     r4, r4, lsr #18
+    and     r4, r4, #0x3F
+    add     r4, r4, #1
+    push    {r4}
+    add     r5, r1, r2, lsl #3
+    add     r5, r5, r2, lsl #2
+    ldr     r2, [r0, #K_RED]
+    ldr     r3, [r0, #K_DRED]
+    ldr     r8, [r0, #K_GREEN]
+    ldr     r9, [r0, #K_DGREEN]
+    ldr     r10, [r0, #K_BLUE]
+    ldr     r11, [r0, #K_DBLUE]
+    mov     r0, r1
+    mov     r1, r5
+1:  ldr     r4, [r0], #12
+    ldr     r5, [r12], #4
+    tst     r4, #0xFC0000
+    beq     2f
+    mla     r6, r3, r5, r2          @ red
+    and     r7, r4, #0x3F
+    mov     r6, r6, asr #15
+    mla     lr, r7, r6, r7
+    add     lr, lr, r6
+    mla     r6, r9, r5, r8          @ green
+    and     r7, r4, #0xFC0
+    mov     lr, lr, lsr #6
+    mov     r6, r6, asr #15
+    mla     r7, r6, r7, r7
+    add     r7, r7, r6, lsl #6
+    mla     r6, r11, r5, r10        @ blue
+    mov     r7, r7, lsr #6
+    bic     r7, r7, #0x3F
+    orr     lr, lr, r7
+    and     r7, r4, #0x3F000
+    mov     r6, r6, asr #15
+    mla     r7, r6, r7, r7
+    add     r7, r7, r6, lsl #12
+    ldr     r5, [sp]                @ the alpha
+    mov     r7, r7, lsr #6
+    and     r7, r7, #0x3F000
+    orr     lr, lr, r7
+    and     r4, r4, #0xFC0000
+    mov     r4, r4, lsr #18
+    mla     r6, r5, r4, r5
+    sub     r6, r6, #1
+    mov     r6, r6, lsr #6
+    orr     lr, lr, r6, lsl #18
+    str     lr, [r0, #-12]
+2:  cmp     r0, r1
+    blo     1b
+    add     sp, sp, #4
+    pop     {r4-r11, pc}
+    .size r3df_vc_gour_arm, . - r3df_vc_gour_arm
+
+@ r0 item, r1 end, r2 R, r3 dR, r4 texel, r5 u / the toon colour, r6 / r7 / r8 / lr scratch, r9 the toon table, r11 ca + 1,
+@ r12 us
+    .global r3df_vc_toon_arm
+    .type r3df_vc_toon_arm, %function
+    .balign 32
+r3df_vc_toon_arm:
+    push    {r4-r9, r11, lr}
+    mov     r12, r3
+    ldr     r4, [r0, #K_COLOR]
+    ldr     r9, 9f
+    mov     r4, r4, lsr #18
+    and     r4, r4, #0x3F
+    add     r11, r4, #1
+    add     r5, r1, r2, lsl #3
+    add     r5, r5, r2, lsl #2
+    ldr     r2, [r0, #K_RED]
+    ldr     r3, [r0, #K_DRED]
+    mov     r0, r1
+    mov     r1, r5
+1:  ldr     r4, [r0], #12
+    ldr     r5, [r12], #4
+    tst     r4, #0xFC0000
+    beq     2f
+    mla     r6, r3, r5, r2
+    and     r7, r4, #0x3F
+    mov     r6, r6, asr #16         @ red >> 1
+    ldr     r5, [r9, r6, lsl #2]
+    and     r8, r4, #0xFC0
+    and     r6, r5, #0x3F           @ red
+    mla     lr, r7, r6, r7
+    add     lr, lr, r6
+    mov     r6, r5, lsr #6          @ green
+    and     r6, r6, #0x3F
+    mla     r7, r6, r8, r8
+    mov     lr, lr, lsr #6
+    add     r7, r7, r6, lsl #6
+    mov     r7, r7, lsr #6
+    bic     r7, r7, #0x3F
+    orr     lr, lr, r7
+    and     r8, r4, #0x3F000        @ blue
+    mov     r6, r5, lsr #12
+    and     r6, r6, #0x3F
+    mla     r7, r6, r8, r8
+    and     r4, r4, #0xFC0000       @ the alpha
+    add     r7, r7, r6, lsl #12
+    mov     r7, r7, lsr #6
+    and     r7, r7, #0x3F000
+    orr     lr, lr, r7
+    mov     r4, r4, lsr #18
+    mla     r6, r11, r4, r11
+    sub     r6, r6, #1
+    mov     r6, r6, lsr #6
+    orr     lr, lr, r6, lsl #18
+    str     lr, [r0, #-12]
+2:  cmp     r0, r1
+    blo     1b
+    pop     {r4-r9, r11, pc}
+9:  .word   r3df_toon6
+    .size r3df_vc_toon_arm, . - r3df_vc_toon_arm
 
 @ ---------------------------------------------------------------------------------------------------------------
 @ void r3df_mask_w<ws>_arm(r3df_kspan *k): the shadow mask class (mode 3, ID 0) on a perspective W-buffer span:
@@ -1675,6 +2200,8 @@ r3df_p2b_gour_arm:
     .equ W2F_LINL, 2                @ the left side is linear
     .equ W2F_LINR, 4                @ the right side is linear
     .equ W2F_NODIRECT, 8            @ no single-pass kernel for this polygon
+    .equ W2F_FAR, 16                @ the clear plane is behind everything (r3df.h R3DF_CUT_FAR)
+    .equ K_OVER, 192
 
 @ a stepped value at \base (v r R K d0 d1): r += R; a carry (r >= 0): r -= K, v += d1; else v += d0
     .macro W2STEP base
@@ -1745,13 +2272,20 @@ r3df_w2_lines_arm:
     cmp     r10, #256
     movhi   r10, #256                   @ vb
     ldr     r0, [r4, #W2_LNBASE]
-    add     r0, r0, r6, lsl #2
-    ldrh    r1, [r0]
-    ldrh    r2, [r0, #2]
+    add     r0, r0, r6, lsl #2          @ (lnrange)
+    ldrb    r1, [r0, #2]
+    ldrb    r2, [r0, #3]
+    sub     r3, r10, #1
+    cmp     r1, r2                      @ over the clear plane: none drawn yet, or the span right or left of them all
+    cmpls   r9, r2
+    cmpls   r1, r3
+    and     r12, r7, #W2F_FAR
+    movls   r12, #0
+    str     r12, [r5, #K_OVER]
     cmp     r9, r1
-    strhlo  r9, [r0]
-    cmp     r10, r2
-    strhhi  r10, [r0, #2]
+    strblo  r9, [r0, #2]
+    cmp     r3, r2
+    strbhi  r3, [r0, #3]
     @ n, dp; all edge (the polygon's first and last lines, spans of 1 or 2 pixels): e0 0, e1 n, the edge word inside
     @ too; else e0 1, e1 xr - xl
     add     r0, r4, #W2_ATTRI
@@ -1920,7 +2454,13 @@ r3df_w2_lines_arm:
     str     r3, [r5, #K_FLAGS]
     @ the next line (the sides are stepped past the band's last line too: nothing reads them then)
 8:  add     r6, r6, #1
-    add     r8, r8, #3104
+    add     r0, r6, r6, lsl #1      @ the ring's next line (r3df_raster.c RINGL): three blocks on, or round its end
+    and     r0, r0, #63
+    cmp     r0, #3
+    add     r8, r8, #9216
+    add     r8, r8, #96
+    sublo   r8, r8, #0x30000
+    sublo   r8, r8, #0x800
     W2STEP  r4
     add     r9, r4, #W2_R
     W2STEP  r9

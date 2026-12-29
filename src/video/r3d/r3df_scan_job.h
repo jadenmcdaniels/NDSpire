@@ -38,6 +38,18 @@
 #define SPAN_W0 24
 #define SPAN_W1 26
 #define SPAN_SIZE 28
+#define EDGE_U 12
+#define EDGE_B 16
+#define EDGE_XPOS 32
+#define EDGE_W0 48
+#define EDGE_LEN 56
+#define EDGE_T 64
+#define EDGE_WA 68
+#define EDGE_RCP 76
+#define VERTEX_Z 8
+#define VERTEX_ST 16
+#define SIDE_ROWS 16
+#define SIDE_REC 40
 #define BAND_LINES 4
 #define BAND_COLOUR 16
 #define BAND_TRANS 20
@@ -58,6 +70,7 @@
 
 #ifndef __ASSEMBLER__
 #include "r3df.h"
+#include "r3df_int.h"
 #include <stddef.h>
 
 enum { SCAN_EDGE = 64, SCAN_CLEAR = 128, SCAN_TRANS = 256, SCAN_FLIP = 512, SCAN_GOUR = 1024,
@@ -100,6 +113,37 @@ typedef struct __attribute__((may_alias)) {
     };
 } scan_job;
 
+/* One side of a flat polygon while its rows are made (r3df_scan.h): the edge from the upper vertex l to r, u and b in
+ * the order of X where it is wide */
+typedef struct scan_edge {
+    const r3d_vertex *v, *l, *r, *u, *b;
+    int k, step, left, x, inc, wide, dx, w0, w1, len, h, t;
+    uint32_t wa;
+    rcp div;
+} scan_edge;
+/* a tile's depth profile already made in this list, by hash */
+typedef struct __attribute__((may_alias)) {
+    int z0, z1, w0, w1, h;
+    const scan_curve *ptr;
+} scan_curve_key;
+#if defined(__arm__)
+/* r3df_raster.c's (static there, as its profile knows them) */
+int r3df_scan_edge_ref(scan_edge *e, const r3d_poly *a, int n);
+int r3df_scan_sides_ref(scan_span *sp, const r3df_poly *p, int single);
+/* r3dx_sides.c (the arguments r3df_scan.h's functions get there: the callers keep their size) */
+int r3df_scan_sides_fast(scan_span *sp, const r3df_poly *p, int single);
+#define SCAN_SIDES(sp, p, single) r3df_scan_sides_fast(sp, p, single)
+const scan_curve *r3df_scan_profile_fast(uint32_t **cursor, uint32_t *end, const r3d_vertex *l, const r3d_vertex *b, int w0,
+    int w1, int h, int isolated);
+#define SCAN_PROFILE(m, cursor, end, l, b, w0, w1, h, isolated) r3df_scan_profile_fast(cursor, end, l, b, w0, w1, h, isolated)
+extern uint32_t r3df_rcp32_ref[513]; /* 0xFFFFFFFF / d */
+#define SCAN_CURVES ((scan_curve_key *)(void *)(r3df_ringmem + SCAN_CURVES_AT)) /* the frame's scan_mem.curves */
+#define SCAN_CURVES_AT 29232
+#else
+#define SCAN_PROFILE(m, cursor, end, l, b, w0, w1, h, isolated) r3df_scan_profile(m, cursor, end, l, b, w0, w1, h, isolated)
+#define SCAN_SIDES(sp, p, single) r3df_scan_sides(sp, p, single)
+#endif
+
 #if defined(__arm__)
 #define SCAN_OFFSET(field, offset) _Static_assert(offsetof(scan_job, field) == offset, "scan_job." #field)
 SCAN_OFFSET(tex, JOB_TEX);
@@ -137,6 +181,22 @@ SPAN_OFFSET(t1, SPAN_T1);
 SPAN_OFFSET(w0, SPAN_W0);
 SPAN_OFFSET(w1, SPAN_W1);
 #undef SPAN_OFFSET
+#define EDGE_OFFSET(field, offset) _Static_assert(offsetof(scan_edge, field) == offset, "scan_edge." #field)
+EDGE_OFFSET(u, EDGE_U);
+EDGE_OFFSET(b, EDGE_B);
+EDGE_OFFSET(x, EDGE_XPOS);
+EDGE_OFFSET(inc, EDGE_XPOS + 4);
+EDGE_OFFSET(wide, EDGE_XPOS + 8);
+EDGE_OFFSET(dx, EDGE_XPOS + 12);
+EDGE_OFFSET(w0, EDGE_W0);
+EDGE_OFFSET(w1, EDGE_W0 + 4);
+EDGE_OFFSET(len, EDGE_LEN);
+EDGE_OFFSET(t, EDGE_T);
+EDGE_OFFSET(wa, EDGE_WA);
+EDGE_OFFSET(div.m, EDGE_RCP);
+#undef EDGE_OFFSET
+_Static_assert(offsetof(r3d_vertex, x) == 0 && offsetof(r3d_vertex, z) == VERTEX_Z && offsetof(r3d_vertex, s) == VERTEX_ST &&
+    offsetof(r3d_vertex, t) == VERTEX_ST + 2, "r3d_vertex as r3df_side_rows_arm reads it");
 _Static_assert(sizeof(scan_span) == SPAN_SIZE, "packed span stride");
 _Static_assert(sizeof(scan_job) == (1 << JOB_SHIFT), "packed job stride");
 _Static_assert(sizeof(scan_curve) == 8 && offsetof(scan_curve, zd) == 0 && offsetof(scan_curve, f) == 4,

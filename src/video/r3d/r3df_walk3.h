@@ -35,14 +35,14 @@
 /* side flags: X-major, X-major from right to left, Z stepped, Z per line, the factor stepped, the factor per line
  * (neither: nothing varies), not the assembler's (a linear edge, or a per-line factor outside its conditions) */
 enum { W3S_XMAJ = 1, W3S_NEG = 2, W3S_ZSTEP = 4, W3S_ZLINE = 8, W3S_FSTEP = 16, W3S_FLINE = 32, W3S_NOASM = 64 };
-enum { W3M_CONST = 0, W3M_LIN = 1, W3M_LINX = 2, W3M_FSTEP = 3, W3M_FLINE = 4 };
+enum { W3M_CONST = 0, W3M_LIN = 1, W3M_LINX = 2, W3M_FSTEP = 3, W3M_FLINE = 4, W3_D1 = 128 /* (a unit of a side's delta) */ };
 typedef struct w3side {
     /* (what r3df_w3_lines_arm reads: offsets in the static assert below) */
     w2step x;                    /* Y-major: (a.x << 6) - (a.x > b.x) stepped; X-major: (a.x << 1) at the next line */
     int32_t xp;                  /* X-major: the value at the line */
     uint32_t fl;                 /* W3S_* */
     int32_t q, r, den, m, dd, A9;                           /* the factor (W3S_FSTEP) */
-    int32_t w0, dw, s0, ds, t0, dt, r0, dr, g0, dg, b0, db; /* the values from the factor; w0, s0, t0 constants */
+    int32_t w0, dw, s0, ds, t0, dt, r0, dr, g0, dg, b0, db; /* the values from the factor (deltas in W3_D1); w0, s0, t0 constants */
     uint32_t xe1, xe2, bh, wa;   /* the per-line factor (W3S_FLINE): bh = w1 >> 1 */
     int32_t hideL, hideR;
     /* (the C body's) */
@@ -62,9 +62,9 @@ typedef struct w3a {
     int32_t top, botm1;          /* the polygon's first and last lines: all edge */
     uint32_t pf;                 /* W3P_* */
     lnrange *lnbase;             /* lnR */
-    int32_t *dprow;              /* ringB[RSLOT(l)].dep */
+    int32_t *dprow;              /* RINGL(l).dep */
     uint8_t *stbase;             /* stR[0] */
-    const uint32_t *rcp;         /* rcp32 */
+    int32_t lb;                  /* the end of the polygon-band: the sides are not stepped to it */
     uint32_t flags;              /* kflagsP | R3DF_KF_NOEND */
     r3df_kernel_fn kernP;
     uint8_t *stclr;              /* stClear */
@@ -72,19 +72,19 @@ typedef struct w3a {
 } w3a;
 /* the polygon (and the segment's hidden edges): textured, Gouraud, a shadow mask (the stencil group rule), the
  * span clipped to the hidden edges (no edge marking, not all-translucent), the left / right edge pixel hidden,
- * translucent and not all-translucent (a clipped span is r3df_draw_span's) */
-enum { W3P_TEX = 1, W3P_GOUR = 2, W3P_MASK = 4, W3P_CLIP = 8, W3P_HL = 16, W3P_HR = 32, W3P_TRANSNC = 64 };
+ * translucent and not all-translucent (a clipped span is r3df_draw_span's); a shadow, edge marking; (1 << 17: R3DF_CUT_WPASS, 1 << 22: R3DF_CUT_SOLID, 1 << 21: R3DF_CUT_FAR, 1 << 23: R3DF_CUT_LAZY) */
+enum { W3P_TEX = 1, W3P_GOUR = 2, W3P_MASK = 4, W3P_ST = 8, W3P_TRANSNC = 16, W3P_HR = 32, W3P_HL = 64, W3P_EDGE = 128, W3P_CLIP = 1 << 16 };
 #if W2_ASM
 _Static_assert(sizeof(w3side) == 304 && offsetof(w3side, xp) == 24 && offsetof(w3side, fl) == 28 && offsetof(w3side, q) == 32 &&
     offsetof(w3side, w0) == 56 && offsetof(w3side, xe1) == 104 && offsetof(w3side, wa) == 116 &&
     offsetof(w3a, k) == 608 && offsetof(w3a, l) == 612 && offsetof(w3a, le) == 616 && offsetof(w3a, attrI) == 620 &&
     offsetof(w3a, top) == 624 && offsetof(w3a, botm1) == 628 && offsetof(w3a, pf) == 632 && offsetof(w3a, lnbase) == 636 &&
-    offsetof(w3a, dprow) == 640 && offsetof(w3a, stbase) == 644 && offsetof(w3a, rcp) == 648 && offsetof(w3a, flags) == 652 &&
+    offsetof(w3a, dprow) == 640 && offsetof(w3a, stbase) == 644 && offsetof(w3a, lb) == 648 && offsetof(w3a, flags) == 652 &&
     offsetof(w3a, kernP) == 656 && offsetof(w3a, stclr) == 660 && offsetof(w3a, coline) == 664 &&
     offsetof(r3df_kspan, S) == 0 && offsetof(r3df_kspan, dS) == 8 && offsetof(r3df_kspan, D) == 16 && offsetof(r3df_kspan, R) == 24 &&
     offsetof(r3df_kspan, dR) == 36 && offsetof(r3df_kspan, q) == 48 && offsetof(r3df_kspan, n) == 72 && offsetof(r3df_kspan, dp) == 76 &&
     offsetof(r3df_kspan, attr) == 140 && offsetof(r3df_kspan, e1) == 152 && offsetof(r3df_kspan, flags) == 172 &&
-    offsetof(r3df_kspan, co) == 188,
+    offsetof(r3df_kspan, co) == 188 && offsetof(r3df_kspan, over) == 192 && sizeof(lnrange) == 4 && !offsetof(lnrange, b1) && offsetof(lnrange, a) == 1 && offsetof(lnrange, lo) == 2 && offsetof(lnrange, hi1) == 3,
     "r3df_w3_lines_arm's offsets (r3df_w3_arm.S)");
 int r3df_w3_lines_arm(w3a *c);
 #endif
@@ -185,11 +185,11 @@ R3DF_INLINE int w3_side_body(w3side *S, const r3d_vertex *a, const r3d_vertex *b
                 S->ra);
         return 1;
     }
-    S->dw = (int32_t)(w1 - w0);
-    S->ds = tex ? p1->s - p0->s : 0; S->dt = tex ? p1->t - p0->t : 0;
-    S->dr = gour ? (((cb & 0x3F) - (ca & 0x3F)) << 3) : 0;
-    S->dg = gour ? ((((cb >> 6) & 0x3F) - ((ca >> 6) & 0x3F)) << 3) : 0;
-    S->db = gour ? ((((cb >> 12) & 0x3F) - ((ca >> 12) & 0x3F)) << 3) : 0;
+    S->dw = (int32_t)(w1 - w0) * W3_D1; /* (the deltas << 7: r3df_w3_lines_arm's SMLAWB) */
+    S->ds = tex ? (p1->s - p0->s) * W3_D1 : 0; S->dt = tex ? (p1->t - p0->t) * W3_D1 : 0;
+    S->dr = gour ? (((cb & 0x3F) - (ca & 0x3F)) * (8 * W3_D1)) : 0;
+    S->dg = gour ? ((((cb >> 6) & 0x3F) - ((ca >> 6) & 0x3F)) * (8 * W3_D1)) : 0;
+    S->db = gour ? ((((cb >> 12) & 0x3F) - ((ca >> 12) & 0x3F)) * (8 * W3_D1)) : 0;
     if (!S->dw && !S->ds && !S->dt && !S->dr && !S->dg && !S->db) { S->mode = W3M_CONST; return 1; }
     const uint32_t A = w0 >> 1, B = w1 >> 1, wa = S->wa;
     if (xattr || !((int32_t)S->xe1 >= 0 && K < 512 && A * K < (1u << 21) && B < (1u << 16) && wa < (1u << 16) &&
@@ -299,9 +299,9 @@ R3DF_INLINE void w3_side_vals(const w3side *S, uint32_t xe, int tex, int gour, i
     }
     default: {
         const int32_t f = S->mode == W3M_FSTEP ? S->q : w3_fdirect(S, xe);
-        v[0] = S->w0 + ((S->dw * f) >> 9);
-        v[1] = S->s0 + ((S->ds * f) >> 9); v[2] = S->t0 + ((S->dt * f) >> 9);
-        v[3] = S->r0 + ((S->dr * f) >> 9); v[4] = S->g0 + ((S->dg * f) >> 9); v[5] = S->b0 + ((S->db * f) >> 9);
+        v[0] = S->w0 + ((S->dw / W3_D1 * f) >> 9);
+        v[1] = S->s0 + ((S->ds / W3_D1 * f) >> 9); v[2] = S->t0 + ((S->dt / W3_D1 * f) >> 9);
+        v[3] = S->r0 + ((S->dr / W3_D1 * f) >> 9); v[4] = S->g0 + ((S->dg / W3_D1 * f) >> 9); v[5] = S->b0 + ((S->db / W3_D1 * f) >> 9);
         return;
     }
     }
@@ -403,13 +403,13 @@ R3DF_INLINE void w3_line(const w3ctx *c, w3side *S, int l, const int how) {
     const uint32_t we0 = (uint32_t)vl[0], we1 = (uint32_t)vr[0];
     const uint32_t W = x4 + 1 - x1, mx = we0 > we1 ? we0 : we1;
     const int32_t w0s = (int32_t)we0, w1s = (int32_t)we1;
-    const int wide = (uint64_t)mx * W >= (1u << 23);
+    const int wide = R3DF_WIDE(mx, W);
     int va = (int)x1, vb = x4 + 1 < 256 ? (int)x4 + 1 : 256;
     const int xend = vb;
     if (!c->edgeMark && !c->allTrans) { if ((int)x1e > va) va = (int)x1e; if ((int)x4e < vb) vb = (int)x4e; }
     const int lin = we0 == we1 && !(we0 & 0x7F);
     if (!(!c->trans || c->allTrans || (va == (int)x1 && vb == xend)) || (!lin && (!(w0s | w1s) || wide))) {
-        /* a translucent span a hidden edge pixel clips, W 0 at both ends, or W * width >= 2^23: r3df_draw_span's */
+        /* a translucent span a hidden edge pixel clips, W 0 at both ends, or R3DF_WIDE: r3df_draw_span's */
         R3DF_CNT(w3Back[5] += 1);
         espan e;
         W3_ESPAN(e);
@@ -425,8 +425,8 @@ R3DF_INLINE void w3_line(const w3ctx *c, w3side *S, int l, const int how) {
     if (vb <= va) return;
     R3DF_CNT(r3df_st.classPx[P->cls] += (uint32_t)(vb - va));
     R3DF_CNT(cntDrawn |= 1u << (l % BAND));
-    if (va < lnR[l].lo) lnR[l].lo = (uint16_t)va;
-    if (vb > lnR[l].hi) lnR[l].hi = (uint16_t)vb;
+    if (va < lnR[l].lo) lnR[l].lo = (uint8_t)va;
+    if (vb - 1 > lnR[l].hi1) lnR[l].hi1 = (uint8_t)(vb - 1);
     const int32_t k0 = va - (int)x1;
     const uint32_t kn = (uint32_t)(vb - va);
     uint32_t kattr, kattrI;
@@ -469,7 +469,7 @@ R3DF_INLINE void w3_line(const w3ctx *c, w3side *S, int l, const int how) {
                 const int32_t s0 = vl[1], s1 = vr[1];
                 k->S = s0 << 12; k->dS = (s1 - s0) << 4; k->T = vl[2] << 12;
                 k->e0 = e0; k->e1 = e1; k->n = kn;
-                k->dp = ringB[slot].dep + va; k->co = coLine[l];
+                k->dp = RINGL(slot).dep + va; k->co = coLine[l];
                 k->D = D;
                 k->q = q; k->r = r; k->den = den;
                 k->flags = kflagsP | R3DF_KF_NOEND;
@@ -489,7 +489,7 @@ R3DF_INLINE void w3_line(const w3ctx *c, w3side *S, int l, const int how) {
             if (k0) {
                 const uint32_t a = (uint32_t)w0s * (uint32_t)k0;
                 den = (int32_t)((uint32_t)w1s * (uint32_t)(W - (uint32_t)k0) + a);
-                q = (int32_t)r3df_udiv(a << 8, (uint32_t)den); r = (int32_t)(a << 8) - q * den;
+                q = (int32_t)r3df_udiv(a << 8, (uint32_t)den); r = (int32_t)((a << 8) - (uint32_t)q * (uint32_t)den);
             }
             cc = (w0s << 8) - q * dden;
         }
@@ -501,7 +501,7 @@ R3DF_INLINE void w3_line(const w3ctx *c, w3side *S, int l, const int how) {
             k->B = vl[5] << 12; k->dB = (vr[5] - vl[5]) << 4;
         }
         k->e0 = e0; k->e1 = e1; k->n = kn;
-        k->dp = ringB[slot].dep + va; k->st = stR[slot] + va; k->co = coLine[l];
+        k->dp = RINGL(slot).dep + va; k->st = stR[slot] + va; k->co = coLine[l];
         k->D = D; k->dD = dD;
         k->q = q; k->r = r; k->den = den; k->dden = dden; k->m = m;
         k->c = cc;
@@ -526,7 +526,7 @@ R3DF_INLINE void w3_line(const w3ctx *c, w3side *S, int l, const int how) {
         k->S = v0[1]; k->dS = d[1]; k->T = v0[2]; k->dT = d[2];
         k->R = v0[3]; k->dR = d[3]; k->G = v0[4]; k->dG = d[4]; k->B = v0[5]; k->dB = d[5];
         k->e0 = e0; k->e1 = e1; k->n = kn;
-        k->dp = ringB[slot].dep + va; k->st = stR[slot] + va; k->co = coLine[l];
+        k->dp = RINGL(slot).dep + va; k->st = stR[slot] + va; k->co = coLine[l];
         k->flags = (kflagsP & ~R3DF_KF_PERSP) | R3DF_KF_NOEND;
         k->onlyTrans = 0; k->attrI = kattrI; k->attr = kattr;
         OCC_CALL(c->bc.kernL(k), P, k, l, !k->dD);
@@ -535,7 +535,7 @@ R3DF_INLINE void w3_line(const w3ctx *c, w3side *S, int l, const int how) {
 
 #if W2_ASM
 /* (the assembler's polygons: a line it does not make, by the C body; and the tests' recording instance) */
-static __attribute__((noinline)) void r3df_w3_line_c(const w3ctx *c, w3side *S, int l) { w3_line(c, S, l, W3H_ASM); }
+static R3DF_PALEXTX void r3df_w3_line_c(const w3ctx *c, w3side *S, int l) { w3_line(c, S, l, W3H_ASM); }
 #if W3_C
 static __attribute__((noinline)) void r3df_w3_line_c_cap(const w3ctx *c, w3side *S, int l) { w3_line(c, S, l, W3H_ASM | W3H_CAP); }
 #endif
@@ -579,9 +579,9 @@ R3DF_INLINE int w3_run(const r3df_poly *P, int la, const int lb, uint32_t d3, r3
 #if W2_ASM
     /* the assembler's lines: a W-buffered polygon (r3df_w3_band_arm is called for no other) */
     const uint32_t pf = (tex ? W3P_TEX : 0) | (gour ? W3P_GOUR : 0) | (c.stencilGroup ? W3P_MASK : 0) |
-        (!c.edgeMark && !c.allTrans ? W3P_CLIP : 0) | (c.trans && !c.allTrans ? W3P_TRANSNC : 0);
+        (!c.edgeMark && !c.allTrans ? W3P_CLIP : 0) | (c.trans && !c.allTrans ? W3P_TRANSNC : 0) | (uint32_t)c.edgeMark << 7 | ((polygon->mode + 1u) & 4u) << 1 | (r3df_cuts & (R3DF_CUT_WPASS | R3DF_CUT_SOLID | R3DF_CUT_FAR | R3DF_CUT_LAZY)) << 16;
     if (how & W3H_ASM) {
-        A.k = k; A.top = c.top; A.botm1 = c.botm1; A.attrI = c.attrI; A.lnbase = lnR; A.stbase = stR[0]; A.rcp = rcp32;
+        A.k = k; A.top = c.top; A.botm1 = c.botm1; A.attrI = c.attrI; A.lnbase = lnR; A.stbase = stR[0]; A.lb = lb;
         A.flags = c.kflagsP | R3DF_KF_NOEND; A.kernP = c.bc.kernP; A.stclr = stClear; A.coline = coLine;
     }
 #endif
@@ -609,7 +609,7 @@ R3DF_INLINE int w3_run(const r3df_poly *P, int la, const int lb, uint32_t d3, r3
         for (;;) {
 #if W2_ASM
             if (asmOK) {
-                A.l = l; A.le = le; A.dprow = ringB[RSLOT(l)].dep;
+                A.l = l; A.le = le; A.dprow = RINGL(l).dep;
                 l = r3df_w3_lines_arm(&A);
 #if W3_C
                 if (how & W3H_CAP) w3AsmMade += l - A.l;

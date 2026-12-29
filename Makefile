@@ -205,8 +205,14 @@ NOODS_SRCS += $(GEOM_SRCS)
 NOODS_SRCS += src/prof/prof.c src/prof/prof_core.cpp
 NOODS_SRCS += $(SND_COLD_SRCS)   # (last: see SND_COLD_SRCS)
 NOODS_SRCS += $(JIT_TPL_SRCS)
+# EXP-0118: the rasteriser's parts that came after r3df_raster.c's profile, all their code in .palext. Last in the object
+# lists, outside LAYOUT_SEED's shuffle (mk/arm-qemu.mk ARM_COLD_OBJS), and their data behind everything else's
+# (src/core/sram/cold_tail_*.ld): what they hold moves no other object
+R3DX_SRCS    := $(sort $(wildcard src/video/r3d/r3dx_*.c src/video/r3d/r3dx_*.cpp))
+R3DX_ARM_ASM := $(sort $(wildcard src/video/r3d/r3dx_*.S))
+NOODS_SRCS   += $(R3DX_SRCS)
 NOODS_PC_OBJS  := $(patsubst %,$(PC_OBJ)/%.o,$(basename $(NOODS_SRCS)))
-NOODS_ARM_OBJS := $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(patsubst %.S,$(ARM_OBJ)/%.o,$(G2D_ARM_ASM) $(JIT_ARM_ASM))
+NOODS_ARM_OBJS := $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(patsubst %.S,$(ARM_OBJ)/%.o,$(G2D_ARM_ASM) $(JIT_ARM_ASM) $(R3DX_ARM_ASM))
 $(shell mkdir -p $(BUILD)/pc $(BUILD)/arm-qemu $(BUILD)/tns; echo $(PC_VARIANT) | cmp -s - $(BUILD)/pc/cpu.txt || echo $(PC_VARIANT) > $(BUILD)/pc/cpu.txt; \
         echo $(CPU)$(if $(LOCKSTEP),-ls) | cmp -s - $(BUILD)/arm-qemu/cpu.txt || echo $(CPU)$(if $(LOCKSTEP),-ls) > $(BUILD)/arm-qemu/cpu.txt; \
         echo $(CPU) | cmp -s - $(BUILD)/tns/cpu.txt || echo $(CPU) > $(BUILD)/tns/cpu.txt)
@@ -214,7 +220,7 @@ ifeq ($(CORE),stub)
 CORE_SRCS ?= src/core_stub/core_stub.c
 INCLUDES  := -Isrc/fe -Isrc/common
 else
-CORE_SRCS ?= $(NOODS_SRCS) $(G2D_ARM_ASM) $(JIT_ARM_ASM)
+CORE_SRCS ?= $(NOODS_SRCS) $(G2D_ARM_ASM) $(JIT_ARM_ASM) $(R3DX_ARM_ASM)
 PC_LDEXTRA := -Wl,--wrap=time,--wrap=localtime,--wrap=fwrite,--wrap=fread   # (M7 L2-1: sram_io_check)
 # nothreads.h: no-op std::mutex/condition_variable for the single-thread libstdc++ (src/noods/PROVENANCE.md)
 INCLUDES  := -Isrc/fe -Isrc/common -Isrc/noods -DNO_THREADS -DLOG_LEVEL=0 -include src/noods/nothreads.h $(CPU_DEFS) $(G2D_DEFS) $(SPU_DEFS) $(R3D_DEFS) $(GEOM_DEFS) $(JIT_DEFS) $(EV_DEFS)

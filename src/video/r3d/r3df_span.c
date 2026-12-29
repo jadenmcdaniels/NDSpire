@@ -248,7 +248,7 @@ void r3df_k_generic(r3df_kspan *k) { R3DF_CNT(kntGen = 1u << 30); kern_body(k, k
  * as (index, u, depth) with u the factor or the index. Pass 2: S/T (and the Gouraud colour) as value + delta * u,
  * texel, blend, write. Each loop keeps few values live (the single-pass loop needs about 20 registers, the ARM has
  * 14). Results equal kern_body's for the same flags (tests/suites/r3df). */
-typedef struct k2item { int32_t u; int32_t *p; int32_t d; } k2item; /* r3df_arm.S stores these with one STM */
+typedef r3df_k2item k2item; /* (r3df_int.h) r3df_arm.S stores these with one STM */
 #if defined(__arm__)
 _Static_assert(sizeof(k2item) == 12 && sizeof(void *) == 4, "k2item");
 _Static_assert(offsetof(r3df_kspan, q) == 48 && offsetof(r3df_kspan, dden) == 64 && offsetof(r3df_kspan, n) == 72 &&
@@ -285,8 +285,9 @@ static const r3df_p2_fn p2a_tab[2][2][2] = {
     { { r3df_p2a_o8_arm, r3df_p2a_o8f_arm }, { r3df_p2a_o16_arm, r3df_p2a_o16f_arm } },
     { { r3df_p2a_t8_arm, r3df_p2a_t8f_arm }, { r3df_p2a_t16_arm, r3df_p2a_t16f_arm } } };
 #endif
-int r3df_use_asm = 1; /* tests/suites/r3df switches it off to run the C passes */
-static k2item k2list[257];
+int r3df_use_asm = 1; /* tests/suites/r3df switches it off: r3df_classify then gives every polygon r3df_k_generic, the reference.
+                       * Asked once a polygon, never in a kernel (8 cycles a span, and 6,000 spans a frame on mkds) */
+r3df_k2item r3df_k2list[257];
 
 R3DF_INLINE int k2_pass1(r3df_kspan *k, const uint32_t F) {
     uint32_t n = k->n;
@@ -295,7 +296,7 @@ R3DF_INLINE int k2_pass1(r3df_kspan *k, const uint32_t F) {
     uint32_t D = k->D;
     const uint32_t dD = k->dD, dsh = k->dsh, dlsh = k->dlsh;
     const int32_t *dp = k->dp;
-    k2item *o = k2list;
+    k2item *o = r3df_k2list;
 #if R3DF_FBLK
     /* experiment: the exact factor (8.16) at every R3DF_FBLK-th pixel, linear between */
     uint32_t Fq = 0, dFq = 0;
@@ -334,7 +335,7 @@ R3DF_INLINE int k2_pass1(r3df_kspan *k, const uint32_t F) {
         else D += dD;
     }
     k->q = q; k->r = rem; k->den = den; k->c = cc; k->m = m; k->D = D;
-    return (int)(o - k2list);
+    return (int)(o - r3df_k2list);
 }
 
 R3DF_INLINE void k2_pass2(r3df_kspan *k, int cnt, const uint32_t F) {
@@ -348,7 +349,7 @@ R3DF_INLINE void k2_pass2(r3df_kspan *k, int cnt, const uint32_t F) {
     const uint32_t color = k->color, attrE = k->attr, attrI = k->attrI, polyId = k->polyId, fogBit = k->fogBit, onlyTrans = k->onlyTrans;
     const uint32_t e0 = (uint32_t)k->e0, eN = (uint32_t)(k->e1 - k->e0);
     const intptr_t co = k->co;
-    const k2item *it = k2list, *end = k2list + cnt;
+    const k2item *it = r3df_k2list, *end = r3df_k2list + cnt;
     for (; it < end; it++) {
         const int32_t u = it->u;
         int32_t *px = it->p;
@@ -405,16 +406,21 @@ const uint8_t r3df_eqw_r[257] = { 0, R3DF_ER64(1), R3DF_ER64(65), R3DF_ER64(129)
 _Static_assert(sizeof(r3df_eqw_q) == 257 * 2 && sizeof(r3df_eqw_r) == 257, "eqw tables");
 #endif
 
+#if defined(__arm__)
+/* a linear span with a depth shift (a W-buffered polygon's), once for all twenty linear kernels */
+static __attribute__((noinline)) k2item *k2_linear(r3df_kspan *k) { return r3df_k2list + k2_pass1(k, 0); }
+#endif
 R3DF_INLINE void k2_body(r3df_kspan *k, const uint32_t F) {
     int cnt;
 #if defined(__arm__)
     /* the ARM passes where there is one (r3df_arm.S), else the C ones */
     k2item *end = 0;
-    if (r3df_use_asm && (F & R3DF_KF_PERSP) && k->dsh == 8) {
+    if (!(F & R3DF_KF_PERSP)) end = k->dsh == 8 && !k->dlsh ? r3df_p1_l_arm(k, r3df_k2list) : k2_linear(k);
+    else if (k->dsk == 8) { /* (dsh 8 or 12; 12 with dlsh 0 only: r3df_p1_w0_arm) */
         if (F & R3DF_KF_WBUF) {
-            if (k->dlsh == 0) end = r3df_p1_w0_arm(k, k2list);
-            else if (k->dlsh == 4) end = r3df_p1_w4_arm(k, k2list);
-            else if (k->dlsh == 8) end = r3df_p1_w8_arm(k, k2list);
+            if (k->dlsh == 0) end = r3df_p1_w0_arm(k, r3df_k2list);
+            else if (k->dlsh == 4) end = r3df_p1_w4_arm(k, r3df_k2list);
+            else if (k->dlsh == 8) end = r3df_p1_w8_arm(k, r3df_k2list);
         }
         else if (k->dlsh == 0) {
             if (k->dden == 0 && k->den > 0 && k->den < 0x3FFFFFFF && k->c >= 0 && k->r >= 0 && k->r < k->den) {
@@ -453,20 +459,20 @@ R3DF_INLINE void k2_body(r3df_kspan *k, const uint32_t F) {
                     }
                     return;
                 }
-                end = (r3df_cuts & R3DF_CUT_BIAS) ? r3df_p1_z_eqw_arm(k, k2list, stepQ, stepR)
-                                                  : r3df_p1_z_eqw0_arm(k, k2list, stepQ, stepR);
+                end = (r3df_cuts & R3DF_CUT_BIAS) ? r3df_p1_z_eqw_arm(k, r3df_k2list, stepQ, stepR)
+                                                  : r3df_p1_z_eqw0_arm(k, r3df_k2list, stepQ, stepR);
             }
-            else end = r3df_p1_z_arm(k, k2list);
+            else end = r3df_p1_z_arm(k, r3df_k2list);
         }
     }
-    cnt = end ? (int)(end - k2list) : k2_pass1(k, F);
+    cnt = !(F & R3DF_KF_PERSP) || end ? (int)(end - r3df_k2list) : k2_pass1(k, F);
     R3DF_CNT(r3df_knt_add(F | (1u << 31), k->n, (uint32_t)cnt));
-    if (r3df_use_asm && !(F & R3DF_KF_WHITE && !(F & R3DF_KF_FLIP)) && cnt && !k->onlyTrans) {
+    if (!(F & R3DF_KF_WHITE && !(F & R3DF_KF_FLIP)) && cnt && !k->onlyTrans) {
         /* pass 2 in two asm parts: the texels, then the colours (r3df_arm.S P2A / p2b) */
         const int tr = (F & R3DF_KF_TRANS) != 0;
-        p2a_tab[tr][(F & R3DF_KF_TEX16) != 0][(F & R3DF_KF_FLIP) != 0](k, k2list, cnt);
-        if (tr) ((F & R3DF_KF_NEWD) ? r3df_p2b_transnd_arm : r3df_p2b_trans_arm)(k, k2list, cnt);
-        else ((F & R3DF_KF_WHITE) ? r3df_p2b_white_arm : (F & R3DF_KF_GOUR) ? r3df_p2b_gour_arm : r3df_p2b_mod_arm)(k, k2list, cnt);
+        p2a_tab[tr][(F & R3DF_KF_TEX16) != 0][(F & R3DF_KF_FLIP) != 0](k, r3df_k2list, cnt);
+        if (tr) ((F & R3DF_KF_NEWD) ? r3df_p2b_transnd_arm : r3df_p2b_trans_arm)(k, r3df_k2list, cnt);
+        else ((F & R3DF_KF_WHITE) ? r3df_p2b_white_arm : (F & R3DF_KF_GOUR) ? r3df_p2b_gour_arm : r3df_p2b_mod_arm)(k, r3df_k2list, cnt);
         /* the edge bit on the edge pixels this polygon wrote opaque: the items are in pixel order, so only runs at
          * the two ends can be edge pixels; opaque classes wrote where the texel's alpha (now in .d) is not 0,
          * translucent ones where the depth is the item's and the attributes are not translucent */
@@ -479,25 +485,25 @@ R3DF_INLINE void k2_body(r3df_kspan *k, const uint32_t F) {
             const int32_t *pE0 = dp + e0c, *pE1 = dp + e1c;
             if (tr) {
                 if (e0c > 0)
-                    for (int j = 0; j < cnt && k2list[j].p < pE0; j++)
-                        if (*k2list[j].p == k2list[j].d && !(k2list[j].p[256] & 0x1000)) k2list[j].p[256] = attrE;
+                    for (int j = 0; j < cnt && r3df_k2list[j].p < pE0; j++)
+                        if (*r3df_k2list[j].p == r3df_k2list[j].d && !(r3df_k2list[j].p[256] & 0x1000)) r3df_k2list[j].p[256] = attrE;
                 if (e1c < n)
-                    for (int j = cnt - 1; j >= 0 && k2list[j].p >= pE1; j--)
-                        if (*k2list[j].p == k2list[j].d && !(k2list[j].p[256] & 0x1000)) k2list[j].p[256] = attrE;
+                    for (int j = cnt - 1; j >= 0 && r3df_k2list[j].p >= pE1; j--)
+                        if (*r3df_k2list[j].p == r3df_k2list[j].d && !(r3df_k2list[j].p[256] & 0x1000)) r3df_k2list[j].p[256] = attrE;
             }
             else {
                 if (e0c > 0)
-                    for (int j = 0; j < cnt && k2list[j].p < pE0; j++)
-                        if (k2list[j].d & 0xFC0000) k2list[j].p[256] = attrE;
+                    for (int j = 0; j < cnt && r3df_k2list[j].p < pE0; j++)
+                        if (r3df_k2list[j].d & 0xFC0000) r3df_k2list[j].p[256] = attrE;
                 if (e1c < n)
-                    for (int j = cnt - 1; j >= 0 && k2list[j].p >= pE1; j--)
-                        if (k2list[j].d & 0xFC0000) k2list[j].p[256] = attrE;
+                    for (int j = cnt - 1; j >= 0 && r3df_k2list[j].p >= pE1; j--)
+                        if (r3df_k2list[j].d & 0xFC0000) r3df_k2list[j].p[256] = attrE;
             }
         }
     }
-    else if (r3df_use_asm && (F & R3DF_KF_WHITE) && !(F & R3DF_KF_FLIP)) {
+    else if ((F & R3DF_KF_WHITE) && !(F & R3DF_KF_FLIP)) {
         if (cnt && !k->onlyTrans) {
-            if (F & R3DF_KF_TEX8) r3df_p2_white8_arm(k, k2list, cnt); else r3df_p2_white16_arm(k, k2list, cnt);
+            if (F & R3DF_KF_TEX8) r3df_p2_white8_arm(k, r3df_k2list, cnt); else r3df_p2_white16_arm(k, r3df_k2list, cnt);
             /* the edge bit on the edge pixels this polygon drew (they hold its depth): the items are in pixel order,
              * so only the first and the last ones can be edge pixels */
             if (k->attr != k->attrI) {
@@ -508,11 +514,11 @@ R3DF_INLINE void k2_body(r3df_kspan *k, const uint32_t F) {
                 int e1c = k->e1 < 0 ? 0 : k->e1 > n ? n : k->e1;
                 const int32_t *pE0 = dp + e0c, *pE1 = dp + e1c;
                 if (e0c > 0)
-                    for (int j = 0; j < cnt && k2list[j].p < pE0; j++)
-                        if (*k2list[j].p == k2list[j].d) k2list[j].p[256] = attrE;
+                    for (int j = 0; j < cnt && r3df_k2list[j].p < pE0; j++)
+                        if (*r3df_k2list[j].p == r3df_k2list[j].d) r3df_k2list[j].p[256] = attrE;
                 if (e1c < n)
-                    for (int j = cnt - 1; j >= 0 && k2list[j].p >= pE1; j--)
-                        if (*k2list[j].p == k2list[j].d) k2list[j].p[256] = attrE;
+                    for (int j = cnt - 1; j >= 0 && r3df_k2list[j].p >= pE1; j--)
+                        if (*r3df_k2list[j].p == r3df_k2list[j].d) r3df_k2list[j].p[256] = attrE;
             }
         }
     }
@@ -540,12 +546,12 @@ R3DF_INLINE void k2_body(r3df_kspan *k, const uint32_t F) {
  * - the factor's second difference uses m dden = -m dW: every W span the walkers make has dden = -dD (den = wr (W - k)
  *   + wl k, D = wl << 8, dD = wr - wl), checked per call;
  * - the edge attribute by segments of the span ([0, e0), [e0, e1), [e1, n)) instead of a pass over the items.
- * Conditions (else the two-pass kernel): R3DF_KF_NOEND (no end state is written), co == -1024 (the ring's colour
- * plane: MKDS's frames; direct frames keep the two-pass kernel), dsh 8 and dlsh 0/4/8, dden == -dD, e0 <= e1. With
+ * Conditions (else the two-pass kernel): R3DF_KF_NOEND (no end state is written), dsh 8 and dlsh 0/4/8, dden == -dD,
+ * e0 <= e1; the colour row is the ring's or a direct frame's (k->co, EXP-0118). With
  * onlyTrans nothing is drawn (a white pixel is opaque). The C body below is the reference of r3df_spw_arm.S (the PC
  * runs it); tests/suites/r3df checks both against kern_body on random spans. */
 R3DF_INLINE int spw_ok(const r3df_kspan *k) {
-    return (r3df_cuts & R3DF_CUT_WPASS) && (k->flags & R3DF_KF_NOEND) && k->co == -1024 && k->dsh == 8 &&
+    return (r3df_cuts & R3DF_CUT_WPASS) && (k->flags & R3DF_KF_NOEND) && k->dsh == 8 &&
         (k->dlsh == 0 || k->dlsh == 4 || k->dlsh == 8) && k->dden == -(int32_t)k->dD && k->e0 <= k->e1;
 }
 void r3df_spw_white_c(r3df_kspan *k, int w16) {
@@ -585,7 +591,7 @@ void r3df_spw_white_c(r3df_kspan *k, int w16) {
         const uint32_t texel = lut[w16 ? tex16[o] : tex8[o]];
         if (!opq && !(texel & 0xFC0000)) continue;
         dp[i] = d;
-        dp[i - 256] = (int32_t)(texel | R3DF_BIT(26)); /* co == -1024 */
+        *(uint32_t *)((uintptr_t)(dp + i) + (uintptr_t)k->co) = texel | R3DF_BIT(26);
         dp[i + 256] = (int32_t)((i >= e0c && i < e1c) ? k->attrI : k->attr);
     }
 }
@@ -627,20 +633,20 @@ KT(trans, F_TRANS)
 KT(transnd, F_TRANS_ND)
 #define KROW(pre, c) { { { pre##c##_8l, pre##c##_8l_f }, { pre##c##_8p, pre##c##_8p_f }, { pre##c##_8w, pre##c##_8w_f } }, \
                        { { pre##c##_16l, pre##c##_16l_f }, { pre##c##_16p, pre##c##_16p_f }, { pre##c##_16w, pre##c##_16w_f } } }
-/* the white class's W spans without flip: one pass where spw_ok holds (dec11 wpass) */
-#if defined(__arm__)
-#define r3df_kw_white_8w r3df_spw_white8_arm
-#define r3df_kw_white_16w r3df_spw_white16_arm
-#else
-static void r3df_kw_white_8w(r3df_kspan *k) { if (spw_ok(k)) r3df_spw_white_c(k, 0); else r3df_k_white_8w(k); }
-static void r3df_kw_white_16w(r3df_kspan *k) { if (spw_ok(k)) r3df_spw_white_c(k, 1); else r3df_k_white_16w(k); }
+/* the white class's W spans without flip: one pass where spw_ok holds (dec11 wpass); names: r3df_int.h.
+ * r3df_ktab's flip column (KROWU, KROWW) is r3dx_unflip.c's: perspective spans that cross no texture edge go to the plain
+ * kernels (EXP-0118), the others to the flip kernels above. (Keep the functions here on their lines: the profile) */
+#if !defined(__arm__)
+
+void r3df_kw_white_8w(r3df_kspan *k) { if (spw_ok(k)) r3df_spw_white_c(k, 0); else r3df_k_white_8w(k); }
+void r3df_kw_white_16w(r3df_kspan *k) { if (spw_ok(k)) r3df_spw_white_c(k, 1); else r3df_k_white_16w(k); }
 #endif
-#define KROWW { { { r3df_k_white_8l, r3df_k_white_8l_f }, { r3df_k_white_8p, r3df_k_white_8p_f }, \
-                  { r3df_kw_white_8w, r3df_k_white_8w_f } }, \
-                { { r3df_k_white_16l, r3df_k_white_16l_f }, { r3df_k_white_16p, r3df_k_white_16p_f }, \
-                  { r3df_kw_white_16w, r3df_k_white_16w_f } } }
+#define KROWW { { { r3df_l_white_8, r3df_lf_white_8 }, { r3df_s_white_8p, r3df_u_white_8p_f }, \
+                  { r3df_kw_white_8w, r3df_u_white_8w_f } }, { { r3df_l_white_16, r3df_lf_white_16 }, \
+                  { r3df_s_white_16p, r3df_u_white_16p_f }, { r3df_kw_white_16w, r3df_u_white_16w_f } } }
+#define KROWU(c) KROW2(r3df_k_##c, r3df_u_##c, r3df_s_##c, r3df_l_##c, r3df_lf_##c)
 const r3df_kernel_fn r3df_ktab[R3DF_KB_COUNT][2][3][2] = {
-    KROWW, KROW(r3df_k_, mod), KROW(r3df_k_, gour), KROW(r3df_k_, trans), KROW(r3df_k_, transnd) };
+    KROWW, KROWU(mod), KROWU(gour), KROWU(trans), KROWU(transnd) };
 const r3df_kernel_fn r3df_ktab_ref[R3DF_KB_COUNT][2][3][2] = {
     KROW(r3df_r_, white), KROW(r3df_r_, mod), KROW(r3df_r_, gour), KROW(r3df_r_, trans), KROW(r3df_r_, transnd) };
 const uint32_t r3df_ktab_flags[R3DF_KB_COUNT] = { F_WHITE, F_MOD, F_GOUR, F_TRANS, F_TRANS_ND };
@@ -659,7 +665,7 @@ void r3df_mask_w8_arm(r3df_kspan *k);
 void r3df_k_mask_pw_c(r3df_kspan *k) {
 #if defined(__arm__)
     /* r3df_arm.S MASKW: the same loop with the stencil write */
-    if (r3df_use_asm && k->dsh == 8) {
+    if (k->dsh == 8) {
         if (k->dlsh == 0) { r3df_mask_w0_arm(k); return; }
         if (k->dlsh == 4) { r3df_mask_w4_arm(k); return; }
         if (k->dlsh == 8) { r3df_mask_w8_arm(k); return; }
@@ -675,7 +681,7 @@ static void shadow_pass2(r3df_kspan *k, int cnt) {
     int32_t *dp = k->dp;
     const uint32_t col = k->color, a6 = (col >> 18) & 0x3F, polyId = k->polyId, fogBit = k->fogBit;
     const uint32_t e0 = (uint32_t)k->e0, eN = (uint32_t)(k->e1 - k->e0);
-    for (const k2item *it = k2list, *end = k2list + cnt; it < end; it++) {
+    for (const k2item *it = r3df_k2list, *end = r3df_k2list + cnt; it < end; it++) {
         int32_t *px = it->p;
         const uint32_t i = (uint32_t)(px - dp);
         uint32_t *fb = (uint32_t *)((uintptr_t)px + (uintptr_t)k->co), *at = (uint32_t *)(px + 256);
@@ -699,15 +705,17 @@ static void shadow_pass2(r3df_kspan *k, int cnt) {
 #endif
 void r3df_k_shadow_pw_c(r3df_kspan *k) {
 #if defined(__arm__)
-    if (r3df_use_asm && k->dsh == 8 && (k->dlsh == 0 || k->dlsh == 4 || k->dlsh == 8)) {
-        k2item *end = k->dlsh == 0 ? r3df_p1_w0_arm(k, k2list) : k->dlsh == 4 ? r3df_p1_w4_arm(k, k2list) : r3df_p1_w8_arm(k, k2list);
-        int cnt = (int)(end - k2list);
+    if (k->dsk == 8 && (k->dlsh == 0 || k->dlsh == 4 || k->dlsh == 8)) {
+        k2item *end = k->dlsh == 0 ? r3df_p1_w0_arm(k, r3df_k2list) : k->dlsh == 4 ? r3df_p1_w4_arm(k, r3df_k2list) : r3df_p1_w8_arm(k, r3df_k2list);
+        int cnt = (int)(end - r3df_k2list);
         if (cnt) shadow_pass2(k, cnt);
         return;
     }
 #endif
     kern_body(k, R3DF_KF_SHADOW | R3DF_KF_BLEND | R3DF_KF_PERSP | R3DF_KF_WBUF);
 }
-/* tests: the mask / shadow kernels with and without the asm (r3df_use_asm) */
+/* tests: the mask / shadow kernels, and their references */
 void r3df_k_mask_pw(r3df_kspan *k) { r3df_k_mask_pw_c(k); }
 void r3df_k_shadow_pw(r3df_kspan *k) { r3df_k_shadow_pw_c(k); }
+void r3df_r_mask_pw(r3df_kspan *k) { kern_body(k, R3DF_KF_MASK | R3DF_KF_PERSP | R3DF_KF_WBUF); }
+void r3df_r_shadow_pw(r3df_kspan *k) { kern_body(k, R3DF_KF_SHADOW | R3DF_KF_BLEND | R3DF_KF_PERSP | R3DF_KF_WBUF); }

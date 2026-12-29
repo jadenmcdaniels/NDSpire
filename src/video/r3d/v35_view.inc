@@ -142,10 +142,10 @@ static void ovl_general(OverlayPatch *p, scan_job *j, uint16_t *dst, unsigned jo
 static __attribute__((noinline)) int ovl_rebuild(OverlayPatch *patch, const uint8_t *q, const r3df_tex *t,
                                                  uint16_t *dst, unsigned job, unsigned disp,
                                                  int cx0, int cy0, int cx1, int cy1) {
-    scan_mem *m = (scan_mem *)(void *)ringB;
+    scan_mem *m = (scan_mem *)(void *)RING_MEM;
     ringKeyOk = 0;
     memset(m->curves, 0, sizeof m->curves);
-    uint32_t *cursor = (uint32_t *)(void *)(m + 1), *end = (uint32_t *)(void *)(ringB + RING);
+    uint32_t *cursor = (uint32_t *)(void *)(m + 1), *end = (uint32_t *)(void *)(RING_MEM + RING);
     r3d_poly a;
     memcpy(&a, q, sizeof a);
     q += sizeof a;
@@ -264,7 +264,7 @@ static int optional(int t) {
                 (!a->repeatT && (unsigned)v[i].t >= (unsigned)a->sizeT << 4);
     }
     if (!top || bot >= 192 || top >= bot || bot - top > 32 || tex->kind != R3DF_TEX_IDX8) return 0;
-    scan_mem *m = (scan_mem *)(void *)ringB;
+    scan_mem *m = (scan_mem *)(void *)RING_MEM;
     memset(m->curves, 0, sizeof m->curves);
     uint32_t *cursor = optCurves;
     r3df_poly p = {.p = a,
@@ -481,9 +481,9 @@ static unsigned applyOp(unsigned c, unsigned ix) {
 static unsigned char *ops;
 static int paint(int t, uint16_t *dst) {
     if ((unsigned)(npoly - t) != me.n) return 0;
-    scan_mem *m = (scan_mem *)(void *)ringB;
+    scan_mem *m = (scan_mem *)(void *)RING_MEM;
     memset(m->curves, 0, sizeof m->curves);
-    uint32_t *cursor = (uint32_t *)(void *)(m + 1), *end = (uint32_t *)(void *)(ringB + RING);
+    uint32_t *cursor = (uint32_t *)(void *)(m + 1), *end = (uint32_t *)(void *)(RING_MEM + RING);
     for (unsigned z = 0; z < me.n; z++) {
         unsigned k = sorted[z];
         Box b = me.box[k];
@@ -746,7 +746,7 @@ static int v35_try_inner(const r3d_ctx *c, unsigned cc, unsigned cd, unsigned ca
     int twin = id != rawId && v35_owner_of(rawId) == rawId;
     V35_COUNT(v35_id = id; v35_selected++; v35_reason = "guard");
     V35State *s = &scratchView;
-    V35Regs g = {c->disp3DCnt,     c->clearColor,  c->clearDepth, r3df_cuts,
+    V35Regs g = {c->disp3DCnt,     c->clearColor,  c->clearDepth, (unsigned)(r3df_cuts & ~(R3DF_CUT_SOLID | R3DF_CUT_FAR | R3DF_CUT_LAZY)),
                  r3df_scan_stream, r3df_scan_cuts, r3df_use_asm,  {0}};
     memcpy(g.edge, edge6, sizeof g.edge);
     uint16_t *dst = (uint16_t *)(void *)c->fb[0];

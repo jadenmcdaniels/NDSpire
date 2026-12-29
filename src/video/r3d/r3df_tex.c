@@ -15,7 +15,7 @@
 #include <string.h>
 
 #define R3DF_TEX_HASH 1024
-#define R3DF_TEX_MAX (256 * 256)
+
 
 static uint8_t *arena;
 static uint32_t arenaSize, arenaUsed;
@@ -65,6 +65,9 @@ void r3df_close(void) {
     arena = 0;
     arenaSize = arenaUsed = 0;
     nEntries = 0;
+    r3df_vram.banks = NULL;
+    r3df_vram.gen = NULL;
+    r3df_ml.src = NULL;
 }
 int r3df_ready(void) { return arena != 0; }
 const void *r3df_arena_at(uint32_t *bytes) { *bytes = arenaSize; return arena; }
@@ -77,6 +80,7 @@ void r3df_invalidate(void) {
     arenaUsed = 0;
     nEntries = 0;
     memset(table, 0xFF, sizeof(table));
+    r3df_ml.src = NULL;
 }
 
 /* ---- VRAM access as getTexture / getPalette (slot = address >> 17 / >> 14; out-of-range slots read as unmapped) */
@@ -256,8 +260,64 @@ static void *r3df_arena_alloc(uint32_t n) {
 
 static inline int r3df_ilog2(uint32_t v) { int l = 0; while ((1u << l) < v) l++; return l; }
 
-/* decode into e (storage already chosen); returns 0 when the storage could not be allocated */
-static int r3df_decode(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e) {
+/* The decoders' hash table: the 4x4 blocks' palette sets, or a texture's distinct colours (r3df_index_colours). */
+static uint32_t texScratch[R3DF_TEX_SETS];
+_Static_assert(sizeof(texScratch) == R3DF_TEX_SETS * 2 * sizeof(int16_t) && R3DF_TEX_SETS == 4096, "texScratch");
+#define R3DF_TEX_COLOURS 2048 /* a table of more words than this does not stay in the 8 KB data cache */
+
+/* A texture without a palette as an indexed one: the kernels in assembler and the packed scan read 8 or 16-bit
+ * indices only, and RGBA6 words went to r3df_k_generic, 240 cycles a pixel (54 of jamclown's 103 ms a frame). Drawn
+ * textures have few colours (17 to 423 in the games and homebrew looked at): up to 256 make 8-bit indices, a quarter
+ * of the memory, up to R3DF_TEX_COLOURS 16-bit ones. src: direct colour in VRAM, or NULL for the RGBA6 words at o.
+ * n texels. The 16-bit indices go to o's start (over the words: index i lands on one that has been read), the table
+ * behind them, or behind the words until those are read; R3DF_TEX_ROOM bytes hold it all. Returns the bytes used, or 0
+ * with more colours: o is then to be decoded (again), nothing in e is set. A texel of alpha 0 is never drawn, so all of
+ * them are one entry. */
+#define R3DF_TEX_MOST(n) ((n) / 2 <= 256 ? 256 : (n) / 2 < R3DF_TEX_COLOURS ? (n) / 2 : R3DF_TEX_COLOURS)
+#define R3DF_TEX_ROOM(n, words) ((n) * ((words) ? 4 : 2) + ((words) || (n) * 2 < R3DF_TEX_MOST(n) * 4 ? R3DF_TEX_MOST(n) * 4 : (n) * 2))
+R3DF_PALEXTX static uint32_t r3df_index_colours(r3df_tex *e, uint32_t *o, const uint16_t *src, uint32_t n) {
+    uint16_t *const w = (uint16_t *)(void *)o;
+    uint32_t *const lut = src ? (uint32_t *)(void *)(w + n) : o + n;
+    const uint32_t most = R3DF_TEX_MOST(n);
+    uint32_t ncol = 0, opaque = 0xFC0000, last = 0xFFFFFFFF, id = 0;
+    memset(texScratch, 0, sizeof(texScratch));
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t v = src ? src[i] : o[i];
+        if (!(v & (src ? 0x8000u : 0xFC0000u))) v = 0;
+        if (v != last) {
+            uint32_t h = (v * 0x9E3779B1u) >> 20;
+            last = v;
+            if (src) v = v ? rgba5to6((0x1F << 15) | v) : 0;
+            for (;; h = (h + 1) & (R3DF_TEX_SETS - 1)) { /* (the entry's number plus one; 0: free) */
+                if (!texScratch[h]) {
+                    if (ncol == most) return 0;
+                    lut[ncol] = v; opaque &= v;
+                    texScratch[h] = ++ncol;
+                }
+                id = texScratch[h] - 1;
+                if (lut[id] == v) break;
+            }
+        }
+        w[i] = (uint16_t)id;
+    }
+    e->opaque = opaque == 0xFC0000;
+    if (ncol > 256) {
+        memmove(w + n, lut, ncol * 4);
+        e->kind = R3DF_TEX_IDX16; e->data = w; e->lut = (uint32_t *)(void *)(w + n); e->lutN = 0;
+        return n * 2 + ncol * 4;
+    }
+    uint8_t *const b = (uint8_t *)o;
+    for (uint32_t i = 0; i < n; i++) b[i] = (uint8_t)w[i];
+    uint32_t *const lut8 = (uint32_t *)(void *)(b + n);
+    memmove(lut8, lut, ncol * 4);
+    memset(lut8 + ncol, 0, (256 - ncol) * 4);
+    e->kind = R3DF_TEX_IDX8; e->data = b; e->lut = lut8; e->lutN = (uint16_t)ncol;
+    return n + 1024;
+}
+
+/* decode into e (storage already chosen); returns 0 when the storage could not be allocated. Not in line in r3df_tex_get,
+ * which runs for every material of a frame and would lie around its 6 KB */
+static __attribute__((noinline)) int r3df_decode(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e) {
     uint32_t W = p->sizeS, H = p->sizeT, n = W * H, fmt = p->textureFmt;
     uint32_t len = r3df_tex_bytes(p);
     const uint8_t *src = r3df_tex_ptr(c, p->textureAddr);
@@ -266,20 +326,24 @@ static int r3df_decode(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e) {
     e->nsets = 0; e->sets = 0;
     r3df_st.texBytesDecoded += len;
     if (fmt == 7 || !oneSlot) {
-        /* direct colour, or a texture across slots / unmapped: RGBA6 words, texel by texel through readTexture */
-        uint32_t *o = (uint32_t *)r3df_arena_alloc(n * 4);
+        /* direct colour, or a texture across slots / unmapped: indexed by its colours (r3df_index_colours). With too
+         * many of them RGBA6 words, texel by texel through readTexture */
+        const uint16_t *s16 = fmt == 7 && oneSlot ? (const uint16_t *)src : 0;
+        uint32_t *o = (uint32_t *)r3df_arena_alloc(R3DF_TEX_ROOM(n, !s16));
         if (!o) return 0;
-        e->kind = R3DF_TEX_RAW32; e->data = o; e->lut = 0;
-        if (fmt == 7 && oneSlot) {
-            const uint16_t *s16 = (const uint16_t *)src;
-            for (uint32_t i = 0; i < n; i++) { uint32_t col = s16[i]; o[i] = rgba5to6(((col & 0x8000) ? (0x1Fu << 15) : 0) | col); }
-        }
-        else {
+        uint32_t used = s16 ? r3df_index_colours(e, o, s16, n) : 0;
+        if (!used) {
             r3d_poly q = *p;
             q.repeatS = q.repeatT = 0;
-            for (uint32_t t = 0; t < H; t++)
-                for (uint32_t s = 0; s < W; s++) o[t * W + s] = r3df_tex_read_vram(c, &q, (int)s, (int)t);
+            for (int again = 0; !used; again = 1) {
+                if (s16) for (uint32_t i = 0; i < n; i++) { uint32_t col = s16[i]; o[i] = rgba5to6(((col & 0x8000) ? (0x1Fu << 15) : 0) | col); }
+                else for (uint32_t t = 0; t < H; t++)
+                    for (uint32_t s = 0; s < W; s++) o[t * W + s] = r3df_tex_read_vram(c, &q, (int)s, (int)t);
+                if (s16 || again) { e->kind = R3DF_TEX_RAW32; e->data = o; e->lut = 0; used = n * 4; }
+                else used = r3df_index_colours(e, o, 0, n);
+            }
         }
+        arenaUsed = (uint32_t)((uint8_t *)o - arena) + ((used + 7) & ~7u); /* (what the texture did not need goes back) */
         return 1;
     }
     if (fmt == 5) {
@@ -287,25 +351,25 @@ static int r3df_decode(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e) {
          * when there are at most 64 sets, else 16-bit, and the table holds every set's four RGBA6 colours */
         const uint8_t *wd = r3df_tex_ptr(c, r3df_tex4x4_index_addr(p->textureAddr));
         uint32_t nb = (W / 4) * (H / 4), bw = W / 4;
-        static uint16_t hkey[2048]; static int16_t hval[2048];
-        static uint16_t setOf[16384 + 1];  /* per block (up to 512x512 texels) */
-        static uint16_t setWord[16384];
-        if (nb > 16384) return 0;
-        memset(hval, 0xFF, sizeof(hval));
+        int16_t *const hval = (int16_t *)(void *)texScratch; /* a slot's set (its key: the set's word); sizes: r3df_int.h */
+        static uint16_t setOf[R3DF_TEX_SETS];  /* per block */
+        static uint16_t setWord[R3DF_TEX_SETS];
+        if (nb > R3DF_TEX_SETS) return 0;
+        memset(hval, 0xFF, sizeof(texScratch));
         int nsets = 0;
         uint32_t lo = 0xFFFFFFFFu, hi = 0;
         for (uint32_t b = 0; b < nb; b++) {
             uint32_t pw = wd ? U16AT(wd, b * 2) : 0;
-            uint32_t h = ((pw * 0x9E37u) >> 5) & 2047;
-            while (hval[h] >= 0 && hkey[h] != pw) h = (h + 1) & 2047;
+            uint32_t h = ((pw * 0x9E37u) >> 5) & (R3DF_TEX_SETS * 2 - 1);
+            while (hval[h] >= 0 && setWord[hval[h]] != pw) h = (h + 1) & (R3DF_TEX_SETS * 2 - 1);
             if (hval[h] < 0) {
-                if (nsets == 2048 * 3 / 4) return 0;
-                hkey[h] = (uint16_t)pw; hval[h] = (int16_t)nsets; setWord[nsets++] = (uint16_t)pw;
+                if (nsets == R3DF_TEX_SETS) return 0; /* (cannot happen: nb sets at most) */
+                hval[h] = (int16_t)nsets; setWord[nsets++] = (uint16_t)pw;
             }
             setOf[b] = (uint16_t)hval[h];
         }
         /* the sets' colours (into a scratch table first: their count decides the storage) */
-        static uint32_t setCol[2048 * 3 / 4 * 4];
+        static uint32_t setCol[R3DF_TEX_SETS * 4];
         for (int k = 0; k < nsets; k++) {
             uint32_t pw = setWord[k], off = (pw & 0x3FFF) * 4;
             const uint8_t *pal = wd ? r3df_pal_ptr(c, p->paletteAddr + off) : 0;
@@ -313,8 +377,8 @@ static int r3df_decode(const r3d_ctx *c, const r3d_poly *p, r3df_tex *e) {
             if (pal) { if (off < lo) lo = off; if (off + 8 > hi) hi = off + 8; }
         }
         /* more than 64 sets: at most 256 distinct colours still fit 8-bit indices (texel = remap[set * 4 + i]) */
-        static uint8_t remap[2048 * 3 / 4 * 4];
-        static uint32_t ckey[1024]; static int16_t cval[1024];
+        uint8_t *remap = (uint8_t *)hval; /* (the sets' hash is done with, and as large: R3DF_TEX_SETS * 4) */
+        static uint32_t ckey[1024]; static int16_t cval[1024]; /* (256 colours at most) */
         int wide = 0, ncol = 0;
         if (nsets > 64) {
             memset(cval, 0xFF, sizeof(cval));
@@ -438,7 +502,7 @@ const r3df_tex *r3df_tex_get(const r3d_ctx *c, const r3d_poly *p) {
         if (e->k0 != k0 || e->k1 != k1 || e->k2 != k2) continue;
         if (e->kind == R3DF_TEX_NONE) return 0;
         if (e->frame == curFrame) { r3df_st.texHits++; return e; }
-        uint32_t sh = r3df_source_hash(c, p, e);
+        uint32_t sh = r3df_known_hash(c, p, e);
         if (sh == e->hash) { e->frame = curFrame; r3df_st.texHits++; return e; }
         /* changed: decode again in place if it fits in its old storage, else as a new entry */
         r3df_st.texMismatch++;
@@ -475,7 +539,7 @@ const r3df_tex *r3df_tex_get(const r3d_ctx *c, const r3d_poly *p) {
             e->rowFlags = flags;
         }
     }
-    e->hash = r3df_source_hash(c, p, e);
+    e->hash = r3df_known_hash(c, p, e);
     e->frame = curFrame;
     r3df_st.texDecodes++;
     r3df_st.arenaUsed = arenaUsed;
@@ -507,8 +571,9 @@ int r3df_tex_changed_since(const r3d_ctx *c, const r3d_poly *p, const r3df_tex *
  * or a frame from another renderer makes this check inapplicable. */
 int r3df_same_textures(const r3d_ctx *c) {
     if (!c->out || c->out != lastOutput) return 0;
+    r3df_slots_now(c);
     for (int i = 0; i < nEntries; i++) {
-        const r3df_tex *e = &entries[i];
+        r3df_tex *e = &entries[i];
         if (e->frame != curFrame) continue;
         r3d_poly p = {0};
         p.textureAddr = e->k0 & 0xFFFFFF;
@@ -516,7 +581,17 @@ int r3df_same_textures(const r3d_ctx *c) {
         p.sizeS = (uint16_t)e->k2;
         p.sizeT = (uint16_t)(e->k2 >> 16);
         p.paletteAddr = e->k1;
-        if (r3df_source_hash(c, &p, e) != e->hash) return 0;
+        if (r3df_known_hash(c, &p, e) != e->hash) return 0;
     }
     return 1;
 }
+
+/* (r3dx_texgen.c; the function stays static, as its profile has it) */
+extern __typeof__(r3df_source_hash) r3df_source_hash_ref __attribute__((alias("r3df_source_hash")));
+
+/* (r3df_int.h: the r3dx_* files' variables this unit's .bss has the room for) */
+int32_t r3df_vcu[257], r3df_polylines;
+struct r3df_edges r3df_edges;
+struct r3df_solid r3df_solid;
+struct r3df_slot r3df_slots[10];
+r3d_ctx r3df_noedge;

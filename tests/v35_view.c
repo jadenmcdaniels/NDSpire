@@ -277,6 +277,61 @@ static void check_twin_mismatch(void) {
     assert(v35_owner_of(2) == 2 && v35_cached(2) && v35_hits == hits + 1);
     twin = 0;
 }
+/* Returning from a W-buffered frame (where r3df_prep_rows sets R3DF_CUT_LAZY) to a Z-buffered view must still
+ * hit the view cache, and all three frame/band state bits (LAZY, SOLID, FAR) must stay out of V35Regs.cuts
+ * while real switch bits remain part of the key. */
+static void check_wbuf_state_bits(void) {
+    limit = sizeof lease;
+    revoke(13);
+    key = 1;
+    twin = 0;
+    const int savedCuts = r3df_cuts;
+    frame(&c, 51, 0);
+    assert(v35_cached(1));
+    unsigned hits = v35_hits;
+    frame(&c, 51, 0);
+    assert(v35_hits == hits + 1);
+
+    /* Draw a W-buffered frame through the general walker so r3df_prep_rows sets R3DF_CUT_LAZY on ARM. */
+    static r3d_poly wface[1];
+    static r3d_vertex wverts[4];
+    wface[0] = (r3d_poly){.vertices = 0, .size = 4, .alpha = 63, .wBuffer = 1};
+    for (int j = 0; j < 4; j++) {
+        int dx = j >= 2, dy = j == 1 || j == 2;
+        wverts[j] = (r3d_vertex){.x = 10 + 40 * dx, .y = 10 + 40 * dy, .z = 500, .w = 1030, .color = 262143};
+    }
+    r3d_ctx wc = c;
+    wc.polys = wface;
+    wc.verts = wverts;
+    frame(&wc, 1, 0);
+#if defined(__arm__)
+    assert((r3df_cuts & R3DF_CUT_LAZY) != 0);
+#endif
+    /* Returning to the Z-buffered view must hit again and clear R3DF_CUT_LAZY. */
+    frame(&c, 51, 0);
+    assert(v35_hits == hits + 2);
+    assert((r3df_cuts & R3DF_CUT_LAZY) == 0);
+
+    /* Directly verify v35_try masks LAZY, SOLID and FAR out of V35Regs.cuts even if set on entry. */
+    uint32_t ccol = R3DF_BIT(26) | rgba5to6(((c.clearColor & 0x001F0000) >> 1) | (c.clearColor & 0x00007FFF));
+    int32_t cdep = (c.clearDepth == 0x7FFF) ? 0xFFFFFF : (int32_t)(c.clearDepth << 9);
+    uint32_t cat = ((c.clearColor & R3DF_BIT(15)) >> 2) | ((c.clearColor & 0x3F000000) >> 18) |
+                   ((c.clearColor & 0x3F000000) >> 24);
+    r3df_cuts = savedCuts | R3DF_CUT_LAZY | R3DF_CUT_SOLID | R3DF_CUT_FAR;
+    assert(v35_try(&c, ccol, cdep, cat, 51) > 0);
+    assert(v35_hits == hits + 3);
+    r3df_cuts = savedCuts & ~(R3DF_CUT_LAZY | R3DF_CUT_SOLID | R3DF_CUT_FAR);
+    assert(v35_try(&c, ccol, cdep, cat, 51) > 0);
+    assert(v35_hits == hits + 4);
+
+    /* Real switch bits must still invalidate the cached view match. */
+    r3df_cuts = savedCuts ^ R3DF_CUT_ORDER;
+    frame(&c, 51, 0);
+    assert(v35_hits == hits + 4);
+    r3df_cuts = savedCuts;
+    frame(&c, 51, 0);
+    assert(v35_hits == hits + 5);
+}
 /* EXP-0113: the assembler kernels of r3df_lcd_arm.S against the C ones (on a PC: C against itself), at every row, with
  * bits above the token in the depth rows, tokens at any halfword, and nothing written outside the picture. */
 static void check_lcd_kernels(void) {
@@ -368,6 +423,7 @@ int main(void) {
     check_backoff();
     check_twin();
     check_twin_mismatch();
+    check_wbuf_state_bits();
     r3df_close();
     check_cursor();
     check_lcd_kernels();

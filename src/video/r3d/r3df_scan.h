@@ -16,10 +16,7 @@
 static FILE *scanTrace;
 #endif
 
-typedef struct __attribute__((may_alias)) {
-    int z0, z1, w0, w1, h;
-    const scan_curve *ptr;
-} scan_curve_key;
+/* scan_curve_key: defined in r3df_scan_job.h */
 typedef struct __attribute__((may_alias)) {
     const uint32_t *lut;
     uint32_t mod;
@@ -479,12 +476,7 @@ R3DF_INLINE uint32_t scan_z_step(int delta, unsigned width) {
 /* One side of a flat polygon: the edges from the top vertex down to the
  * bottom in one direction, a row at a time. r3df_scan_edge starts the
  * next edge with height > 0 as the one-side walk did. */
-typedef struct {
-    const r3d_vertex *v, *l, *r, *u, *b;
-    int k, step, left, x, inc, wide, dx, w0, w1, len, h, t;
-    uint32_t wa;
-    rcp div;
-} scan_edge;
+/* scan_edge: defined in r3df_scan_job.h (shared with r3dx_sides.c and r3df_palette_arm.S). */
 
 R3DF_INLINE const r3d_vertex *scan_vertex(const r3d_poly *a, const r3d_vertex *v, int k) {
     return v + (a->crossed && (k == 2 || k == 3) ? k^1 : k);
@@ -741,7 +733,7 @@ static __attribute__((noinline, optimize("Os"))) int r3df_scan_shapes(scan_mem *
                 if (!r3df_scan_inside(a, l, r, lb, rb, col, w1)) goto general;
                 j->flags &= ~SCAN_FLIP;
             }
-            const scan_curve *profile = r3df_scan_profile(m, cursor, end, l, lb, w0, w1, h, isolated);
+            const scan_curve *profile = SCAN_PROFILE(m, cursor, end, l, lb, w0, w1, h, isolated);
             if (!profile) return 0;
             j->curve = profile;
             j->flags |= SCAN_TILE;
@@ -774,7 +766,7 @@ general:
     if (!p->flat) *cursor += h * (sizeof(scan_rgb) / 4);
     j->sp = sp; j->rgb = rgb; j->poly = a; j->mod = p->color;
     const int single = (r3df_scan_stream & 2) && !(j->flags & (SCAN_GOUR | SCAN_TRANS | SCAN_MOD | SCAN_FLIP));
-    if (p->flat && a->size >= 3 && (!a->crossed || a->size >= 4) && r3df_scan_sides(sp, p, single)) {
+    if (p->flat && a->size >= 3 && (!a->crossed || a->size >= 4) && SCAN_SIDES(sp, p, single)) {
         if (single) j->flags |= SCAN_SINGLE;
         sp[0].e0 = sp[0].width;
         sp[h-1].e0 = sp[h-1].width;
@@ -929,10 +921,10 @@ __attribute__((optimize("O2")))
 static __attribute__((noinline)) int r3df_scan_frame(const r3d_ctx *c, uint32_t cc, int32_t cd, uint32_t ca, int raw) {
     if ((cc & 0xFC0000u) && (cc & 0xFC0000u) != 0xFC0000u) return 0;
     const uint32_t clear = ((uint32_t)cd << 8) | SCAN_CLEAR | (ca & 63);
-    scan_mem *m = (scan_mem *)(void *)ringB;
-    _Static_assert(sizeof(*m) < sizeof(ringB), "room for line data");
+    scan_mem *m = (scan_mem *)(void *)RING_MEM;
+    _Static_assert(sizeof(*m) < sizeof(lblk[RING]), "room for line data");
     uint32_t *cursor = (uint32_t *)(void *)(m + 1);
-    uint32_t *end = (uint32_t *)(void *)(ringB + RING);
+    uint32_t *end = (uint32_t *)(void *)(RING_MEM + RING);
     ringKeyOk = 0;
     /* EXP-0116: a frame drawn from the projected list has no pf: with pf's first pages on-chip its jobs go there (jobs[]
      * keeps its room in ringB, so the scratch budget and every fallback stay the same). frame_setup writes pf from
@@ -948,6 +940,8 @@ static __attribute__((noinline)) int r3df_scan_frame(const r3d_ctx *c, uint32_t 
     /* raw > 0: try the projected GX list before building pf. Visit in
      * frame_setup order, borrowing byBand for the translucent indices.
      * Only the shape builder needs this polygon, no job retains &one. */
+    uint32_t lk0 = 0xFFFFFFFFu, lk1 = 0, lk2 = 0;
+    const r3df_tex *ltex = NULL;
     int nl = 0;
     r3df_poly one;
     for (int i = 0; i < (raw ? raw + nl : framePolys); i++) {
@@ -971,12 +965,15 @@ static __attribute__((noinline)) int r3df_scan_frame(const r3d_ctx *c, uint32_t 
             a->wShift > 30 || !a->size || a->size > 10 || a->crossed > 1 || a->id >= 64 || n == SCAN_LIMIT) return 0;
         const r3d_vertex *v = c->verts + a->vertices;
         /* Keep Z in 24 bits and the horizontal denominator below 2^23.
-         * With raw input, also find the y bounds, flat colour and clamps
-         * in this walk. A signed 12.4 coordinate is inside an axis iff
-         * its unsigned value is below 16 times that size. */
+         * With raw input, also find the y bounds, flat colour and clamps/mirrors
+         * in this walk. A signed 12.4 coordinate is inside [0, size) iff
+         * its unsigned value is below 16 times that size (period 0 is even, so
+         * mirrored axes staying inside [0, size) match plain repeat). */
         int top = 192, bot = 0, flat = 1;
         uint32_t color = v->color;
-        int flip = (a->repeatS && a->flipS) || (a->repeatT && a->flipT);
+        int flip = 0;
+        const int chkS = !a->repeatS || a->flipS, chkT = !a->repeatT || a->flipT;
+        const uint32_t limS = (uint32_t)a->sizeS << 4, limT = (uint32_t)a->sizeT << 4;
         for (int k=0; k<a->size; k++) {
             if ((uint32_t)v[k].x > 256 || (uint32_t)v[k].y > 192 || (uint32_t)v[k].z >= 0x1000000u ||
                 scan_w(v+k, a->wShift) - 1u >= 32767u) return 0;
@@ -986,18 +983,24 @@ static __attribute__((noinline)) int r3df_scan_frame(const r3d_ctx *c, uint32_t 
                 if (v[k].y < top) top = v[k].y;
                 if (v[k].y > bot) bot = v[k].y;
                 flat &= v[k].color == color;
-                flip |= (!a->repeatS && (unsigned)v[k].s >= (unsigned)a->sizeS << 4) ||
-                        (!a->repeatT && (unsigned)v[k].t >= (unsigned)a->sizeT << 4);
+                flip |= (chkS && (unsigned)v[k].s >= limS) || (chkT && (unsigned)v[k].t >= limT);
             }
         }
         if (raw) {
             if (top == 192) continue;
             p->p = a;
             p->ctx = c;
-            p->tex = r3df_tex_get(c, a);
-            /* A reset invalidates every earlier job. Report the triggering
-             * polygon so frame_setup can finish the original lookup pass. */
-            if (!p->tex) return r3df_tex_reset_happened() ? -1 - (int)(a - c->polys) : 0;
+            const uint32_t k0 = a->textureAddr | ((uint32_t)a->textureFmt << 24) | ((uint32_t)a->transparent0 << 28);
+            const uint32_t k1 = a->textureFmt == 7 ? 0 : a->paletteAddr;
+            const uint32_t k2 = (uint32_t)a->sizeS | ((uint32_t)a->sizeT << 16);
+            if (k0 == lk0 && k1 == lk1 && k2 == lk2) p->tex = ltex;
+            else {
+                p->tex = r3df_tex_get(c, a);
+                /* A reset invalidates every earlier job. Report the triggering
+                 * polygon so frame_setup can finish the original lookup pass. */
+                if (!p->tex) return r3df_tex_reset_happened() ? -1 - (int)(a - c->polys) : 0;
+                lk0 = k0; lk1 = k1; lk2 = k2; ltex = p->tex;
+            }
             if (p->tex->kind != R3DF_TEX_IDX8) return 0;
             p->top = (int16_t)top;
             p->bot = (int16_t)(bot + (top == bot));
@@ -1023,8 +1026,7 @@ static __attribute__((noinline)) int r3df_scan_frame(const r3d_ctx *c, uint32_t 
                 scan_lut_key *key = m->colors + ((((uintptr_t)j->lut >> 3) ^ (p->color * 2654435761u >> 26)) & 63);
                 if (key->lut != j->lut || key->mod != p->color) {
                     if ((size_t)(end - cursor) < ln) return 0;
-                    r3df_build_mod_lut(j->lut, p->color, ln);
-                    memcpy(cursor, modLut, ln * sizeof(uint32_t));
+                    r3df_mod_lut_to(cursor, j->lut, p->color, ln);
                     *key = (scan_lut_key){ j->lut, p->color, cursor };
                     cursor += ln;
                 }

@@ -56,7 +56,7 @@ $(TNS_OBJ)/%.o: %.c $(BUILD)/tns/.sound
 	$(PGO_CC) $(TNS_CC) -std=gnu11 $(TNS_CFLAGS) $(XFLAGS) -MMD -MP -c $< -o $@
 $(TNS_OBJ)/%.o: %.S
 	@mkdir -p $(dir $@)
-	$(TNS_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -c $< -o $@
+	$(TNS_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -MMD -MP -c $< -o $@
 $(TNS_OBJ)/src/app/proflog.o: $(BUILD_ID_H)
 $(TNS_OBJ)/src/app/proflog.o: XFLAGS = -I$(BUILD)/gen
 $(TNS_OBJ)/src/core/jit/jit_stubs.o $(TNS_OBJ)/src/core/jit/jit_tpl_arm.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h src/core/jit/jit_tpl.h

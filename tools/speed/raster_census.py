@@ -39,13 +39,15 @@ CLASS = [
     (r'^r3df_pal_frame\b', 'palette: band driver'),
     (r'^r3df_pal_build\b', 'palette: material build'),
     (r'^r3df_pal_(intern|blend)\b', 'palette: token interning + blend'),
-    (r'^r3df_pal_(general|quad)\b|^r3df_palette_slow\b', 'palette: C fallback rows'),
+    (r'^r3df_pal_(general|quad)\b|^r3df_palette_slow\b|^r3df_pal_slow_ext\b', 'palette: C fallback rows'),
+    (r'^r3df_pal_(tquad|tgen|flip)_arm$', 'palette: ARM translucent + flip rows'),
+    (r'^r3df_pal_q$|^r3df_pal_persp_q$', 'palette: perspective factors of the general rows'),
     (r'^r3df_pal_pack_arm$', 'palette: ARM token pack + coverage'),
     (r'^r3df_pal_pack\b', 'palette: C token pack + coverage'),
-    (r'^r3df_pal_edge_arm$', 'palette: ARM edge marking'),
+    (r'^r3df_pal_edge(_lcd)?_arm$', 'palette: ARM edge marking'),
     (r'^r3df_pal_edges\b', 'palette: C edge marking'),
     (r'^r3df_scan_(quad|level|general|opaque|slow)\b|^r3df_udiv$', 'rows in C (tile C rows, level/general/opaque, division)'),
-    (r'^r3df_scan_(sides|edge|shapes|profile)|^r3df_walk_(line|init)|^r3df_side_make', 'span set-up / edge walk'),
+    (r'^r3df_scan_(sides|edge|shapes|profile|curve)|^r3df_walk_(line|init)|^r3df_side_', 'span set-up / edge walk'),
     (r'^r3df_scan_insert', 'binning + front-to-back order'),
     (r'^r3df_scan_frame$', 'packed list build + band driver'),
     (r'^r3df_fill_words_arm$|^r3df_scan_fill_untouched$', 'clear (depth rows, prefill, untouched)'),
@@ -95,23 +97,21 @@ PALETTE_REGIONS = [
     ('r3df_palette_band_arm', 'job dispatch'),
     ('.Lrow', 'tile row set-up'),
     ('.Lsample', 'tile sample set-up'),
-    ('@PIX', 'tile leading pixels + pair dispatch'),
-    ('.Lsolid', 'tile opaque pair pixels'),
-    ('.Lcut', 'tile cutout pair pixels'),
-    ('.Lmixed_right', 'tile mixed pair + trailing pixels'),
+    ('@PIX', 'tile leading pixels + dispatch'),
+    ('.Lsolid', 'tile opaque groups of four'),
+    ('.Lcut', 'tile cutout groups of four'),
+    ('.Lpair', 'tile pixels one by one'),
     ('.Lend', 'row/job advance'),
     ('.Lcolumn', 'tile column set-up'),
     ('.Luniform', 'tile uniform row set-up'),
     ('.Luniform_loop', 'tile uniform pair + trailing pixels'),
-    ('.Lcuts', 'literal pool'),
-    ('.Lspecial', 'C fallback call (tile/special)'),
+    ('.Lrec', 'literal pool'),
+    ('.Lspecial', 'call of the translucent, flip and C rows'),
     ('.Lgjob', 'general row set-up'),
-    ('.Llvl', 'general level opaque pixels'),
-    ('.Lpersp_t', 'general perspective set-up'),
-    ('.Lpsp', 'general perspective opaque pixels'),
-    ('.Lsingle', 'general single pixels'),
-    ('.Lgc', 'C fallback call (general)'),
+    ('.Lgpx', 'general opaque pixels'),
     ('.Lgnext', 'row/job advance'),
+    ('.Lsingle', 'general single pixels'),
+    ('r3df_pal_q', 'general perspective factors'),
 ]
 
 # Objdump uses sl for r10 and spells ldmia/stmia as ldm/stm.
@@ -384,7 +384,7 @@ def census(run, memlog):
         k = bisect.bisect_right(dstart, a) - 1
         if k >= 0 and a < dsyms[k][1]:
             n = dsyms[k][2]
-            if n == 'ringB':
+            if n in ('ringB', 'r3df_ringmem'):
                 return 'ringB (packed jobs, spans, profiles, LUT copies)'
             if n == 'arena_shim_heap':
                 return 'heap %03x MB' % (a >> 20)

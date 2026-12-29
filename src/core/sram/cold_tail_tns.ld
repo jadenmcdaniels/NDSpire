@@ -3,13 +3,25 @@
        objects (Makefile SND_COLD_SRCS) by the script's own rules in its order, then the cold objects, padded to whole
        4 KB pages (text, and read-only plus initialised data); their bss last in .bss. Makefile appends this file to
        hot_sections.ld into build/gen/hot_sections_tns.ld. */
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.text)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(.text)
     KEEP(*(.text.crtn))
     KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))
     KEEP(*(.init_array))
     KEEP(*(.fini_array))
     KEEP(*(SORT_BY_INIT_PRIORITY(REVERSE(.fini_array.*))))
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.text.*)
+    /* EXP-0118: in the link's order the rasteriser's C files (r3df_*.o) lie before the CPU core, the GPU and memory. What
+     * is behind them, and what is behind memory.o, begins at a page offset of its own (main's at 6aa0cfc), so that no
+     * change of theirs moves it to other sets of the instruction cache: tools/speed/moved.py checks it. */
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *v35_codec.o *prof.o *jit_tpl.o *src/noods/*.o
+                 *ndma.o *sd_mmc.o *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *clock_switch_nspire.o *.a:*) *(.text.*)
+    . = ALIGN(0x1000) - 0x1000 + 0x97c >= . ? ALIGN(0x1000) - 0x1000 + 0x97c : ALIGN(0x1000) + 0x97c;
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o
+                 *ndma.o *sd_mmc.o *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *clock_switch_nspire.o *.a:*) *(.text.*)
+    . = ALIGN(0x1000) - 0x1000 + 0x9f0 >= . ? ALIGN(0x1000) - 0x1000 + 0x9f0 : ALIGN(0x1000) + 0x9f0;
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o
+                 *geom_core_arm.o *core_stack_arm.o *jit_stubs.o *jit_tpl_arm.o *clock_switch_nspire.o *.a:*) *(.text.*)
+    . = ALIGN(0x1000) - 0x1000 + 0xb44 >= . ? ALIGN(0x1000) - 0x1000 + 0xb44 : ALIGN(0x1000) + 0xb44;
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(.text.*)
     /* perf/layout: the cold block, and so .rodata, .data and .bss after it, starts at a fixed offset in its 4 KB page
        whatever the code before it weighs (0x26c: master 6e0b3bf's own offset in this link), so that a change of
        code layout does not move the data's cache sets with it (DEVNOTES "Code layout", perf/layout) */
@@ -54,22 +66,45 @@
     nds_cold_end = .;
     /* EXP-0115: .palext (24 KB since W1.2's C++ fallbacks) is past the block's spare room: whole pages after it, as in
        cold_tail_arm.ld, so that the block keeps its fixed 60 KB (tools/calib/pgo.py checks it) */
-    *(.palext)
+    *g2d_lcd.o(.palext) *r3df_lcd.o(.palext) *r3df_raster.o(.palext) *r3df_span.o(.palext) *r3df_tex.o(.palext)
+    . = ALIGN(0x1000) - 0x1000 + 0x1c0 >= . ? ALIGN(0x1000) - 0x1000 + 0x1c0 : ALIGN(0x1000) + 0x1c0;   /* (EXP-0118: as above) */
+    EXCLUDE_FILE(*r3dx_*.o *r3df_palette_arm.o) *(.palext)
+    *r3df_palette_arm.o(.palext)
+    . = ALIGN(0x1000) - 0x1000 + 0xdb4 >= . ? ALIGN(0x1000) - 0x1000 + 0xdb4 : ALIGN(0x1000) + 0xdb4;
     *(.coldend)   /* EXP-0117: the NitroSDK templates (src/core/jit/jit_tpl_arm.S) */
+    /* EXP-0118: the rasteriser's new code, behind all that main had: .palextx, and r3dx_* (Makefile R3DX_SRCS), whose data
+     * is last in .rodata, .data and .bss too. .palextx, the linear spans' kernels, the flat-on walker, the coloured spans'
+     * kernels and the W-buffered walker's set-up begin at page offsets of their own, the same in the model's programs and
+     * the calculator's (the hot stretch before them has its own in both): 0.3 ms on mkds lay between two places of the last
+     * one. .palextz: what came after them (the Z-buffered walker and its kernels), last, so that it moves none of them */
+    . = ALIGN(0x1000) - 0x1000 + 0x9b4 >= . ? ALIGN(0x1000) - 0x1000 + 0x9b4 : ALIGN(0x1000) + 0x9b4;
+    *(.palextx)
+    EXCLUDE_FILE(*r3dx_lin_arm.o *r3dx_small_arm.o *r3dx_spl_arm.o *r3dx_w3_set_arm.o) *r3dx_*.o(.palext .text .text.*)
+    . = ALIGN(0x1000) - 0x1000 + 0x380 >= . ? ALIGN(0x1000) - 0x1000 + 0x380 : ALIGN(0x1000) + 0x380;
+    *r3dx_lin_arm.o(.palext)
+    . = ALIGN(0x1000) - 0x1000 + 0x0a0 >= . ? ALIGN(0x1000) - 0x1000 + 0x0a0 : ALIGN(0x1000) + 0x0a0;
+    *r3dx_small_arm.o(.palext)
+    . = ALIGN(0x1000) - 0x1000 + 0xbc0 >= . ? ALIGN(0x1000) - 0x1000 + 0xbc0 : ALIGN(0x1000) + 0xbc0;
+    *r3dx_spl_arm.o(.palext)
+    . = ALIGN(0x1000) - 0x1000 + 0x560 >= . ? ALIGN(0x1000) - 0x1000 + 0x560 : ALIGN(0x1000) + 0x560;
+    *r3dx_w3_set_arm.o(.palext)
+    *(.palextz)
     . = nds_cold_end + ((. - nds_cold_end + 0xFFF) & ~0xFFF);
 }
 .data : {
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.rodata*)
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o *geom_arm.o) *(.data*)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(.rodata*)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *geom_arm.o) *(.data*)
     *geom_arm.o(.data*)
     nds_cold_ro_begin = .;
     *snd_drv.o(.rodata* .data*) *snd_hle.o(.rodata* .data*) *snd_shadow.o(.rodata* .data*)
+    *r3dx_*.o(.rodata* .data*)
     . = nds_cold_ro_begin + ((. - nds_cold_ro_begin + 0xFFF) & ~0xFFF);
 }
 .bss : {
-    EXCLUDE_FILE(*snd_drv.o *snd_hle.o *snd_shadow.o) *(.bss*)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(.bss*)
     nds_cold_bss_begin = .;
     *snd_drv.o(.bss*)
     *snd_hle.o(.bss*) *snd_shadow.o(.bss*)
+    *r3dx_*.o(.bss*)
     . = nds_cold_bss_begin + ((. - nds_cold_bss_begin + 0xFFF) & ~0xFFF);
 }

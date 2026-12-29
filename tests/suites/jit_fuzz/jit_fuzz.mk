@@ -5,7 +5,7 @@
 # (build/arm-qemu/obj-block-ls, the objects of `make arm-qemu LOCKSTEP=1`): the interpreter's fast stores are logged
 # there, so records the JIT hands to the interpreter compare too.
 JF_OBJ  := $(BUILD)/arm-qemu/obj-block-ls
-JF_OBJS := $(patsubst %,$(JF_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(patsubst %.S,$(JF_OBJ)/%.o,$(G2D_ARM_ASM) $(JIT_ARM_ASM))
+JF_OBJS := $(patsubst %,$(JF_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(patsubst %.S,$(JF_OBJ)/%.o,$(G2D_ARM_ASM) $(JIT_ARM_ASM) $(R3DX_ARM_ASM))
 ifneq ($(ARM_OBJ),$(JF_OBJ))
 $(JF_OBJ)/%.o: %.c
 	@mkdir -p $(dir $@)

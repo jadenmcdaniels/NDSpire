@@ -4,6 +4,10 @@ extern void r3df_pal_edge_arm(const uint32_t *, const uint32_t *, const uint32_t
 extern void r3df_pal_edge_lcd_arm(const uint32_t *, const uint32_t *, const uint32_t *,
     uint32_t *, uint32_t, uint32_t, const uint8_t *, uint16_t *, int, const uint16_t *);
 extern unsigned r3df_pal_pack_arm(const uint32_t *, uint32_t *, uint32_t *, uint32_t *);
+extern unsigned r3df_pal_pack_lcd_flat_arm(const uint32_t *, uint32_t *, uint32_t *, uint32_t *,
+    uint32_t *, const uint16_t *);
+extern unsigned r3df_pal_pack_lcd_turn_arm(const uint32_t *, uint32_t *, uint32_t *, uint32_t *,
+    uint32_t *, int, const uint16_t *);
 #endif
 
 static __attribute__((noinline)) uint8_t r3df_pal_pack(const uint32_t *z, uint32_t *out,
@@ -59,10 +63,13 @@ static R3DF_LCD_FN void r3df_pal_edges_lcd(const uint32_t *z, const uint32_t *up
     pal_edges(z, up, down, out, candidates, px);
 }
 
-/* W1.3 (r3df_lcd.h): a band's four rows into the output, then the edge marking of the rows that now have both
- * neighbours (r3df_pal_frame's loop) into the tokens and the output. In a section of its own (not .palext): it runs 48
- * times a picture, so the link order places it (hot_sections.ld). */
-static __attribute__((noinline)) void r3df_pal_lcd_band(scan_mem *m, uint32_t (*zr)[256], uint32_t (*pr)[256], uint32_t *out, int start) {
+R3DF_INLINE uint8_t r3df_pal_cov_tail(const uint32_t *z, unsigned any, uint32_t cc) {
+    if (!any || (cc >> 18 & 63)) return 3;
+    for (int i = 0; i < 256; i++) if (z[i] == palWork->clear) return 1;
+    return 2;
+}
+
+R3DF_INLINE void r3df_pal_lcd_sync(void) {
     uint16_t *const lut = r3df_lcd.lut;
     for (unsigned b = 0; b < 2; b++) {   /* the colours interned since the last band */
         unsigned i = r3df_lcd.n[b], end = palWork->used[b];
@@ -77,16 +84,27 @@ static __attribute__((noinline)) void r3df_pal_lcd_band(scan_mem *m, uint32_t (*
             r3df_lcd.n[b] = end;
         }
     }
+}
+
+/* W1.3 (r3df_lcd.h): a band's four rows into the output (when not already emitted by fused pack+LCD),
+ * then the edge marking of the rows that now have both neighbours into the tokens and the output. */
+static __attribute__((noinline)) void r3df_pal_lcd_band(scan_mem *m, uint32_t (*zr)[256], uint32_t (*pr)[256], uint32_t *out, int start, int emitted) {
     uint16_t *const at = r3df_lcd.at;
     const int dy = r3df_lcd.dy;
 #ifdef __arm__
+    uint16_t *const lut = r3df_lcd.lut;
     const int dx = r3df_lcd.dx;
-    if (r3df_use_asm) {
-        if (dy > 0) r3df_lcd_rows_flat_arm(zr[0], (uint32_t *)(void *)(at + start * dy), lut);
-        else r3df_lcd_rows_arm(zr[0], (uint32_t *)(void *)(at - (start + 3)), dx * 2, lut);
-    } else
 #endif
-    r3df_lcd_rows(zr[0], start);
+    if (!emitted) {
+        r3df_pal_lcd_sync();
+#ifdef __arm__
+        if (r3df_use_asm) {
+            if (dy > 0) r3df_lcd_rows_flat_arm(zr[0], (uint32_t *)(void *)(at + start * dy), lut);
+            else r3df_lcd_rows_arm(zr[0], (uint32_t *)(void *)(at - (start + 3)), dx * 2, lut);
+        } else
+#endif
+        r3df_lcd_rows(zr[0], start);
+    }
     const int stop = start + 4;
     for (int y = start ? start-1 : start; y < (stop == 192 ? stop : stop-1); y++) {
         uint32_t mask = scan_candidates(m,y);
@@ -158,6 +176,31 @@ static __attribute__((noinline)) int r3df_pal_frame(scan_mem *m, const r3d_ctx *
         }
 #endif
         if (palWork->overflow) goto fail;
+        int lcdEmitted = 0;
+#ifdef __arm__
+        if (lcd && r3df_use_asm) {
+            r3df_pal_lcd_sync();
+            unsigned anyMask = 0;
+            if (r3df_lcd.dy < 0)
+                anyMask = r3df_pal_pack_lcd_turn_arm(zr[0], out + start * 128, m->nz + start + 1, m->ed + start,
+                    (uint32_t *)(void *)(r3df_lcd.at - (start + 3)), r3df_lcd.dx * 2, r3df_lcd.lut);
+            for (int r = 0; r < 4; r++) {
+                int y = start+r;
+                unsigned any = r3df_lcd.dy > 0
+                    ? r3df_pal_pack_lcd_flat_arm(zr[r], out+y*128, m->nz+y+1, m->ed+y,
+                        (uint32_t *)(void *)(r3df_lcd.at + y * r3df_lcd.dy), r3df_lcd.lut)
+                    : (anyMask >> r) & 1u;
+                c->out->cov[y] = r3df_pal_cov_tail(zr[r], any, cc);
+#ifdef V35_LIVE
+                if (record && c->out->cov[y] != 3) {
+                    rejectCode |= 32;
+                    goto fail;
+                }
+#endif
+            }
+            lcdEmitted = 1;
+        } else
+#endif
         for (int r = 0; r < 4; r++) {
             int y = start+r;
             c->out->cov[y] = r3df_pal_pack(zr[r],out+y*128,m->nz+y+1,m->ed+y,cc);
@@ -168,7 +211,7 @@ static __attribute__((noinline)) int r3df_pal_frame(scan_mem *m, const r3d_ctx *
             }
 #endif
         }
-        if (lcd) r3df_pal_lcd_band(m, zr, pr, out, start);
+        if (lcd) r3df_pal_lcd_band(m, zr, pr, out, start, lcdEmitted);
         else for (int y = start ? start-1 : start; y < (stop == 192 ? stop : stop-1); y++) {
             uint32_t mask = scan_candidates(m,y);
             if (!mask) continue;
