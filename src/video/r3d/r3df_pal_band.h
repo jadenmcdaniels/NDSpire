@@ -6,6 +6,8 @@ extern void r3df_pal_edge_lcd_arm(const uint32_t *, const uint32_t *, const uint
 extern unsigned r3df_pal_pack_arm(const uint32_t *, uint32_t *, uint32_t *, uint32_t *);
 extern unsigned r3df_pal_pack_lcd_flat_arm(const uint32_t *, uint32_t *, uint32_t *, uint32_t *,
     uint32_t *, const uint16_t *);
+extern unsigned r3df_pal_pack_lcd_turn_arm(const uint32_t *, uint32_t *, uint32_t *, uint32_t *,
+    uint32_t *, int, const uint16_t *);
 #endif
 
 static __attribute__((noinline)) uint8_t r3df_pal_pack(const uint32_t *z, uint32_t *out,
@@ -176,12 +178,18 @@ static __attribute__((noinline)) int r3df_pal_frame(scan_mem *m, const r3d_ctx *
         if (palWork->overflow) goto fail;
         int lcdEmitted = 0;
 #ifdef __arm__
-        if (lcd && r3df_use_asm && r3df_lcd.dy > 0) {
+        if (lcd && r3df_use_asm) {
             r3df_pal_lcd_sync();
+            unsigned anyMask = 0;
+            if (r3df_lcd.dy < 0)
+                anyMask = r3df_pal_pack_lcd_turn_arm(zr[0], out + start * 128, m->nz + start + 1, m->ed + start,
+                    (uint32_t *)(void *)(r3df_lcd.at - (start + 3)), r3df_lcd.dx * 2, r3df_lcd.lut);
             for (int r = 0; r < 4; r++) {
                 int y = start+r;
-                unsigned any = r3df_pal_pack_lcd_flat_arm(zr[r], out+y*128, m->nz+y+1, m->ed+y,
-                    (uint32_t *)(void *)(r3df_lcd.at + y * r3df_lcd.dy), r3df_lcd.lut);
+                unsigned any = r3df_lcd.dy > 0
+                    ? r3df_pal_pack_lcd_flat_arm(zr[r], out+y*128, m->nz+y+1, m->ed+y,
+                        (uint32_t *)(void *)(r3df_lcd.at + y * r3df_lcd.dy), r3df_lcd.lut)
+                    : (anyMask >> r) & 1u;
                 c->out->cov[y] = r3df_pal_cov_tail(zr[r], any, cc);
 #ifdef V35_LIVE
                 if (record && c->out->cov[y] != 3) {

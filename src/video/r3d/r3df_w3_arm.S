@@ -110,6 +110,26 @@
     .equ F_RUN, 44                  @ the first pixel of the run being drawn
     .equ F_LOOP, 48
     .equ F_RET, 52
+#if W3Z
+    .equ F_DD, 56                   @ Z-buffered white loop's dD (r3df_spw_arm.S z=1)
+    .equ F_KERN, 60                 @ separate from F_L: equal-W white spans fall back to .Lkspan
+    .equ F_C, 64                    @ r4 r7 over a white span
+    .equ F_FL, 68
+    .equ F_L, 72
+    .equ F_DPR, 76
+    .equ F_MS, 80                   @ maskS (<< 1: 16-bit indices) and a count of -1
+    .equ F_SH, 84                   @ shT + 4
+    .equ F_DP, 88
+    .equ F_X2, 92                   @ x2 x3 (edge marking)
+    .equ F_X3, 96
+    .equ F_MT, 100                  @ .Lmtab
+    .equ F_COB, 104                 @ line l's colour offset (coLine)
+    .equ F_DCO, 108
+    .equ F_LOOPS, 112               @ the polygon's loops: [0] normal, [1] clear-plane
+    .equ F_LN, 120                  @ the line's drawn range before the span
+    .equ F_DLSH, 124                @ temp D during W3Z white span setup
+    .equ F_SIZE, 128                @ 128 + 40 = 168 (8-byte aligned)
+#else
     .equ F_C, 56                    @ r4 r7 r6 r8 over a white span
     .equ F_FL, 60
     .equ F_L, 64
@@ -127,6 +147,7 @@
     .equ F_LN, 112                  @ the line's drawn range before the span
     .equ F_DLSH, 116                @ a white polygon's dlsh
     .equ F_SIZE, 120
+#endif
 
 @ a stepped value at \base (v r R K d0 d1): r += R; a carry (r >= 0): r -= K, v += d1; else v += d0 (W2_STEP);
 @ \xmaj: an X-major side's value at the line is the last next-line value
@@ -465,9 +486,9 @@ W3_LINES:
     tst     r7, #PF_SOLID
     bne     .Lsolpoly
 .Lpoly:
+#endif
     tst     r7, #PF_SPW
     bne     .Lwpoly
-#endif
 .Lw3line:
     @ the X bounds (w3_side_x, drawPolygon's fixes): r9 x1, r10 x2, r11 x3, r12 x4
     ldr     r0, [r4]
@@ -551,14 +572,83 @@ W3_LINES:
 .Lgrown:
     tst     r7, #PF_SOLID
     bne     .Lsolid
-#if W3Z
-.Lspan2:
-    W3KSPAN
-#else
 .Lspan2:
     tst     r7, #PF_SPW
     beq     .Lkspan
-
+#if W3Z
+    cmp     r9, r10
+    beq     .Lkspan                 @ equal-W perspective: keep r3df_s_white_*p (flat Z/T check)
+    @ Z-buffered white span directly into r3df_spw_arm.S (.Lspz* / .Lspzc*):
+    @ compute F_DP and F_CO first so r6 and r8 are free for ceil_step (zero lr/D0 stack spills).
+    str     r6, [sp, #F_L]
+    str     r8, [sp, #F_DPR]
+    ldr     r11, [sp, #F_COB]
+    ldr     r5, [sp, #F_DCO]
+    add     r8, r8, r1, lsl #2
+    mla     r11, r6, r5, r11
+    str     r8, [sp, #F_DP]
+    sub     r11, r11, #4
+    str     r11, [sp, #F_CO]
+    ldr     r6, [r4, #S_Z]
+    ldr     r11, [r4, #W3_S1 + S_Z]
+    subs    r5, r11, r6
+    mov     r6, r6, lsl #8
+    beq     3f
+    ldr     r8, 88f
+    ldr     r8, [r8, r3, lsl #2]
+    rsbmi   r5, r5, #0
+    mov     r5, r5, lsl #8
+    addpl   r5, r5, r3
+    subpl   r5, r5, #1
+    umull   r11, r12, r8, r5
+    mul     r11, r12, r3
+    sub     r5, r5, r11
+    bmi     1f
+    cmp     r5, r3
+    addhs   r12, r12, #1
+    subhs   r5, r5, r3
+    cmphs   r5, r3
+    addhs   r12, r12, #1
+    b       2f
+1:  cmp     r5, r3
+    addhs   r12, r12, #1
+    subhs   r5, r5, r3
+    cmphs   r5, r3
+    addhs   r12, r12, #1
+    rsb     r12, r12, #0
+2:  mov     r5, r12
+    mla     r6, r5, r2, r6
+3:  str     r5, [sp, #F_DD]
+    str     r6, [sp, #F_DLSH]
+    tst     r7, #PF_FAR
+    beq     5f
+    ldr     r11, [sp, #F_LN]
+    mov     r8, r11, lsr #16
+    cmp     r8, #0xFF
+    beq     4f
+    cmp     r1, r8, lsr #8
+    bhi     4f
+    and     r8, r8, #0xFF
+    add     r11, r1, r0
+    cmp     r8, r11
+    blo     5f
+4:  cmn     r6, #0x100
+    bcs     5f
+    mla     r11, r5, r0, r6
+    sub     r11, r11, r5
+    cmn     r11, #0x100
+    ldrcc   r5, [sp, #F_LOOPS + 4]
+    bcc     6f
+5:  ldr     r5, [sp, #F_LOOPS]
+6:  str     r5, [sp, #F_LOOP]
+    ldr     r12, [sp, #F_MS]
+    tst     r7, #PF_EDGE
+    add     r12, r12, r0, lsl #17
+    ldrne   r6, [sp, #F_L]
+    bne     .Lwedge
+    mov     r1, r12
+    b       .Lwseg
+#else
     @ a white polygon's span into the loop's registers (r3df_spw_arm.S SPWSETUP): r1 count | maskS, r2 rem, r3 den,
     @ r4 delta, r5 dW, r6 m dW, r7 Dacc, r8 Sacc, r9 m dS, r10 Tsc, r11 m dTsc
     @ (the loop: nothing drawn on its pixels yet, that is none on the line, lo 255 and hi1 0, or the span right or left
@@ -585,6 +675,7 @@ W3_LINES:
     ble     .Lwtrim
 .Lwdrawn:
     ldr     r5, [sp, #F_LOOPS]
+#endif
 .Lwloop:
     str     r5, [sp, #F_LOOP]
     ldr     r11, [sp, #F_COB]
@@ -601,9 +692,13 @@ W3_LINES:
     mov     r1, r12                 @ one segment
 .Lwseg:
     ldr     r12, [sp, #F_MT]        @ m = 255 / W
+#if W3Z
+    ldrb    r12, [r12, r3]
+#else
     cmp     r3, #256
     ldrbls  r12, [r12, r3]
     movhi   r12, #0
+#endif
     cmp     r2, #0
     sub     r5, r10, r9             @ dW
     mov     r7, r9, lsl #8          @ D
@@ -642,6 +737,9 @@ W3_LINES:
     mul     r9, r12, r9
     mul     r11, r12, r11
     sub     r4, r7, r0
+#if W3Z
+    ldr     r7, [sp, #F_DLSH]       @ Z depth at first pixel (SPWLOOP z=1)
+#endif
     add     r4, r4, r6              @ delta = c - m den + m dW, c = D + q dW
     ldr     r0, [sp, #F_DP]
     str     r0, [sp, #F_RUN]
@@ -651,8 +749,6 @@ W3_LINES:
     ldmia   r12, {r4, r7}
     ldr     r6, [sp, #F_L]
     ldr     r8, [sp, #F_DPR]
-
-#endif
 .Lw3next:
     ldr     r0, [r4, #W3_LB]
     add     r6, r6, #1
@@ -689,10 +785,8 @@ W3_LINES:
     add     sp, sp, #F_SIZE
     pop     {r3-r11, pc}
 
-#if !W3Z
     W3KSPAN
     b       .Lw3next
-#endif
 
     @ equal W: den W, c 256, dden 0
 .Lkeq:
@@ -727,7 +821,6 @@ W3_LINES:
     mov     r0, r10
     b       .Lkfactor
 
-#if !W3Z
     @ (white) the same, into the loop's registers
 .Lwk0:
     mul     r0, r9, r2
@@ -742,7 +835,6 @@ W3_LINES:
     adc     r6, r6, #0
     mla     r7, r5, r6, r7          @ D + q dW
     b       .Lwst
-#endif
 
 .Lequal:
     tst     r9, #0x7F
@@ -893,12 +985,13 @@ W3_LINES:
     str     r12, [r5, #K_ATTR + 12]
     ldr     lr, [sp, #F_DP]
     b       .Lkseg
-#if !W3Z
     @ (white) the segments: r1 the first one's count; e0 >= 1, as nothing is clipped with edge marking
 .Lwedge:
+#if !W3Z
     mov     r7, lr                  @ (r7 is made again)
     bl      .Lwmark
     mov     lr, r7
+#endif
     ldr     r5, [r4, #W3_TOP]
     ldr     r8, [r4, #W3_BOTM1]
     ldr     r11, [r4, #W3_ATTRI]
@@ -937,7 +1030,6 @@ W3_LINES:
     str     r0, [sp, #F_NEXT]
     mov     r1, r12
     b       .Lwseg
-#endif
 
     @ the drawn range grows (r11 its word << 8)
 .Lgrow:
@@ -1105,10 +1197,69 @@ W3_LINES:
     orrne   r7, r7, #PF_FULL
     b       .Lw3line
 #endif
+#if W3Z
+    @ the Z-buffered polygon's kernel is the white single-pass one (r3df_s_white_{8,16}p): its loops and constants
+.Lwpoly:
+    ldr     r0, [r4, #W3_KERNP]
+    ldr     r1, 90f
+    ldr     r2, 91f
+    ldr     r12, [r5, #K_DSH]
+    ldr     r10, [r5, #K_DLSH]
+    cmp     r0, r1
+    ldreq   r11, 92f
+    beq     1f
+    cmp     r0, r2
+    ldr     r11, 93f
+    bne     8f
+1:  eor     r12, r12, #8
+    orrs    r12, r12, r10
+    bne     8f
+    ldr     r3, [r5, #K_FLAGS]
+    ldr     r12, [r5, #K_SHT]
+    tst     r3, #KF_OPAQUETEX
+    addne   r11, r11, #4
+    ldr     r1, [r11, #8]           @ clear-plane loop
+    ldr     r11, [r11]              @ normal loop
+    tst     r7, #PF_FAR
+    moveq   r1, r11
+    str     r11, [sp, #F_LOOPS]
+    str     r1, [sp, #F_LOOPS + 4]
+    ldr     r3, [r5, #K_MASKT]
+    ldr     r10, [r5, #K_MASKS]
+    cmp     r0, r2                  @ 16-bit indices
+    mov     r3, r3, lsl r12
+    moveq   r3, r3, lsl #1
+    moveq   r10, r10, lsl #1
+    ldrne   r1, [r5, #K_TEX8]
+    ldreq   r1, [r5, #K_TEX16]
+    ldr     r2, [r5, #K_LUT]
+    stmia   sp, {r3}
+    str     r1, [sp, #4]
+    str     r2, [sp, #8]
+    str     r9, [sp, #F_ATTR]
+    mvn     r0, #0
+    str     r0, [sp, #F_NEXT]
+    ldr     r0, 95f
+    str     r0, [sp, #F_RET]
+    sub     r10, r10, #1 << 17
+    add     r12, r12, #4
+    str     r4, [sp, #F_C]
+    str     r7, [sp, #F_FL]
+    str     r10, [sp, #F_MS]
+    str     r12, [sp, #F_SH]
+    b       .Lw3line
+8:  bic     r7, r7, #PF_SPW
+    b       .Lw3line
+#endif
     .balign 4
 #if W3Z
 88: .word   r3df_rcp32_ref
+90: .word   r3df_s_white_8p
+91: .word   r3df_s_white_16p
+92: .word   r3df_spz0_loops
+93: .word   r3df_spz1_loops
 94: .word   .Lmtab
+95: .word   .Lwret
 99: .word   r3df_full
 #else
 89: .word   r3df_edges + 4         @ .m
@@ -1387,6 +1538,8 @@ r3df_w3_clip_arm:
     add     r2, r2, r11
     mov     r0, r5
     b       .Lwdrawn
+#endif
+    .section W3_COLD,"ax",%progbits
     @ (edge marking) such a span without its left edge pixels: r5 e0 <= 0, r8 e1, r11 the attribute
 .Lwinside:
     cmp     r8, #0
@@ -1404,4 +1557,3 @@ r3df_w3_clip_arm:
     str     r5, [sp, #F_NEXT + 4]
     str     r8, [sp, #F_NEXT + 8]
     b       .Lwseg
-#endif

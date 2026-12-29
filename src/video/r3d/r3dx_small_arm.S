@@ -359,6 +359,8 @@ r3df_small_lines_arm:
     str     r9, [r5, #KS_CO]
     mov     r0, #0
     str     r0, [r5, #(KS_FLAGS + 4)]
+    cmp     r3, #4                  @ (.Lsm_over ran only for n > 4; r3df_l_oflat reads k->over at any width)
+    strle   r0, [r5, #KS_OVER]
     bl      .Lsm_values
     @ the kernel (a line whose sides crossed: the polygon's own, as r3df_draw_span)
     ldr     r3, [sp, #SF_CROSS]
@@ -785,6 +787,8 @@ r3df_small_lines_arm:
     str     r6, [lr, #(KS_N + 4)]
     str     r8, [lr, #(KS_N + 8)]
     str     r9, [lr, #KS_CO]
+    mov     r0, #0
+    str     r0, [lr, #KS_OVER]
     @ the values: base + pixels * step
     ldr     r0, [sp, #SF_X1]
     add     ip, sp, #SF_BASE

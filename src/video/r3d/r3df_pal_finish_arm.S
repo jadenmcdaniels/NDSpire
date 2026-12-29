@@ -324,3 +324,215 @@ r3df_pal_pack_lcd_flat_arm:
     strhs   r4, [sp]
     b       .Lplf_near
     .size r3df_pal_pack_lcd_flat_arm, . - r3df_pal_pack_lcd_flat_arm
+
+    @ Fused token pack + transposed RGB565 emit for turn=1 (real CX II orientation):
+    @ reads all four SRAM depth rows once instead of twice (replaces 4x r3df_pal_pack_arm + r3df_lcd_rows_arm).
+    @ unsigned r3df_pal_pack_lcd_turn_arm(const uint32_t *z0, uint32_t *out0, uint32_t *nz, uint32_t *ed,
+    @                                     uint32_t *lcd, int pitch, const uint16_t *lut)
+    @ Returns 4-bit mask: bit r set iff row r has any untouched depth (>= 0xFFFFF800).
+    .section .palextz,"ax",%progbits
+    .global r3df_pal_pack_lcd_turn_arm
+    .type r3df_pal_pack_lcd_turn_arm, %function
+    .balign 32
+r3df_pal_pack_lcd_turn_arm:
+    push    {r4-r11, lr}
+    sub     sp, sp, #60               @ 60 + 36 = 96 (8-byte aligned)
+    @ Stack frame:
+    @   0..15:  nz[0..3]
+    @   16, 20: col0/col1 LCD word 0 ({y+3, y+2})
+    @   24:     bit (1 << group, 1..0x80000000)
+    @   28:     pitch (bytes between LCD columns)
+    @   32:     anyMask (bits 0..3)
+    @   36..51: ed[0..3]
+    @   52, 56: nz_ptr, ed_ptr
+    @   96..104: incoming args lcd, pitch, lut
+    ldr     r4, [sp, #96]             @ lcd
+    ldr     r5, [sp, #100]            @ pitch
+    ldr     r6, [sp, #104]            @ lut
+    str     r5, [sp, #28]
+    str     r2, [sp, #52]
+    str     r3, [sp, #56]
+    mov     r2, r4                    @ r2 = lcd
+    mov     r3, r6                    @ r3 = lut
+    mov     r4, #0
+    mov     r5, #0
+    mov     r6, #0
+    mov     r7, #0
+    stmia   sp, {r4-r7}               @ nz[0..3] = 0
+    mov     ip, #1
+    str     ip, [sp, #24]             @ bit = 1 << 0
+    str     r4, [sp, #32]             @ anyMask = 0
+    add     ip, sp, #36
+    stmia   ip, {r4-r7}               @ ed[0..3] = 0
+    mov     ip, #0x800
+    sub     ip, ip, #2                @ 0x7FE (10-bit mask << 1; preserved across whole loop)
+
+    .macro PLT_PAIR first
+    @ Row 3 (+3072, out +1536)
+    ldr     r4, [r0, #3072]
+    ldr     r5, [r0, #3076]
+    .if \first
+    orr     r11, r4, r5
+    .else
+    orr     r11, r11, r4
+    orr     r11, r11, r5
+    .endif
+    and     r4, ip, r4, lsl #1
+    and     r5, ip, r5, lsl #1
+    mov     lr, r4, lsr #1
+    orr     lr, lr, r5, lsl #15
+    ldrh    r4, [r3, r4]
+    ldrh    r5, [r3, r5]
+    str     lr, [r1, #1536]
+    @ Row 2 (+2048, out +1024)
+    ldr     r6, [r0, #2048]
+    ldr     r7, [r0, #2052]
+    .if \first
+    orr     r10, r6, r7
+    .else
+    orr     r10, r10, r6
+    orr     r10, r10, r7
+    .endif
+    and     r6, ip, r6, lsl #1
+    and     r7, ip, r7, lsl #1
+    mov     lr, r6, lsr #1
+    orr     lr, lr, r7, lsl #15
+    ldrh    r6, [r3, r6]
+    ldrh    r7, [r3, r7]
+    str     lr, [r1, #1024]           @ hides ldrh r6 latency
+    ldr     lr, [r0, #1024]           @ preload row 1 col 0 (hides ldrh r6/r7 latency)
+    orr     r4, r4, r6, lsl #16
+    orr     r5, r5, r7, lsl #16
+    str     r4, [sp, #16]
+    str     r5, [sp, #20]
+    @ Row 1 (+1024, out +512): lr already holds row 1 col 0
+    ldr     r5, [r0, #1028]
+    .if \first
+    orr     r9, lr, r5
+    .else
+    orr     r9, r9, lr
+    orr     r9, r9, r5
+    .endif
+    and     r4, ip, lr, lsl #1
+    and     r5, ip, r5, lsl #1
+    mov     lr, r4, lsr #1
+    orr     lr, lr, r5, lsl #15
+    ldrh    r4, [r3, r4]
+    ldrh    r5, [r3, r5]
+    str     lr, [r1, #512]
+    @ Row 0 (+0, out +0) -> emit both LCD columns with 0 load-use stalls
+    ldmia   r0!, {r6, r7}
+    .if \first
+    orr     r8, r6, r7
+    .else
+    orr     r8, r8, r6
+    orr     r8, r8, r7
+    .endif
+    and     r6, ip, r6, lsl #1
+    and     r7, ip, r7, lsl #1
+    mov     lr, r6, lsr #1
+    orr     lr, lr, r7, lsl #15
+    ldrh    r6, [r3, r6]
+    ldrh    r7, [r3, r7]
+    str     lr, [r1], #4              @ hides ldrh r6 latency
+    ldr     lr, [sp, #28]             @ pitch (hides ldrh r6/r7 latency)
+    orr     r6, r4, r6, lsl #16
+    ldr     r4, [sp, #16]             @ col0 w0
+    orr     r7, r5, r7, lsl #16
+    ldr     r5, [sp, #20]             @ col1 w0 (hides ldr r4 latency)
+    stmia   r2, {r4, r6}
+    add     r2, r2, lr
+    stmia   r2, {r5, r7}
+    add     r2, r2, lr
+    .endm
+
+.Lplt_group:
+    PLT_PAIR 1
+    PLT_PAIR 0
+    PLT_PAIR 0
+    PLT_PAIR 0
+    @ Group end: check far (bit 31), edge (bit 10), nz (bit 9)
+    orr     lr, r8, r9
+    orr     r4, r10, r11
+    orrs    lr, lr, r4
+    bmi     .Lplt_far
+.Lplt_after_far:
+    tst     lr, #1024
+    bne     .Lplt_ed
+.Lplt_after_ed:
+    tst     lr, #512
+    ldr     lr, [sp, #24]             @ bit = 1 << g
+    beq     .Lplt_adv
+    ldmia   sp, {r4-r7}
+    tst     r8, #512
+    orrne   r4, r4, lr
+    tst     r9, #512
+    orrne   r5, r5, lr
+    tst     r10, #512
+    orrne   r6, r6, lr
+    tst     r11, #512
+    orrne   r7, r7, lr
+    stmia   sp, {r4-r7}
+.Lplt_adv:
+    movs    lr, lr, lsl #1
+    strne   lr, [sp, #24]
+    bne     .Lplt_group
+    ldr     r2, [sp, #52]             @ nz_ptr
+    ldr     r3, [sp, #56]             @ ed_ptr
+    ldmia   sp, {r4-r7}
+    stmia   r2, {r4-r7}
+    add     r2, sp, #36
+    ldmia   r2, {r4-r7}
+    stmia   r3, {r4-r7}
+    ldr     r0, [sp, #32]             @ anyMask
+    add     sp, sp, #60
+    pop     {r4-r11, pc}
+
+.Lplt_ed:
+    add     r4, sp, #36
+    ldr     r5, [sp, #24]             @ bit
+    ldmia   r4, {r6, r7}
+    tst     r8, #1024
+    orrne   r6, r6, r5
+    tst     r9, #1024
+    orrne   r7, r7, r5
+    stmia   r4!, {r6, r7}
+    ldmia   r4, {r6, r7}
+    tst     r10, #1024
+    orrne   r6, r6, r5
+    tst     r11, #1024
+    orrne   r7, r7, r5
+    stmia   r4, {r6, r7}
+    b       .Lplt_after_ed
+
+.Lplt_far:
+    @ Test each row whose OR has bit 31 set against 0xFFFFF800 (cmn #2048); preserves lr, ip, r0..r3, r8..r11.
+    push    {r2, lr}
+    ldr     r4, [sp, #40]             @ anyMask (32 + 8)
+    .macro PLT_CHK_ROW reg, off, bit
+    cmp     \reg, #0
+    bpl     1f
+    tst     r4, #\bit
+    bne     1f
+    add     r2, r0, #(\off - 32)
+    ldmia   r2!, {r5-r7, lr}
+    cmn     r5, #2048
+    cmnlo   r6, #2048
+    cmnlo   r7, #2048
+    cmnlo   lr, #2048
+    ldmialo r2, {r5-r7, lr}
+    cmnlo   r5, #2048
+    cmnlo   r6, #2048
+    cmnlo   r7, #2048
+    cmnlo   lr, #2048
+    orrhs   r4, r4, #\bit
+1:
+    .endm
+    PLT_CHK_ROW r8, 0, 1
+    PLT_CHK_ROW r9, 1024, 2
+    PLT_CHK_ROW r10, 2048, 4
+    PLT_CHK_ROW r11, 3072, 8
+    str     r4, [sp, #40]
+    pop     {r2, lr}
+    b       .Lplt_after_far
+    .size r3df_pal_pack_lcd_turn_arm, . - r3df_pal_pack_lcd_turn_arm

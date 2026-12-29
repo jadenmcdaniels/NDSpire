@@ -2396,9 +2396,16 @@ static void r3df_classify(r3df_poly *P, const r3d_ctx *c) {
     if (textured) {
         if (P->tex) f |= P->tex->kind == R3DF_TEX_IDX8 ? R3DF_KF_TEX8 : P->tex->kind == R3DF_TEX_IDX16 ? R3DF_KF_TEX16 : R3DF_KF_TEX32;
         else f |= R3DF_KF_UNCACHED;
-        /* masks are enough on repeating axes and on clamping axes whose coordinates stay inside; flip and the
-         * other clamps: R3DF_KF_FLIP */
+        /* masks are enough on repeating axes and on clamping axes whose coordinates stay inside [0, size) */
         if ((p->repeatS && p->flipS) || (p->repeatT && p->flipT)) f |= R3DF_KF_FLIP;
+        else if (!p->repeatS || !p->repeatT) {
+            int s0 = 0, s1 = 0, t0 = 0, t1 = 0;
+            for (int i = 0; i < p->size; i++) {
+                int s = v[i].s >> 4, t = v[i].t >> 4;
+                s0 |= s; s1 |= p->sizeS - 1 - s; t0 |= t; t1 |= p->sizeT - 1 - t;
+            }
+            if ((!p->repeatS && (s0 | s1) < 0) || (!p->repeatT && (t0 | t1) < 0)) f |= R3DF_KF_FLIP;
+        }
     }
     if (!flat) f |= R3DF_KF_GOUR;
     if (P->trans) f |= R3DF_KF_TRANS;
@@ -2409,15 +2416,6 @@ static void r3df_classify(r3df_poly *P, const r3d_ctx *c) {
     if (p->mode == 1 || (p->mode == 3 && textured)) { if (textured) f |= R3DF_KF_DECAL; }
     if (p->mode == 2) f |= (d3 & R3DF_BIT(1)) ? R3DF_KF_HIGHL : R3DF_KF_TOON;
     if (p->mode == 3) f |= p->id == 0 ? R3DF_KF_MASK : R3DF_KF_SHADOW;
-    if (textured && (!p->repeatS || !p->repeatT)) {
-        /* clamp/flip textures whose vertex coordinates stay inside: masks do */
-        int lo = 1 << 30, hi = -(1 << 30), lot = 1 << 30, hit = -(1 << 30);
-        for (int i = 0; i < p->size; i++) {
-            int s = v[i].s >> 4, t = v[i].t >> 4;
-            lo = s < lo ? s : lo; hi = s > hi ? s : hi; lot = t < lot ? t : lot; hit = t > hit ? t : hit;
-        }
-        if (!((p->repeatS || (lo >= 0 && hi < p->sizeS)) && (p->repeatT || (lot >= 0 && hit < p->sizeT)))) f |= R3DF_KF_FLIP;
-    }
     if (textured && !(f & (R3DF_KF_GOUR | R3DF_KF_DECAL | R3DF_KF_TOON | R3DF_KF_HIGHL)) && alpha == 0x3F &&
         (P->color & 0x3FFFF) == 0x3FFFF)
         f |= R3DF_KF_WHITE;

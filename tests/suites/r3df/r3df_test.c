@@ -1040,8 +1040,44 @@ static void sides_tests(void) {
         if (!gotf != !any || na != nb || ea != eb || memcmp(ta, tb, sizeof tb) || memcmp(fa, fb, sizeof fb) ||
             ta[128] != 0x33333333 || fa[128] != 0x44444444) kbad++;
     }
-    printf("  r3df sides: %d depth profiles, %d differ; 3000 token rows, %d differ\n", prof, pbad, kbad);
-    CHECK(pbad == 0 && kbad == 0);
+    /* Fused 4-row pack + transposed RGB565 emit for turn=1 */
+    extern unsigned r3df_pal_pack_lcd_turn_arm(const uint32_t *, uint32_t *, uint32_t *, uint32_t *, uint32_t *, int, const uint16_t *);
+    int tbad = 0;
+    for (int rep = 0; rep < 600; rep++) {
+        static uint32_t z4[4][256], t4a[4][128], t4b[4][128];
+        static uint32_t lcdA[256 * 120], lcdB[256 * 120];
+        const int pitchW = rep % 3 == 0 ? 120 : rep % 3 == 1 ? 96 : 2; /* words per column (240/192/4 halfwords) */
+        const int pitchB = pitchW * 4;
+        uint32_t nza[4] = { 5, 5, 5, 5 }, eda[4] = { 5, 5, 5, 5 }, nzb[4] = { 0 }, edb[4] = { 0 };
+        unsigned anyB = 0;
+        for (int r = 0; r < 4; r++) {
+            const int kind = (rep + r) % 5;
+            for (int i = 0; i < 256; i++) {
+                uint32_t v = kind == 0 ? rnd() & 0x7FFFFFFF : kind == 1 ? rnd() : kind == 2 ? rnd() & 0xFFFFF1FF : 0xFFFFF000u | (rnd() & 0x7FF);
+                if (kind == 4 && rnd() % 100 == 0) v |= 0xFFFFF800u;
+                if (kind == 0 && rep % 10 == 0 && i == (rep / 10 * 7 + r * 31) % 256) v = 0xFFFFF800u | (rnd() & 0x7FF);
+                z4[r][i] = v;
+                if (v & 512) nzb[r] |= 1u << (i >> 3);
+                if (v & 1024) edb[r] |= 1u << (i >> 3);
+                if (v >= 0xFFFFF800u) anyB |= 1u << r;
+                uint32_t t = v & 1023;
+                if (!(i & 1)) t4b[r][i / 2] = t; else t4b[r][i / 2] |= t << 16;
+            }
+        }
+        for (int c = 0; c < 256; c++) {
+            lcdB[c * pitchW + 0] = test_lut[z4[3][c] & 1023] | ((uint32_t)test_lut[z4[2][c] & 1023] << 16);
+            lcdB[c * pitchW + 1] = test_lut[z4[1][c] & 1023] | ((uint32_t)test_lut[z4[0][c] & 1023] << 16);
+        }
+        memset(t4a, 0x33, sizeof t4a);
+        memset(lcdA, 0x55, sizeof lcdA);
+        const unsigned anyA = r3df_pal_pack_lcd_turn_arm(z4[0], t4a[0], nza, eda, lcdA, pitchB, test_lut);
+        int ok = anyA == anyB && !memcmp(nza, nzb, sizeof nzb) && !memcmp(eda, edb, sizeof edb) && !memcmp(t4a, t4b, sizeof t4b);
+        for (int c = 0; ok && c < 256; c++)
+            ok = lcdA[c * pitchW] == lcdB[c * pitchW] && lcdA[c * pitchW + 1] == lcdB[c * pitchW + 1];
+        if (!ok) tbad++;
+    }
+    printf("  r3df sides: %d depth profiles, %d differ; 3000 token rows, %d differ; 600 turn=1 bands, %d differ\n", prof, pbad, kbad, tbad);
+    CHECK(pbad == 0 && kbad == 0 && tbad == 0);
     printf("  r3df sides: %d polygons, %ld rows (%d of one pixel), %d more refused; %d differ\n", made, rows, one, refused, bad);
     CHECK(bad == 0 && made > 3000 && refused > 100);
 }
@@ -1051,7 +1087,7 @@ static void pal_q_tests(void) {
     for (uint32_t d = 0; d <= 512; d++) rc[d] = d < 2 ? 0xFFFFFFFFu : 0xFFFFFFFFu / d;
     int spans = 0, bad = 0;
     for (int rep = 0; rep < 9000; rep++) {
-        const uint32_t width = rep < 512 ? 1 + rep % 256 : (uint32_t)rr(1, rep & 1 ? 24 : 256), n = rnd() & 1 ? width : (uint32_t)rr(1, (int)width);
+        const uint32_t width = rep < 512 ? (uint32_t)(1 + rep % 256) : (uint32_t)rr(1, rep & 1 ? 24 : 256), n = rnd() & 1 ? width : (uint32_t)rr(1, (int)width);
         const int kind = rep % 6;
         uint32_t w0 = (uint32_t)rr(1, 32767), w1 = kind == 0 ? w0 : kind == 1 ? (uint32_t)rr(1, 32767) : kind == 2 ? 1 :
             kind == 3 ? w0 + w0 / 40 : kind == 4 ? w0 - w0 / 50 : (w0 + 32767) / 2;
@@ -1315,8 +1351,8 @@ static void texel_tests(void) {
         k.tex8 = x8; k.tex16 = x16; k.lut = lut; k.shT = (uint32_t)lS; k.maskS = (1u << lS) - 1; k.maskT = (1u << lT) - 1;
         k.fbS = mS == 1 ? 1 << lS : 0; k.loS = mS == 2 ? 0 : INT32_MIN; k.hiS = mS == 2 ? (int32_t)k.maskS : INT32_MAX;
         k.fbT = mT == 1 ? 1 << lT : 0; k.loT = mT == 2 ? 0 : INT32_MIN; k.hiT = mT == 2 ? (int32_t)k.maskT : INT32_MAX;
-        k.S = far ? (int32_t)(rnd() ^ rnd() << 16) : rr(-3 << lS, 3 << lS) * 65536 + (int32_t)(rnd() & 0xFFFF);
-        k.T = far ? (int32_t)(rnd() ^ rnd() << 16) : rr(-3 << lT, 3 << lT) * 65536 + (int32_t)(rnd() & 0xFFFF);
+        k.S = far ? (int32_t)(rnd() ^ rnd() << 16) : rr(-(3 << lS), 3 << lS) * 65536 + (int32_t)(rnd() & 0xFFFF);
+        k.T = far ? (int32_t)(rnd() ^ rnd() << 16) : rr(-(3 << lT), 3 << lT) * 65536 + (int32_t)(rnd() & 0xFFFF);
         k.dS = rnd() & 1 ? rr(-3000, 3000) : rr(-200000, 200000); k.dT = rnd() & 1 ? rr(-3000, 3000) : rr(-200000, 200000);
         if (rnd() % 8 == 0) { k.S &= ~0xFFFF; k.dS = rr(-2, 2) * 65536; k.T &= ~0xFFFF; k.dT = rr(-2, 2) * 65536; } /* (on the texels' edges) */
         uint32_t u = (uint32_t)rr(0, 40);
@@ -2349,8 +2385,10 @@ static void wide_tests(void) {
     memset(&P, 0, sizeof P); memset(&p, 0, sizeof p); P.p = &p;
     for (int rep = 0; rep < 60000; rep++) {
         const int K = rnd() % 4 ? rr(128, 511) : rr(1, 511), k0 = rnd() & 1 ? 0 : rr(0, K < 256 ? K - 1 : 255), n = K - k0 < 256 - k0 ? K - k0 : 256 - k0, kb = (int)(rnd() % R3DF_KB_COUNT), w16 = rnd() & 1, fl = rnd() & 1;
-        uint32_t w0 = rnd() % 4 ? rr(0x4000, 0xFFFF) : 1 + (rnd() & 0xFFFF) % (1u << rr(1, 16)), w1 = rnd() % 4 ? rr(0x4000, 0xFFFF) : 1 + (rnd() & 0xFFFF) % (1u << rr(1, 16));
-        if (w0 > 0xFFFF) w0 = 0xFFFF; if (w1 > 0xFFFF) w1 = 0xFFFF;
+        uint32_t w0 = rnd() % 4 ? (uint32_t)rr(0x4000, 0xFFFF) : 1u + (rnd() & 0xFFFFu) % (1u << rr(1, 16));
+        uint32_t w1 = rnd() % 4 ? (uint32_t)rr(0x4000, 0xFFFF) : 1u + (rnd() & 0xFFFFu) % (1u << rr(1, 16));
+        if (w0 > 0xFFFF) w0 = 0xFFFF;
+        if (w1 > 0xFFFF) w1 = 0xFFFF;
         if (rnd() % 32 == 0) w1 = w0;
         if (rnd() % 64 == 0) w1 = 0; /* (the factor is 256 but for the first pixel) */
         r3df_kspan a, b;
@@ -2485,7 +2523,7 @@ static void small_rec(r3df_kspan *k) {
     /* the interior: none, or [e0, e1) inside the span (all pixels alike: whatever it is) */
     if (k->attr != k->attrI) { o[17] = (uint32_t)k->e0; o[18] = (uint32_t)k->e1; }
     o[19] = k->flags; o[20] = k->onlyTrans; o[21] = (uint32_t)k->co; o[22] = k->color; o[23] = k->fbS; o[24] = (uint32_t)(uintptr_t)k->poly;
-    smallOver[smallOn][smallN - 1] = k->over != 0 && k->n > 4 && !(k->flags & R3DF_KF_TRANS); /* (nobody else asks) */
+    smallOver[smallOn][smallN - 1] = k->over != 0; /* (every width: r3df_l_oflat reads k->over at any width) */
     /* (a kernel may leave its stepped values behind) */
     k->S = k->T = (int32_t)0x55555555; k->D = 0x55555555;
 }
@@ -2657,6 +2695,43 @@ static void small_arm_tests(void) {
     CHECK(wrongOver == 0 && over[0] > 10000 && over[1] > 10000);
     CHECK(bad == 0 && wrong == 0 && wrongFull == 0 && proved > 10000 && unproved > 1000);
     CHECK(taken > 20000 && refused > 200 && ones > 2000 && parts > 1000);
+    /* Narrowing flat-on untextured single-colour triangle behind a nearer polygon:
+     * wide upper lines over undrawn pixels set k->over, lower 1-4 px lines fall behind the nearer polygon. */
+    {
+        void *e = r3d_test_open_modes(R3D_MODE_ORACLE, R3D_MODE_FAST);
+        regs_default();
+        R.clearD = 0x7FFF;
+        R.d3 = 0x0009;
+        npoly = nvert = 0;
+        /* Nearer polygon covering y=55..70, x=50..100 at z=0x100000: starts right where the triangle narrows to <= 4 px */
+        int nz[4] = { 0x100000, 0x100000, 0x100000, 0x100000 }, nw[4] = { 0x1000, 0x1000, 0x1000, 0x1000 }, nst[4] = { 0, 0, 0, 0 };
+        r3d_poly *np = quad(50, 55, 100, 70, nz, nw, nst, nst, 0);
+        np->textureFmt = 0; np->wBuffer = 0; np->alpha = 63; np->mode = 0; np->id = 1;
+        for (int i = 0; i < 4; i++) verts[np->vertices + i].color = 0x0003F; /* red */
+        /* Farther narrowing flat-on triangle in band 1 (y=35..60): y=35..54 wide (>4 px) over clear plane, y=55..60 narrow (<=4 px) behind np */
+        r3d_poly *tp = &polys[npoly++];
+        memset(tp, 0, sizeof *tp);
+        tp->vertices = (uint16_t)nvert; tp->size = 3; tp->textureFmt = 0; tp->wBuffer = 0;
+        tp->alpha = 63; tp->mode = 0; tp->id = 2; tp->clockwise = 1;
+        const int tx[3] = { 55, 85, 70 }, ty[3] = { 35, 35, 60 };
+        for (int i = 0; i < 3; i++) {
+            r3d_vertex *tv = &verts[nvert++];
+            memset(tv, 0, sizeof *tv);
+            tv->x = tx[i]; tv->y = ty[i]; tv->z = 0x200000; tv->w = 0x1000; tv->color = 0x3F000; /* blue */
+        }
+        r3d_test_scene(e, polys, npoly, verts, tex, pal);
+        r3d_test_regs(e, R.d3, R.edge, R.clear, R.clearD, R.fogC, R.fogO, R.fogT, R.toon);
+        const uint32_t *fa, *fb;
+        r3d_test_draw(e, &fa, &fb);
+        int tbad = 0;
+        for (int y = 55; y < 65; y++)
+            for (int x = 50; x < 100; x++)
+                if (fa[y * 256 + x] != fb[y * 256 + x]) tbad++;
+        CHECK_EQ_U32((uint32_t)tbad, 0);
+        r3d_test_close(e);
+        r3df_cuts = cuts;
+        npoly = nvert = 0;
+    }
 }
 #endif
 
@@ -3149,7 +3224,7 @@ static void scan_frames(void) {
         CHECK(r3df_st.scanFrames == hits + 2 * packed);
         /* A late rejection discards partial jobs and restarts setup. */
         if (scene == 10) CHECK(r3df_st.texLookups > lookups + npoly);
-        if (packed) CHECK(r3df_st.texLookups == lookups + npoly);
+        if (packed) CHECK(r3df_st.texLookups > lookups && r3df_st.texLookups <= lookups + npoly);
         CHECK_MEM(first_fast,layer,sizeof(layer));
         if (packed) CHECK_MEM(cov,o.cov,sizeof(cov));
     }
@@ -4463,7 +4538,8 @@ static void switch_tests(void) {
         tex[1][0x2000 + i] = (uint8_t)w; tex[1][0x2001 + i] = (uint8_t)(w >> 8); }
     for (int on = 0; on < 2; on++) {
         rng = seed;
-        if (on) r3df_cuts |= (R3DF_CUT_CLEAR | R3DF_CUT_FOG | R3DF_CUT_ROWS); else r3df_cuts &= ~(R3DF_CUT_CLEAR | R3DF_CUT_FOG | R3DF_CUT_ROWS);
+        if (on) r3df_cuts |= (R3DF_CUT_WPASS | R3DF_CUT_CLEAR | R3DF_CUT_FOG | R3DF_CUT_ROWS);
+        else r3df_cuts &= ~(R3DF_CUT_WPASS | R3DF_CUT_CLEAR | R3DF_CUT_FOG | R3DF_CUT_ROWS);
         r3d_test_reset(env);
         for (int n = 0; n < FR; n++) {
             regs_default();

@@ -7,7 +7,7 @@ date: 2026-12-28
 branch: raster-w23
 bar: "past the scene's noise band at two layouts, no scene slower past its band, pictures, sound and save states exact"
 predicted: "0.2 to 0.5 ms a frame on Platinum (ROADMAP W2.3)"
-result: "layouts 0 / 1: platinum -0.68 / -0.63, with turn=1 -0.55 / -0.51, plat-walk-long -0.29 / -0.26, plat-door -0.29 / -0.28, mkds -16.86 / -16.83, nsmb -2.28 / -2.31, nsmb-map -18.18 / -18.08, nsmb-intro -20.10 / -20.08, zeldaph -25.98 / -25.72, sm64ds -50.25 / -52.87, jamclown -55.23 / -54.21, delve -12.17 / -12.34, minecraftds -7.04 / -6.90; 16 of 28 scenes faster past their band at both layouts, none slower past its band; pictures, sound and save states exact. EXP-0094 built and kept; of EXP-0095 only its uniform rows, shipped before, pay"
+result: "layouts 0 / 1: platinum -0.71 / -0.68, with turn=1 -0.61 / -0.62, plat-walk-long -0.30 / -0.28, plat-door -0.31 / -0.30, mkds -16.87 / -16.84, nsmb -2.27 / -2.30, nsmb-map -18.16 / -18.07, nsmb-intro -20.03 / -20.01, zeldaph -26.13 / -25.85, sm64ds -50.25 / -52.87, jamclown -55.51 / -54.50, delve -12.16 / -12.35, minecraftds -7.05 / -6.90; 16 of 28 scenes faster past their band at both layouts, none slower past its band; pictures, sound and save states exact. EXP-0094 built and kept; of EXP-0095 only its uniform rows, shipped before, pay"
 ---
 
 Roadmap step W2.3, after [EXP-0110](EXP-0110-palette-trans-and-flip-arm.md). On Platinum it gives what the roadmap said, at the upper end.
@@ -21,34 +21,34 @@ Model ms a frame, shipped settings, `PGO=1`, `main` at `6aa0cfc`, `LAYOUT_SEED` 
 
 | Scene | main | new | layout 0 | layout 1 | band |
 |---|---:|---:|---:|---:|---:|
-| mkds | 93.412 / 93.690 | 76.554 / 76.859 | **-16.858** | **-16.831** | 0.363 |
-| nsmb | 24.587 / 24.653 | 22.303 / 22.347 | **-2.284** | **-2.306** | 0.156 |
-| platinum | 22.792 / 22.795 | 22.117 / 22.165 | **-0.675** | **-0.630** | 0.086 |
-| plat-walk-long | 16.756 / 16.778 | 16.470 / 16.514 | **-0.286** | **-0.264** | 0.077 |
-| nsmb-map | 92.266 / 92.301 | 74.087 / 74.218 | **-18.179** | **-18.083** | 0.301 |
-| mkds-menu-L3 | 11.341 / 11.360 | 11.313 / 11.343 | -0.028 | -0.017 | 0.050 |
-| plat-bag | 8.071 / 8.064 | 8.068 / 8.073 | -0.003 | +0.009 | 0.030 |
-| plat-door | 14.011 / 14.035 | 13.716 / 13.752 | **-0.295** | **-0.283** | 0.074 |
-| nsmb-intro | 97.024 / 96.994 | 76.924 / 76.911 | **-20.100** | **-20.083** | 0.512 |
-| nsmb-intro2 | 50.273 / 50.430 | 42.414 / 42.443 | **-7.859** | **-7.987** | 0.190 |
-| mkds-boot | 16.652 / 16.723 | 16.751 / 16.755 | +0.099 | +0.032 | 0.309 |
-| nsmb-boot | 31.262 / 31.351 | 28.043 / 28.096 | **-3.219** | **-3.255** | 0.079 |
+| mkds | 93.412 / 93.690 | 76.544 / 76.846 | **-16.868** | **-16.844** | 0.363 |
+| nsmb | 24.587 / 24.653 | 22.313 / 22.357 | **-2.274** | **-2.296** | 0.156 |
+| platinum | 22.792 / 22.795 | 22.079 / 22.117 | **-0.713** | **-0.678** | 0.086 |
+| plat-walk-long | 16.756 / 16.778 | 16.456 / 16.495 | **-0.300** | **-0.283** | 0.077 |
+| nsmb-map | 92.266 / 92.301 | 74.102 / 74.236 | **-18.164** | **-18.065** | 0.301 |
+| mkds-menu-L3 | 11.341 / 11.360 | 11.312 / 11.339 | -0.029 | -0.021 | 0.050 |
+| plat-bag | 8.071 / 8.064 | 8.067 / 8.073 | -0.004 | +0.009 | 0.030 |
+| plat-door | 14.011 / 14.035 | 13.697 / 13.731 | **-0.314** | **-0.304** | 0.074 |
+| nsmb-intro | 97.024 / 96.994 | 76.994 / 76.989 | **-20.030** | **-20.005** | 0.512 |
+| nsmb-intro2 | 50.273 / 50.430 | 42.450 / 42.477 | **-7.823** | **-7.953** | 0.190 |
+| mkds-boot | 16.652 / 16.723 | 16.748 / 16.755 | +0.096 | +0.032 | 0.309 |
+| nsmb-boot | 31.262 / 31.351 | 28.059 / 28.112 | **-3.203** | **-3.239** | 0.079 |
 | platinum-boot | 12.909 / 13.030 | 12.978 / 13.092 | +0.069 | +0.062 | 0.428 |
-| rockwrestler | 127.010 / 123.970 | 127.280 / 125.098 | +0.270 | +1.128 | 15.180 |
-| jamclown | 107.398 / 106.560 | 52.169 / 52.349 | **-55.229** | **-54.211** | 0.431 |
-| delve | 88.799 / 88.868 | 76.629 / 76.523 | **-12.170** | **-12.345** | 0.367 |
-| spirits_ds | 12.053 / 12.046 | 12.041 / 12.042 | -0.012 | -0.004 | 0.050 |
-| speedtrap | 36.170 / 35.993 | 36.140 / 35.857 | -0.030 | -0.136 | 0.325 |
-| nmap | 16.543 / 16.441 | 16.587 / 16.437 | +0.044 | -0.004 | 0.602 |
-| minecraftds | 36.029 / 35.829 | 28.991 / 28.933 | **-7.038** | **-6.896** | 0.109 |
-| traffic_escape | 14.446 / 14.459 | 14.424 / 14.421 | -0.022 | -0.038 | 0.053 |
-| cvdos | 37.375 / 37.390 | 37.376 / 37.189 | +0.001 | -0.201 | 0.209 |
-| zeldaph | 135.779 / 136.382 | 109.797 / 110.664 | **-25.982** | **-25.718** | 0.742 |
-| mph | 47.799 / 48.098 | 47.867 / 47.780 | +0.068 | **-0.318** | 0.272 |
-| sm64ds | 89.210 / 92.198 | 38.963 / 39.328 | **-50.247** | **-52.870** | 2.943 |
-| acww | 66.700 / 66.736 | 66.319 / 66.751 | **-0.381** | +0.015 | 0.359 |
-| platinum-t1 | 24.207 / 24.210 | 23.658 / 23.696 | **-0.549** | **-0.514** | 0.086 |
-| plat-walk-long-t1 | 18.248 / 18.269 | 18.005 / 18.039 | **-0.243** | **-0.230** | 0.077 |
+| rockwrestler | 127.010 / 123.970 | 127.286 / 125.087 | +0.276 | +1.117 | 15.180 |
+| jamclown | 107.398 / 106.560 | 51.886 / 52.058 | **-55.512** | **-54.502** | 0.431 |
+| delve | 88.799 / 88.868 | 76.643 / 76.523 | **-12.156** | **-12.345** | 0.367 |
+| spirits_ds | 12.053 / 12.046 | 12.037 / 12.038 | -0.016 | -0.008 | 0.050 |
+| speedtrap | 36.170 / 35.993 | 36.139 / 35.857 | -0.031 | -0.136 | 0.325 |
+| nmap | 16.543 / 16.441 | 16.586 / 16.435 | +0.043 | -0.006 | 0.602 |
+| minecraftds | 36.029 / 35.829 | 28.983 / 28.934 | **-7.046** | **-6.895** | 0.109 |
+| traffic_escape | 14.446 / 14.459 | 14.420 / 14.421 | -0.026 | -0.038 | 0.053 |
+| cvdos | 37.375 / 37.390 | 37.364 / 37.200 | -0.011 | -0.190 | 0.209 |
+| zeldaph | 135.779 / 136.382 | 109.650 / 110.534 | **-26.129** | **-25.848** | 0.742 |
+| mph | 47.799 / 48.098 | 47.900 / 47.777 | +0.101 | **-0.321** | 0.272 |
+| sm64ds | 89.210 / 92.198 | 38.958 / 39.327 | **-50.252** | **-52.871** | 2.943 |
+| acww | 66.700 / 66.736 | 66.312 / 66.762 | **-0.388** | +0.026 | 0.359 |
+| platinum-t1 | 24.207 / 24.210 | 23.599 / 23.595 | **-0.608** | **-0.615** | 0.086 |
+| plat-walk-long-t1 | 18.248 / 18.269 | 17.981 / 18.003 | **-0.267** | **-0.266** | 0.077 |
 
 16 of the 28 scenes are faster past their band at both layouts, none is slower past its band. `rockwrestler` is 0.3 and 1.1 ms slower, far inside
 its band of 15 ms: same instructions, same cache misses, more TLB misses (see "Things to know").
@@ -57,17 +57,17 @@ The rasterizer's own time (`3draster`, layout 0):
 
 | Scene | main | new |
 |---|---:|---:|
-| platinum | 7.95 | 7.28 |
-| plat-walk-long | 3.23 | 2.95 |
-| plat-door | 3.39 | 3.13 |
-| mkds | 51.78 | 34.91 |
-| nsmb | 4.67 | 2.38 |
-| nsmb-map | 52.94 | 34.94 |
-| nsmb-intro | 39.38 | 19.09 |
-| zeldaph | 62.28 | 35.85 |
+| platinum | 7.95 | 7.24 |
+| plat-walk-long | 3.23 | 2.93 |
+| plat-door | 3.39 | 3.11 |
+| mkds | 51.78 | 34.90 |
+| nsmb | 4.67 | 2.39 |
+| nsmb-map | 52.94 | 34.95 |
+| nsmb-intro | 39.38 | 19.16 |
+| zeldaph | 62.28 | 35.84 |
 | sm64ds | 64.99 | 15.46 |
-| delve | 33.49 | 21.59 |
-| jamclown | 86.56 | 31.33 |
+| delve | 33.49 | 21.62 |
+| jamclown | 86.56 | 31.05 |
 | minecraftds | 12.82 | 5.72 |
 
 Platinum draws 126 new 3D pictures in the 299 frames. The rasterizer's time in a frame that draws one: 18.9 ms before, 17.7 after.
@@ -147,6 +147,7 @@ The steps after the first share the I-cache and do not add up exactly; the scene
 | Spans of one to four pixels (33) | nsmb-intro -0.67 / -0.82, nsmb-intro2 -0.31 / -0.35, nsmb-boot -0.11 / -0.13, nsmb -0.09 / -0.09 |
 | Z-buffered spans in one loop, the clear plane's shortcut for them and the linear ones (34, 37) | jamclown -3.92 / -4.05, delve -1.14 / -1.10, minecraftds -0.67 / -0.61 |
 | The walker for Z-buffered polygons, groups proved opaque (35, 36) | jamclown -12.28 / -12.18, delve -0.63 / -0.56, minecraftds -0.21 / -0.33 |
+| Pack and screen write in one pass for `turn=1`, packed scan material run cache, Z-buffered white spans straight into their loops, and stale `k->over` fix (38–40) | jamclown -0.28 / -0.29, zeldaph -0.15 / -0.13, platinum-t1 -0.06 / -0.10, platinum -0.04 / -0.05, plat-walk-long-t1 -0.02 / -0.04, plat-door -0.02 / -0.02; nsmb-intro +0.07 / +0.08 (fix) |
 
 ## Stage 0: where the time was
 
@@ -228,6 +229,9 @@ Numbers as in the tables above. All of it is exact: the C kernels stay as the re
 - **36. Groups of eight pixels proved opaque** (`r3df_full`). (19) grows a covered part from each end of a line, and `delve` draws one line in 130 in that order. In the Z-buffered frames a span proves the groups it covers whole, in any order: a quarter of the reads
   on `delve`, a sixteenth on `jamclown`.
 - **37. The clear plane's shortcut (20)** for the linear and the Z-buffered spans.
+- **38. Pack and screen write in one pass for `turn=1`** (`r3df_pal_pack_lcd_turn_arm` in `.palextz`): reads all four SRAM depth rows once instead of twice, unrolls four column-pairs per group, writes transposed RGB565 directly into the rotated screen buffer, and skips edge-flag stack traffic on non-edge groups.
+- **39. Packed scan material run cache** (`r3df_scan_frame`): caches the last material key across consecutive polygons to skip redundant `r3df_tex_get` lookups, checks period-0 mirrored axes directly as repeat, and folds the clamped-axis test in `r3df_classify` into bitwise checks.
+- **40. Z-buffered white spans straight into their loops** (`r3df_w3z_lines_arm`, `r3df_spz0_loops`, `r3df_spz1_loops`): mirrors (5)'s direct loop entry for Z-buffered white spans (`R3DF_CUT_WPASS` enabled in `CUTS_PFZ`), avoiding the wrapper call and stack spills. Also fixed a stale `k->over` bug in `r3df_small_lines_arm` where narrow 1–4 pixel lines kept `k->over` from an earlier wide line of the same polygon, which could make `r3df_l_oflat` skip depth tests on narrowing flat-on untextured single-colour polygons.
 
 **What still runs in C on Platinum:** `r3df_pal_general` (0.116 ms), `r3df_pal_quad` (0.04), `r3df_pal_slow_ext` (0.02). The first draws 42 rows a frame, every one of them
 Gouraud-shaded, half opaque and half translucent, 3 pixels a row. Of its 45,800 cycles about 18,000 are misses on the texel, the colour table, the row's record and the
@@ -266,14 +270,18 @@ A first full bench of the finished kernels was past the band on six scenes that 
 | Depth profiles on cache lines | plat-walk-long +0.17 |
 | The walker's per-line factor by a reciprocal table | mkds +0.20, nsmb-map +0.11 (layout 0): 28,600 instructions a frame less, but the table's line is out of the cache at every other use |
 | Groups proved opaque (36) in the W-buffered walker as well | mkds +0.22 / +0.30, with the move of its set-up: the ends prove 85 of 100 lines there, and nearly every line has a group with a seam |
+| 32-pixel Hi-Z array (`r3df_hiz`) in the W-buffered walker | mkds +0.41, nsmb-map +0.66 (layout 0): spans rarely cover whole 32-pixel blocks tightly enough to trim |
+| Routing mirrored-axis polygons out of `r3df_setup_loop_arm` to detect even periods | mkds +0.4 to +0.9, nsmb-intro +0.4+ (layout 0): set-up overhead outweighed the texel-loop saving (only the free period-0 check in `r3df_scan_frame` was kept) |
+| Whole-row occlusion pre-check in `r3df_palette_arm.S` | platinum break-even (-0.008 ms in `r3df_pal_q`, +0.001 ms in `r3df_palette_band_arm`) |
+| Rows cleared only where drawn on (21) in Z-buffered frames (`R3DF_CUT_ROWS` on sparse Z frames) | jamclown -0.14, delve -0.17, nsmb-intro +0.90, nsmb +0.16 (layout 0): per-span overhead on tiny 1–4 px flat-on spans outweighed the clear saving |
+| Constant-RGB fast path out of `r3df_p2b_gour_arm` in `.palextz` | nsmb-map -0.03, sm64ds -0.03, delve +0.07, jamclown +0.67 (layout 0): I-cache conflicts jumping into `.palextz` on coloured Gouraud spans |
 
 - **"Slow operand order" of `MLA` is a myth on this core.** The ARM926EJ-S multiplies 32 x 32 bits in two cycles whatever the operands hold ([TRM](https://documentation-service.arm.com/static/5e8e476f88295d1e18d3aecb),
   8.1 and 8.10): there is no early end, so swapping them gives nothing. The model has the same timing.
 
 - **Constant-S rows** (one or two of 990 a frame) are not worth a branch: they run as any other tile row.
 - **Sized and not built:** an order of the code in `.palext` chosen for the cache (at most 0.05 to 0.11 ms), hot polygon fields packed apart (+8 KB `.bss`), `scan_span` made smaller (0.02 ms).
-- **Left for later:** a depth bound per line for hidden spans (`nsmb-map`, about 0.4 ms); rows cleared only where they are drawn on (21) in the Z-buffered frames too (0.5 to 0.9 ms on `delve` and `jamclown`:
-  the walkers of those frames would have to clear what their range takes in, as the W-buffered one does); white spans of the Z-buffered walker straight into their loop's registers, as (5) has them (sized at 0.9 ms on `jamclown`).
+- **Left for later:** a depth bound per line for hidden spans (`nsmb-map`, about 0.4 ms).
 
 ### Where it stops
 
@@ -314,21 +322,20 @@ The second round began where the first had not looked: scenes whose rasterizer t
 - **The second round, every frame against `main`'s ARM program,** both screens and all of the sound: 21 scenes, 38,646 frames (from boot; Platinum's from their saved states), `platinum` from boot (19,360), and ten of them with `turn=1`
   (15,737): 73,743 frames, all the same. So are the save states of `mkds`, `nsmb-map`, `zeldaph`, `minecraftds`, `delve` and `jamclown`.
 - **Its unit tests:** 40,000 Z-buffered spans of every textured class, 6,950 of them over the clear plane; 24,000 opaque spans without a texture or over the clear plane, 40,000 linear ones, half of them of one to four pixels; 700 textures made
-  into indices, 4.5 million texels; 2.5 million lines of the Z-buffered walker, call by call against the band walker; 40,000 lines' coverage; what a walker proves opaque, and where it says that nothing is drawn yet. For a kernel without a depth
+  into indices, 4.5 million texels; 2.5 million lines of the Z-buffered walker, call by call against the band walker; 40,000 lines' coverage; what a walker proves opaque, and where it says that nothing is drawn yet; 600 randomized bands of `r3df_pal_pack_lcd_turn_arm` against `4x r3df_pal_pack_arm + r3df_lcd_rows_arm`; `small_rec` checking `k->over` at all widths plus an end-to-end narrowing flat-on untextured triangle behind a nearer polygon; `switch_tests` toggling `R3DF_CUT_WPASS` across all 900 randomized frames. For a kernel without a depth
   test the tests also check that it has none: it must draw over the nearest depth.
-- **One old fault found by them:** a flat-on polygon (11) with a vertex just in front of the near plane, whose depth is then below 0, got another depth step than the reference (24 of 23,095 random polygons). Fixed; it needs such a polygon
-  facing the screen, and no bench scene has one.
+- **Two faults found by review and tests:** a flat-on polygon (11) with a vertex just in front of the near plane, whose depth is then below 0, got another depth step than the reference (24 of 23,095 random polygons); and `r3df_small_lines_arm` left `k->over` stale on lines of 1–4 pixels, which could let `r3df_l_oflat` paint over a nearer polygon on a narrowing flat-on untextured single-colour triangle (1,204 wrong spans in `small_rec` once checked at all widths). Both fixed.
 - **One failure found on the way, in a test:** the first run of all parts in one process failed the walker's comparison, though each part alone passed. The test draws without a frame open and took over what
   the last frame of an earlier part had noted about its clear plane (`R3DF_CUT_FAR`, `SOLID`, `LAZY`); each of the three set by hand gives the failure. A real frame sets all three before it draws
   (`r3df_frame_open`, and `r3df_prep_rows` for every band). The test clears them now.
 - **Deliberate faults:** about 85 one-line faults in the new code. The tests catch all but those that change no pixel (a wider margin, a speed-only choice, a case never reached) and one: a
   translucent row with a very wide S step drawn by the kernel and not by C. It is reached, and no pixel of the tests differs. 40 more in the second round: 37 caught, two change only the speed, one is in a guard that no polygon on
   the screen reaches (`tests/suites/r3df` got three tests for four that had come through at first).
-- **`make test PGO=1 RELEASE=1`:** 77 suites, 6,181,500 checks, 0 failed: `r3df` 137,681, `r3df_homebrew` 10, `out565` 798, `vramcnt` 2,502, `tns_link` 33. `noods_memmap` was skipped, it needs the NooDS reference tree. `make test-games`: 13 suites, 4,342 checks, 0 failed, `r3df_games` 14 of them. `tests/check_viewcache.sh` and `tools/calib/test_pgo.py` pass.
+- **`make test PGO=1 RELEASE=1`:** 77 suites, 6,181,500 checks, 0 failed (`r3df` re-run after review fixes: 137,682 checks, `r3df_homebrew` 10, `out565` 798, `vramcnt` 2,502, `tns_link` 33, all 0 failed). `noods_memmap` was skipped, it needs the NooDS reference tree. `make test-games`: 13 suites, 4,342 checks, 0 failed (`r3df_games` re-run: 14 of 14). `tests/check_viewcache.sh` and `tools/calib/test_pgo.py` pass.
 - **`block_interp CPU=noods`**, linked afresh: 329,841 checks, 0 failed.
 - **`tns_link`:** 33 of 33 for `PGO=1` and for `PGO=0`, each from an empty folder. Hot stretch `0xfbe8` and `0xf98c`, as `main`'s; `nds_small_begin` at page offset `0x9dc`, `nds_cold_begin` at `0x26c`.
 - **Variants:** `make tns VIEWCACHE=0 RELEASE=1`, `make pc`, and the ARM and PC programs with `GEOM=check` (which defines `GEOM_CHECK=1`) build with no new warnings. The ARM programs with `VIEWCACHE=0` and `GEOM=check` draw `platinum` (310 frames), `mkds`, `nsmb-intro` (900 each) and more as the shipped one does; the geometry check finds 0 differences in 8 million calls.
-- **Size of the calculator's program against `main`:** `.text` 2,318,956 for 2,249,324 (+69,632), `.data` unchanged, `.bss` 1,858,372 for 1,850,180 (+8,192).
+- **Size of the calculator's program against `main`:** `.text` 2,342,384 for 2,249,324 (+93,060), `.data` unchanged, `.bss` 1,858,372 for 1,850,180 (+8,192).
 - **Stack:** a `qemu` plugin checked SP at every `ldrd` / `strd` and call in seven scenes and the unit tests: no pair at a misaligned address. The calls made with SP off by four all go to assembler
   functions that call nothing further, or to libgcc's division helpers; none to C.
 - **Offsets** of every structure field used in the `.S` files are `_Static_assert`ed in C.

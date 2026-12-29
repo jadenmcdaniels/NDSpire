@@ -116,7 +116,7 @@
     .equ KF_NOWHITE2, 0xC000
     .equ CLS_TEX_FLAT, 1
     .equ CUTS_PF, 0xE2              @ R3DF_CUT_WPASS | R3DF_CUT_SOLID | R3DF_CUT_FAR | R3DF_CUT_LAZY
-    .equ CUTS_PFZ, 0x20             @ R3DF_CUT_FAR
+    .equ CUTS_PFZ, 0x22             @ R3DF_CUT_FAR | R3DF_CUT_WPASS
     .equ PF_SOLID, 0x400000
     .equ W3_NOXMAJ, 0x40
     .equ LINE_BYTES, 3104

@@ -595,7 +595,9 @@ r3df_spwc_loops:                    @ [16-bit indices][opaque texture][dlsh / 4]
     .balign 4
 93: .word   .Lspz\w16\()_loops
 94: .word   98b
-.Lspz\w16\()_loops:                 @ [over the clear plane][opaque texture]
+    .global r3df_spz\w16\()_loops
+r3df_spz\w16\()_loops:              @ [over the clear plane][opaque texture]
+.Lspz\w16\()_loops:
     .word   .Lspz\w16\()_0, .Lspz\w16\()_1, .Lspzc\w16\()_0, .Lspzc\w16\()_1
     .size \name, . - \name
     .endm

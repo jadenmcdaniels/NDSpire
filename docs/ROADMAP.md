@@ -247,17 +247,17 @@ flowchart TD
   DMA set-up as other games have them, were built and taken out for that reason.
 
 #### W2.3 — 3D Rasterizer Inner-Loop Polish (Done: [EXP-0118](experiments/EXP-0118-rasterizer-inner-loops.md))
-- **Estimated `0.2–0.5 ms/frame` on Platinum, measured `-0.68 / -0.63 ms`** (`-0.55 / -0.51` with `turn=1`). The larger gain is in the games that do not take the packed
+- **Estimated `0.2–0.5 ms/frame` on Platinum, measured `-0.71 / -0.68 ms`** (`-0.61 / -0.62` with `turn=1`). The larger gain is in the games that do not take the packed
   path: the general one, which Platinum never runs, was 45–80% of the frame in most of their 3D scenes.
-- **Measured, model, layouts 0 / 1:** `platinum` `-0.68 / -0.63`, `plat-walk-long` `-0.29 / -0.26`, `plat-door` `-0.29 / -0.28`, `mkds` `-16.86 / -16.83`, `nsmb` `-2.28 / -2.31`, `nsmb-map`
-  `-18.18 / -18.08`, `nsmb-intro` `-20.10 / -20.08`, `zeldaph` `-25.98 / -25.72`, `sm64ds` `-50.25 / -52.87`, `jamclown` `-55.23 / -54.21`, `delve` `-12.17 / -12.34`, `minecraftds` `-7.04 / -6.90`; 16 of 28 scenes
+- **Measured, model, layouts 0 / 1:** `platinum` `-0.71 / -0.68`, `plat-walk-long` `-0.30 / -0.28`, `plat-door` `-0.31 / -0.30`, `mkds` `-16.87 / -16.84`, `nsmb` `-2.27 / -2.30`, `nsmb-map`
+  `-18.16 / -18.07`, `nsmb-intro` `-20.03 / -20.01`, `zeldaph` `-26.13 / -25.85`, `sm64ds` `-50.25 / -52.87`, `jamclown` `-55.51 / -54.50`, `delve` `-12.16 / -12.35`, `minecraftds` `-7.05 / -6.90`; 16 of 28 scenes
   faster past their band at both layouts, none slower past its band; pictures, sound and save states exact. Not run on a calculator yet.
 - **Packed path (Platinum):** `.Llvl` / `.Lpsp` in two passes with the edge pixels as runs of their own, [EXP-0094](experiments/EXP-0094-tile-depth-groups.md)'s groups of four, `r3df_scan_sides` and the
-  depth profiles in assembler, and the pack and the write to the screen in one pass at `turn=0`.
+  depth profiles in assembler, a material run cache in `r3df_scan_frame`, and the pack and the write to the screen in one pass at both `turn=0` and `turn=1`.
 - **The rest of [EXP-0095](experiments/EXP-0095-indexed-texture-rows.md) has no headroom left:** repeated rows, built again, save `0.02–0.03 ms`.
-- **General path:** the W-buffered line loop and its set-up, the same for Z-buffered polygons, NSMB's flat-on small polygons, the frame set-up, kernels for span classes that ran in generic C (linear
+- **General path:** the W-buffered line loop and its set-up, the same for Z-buffered polygons (with direct white-span loop entry), NSMB's flat-on small polygons, the frame set-up, kernels for span classes that ran in generic C (linear
   spans, polygons and textures without a palette), lines drawn straight into the output, and a texture cache that emptied itself every frame (`sm64ds`, `-42.5 ms` alone).
-- **Left:** a depth bound per line for hidden spans (about `0.4 ms` on `nsmb-map`); in Z-buffered frames, rows cleared only where they are drawn on (`0.5–0.9 ms` on `delve` and `jamclown`).
+- **Left:** a depth bound per line for hidden spans (about `0.4 ms` on `nsmb-map`). Sparse Z-buffered lazy row clearing was measured and dropped (regressed `nsmb-intro` by `+0.90 ms`).
 - **For the next change here:** retrain only the modules it touches (`pgo.py --export MODULE…`) and run `tools/speed/moved.py` on both programs: a full retrain moved two thirds of the other functions.
 
 ---

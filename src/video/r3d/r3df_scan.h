@@ -940,6 +940,8 @@ static __attribute__((noinline)) int r3df_scan_frame(const r3d_ctx *c, uint32_t 
     /* raw > 0: try the projected GX list before building pf. Visit in
      * frame_setup order, borrowing byBand for the translucent indices.
      * Only the shape builder needs this polygon, no job retains &one. */
+    uint32_t lk0 = 0xFFFFFFFFu, lk1 = 0, lk2 = 0;
+    const r3df_tex *ltex = NULL;
     int nl = 0;
     r3df_poly one;
     for (int i = 0; i < (raw ? raw + nl : framePolys); i++) {
@@ -963,12 +965,15 @@ static __attribute__((noinline)) int r3df_scan_frame(const r3d_ctx *c, uint32_t 
             a->wShift > 30 || !a->size || a->size > 10 || a->crossed > 1 || a->id >= 64 || n == SCAN_LIMIT) return 0;
         const r3d_vertex *v = c->verts + a->vertices;
         /* Keep Z in 24 bits and the horizontal denominator below 2^23.
-         * With raw input, also find the y bounds, flat colour and clamps
-         * in this walk. A signed 12.4 coordinate is inside an axis iff
-         * its unsigned value is below 16 times that size. */
+         * With raw input, also find the y bounds, flat colour and clamps/mirrors
+         * in this walk. A signed 12.4 coordinate is inside [0, size) iff
+         * its unsigned value is below 16 times that size (period 0 is even, so
+         * mirrored axes staying inside [0, size) match plain repeat). */
         int top = 192, bot = 0, flat = 1;
         uint32_t color = v->color;
-        int flip = (a->repeatS && a->flipS) || (a->repeatT && a->flipT);
+        int flip = 0;
+        const int chkS = !a->repeatS || a->flipS, chkT = !a->repeatT || a->flipT;
+        const uint32_t limS = (uint32_t)a->sizeS << 4, limT = (uint32_t)a->sizeT << 4;
         for (int k=0; k<a->size; k++) {
             if ((uint32_t)v[k].x > 256 || (uint32_t)v[k].y > 192 || (uint32_t)v[k].z >= 0x1000000u ||
                 scan_w(v+k, a->wShift) - 1u >= 32767u) return 0;
@@ -978,18 +983,24 @@ static __attribute__((noinline)) int r3df_scan_frame(const r3d_ctx *c, uint32_t 
                 if (v[k].y < top) top = v[k].y;
                 if (v[k].y > bot) bot = v[k].y;
                 flat &= v[k].color == color;
-                flip |= (!a->repeatS && (unsigned)v[k].s >= (unsigned)a->sizeS << 4) ||
-                        (!a->repeatT && (unsigned)v[k].t >= (unsigned)a->sizeT << 4);
+                flip |= (chkS && (unsigned)v[k].s >= limS) || (chkT && (unsigned)v[k].t >= limT);
             }
         }
         if (raw) {
             if (top == 192) continue;
             p->p = a;
             p->ctx = c;
-            p->tex = r3df_tex_get(c, a);
-            /* A reset invalidates every earlier job. Report the triggering
-             * polygon so frame_setup can finish the original lookup pass. */
-            if (!p->tex) return r3df_tex_reset_happened() ? -1 - (int)(a - c->polys) : 0;
+            const uint32_t k0 = a->textureAddr | ((uint32_t)a->textureFmt << 24) | ((uint32_t)a->transparent0 << 28);
+            const uint32_t k1 = a->textureFmt == 7 ? 0 : a->paletteAddr;
+            const uint32_t k2 = (uint32_t)a->sizeS | ((uint32_t)a->sizeT << 16);
+            if (k0 == lk0 && k1 == lk1 && k2 == lk2) p->tex = ltex;
+            else {
+                p->tex = r3df_tex_get(c, a);
+                /* A reset invalidates every earlier job. Report the triggering
+                 * polygon so frame_setup can finish the original lookup pass. */
+                if (!p->tex) return r3df_tex_reset_happened() ? -1 - (int)(a - c->polys) : 0;
+                lk0 = k0; lk1 = k1; lk2 = k2; ltex = p->tex;
+            }
             if (p->tex->kind != R3DF_TEX_IDX8) return 0;
             p->top = (int16_t)top;
             p->bot = (int16_t)(bot + (top == bot));
