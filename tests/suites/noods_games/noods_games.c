@@ -36,7 +36,7 @@ void suite_run(void)
     for (unsigned m = 0; m < 2; m++)
     for (unsigned s = 0; s < 3; s++) {
         char cmd[512], line[256], want[64];
-        snprintf(cmd, sizeof cmd, "build/pc/nds4nspire-headless " NDSPIRE_GAMES_DIR "%s.nds %u "
+        snprintf(cmd, sizeof cmd, NDSPIRE_BUILD_DIR "/pc/nds4nspire-headless " NDSPIRE_GAMES_DIR "%s.nds %u "
                  "args=tests/suites/noods_games/%s.keys dump=%u+%u out=build/tests/%s%s 2>/dev/null",
                  scenes[s].name, scenes[s].frames, scenes[s].name, scenes[s].a, scenes[s].b, scenes[s].name,
                  modeArgs[m]);

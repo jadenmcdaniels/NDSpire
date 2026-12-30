@@ -11,7 +11,7 @@ void suite_run(void) {
     const char *scenes[] = { "jamclown", "delve", "nmap", "minecraftds", "traffic_escape" };
     for (unsigned i = 0; i < sizeof scenes / sizeof *scenes; i++) {
         char cmd[512];
-        snprintf(cmd, sizeof cmd, "STEP=10 LIMITS=1 tools/r3dcmp.sh %s > build/tests/r3df_%s.txt 2>&1", scenes[i], scenes[i]);
+        snprintf(cmd, sizeof cmd, "BUILD=" NDSPIRE_BUILD_DIR " BIN=" NDSPIRE_BUILD_DIR "/pc/nds4nspire-headless STEP=10 LIMITS=1 tools/r3dcmp.sh %s > build/tests/r3df_%s.txt 2>&1", scenes[i], scenes[i]);
         int rc = system(cmd);
         if (rc) printf("  r3df_homebrew %s: over the limits or failed (build/tests/r3df_%s.txt)\n", scenes[i], scenes[i]);
         CHECK(rc == 0);

@@ -49,7 +49,9 @@ void suite_run(void)
     CHECK(!gamedb_lookup(d, 0, (const uint8_t *)"AMCE").found);
     CHECK(gamedb_lookup(d, 1, d).found);
     CHECK(gamedb_lookup(d + (n - 1) * 8, 1, d + (n - 1) * 8).found);
-    CHECK_EQ_U32(gamedb_load_file("data/does_not_exist.bin", &d), 0);
+    uint8_t *missing = NULL;
+    CHECK_EQ_U32(gamedb_load_file("data/does_not_exist.bin", &missing), 0);
+    free(d);
 #ifndef __arm__
     CHECK_EQ_U32(system("python3 tools/gamedb.py --check data/gamedb.bin >/dev/null"), 0); /* up to date vs the XML */
 #endif

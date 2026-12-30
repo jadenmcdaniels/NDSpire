@@ -48,7 +48,7 @@ static_assert(R3D_SAME(textureAddr) && R3D_SAME(paletteAddr) && R3D_SAME(sizeS) 
     R3D_SAME(transparent0) && R3D_SAME(vertices) && R3D_SAME(size) && R3D_SAME(wShift) && R3D_SAME(wBuffer) &&
     R3D_SAME(crossed) && R3D_SAME(clockwise) && R3D_SAME(mode) && R3D_SAME(alpha) && R3D_SAME(id) &&
     R3D_SAME(transNewDepth) && R3D_SAME(depthTestEqual) && R3D_SAME(fog), "r3d_poly layout");
-static_assert(sizeof(bool) == 1, "stencilClear is read as bytes");
+static_assert(sizeof(bool) == 1, "stencilClear is read as bytes"); static_assert(R3D_CORNERS == GEOM_CLIP_MAX, "R3D_CORNERS");
 #undef R3D_SAME
 
 Gpu3DRenderer::Gpu3DRenderer(Core *core): core(core) {
@@ -683,13 +683,13 @@ void Gpu3DRenderer::finishScanlineNoods(int line) {
 
 uint8_t *Gpu3DRenderer::getTexture(uint32_t address) {
     // Get a pointer to texture data
-    uint8_t *slot = core->memory.tex3D[address >> 17];
+    uint8_t *slot = R3D_SLOT(core->memory.tex3D, address >> 17, 4);
     return slot ? &slot[address & 0x1FFFF] : nullptr;
 }
 
 uint8_t *Gpu3DRenderer::getPalette(uint32_t address) {
     // Get a pointer to palette data
-    uint8_t *slot = core->memory.pal3D[address >> 14];
+    uint8_t *slot = R3D_SLOT(core->memory.pal3D, address >> 14, 6);
     return slot ? &slot[address & 0x3FFF] : nullptr;
 }
 
@@ -780,11 +780,11 @@ uint32_t Gpu3DRenderer::readTexture(_Polygon *polygon, int s, int t) {
         uint8_t index = *data;
 
         // Get the palette
-        uint8_t *palette = getPalette(polygon->paletteAddr);
+        uint8_t *palette = getPalette(polygon->paletteAddr + (index & 0x1F) * 2);
         if (!palette) return 0;
 
         // Return the palette color
-        uint16_t color = U8TO16(palette, (index & 0x1F) * 2) & ~BIT(15);
+        uint16_t color = U8TO16(palette, 0) & ~BIT(15);
         uint8_t alpha = (index >> 5) * 4 + (index >> 5) / 2;
         return rgba5ToRgba6((alpha << 15) | color);
     }
@@ -801,11 +801,11 @@ uint32_t Gpu3DRenderer::readTexture(_Polygon *polygon, int s, int t) {
             return 0;
 
         // Get the palette
-        uint8_t *palette = getPalette(polygon->paletteAddr);
+        uint8_t *palette = getPalette(polygon->paletteAddr + index * 2);
         if (!palette) return 0;
 
         // Return the palette color
-        return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, index * 2));
+        return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, 0));
     }
 
     case 3: { // 16-color palette
@@ -820,11 +820,11 @@ uint32_t Gpu3DRenderer::readTexture(_Polygon *polygon, int s, int t) {
             return 0;
 
         // Get the palette
-        uint8_t *palette = getPalette(polygon->paletteAddr);
+        uint8_t *palette = getPalette(polygon->paletteAddr + index * 2);
         if (!palette) return 0;
 
         // Return the palette color
-        return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, index * 2));
+        return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, 0));
     }
 
     case 4: { // 256-color palette
@@ -839,11 +839,11 @@ uint32_t Gpu3DRenderer::readTexture(_Polygon *polygon, int s, int t) {
             return 0;
 
         // Get the palette
-        uint8_t *palette = getPalette(polygon->paletteAddr);
+        uint8_t *palette = getPalette(polygon->paletteAddr + index * 2);
         if (!palette) return 0;
 
         // Return the palette color
-        return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, index * 2));
+        return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, 0));
     }
 
     case 5: { // 4x4 compressed
@@ -856,9 +856,9 @@ uint32_t Gpu3DRenderer::readTexture(_Polygon *polygon, int s, int t) {
 
         // Get the palette, using the base for the tile stored in slot 1
         address = 0x20000 + (polygon->textureAddr % 0x20000) / 2 + ((polygon->textureAddr / 0x20000 == 2) ? 0x10000 : 0);
-        if (!(data = getTexture(address))) return 0;
-        uint16_t palBase = U8TO16(data, tile * 2);
-        uint8_t *palette = getPalette(polygon->paletteAddr + (palBase & 0x3FFF) * 4);
+        if (!(data = getTexture(address + tile * 2))) return 0;
+        uint16_t palBase = U8TO16(data, 0);
+        uint8_t *palette = getPalette(polygon->paletteAddr + (palBase & 0x3FFF) * 4 + (((~palBase >> 14) & 1) * (index * 2)));
         if (!palette) return 0;
 
         // Return the palette color or a transparent or interpolated color based on the mode
@@ -866,7 +866,7 @@ uint32_t Gpu3DRenderer::readTexture(_Polygon *polygon, int s, int t) {
         switch ((palBase & 0xC000) >> 14) { // Interpolation mode
         case 0:
             if (index == 3) return 0;
-            return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, index * 2));
+            return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, 0));
 
         case 1:
             switch (index) {
@@ -883,7 +883,7 @@ uint32_t Gpu3DRenderer::readTexture(_Polygon *polygon, int s, int t) {
             }
 
         case 2:
-            return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, index * 2));
+            return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, 0));
 
         case 3:
             switch (index) {
@@ -911,22 +911,22 @@ uint32_t Gpu3DRenderer::readTexture(_Polygon *polygon, int s, int t) {
         uint8_t index = *data;
 
         // Get the palette
-        uint8_t *palette = getPalette(polygon->paletteAddr);
+        uint8_t *palette = getPalette(polygon->paletteAddr + (index & 0x07) * 2);
         if (!palette) return 0;
 
         // Return the palette color
-        uint16_t color = U8TO16(palette, (index & 0x07) * 2) & ~BIT(15);
+        uint16_t color = U8TO16(palette, 0) & ~BIT(15);
         uint8_t alpha = index >> 3;
         return rgba5ToRgba6((alpha << 15) | color);
     }
 
     default: { // Direct color
         // Get the color data
-        uint8_t *data = getTexture(polygon->textureAddr);
+        uint8_t *data = getTexture(polygon->textureAddr + (t * polygon->sizeS + s) * 2);
         if (!data) return 0;
 
         // Return the direct color
-        uint16_t color = U8TO16(data, (t * polygon->sizeS + s) * 2);
+        uint16_t color = U8TO16(data, 0);
         uint8_t alpha = (color & BIT(15)) ? 0x1F : 0;
         return rgba5ToRgba6((alpha << 15) | color);
     }}
@@ -936,7 +936,7 @@ void Gpu3DRenderer::drawPolygon(int line, int polygonIndex) {
     _Polygon *polygon = &core->gpu3D.polygonsOut[polygonIndex];
 
     // Get the polygon vertices
-    Vertex *vertices[10];
+    Vertex *vertices[R3D_CORNERS]; // NooDS: [10]
     for (int i = 0; i < polygon->size; i++)
         vertices[i] = &core->gpu3D.verticesOut[polygon->vertices + i];
 
@@ -997,8 +997,8 @@ void Gpu3DRenderer::drawPolygon(int line, int polygonIndex) {
     }
     else if (abs(vertices[v[1]]->x - vertices[v[0]]->x) > vertices[v[1]]->y - vertices[v[0]]->y) { // X-major
         // Interpolate with an extra bit of precision so the result can be rounded
-        x1 = interpolateLinear(vertices[v[0]]->x << 1, vertices[v[1]]->x << 1, vertices[v[0]]->y, line, vertices[v[1]]->y) + 1;
-        x2 = interpolateLinear(vertices[v[0]]->x << 1, vertices[v[1]]->x << 1, vertices[v[0]]->y, line + 1, vertices[v[1]]->y) + 1;
+        x1 = interpolateLinear(vertices[v[0]]->x * 2, vertices[v[1]]->x * 2, vertices[v[0]]->y, line, vertices[v[1]]->y) + 1;
+        x2 = interpolateLinear(vertices[v[0]]->x * 2, vertices[v[1]]->x * 2, vertices[v[0]]->y, line + 1, vertices[v[1]]->y) + 1;
 
         bool negative = (vertices[v[0]]->x > vertices[v[1]]->x);
 
@@ -1010,8 +1010,8 @@ void Gpu3DRenderer::drawPolygon(int line, int polygonIndex) {
 
         // Calculate the edge alpha values if anti-aliasing is enabled
         if (disp3DCnt & BIT(4)) {
-            x1a = interpolateLinear(vertices[v[0]]->y << 6, vertices[v[1]]->y << 6, vertices[v[0]]->x << 1, x1, vertices[v[1]]->x << 1) & 0x3F;
-            x2a = interpolateLinear(vertices[v[0]]->y << 6, vertices[v[1]]->y << 6, vertices[v[0]]->x << 1, x2 - 2, vertices[v[1]]->x << 1) & 0x3F;
+            x1a = interpolateLinear(vertices[v[0]]->y * 64, vertices[v[1]]->y * 64, vertices[v[0]]->x * 2, x1, vertices[v[1]]->x * 2) & 0x3F;
+            x2a = interpolateLinear(vertices[v[0]]->y * 64, vertices[v[1]]->y * 64, vertices[v[0]]->x * 2, x2 - 2, vertices[v[1]]->x * 2) & 0x3F;
 
             if (negative) {
                 x1a = 0x3F - x1a;
@@ -1026,9 +1026,9 @@ void Gpu3DRenderer::drawPolygon(int line, int polygonIndex) {
         // Interpolate with extra precision for edge alpha calculation
         // Note that negative Y-major edges seem to be interpolated in reverse from positive ones
         if (vertices[v[0]]->x > vertices[v[1]]->x)
-            x1 = interpolateLinRev(vertices[v[0]]->x << 6, vertices[v[1]]->x << 6, vertices[v[0]]->y, line, vertices[v[1]]->y) - 1;
+            x1 = interpolateLinRev(vertices[v[0]]->x * 64, vertices[v[1]]->x * 64, vertices[v[0]]->y, line, vertices[v[1]]->y) - 1;
         else
-            x1 = interpolateLinear(vertices[v[0]]->x << 6, vertices[v[1]]->x << 6, vertices[v[0]]->y, line, vertices[v[1]]->y);
+            x1 = interpolateLinear(vertices[v[0]]->x * 64, vertices[v[1]]->x * 64, vertices[v[0]]->y, line, vertices[v[1]]->y);
 
         // Set the edge alpha values if anti-aliasing is enabled
         if (disp3DCnt & BIT(4)) {
@@ -1060,8 +1060,8 @@ void Gpu3DRenderer::drawPolygon(int line, int polygonIndex) {
     }
     else if (abs(vertices[v[3]]->x - vertices[v[2]]->x) > vertices[v[3]]->y - vertices[v[2]]->y) { // X-major
         // Interpolate with an extra bit of precision so the result can be rounded
-        x3 = interpolateLinear(vertices[v[2]]->x << 1, vertices[v[3]]->x << 1, vertices[v[2]]->y, line, vertices[v[3]]->y) + 1;
-        x4 = interpolateLinear(vertices[v[2]]->x << 1, vertices[v[3]]->x << 1, vertices[v[2]]->y, line + 1, vertices[v[3]]->y) + 1;
+        x3 = interpolateLinear(vertices[v[2]]->x * 2, vertices[v[3]]->x * 2, vertices[v[2]]->y, line, vertices[v[3]]->y) + 1;
+        x4 = interpolateLinear(vertices[v[2]]->x * 2, vertices[v[3]]->x * 2, vertices[v[2]]->y, line + 1, vertices[v[3]]->y) + 1;
 
         bool negative = (vertices[v[2]]->x > vertices[v[3]]->x);
 
@@ -1073,8 +1073,8 @@ void Gpu3DRenderer::drawPolygon(int line, int polygonIndex) {
 
         // Calculate the edge alpha values if anti-aliasing is enabled
         if (disp3DCnt & BIT(4)) {
-            x3a = interpolateLinear(vertices[v[2]]->y << 6, vertices[v[3]]->y << 6, vertices[v[2]]->x << 1, x3, vertices[v[3]]->x << 1) & 0x3F;
-            x4a = interpolateLinear(vertices[v[2]]->y << 6, vertices[v[3]]->y << 6, vertices[v[2]]->x << 1, x4 - 2, vertices[v[3]]->x << 1) & 0x3F;
+            x3a = interpolateLinear(vertices[v[2]]->y * 64, vertices[v[3]]->y * 64, vertices[v[2]]->x * 2, x3, vertices[v[3]]->x * 2) & 0x3F;
+            x4a = interpolateLinear(vertices[v[2]]->y * 64, vertices[v[3]]->y * 64, vertices[v[2]]->x * 2, x4 - 2, vertices[v[3]]->x * 2) & 0x3F;
 
             if (!negative) {
                 x3a = 0x3F - x3a;
@@ -1089,9 +1089,9 @@ void Gpu3DRenderer::drawPolygon(int line, int polygonIndex) {
         // Interpolate with extra precision for edge alpha calculation
         // Note that negative Y-major edges seem to be interpolated in reverse from positive ones
         if (vertices[v[2]]->x > vertices[v[3]]->x)
-            x3 = interpolateLinRev(vertices[v[2]]->x << 6, vertices[v[3]]->x << 6, vertices[v[2]]->y, line, vertices[v[3]]->y) - 1;
+            x3 = interpolateLinRev(vertices[v[2]]->x * 64, vertices[v[3]]->x * 64, vertices[v[2]]->y, line, vertices[v[3]]->y) - 1;
         else
-            x3 = interpolateLinear(vertices[v[2]]->x << 6, vertices[v[3]]->x << 6, vertices[v[2]]->y, line, vertices[v[3]]->y);
+            x3 = interpolateLinear(vertices[v[2]]->x * 64, vertices[v[3]]->x * 64, vertices[v[2]]->y, line, vertices[v[3]]->y);
 
         // Set the edge alpha values if anti-aliasing is enabled
         if (disp3DCnt & BIT(4)) {
@@ -1297,7 +1297,7 @@ void Gpu3DRenderer::drawPolygon(int line, int polygonIndex) {
             depth = (factor == -1) ? interpolateLinear(we[0], we[1], x1, x, x4, rs) :
                 interpolateFactor(factor, 8, we[0], we[1]);
             if (polygon->wShift > 0)
-                depth <<= polygon->wShift;
+                depth = (int32_t)((uint32_t)depth << polygon->wShift);
             else if (polygon->wShift < 0)
                 depth >>= -polygon->wShift;
         }

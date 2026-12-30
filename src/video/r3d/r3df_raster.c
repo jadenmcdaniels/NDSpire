@@ -169,7 +169,7 @@ typedef struct eside {
 } eside;
 
 typedef struct ewalk {
-    const r3d_vertex *vt[10];
+    const r3d_vertex *vt[R3D_CORNERS];
     int size, start, v[4], fdone, bdone, key;
     eside E[2];                /* the pair after the clockwise swap: [0] left, [1] right (before the leftmost swap) */
 } ewalk;
@@ -230,7 +230,7 @@ static __attribute__((noinline)) int r3df_walk_line(const r3df_poly *P, ewalk *w
         w->v[2] = w->v[3]; w->v[3] = w->v[3] == 0 ? size - 1 : w->v[3] - 1;
         if (w->v[2] == start) w->bdone = 1;
     }
-    int key = w->v[0] | (w->v[1] << 4) | (w->v[2] << 8) | (w->v[3] << 12);
+    int key = w->v[0] | (w->v[1] << 8) | (w->v[2] << 16) | (w->v[3] << 24);
     if (key != w->key) {
         w->key = key;
         int v0 = w->v[0], v1 = w->v[1], v2 = w->v[2], v3 = w->v[3], t;
@@ -340,12 +340,12 @@ static __attribute__((noinline)) int r3df_walk_line(const r3df_poly *P, ewalk *w
         }
         if (!P->flat) {
             int32_t ca = (int32_t)a->color, cb = (int32_t)b->color;
-            sp->re[i] = ((ca & 0x3F) << 3) + (((((cb & 0x3F) - (ca & 0x3F)) << 3) * f) >> 9);
-            sp->ge[i] = (((ca >> 6) & 0x3F) << 3) + ((((((cb >> 6) & 0x3F) - ((ca >> 6) & 0x3F)) << 3) * f) >> 9);
-            sp->be[i] = (((ca >> 12) & 0x3F) << 3) + ((((((cb >> 12) & 0x3F) - ((ca >> 12) & 0x3F)) << 3) * f) >> 9);
+            sp->re[i] = ((ca & 0x3F) * 8) + (((((cb & 0x3F) - (ca & 0x3F)) * 8) * f) >> 9);
+            sp->ge[i] = (((ca >> 6) & 0x3F) * 8) + ((((((cb >> 6) & 0x3F) - ((ca >> 6) & 0x3F)) * 8) * f) >> 9);
+            sp->be[i] = (((ca >> 12) & 0x3F) * 8) + ((((((cb >> 12) & 0x3F) - ((ca >> 12) & 0x3F)) * 8) * f) >> 9);
         }
     }
-    sp->x1 = (int)x1; sp->x2 = (int)x2; sp->x3 = (int)x3; sp->x4 = (int)x4 + 1;
+    sp->x1 = (int)x1; sp->x2 = (int)x2; sp->x3 = (int)x3; sp->x4 = (int)(x4 + 1);
     sp->x1e = (int)x1e; sp->x4e = (int)x4e;
     sp->horizontal = (line == P->top || line == P->bot - 1);
     return 1;
@@ -357,7 +357,7 @@ static __attribute__((noinline)) int r3df_walk_line(const r3df_poly *P, ewalk *w
  * k * 2^-P below an integer */
 R3DF_INLINE int32_t ceil_step(int32_t dv, rcp r, int P) {
     if (dv >= 0) return (int32_t)rdiv(r, ((uint32_t)dv << P) + r.d - 1);
-    return -(int32_t)rdiv(r, (uint32_t)(-dv) << P);
+    return (int32_t)(0u - rdiv(r, (0u - (uint32_t)dv) << P));
 }
 
 /* ---- the band walker (stage 3) --------------------------------------------------------------------------------
@@ -538,9 +538,9 @@ static void r3df_side_values(const eside *E, const r3df_poly *P, int l0, int n, 
     }
     if (gour) {
         int32_t ca = (int32_t)a->color, cb = (int32_t)b->color;
-        const int32_t r0 = (ca & 0x3F) << 3, dr = ((cb & 0x3F) - (ca & 0x3F)) << 3;
-        const int32_t g0 = ((ca >> 6) & 0x3F) << 3, dg = (((cb >> 6) & 0x3F) - ((ca >> 6) & 0x3F)) << 3;
-        const int32_t b0 = ((ca >> 12) & 0x3F) << 3, db = (((cb >> 12) & 0x3F) - ((ca >> 12) & 0x3F)) << 3;
+        const int32_t r0 = (ca & 0x3F) * 8, dr = ((cb & 0x3F) - (ca & 0x3F)) * 8;
+        const int32_t g0 = ((ca >> 6) & 0x3F) * 8, dg = (((cb >> 6) & 0x3F) - ((ca >> 6) & 0x3F)) * 8;
+        const int32_t b0 = ((ca >> 12) & 0x3F) * 8, db = (((cb >> 12) & 0x3F) - ((ca >> 12) & 0x3F)) * 8;
         for (int i = 0; i < n; i++) { o->r[i] = r0 + ((dr * f[i]) >> 9); o->g[i] = g0 + ((dg * f[i]) >> 9); o->b[i] = b0 + ((db * f[i]) >> 9); }
     }
 }
@@ -1348,7 +1348,7 @@ R3DF_INLINE int w2_run(const r3df_poly *P, int la, const int lb, uint32_t d3, r3
                         uint32_t D, dD;
                         if (wbuf) { D = we0 << 8; dD = we1 - we0; }
                         else {
-                            const int32_t dzv = zr - zl;
+                            const int32_t dzv = WRAP_SUB(zr, zl);
                             D = (uint32_t)zl << 8; dD = 0;
                             if (dzv) dD = (uint32_t)ceil_step(dzv, rcp_make(W), 8);
                         }
@@ -1357,7 +1357,7 @@ R3DF_INLINE int w2_run(const r3df_poly *P, int la, const int lb, uint32_t d3, r3
                         if (!dden) {
                             den = (int32_t)W; cc = 256;
                             if (bc.direct && !dD && tl == tr && e0 <= e1) {
-                                k->S = sl << 12; k->dS = (sr - sl) << 4; k->T = tl << 12;
+                                k->S = WRAP_SHL(sl, 12); k->dS = WRAP_SHL(sr - sl, 4); k->T = WRAP_SHL(tl, 12);
                                 k->e0 = e0; k->e1 = e1; k->n = kn;
                                 k->dp = RINGL(slot).dep + va; k->co = coLine[l];
                                 k->D = D;
@@ -1376,7 +1376,7 @@ R3DF_INLINE int w2_run(const r3df_poly *P, int la, const int lb, uint32_t d3, r3
                         }
                         else { den = (int32_t)((uint32_t)wr * W); cc = wl << 8; }
                         const int32_t m = W < 2 ? 0 : (int32_t)(rcp32[W] >> 24); /* (W <= 512) */
-                        if (tex) { k->S = sl << 12; k->dS = (sr - sl) << 4; k->T = tl << 12; k->dT = (tr - tl) << 4; }
+                        if (tex) { k->S = WRAP_SHL(sl, 12); k->dS = WRAP_SHL(sr - sl, 4); k->T = WRAP_SHL(tl, 12); k->dT = WRAP_SHL(tr - tl, 4); }
                         k->e0 = e0; k->e1 = e1; k->n = kn;
                         k->dp = RINGL(slot).dep + va; k->st = stR[slot] + va; k->co = coLine[l];
                         k->D = D; k->dD = dD;
@@ -1391,13 +1391,13 @@ R3DF_INLINE int w2_run(const r3df_poly *P, int la, const int lb, uint32_t d3, r3
                         const rcp rw = rcp_make(W);
                         if (wbuf) { k->D = we0 << 8; k->dD = 0; }
                         else {
-                            const int32_t dzv = zr - zl;
+                            const int32_t dzv = WRAP_SUB(zr, zl);
                             k->D = (uint32_t)zl << 8; k->dD = 0;
                             if (dzv) k->dD = (uint32_t)ceil_step(dzv, rw, 8);
                         }
                         if (tex) {
                             const int32_t dS = ceil_step(sr - sl, rw, 12), dT = ceil_step(tr - tl, rw, 12);
-                            k->S = sl << 12; k->dS = dS; k->T = tl << 12; k->dT = dT;
+                            k->S = WRAP_SHL(sl, 12); k->dS = dS; k->T = WRAP_SHL(tl, 12); k->dT = dT;
                         }
                         else { k->S = k->T = 0; k->dS = k->dT = 0; }
                         k->R = k->G = k->B = 0; k->dR = k->dG = k->dB = 0;
@@ -1668,14 +1668,14 @@ static __attribute__((noinline)) void r3df_draw_span(const r3df_poly *P, int lin
     /* values at x1 and steps (linear) or deltas (perspective): S/T texel << 16, colour 6-bit << 15, D depth << 8 */
     int32_t S0 = 0, T0 = 0, dS = 0, dT = 0, R0 = 0, G0 = 0, B0 = 0, dR = 0, dG = 0, dB = 0, dZ = 0;
     uint32_t D0;
-    if (!wbuf) { D0 = (uint32_t)e->ze[0] << 8; dZ = ceil_step(e->ze[1] - e->ze[0], rw, 8); }
+    if (!wbuf) { D0 = (uint32_t)e->ze[0] << 8; dZ = ceil_step(WRAP_SUB(e->ze[1], e->ze[0]), rw, 8); }
     else D0 = (uint32_t)e->we[0] << 8;
-    if (tex) { S0 = e->se[0] << 12; T0 = e->te[0] << 12; }
-    if (GOUR) { R0 = e->re[0] << 12; G0 = e->ge[0] << 12; B0 = e->be[0] << 12; }
+    if (tex) { S0 = WRAP_SHL(e->se[0], 12); T0 = WRAP_SHL(e->te[0], 12); }
+    if (GOUR) { R0 = WRAP_SHL(e->re[0], 12); G0 = WRAP_SHL(e->ge[0], 12); B0 = WRAP_SHL(e->be[0], 12); }
     if (persp) {
         /* value = base + (delta << 4) * f: (s0 << 12 + ds * f << 4) >> 16 == (s0 + (ds * f >> 8)) >> 4 */
-        if (tex) { dS = (e->se[1] - e->se[0]) << 4; dT = (e->te[1] - e->te[0]) << 4; }
-        if (GOUR) { dR = (e->re[1] - e->re[0]) << 4; dG = (e->ge[1] - e->ge[0]) << 4; dB = (e->be[1] - e->be[0]) << 4; }
+        if (tex) { dS = WRAP_SHL(e->se[1] - e->se[0], 4); dT = WRAP_SHL(e->te[1] - e->te[0], 4); }
+        if (GOUR) { dR = WRAP_SHL(e->re[1] - e->re[0], 4); dG = WRAP_SHL(e->ge[1] - e->ge[0], 4); dB = WRAP_SHL(e->be[1] - e->be[0], 4); }
     }
     else {
         if (tex) { dS = ceil_step(e->se[1] - e->se[0], rw, 12); dT = ceil_step(e->te[1] - e->te[0], rw, 12); }
@@ -1888,7 +1888,7 @@ R3DF_INLINE void small_run(const r3df_poly *P, int la, int lb, uint32_t d3, r3df
          * swap, the stencil group rule, the hidden edges, the edge values */
         while (!w.fdone && vt[w.v[1]]->y <= l) { w.v[0] = w.v[1]; w.v[1] = w.v[1] + 1 == size ? 0 : w.v[1] + 1; if (w.v[0] == start) w.fdone = 1; }
         while (!w.bdone && vt[w.v[3]]->y <= l) { w.v[2] = w.v[3]; w.v[3] = w.v[3] == 0 ? size - 1 : w.v[3] - 1; if (w.v[2] == start) w.bdone = 1; }
-        const int key = w.v[0] | (w.v[1] << 4) | (w.v[2] << 8) | (w.v[3] << 12);
+        const int key = w.v[0] | (w.v[1] << 8) | (w.v[2] << 16) | (w.v[3] << 24);
         if (key != w.key) {
             w.key = key;
             int v0 = w.v[0], v1 = w.v[1], v2 = w.v[2], v3 = w.v[3], t;
@@ -1942,7 +1942,7 @@ R3DF_INLINE void small_run(const r3df_poly *P, int la, int lb, uint32_t d3, r3df
 #ifdef R3DF_WALK_CHECK
         /* (the walk-check build: this line's bounds and edge values against the reference walk's) */
         if (!cap) {
-            e.x1 = (int)x1; e.x2 = (int)x2; e.x3 = (int)x3; e.x4 = (int)x4 + 1; e.x1e = (int)x1e; e.x4e = (int)x4e;
+            e.x1 = (int)x1; e.x2 = (int)x2; e.x3 = (int)x3; e.x4 = (int)(x4 + 1); e.x1e = (int)x1e; e.x4e = (int)x4e;
             e.horizontal = l == P->top || l == P->bot - 1;
             if ((!visr || span_differs(P, &e, &er)) && r3df_st.walkDiff++ < 8)
                 fprintf(stderr, "r3df-walk-diff (small) poly %d line %d vis 1/%d x %d %d %d %d / %d %d %d %d\n", P->idx, l,
@@ -1960,7 +1960,7 @@ R3DF_INLINE void small_run(const r3df_poly *P, int la, int lb, uint32_t d3, r3df
         if (cross || !fastOK || (transClip && (va != (int)x1 || vb != xend)) ||
             (!lin && (!(w0s | w1s) || R3DF_WIDE(mx, W)))) {
             /* the band walker's r3df_draw_span lines (a line whose sides cross: the reference walk's span, as here) */
-            e.x1 = (int)x1; e.x2 = (int)x2; e.x3 = (int)x3; e.x4 = (int)x4 + 1; e.x1e = (int)x1e; e.x4e = (int)x4e;
+            e.x1 = (int)x1; e.x2 = (int)x2; e.x3 = (int)x3; e.x4 = (int)(x4 + 1); e.x1e = (int)x1e; e.x4e = (int)x4e;
             e.horizontal = horizontal;
             R3DF_CNT(smallDraw += !cap);
             if (cap) cap_span(P, l, &e); else
@@ -1993,7 +1993,7 @@ R3DF_INLINE void small_run(const r3df_poly *P, int la, int lb, uint32_t d3, r3df
         uint32_t D, dD;
         if (wbuf) { D = we0 << 8; dD = lin ? 0 : we1 - we0; }
         else {
-            const int32_t dzv = e.ze[1] - e.ze[0];
+            const int32_t dzv = WRAP_SUB(e.ze[1], e.ze[0]);
             if (!dzv) { D = (uint32_t)e.ze[0] << 8; dD = 0; }
             else {
                 const int32_t dZ = ceil_step(dzv, rw, 8);
@@ -2016,7 +2016,7 @@ R3DF_INLINE void small_run(const r3df_poly *P, int la, int lb, uint32_t d3, r3df
                 }
                 if (bc.direct && !dD && e.te[0] == e.te[1] && e0 <= e1) {
                     /* the single-pass kernels (r3df_band_consts: Z-buffered polygons only) */
-                    k->S = e.se[0] << 12; k->dS = (e.se[1] - e.se[0]) << 4; k->T = e.te[0] << 12;
+                    k->S = WRAP_SHL(e.se[0], 12); k->dS = WRAP_SHL(e.se[1] - e.se[0], 4); k->T = WRAP_SHL(e.te[0], 12);
                     k->q = q; k->r = r; k->den = den;
                     k->flags = kflagsP | R3DF_KF_NOEND;
 #if defined(__arm__)
@@ -2039,7 +2039,7 @@ R3DF_INLINE void small_run(const r3df_poly *P, int la, int lb, uint32_t d3, r3df
                 cc = (w0s << 8) - q * dden;
             }
             /* value = base + (delta << 4) * f (the polygon's other values as they were: the band walker's) */
-            for (int j = j0; j < j1; j++) { kw[SP_VAL(j)] = ev[2 * j] << 12; kw[SP_STEP(j)] = (ev[2 * j + 1] - ev[2 * j]) << 4; }
+            for (int j = j0; j < j1; j++) { kw[SP_VAL(j)] = WRAP_SHL(ev[2 * j], 12); kw[SP_STEP(j)] = WRAP_SHL(ev[2 * j + 1] - ev[2 * j], 4); }
             k->st = stR[slot] + va;
             k->dD = dD;
             k->q = q; k->r = r; k->den = den; k->dden = dden; k->m = (int32_t)(rw.m >> 24);
@@ -2052,7 +2052,7 @@ R3DF_INLINE void small_run(const r3df_poly *P, int la, int lb, uint32_t d3, r3df
              * has none) */
             for (int j = 0; j < 5; j++) {
                 int32_t v = 0, d = 0;
-                if (j >= j0 && j < j1) { d = ceil_step(ev[2 * j + 1] - ev[2 * j], rw, 12); v = (ev[2 * j] << 12) + d * k0; }
+                if (j >= j0 && j < j1) { d = ceil_step(ev[2 * j + 1] - ev[2 * j], rw, 12); v = WRAP_MLA(WRAP_SHL(ev[2 * j], 12), d, k0); }
                 kw[SP_VAL(j)] = v; kw[SP_STEP(j)] = d;
             }
             k->dD = dD;

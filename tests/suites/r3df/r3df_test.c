@@ -342,7 +342,7 @@ static void rand_span(r3df_kspan *k, int kind, uint32_t flags) {
     int W = rr(1, 255), k0 = rr(0, W - 1);
     int n = rr(1, W - k0);
     k->n = (uint32_t)n;
-    k->S = rr(-4096, 4096) << 12; k->T = rr(-4096, 4096) << 12;
+    k->S = rr(-4096, 4096) * 4096; k->T = rr(-4096, 4096) * 4096;
     k->R = rr(0, 511) << 12; k->G = rr(0, 511) << 12; k->B = rr(0, 511) << 12;
     k->dsh = k->dsk = 8; k->dlsh = (uint32_t)(rr(0, 2) * 4);
     if (kind == 0) {
@@ -354,8 +354,8 @@ static void rand_span(r3df_kspan *k, int kind, uint32_t flags) {
         if (k->B + k->dB * n < 0 || k->B + k->dB * n >= (512 << 12)) k->dB = 0;
     }
     else {
-        k->dS = rr(-8192, 8192) << 4; k->dT = rr(-8192, 8192) << 4;
-        k->dR = (rr(0, 511) - (k->R >> 12)) << 4; k->dG = (rr(0, 511) - (k->G >> 12)) << 4; k->dB = (rr(0, 511) - (k->B >> 12)) << 4;
+        k->dS = rr(-8192, 8192) * 16; k->dT = rr(-8192, 8192) * 16;
+        k->dR = (rr(0, 511) - (k->R >> 12)) * 16; k->dG = (rr(0, 511) - (k->G >> 12)) * 16; k->dB = (rr(0, 511) - (k->B >> 12)) * 16;
         if (kind == 2) { int w0 = rr(1, 0xFFFF), w1 = rr(1, 0xFFFF); k->D = (uint32_t)w0 << 8; k->dD = (uint32_t)(w1 - w0); }
         else { k->D = (uint32_t)rr(0, 0xFFFFFF) << 8; k->dD = (uint32_t)rr(-20000, 20000); }
         /* the factor of a span of width W from x1, at k0 (r3df_raster.c span_state) */
@@ -901,7 +901,7 @@ static void unflip_tests(void) {
         k0s.D = (uint32_t)w0 << 8; k0s.dD = (uint32_t)-w0; k0s.dsh = k0s.dsk = 8; k0s.dlsh = 0;
         if (kb == R3DF_KB_WHITE) { k0s.color = 0xFFFFFF; k0s.dR = k0s.dG = k0s.dB = 0; }
         else if (!trans) k0s.color |= 0x3Fu << 18;
-        const int32_t d = rr(1, 4096) << 4, edge = rr(-3, 3) * 64 << 16; /* (S + 255 d < edge <= S + 256 d, or away from it) */
+        const int32_t d = rr(1, 4096) << 4, edge = rr(-3, 3) * 64 * 65536; /* (S + 255 d < edge <= S + 256 d, or away from it) */
         const int32_t v = edge - 256 * d + (rnd() & 1 ? rr(0, d / 16 - 1) * 16 : rr(-8, 8) * d);
         if (rnd() & 1) { k0s.S = v; k0s.dS = d; } else { k0s.T = v; k0s.dT = d; }
         across += v + 255 * d < edge && v + 256 * d >= edge;
@@ -2004,8 +2004,8 @@ static void kernels(void) {
                     int n = (rep == 0) ? W : rr(1, W - k0);
                     uint32_t num = (uint32_t)k0 << 8;
                     ka.n = (uint32_t)n;
-                    ka.S = rr(-2048, 2048) << 12; ka.T = rr(-2048, 2048) << 12;
-                    ka.dS = constS ? 0 : (rr(-4096, 4096) << 4);
+                    ka.S = rr(-2048, 2048) * 4096; ka.T = rr(-2048, 2048) * 4096;
+                    ka.dS = constS ? 0 : (rr(-4096, 4096) * 16);
                     ka.dT = 0;
                     ka.D = (uint32_t)rr(0, 0xFFFFFF) << 8; ka.dD = 0;
                     ka.dsh = ka.dsk = 8; ka.dlsh = 0;
@@ -2393,7 +2393,7 @@ static void wide_tests(void) {
         if (rnd() % 64 == 0) w1 = 0; /* (the factor is 256 but for the first pixel) */
         r3df_kspan a, b;
         memset(&a, 0, sizeof a);
-        a.S = rr(-30000, 30000) << 12; a.dS = rr(-30000, 30000) << 4; a.T = rr(-30000, 30000) << 12; a.dT = rr(-30000, 30000) << 4;
+        a.S = rr(-30000, 30000) * 4096; a.dS = rr(-30000, 30000) * 16; a.T = rr(-30000, 30000) * 4096; a.dT = rr(-30000, 30000) * 16;
         a.R = rr(0, 504) << 12; a.G = rr(0, 504) << 12; a.B = rr(0, 504) << 12;
         a.dR = (rr(0, 504) - (a.R >> 12)) * 16; a.dG = (rr(0, 504) - (a.G >> 12)) * 16; a.dB = (rr(0, 504) - (a.B >> 12)) * 16;
         a.D = w0 << 8; a.dD = w1 - w0; a.n = (uint32_t)n; a.st = st;
@@ -4498,15 +4498,23 @@ static void suite_scenes(void) {
     CHECK(px_union && 100.0 * (double)px_w2 / (double)px_union >= 99.0);
     /* pixel-identical to the fast mode of master 7060cbb (r3d4's rule); a deliberate picture change updates it. The
      * ARM build's differs from the PC build's on master too (its asm kernels: some synthetic frames differ). nodetail
-     * (2026-12-06): the half-line and 5/8-scaled frames that followed these went with the modes; this is the hash of
-     * the same full-size frames on master f5b7b8d (printed there before its extra modes: PC 3E83F7A6, ARM B1F44755) */
+     * (2026-12-06): the half-line and 5/8-scaled frames that followed these went with the modes (master f5b7b8d:
+     * PC 3E83F7A6, ARM B1F44755). Issue #97: fixing intra-slot OOB reads in all three renderers and tightening tex[4] /
+     * pal[6] to exact slot sizes changes cross-slot textures/palettes in the seeded scenes from the old over-allocated
+     * slot tails to the actual next slot (or 0 when unmapped): PC 43A83A4F, ARM FE513C5A. */
 #if defined(__arm__)
-    const uint32_t want = 0xB1F44755u;
+    const uint32_t want = 0xFE513C5Au;
 #else
-    const uint32_t want = 0x3E83F7A6u;
+    const uint32_t want = 0x43A83A4Fu;
 #endif
-    printf("  r3df: the fast frames' hash %08X (master f5b7b8d's full-size frames: %08X)\n", fast_hash, want);
+    printf("  r3df: the fast frames' hash %08X (want %08X)\n", fast_hash, want);
     CHECK(fast_hash == want);
+    /* 11 to 32 corners (issue #93) and slot boundaries (issue #97), with every walker as the frames above; the random numbers go on as without them */
+    const uint32_t rngWas = rng;
+    scenes_corners(60);
+    scenes_many_corners();
+    scenes_slots();
+    rng = rngWas;
     printf("  r3df walk2: %llu frames drawn with the stepping walker on and off, %llu differ\n", (unsigned long long)w2_frames,
         (unsigned long long)w2_frames_bad);
     CHECK(w2_frames_bad == 0);
@@ -4718,8 +4726,8 @@ static void suite_packed(void) {
 }
 
 void suite_run(void) {
-    for (int i = 0; i < 4; i++) { tex[i] = calloc(TEX_SLOT * 2, 1); texNull[i] = (i == 1) ? NULL : tex[i]; }
-    for (int i = 0; i < 6; i++) { pal[i] = calloc(PAL_SLOT * 5, 1); palNull[i] = (i == 2) ? NULL : pal[i]; }
+    for (int i = 0; i < 4; i++) { tex[i] = calloc(TEX_SLOT, 1); texNull[i] = (i == 1) ? NULL : tex[i]; }
+    for (int i = 0; i < 6; i++) { pal[i] = calloc(PAL_SLOT, 1); palNull[i] = (i == 2) ? NULL : pal[i]; }
     fill_vram();
     r3d_init();
     env = r3d_test_open_modes(R3D_MODE_ORACLE, R3D_MODE_FAST);

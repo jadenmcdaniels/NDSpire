@@ -23,7 +23,7 @@
 static const char *headless(void)
 {
     const char *h = getenv("HEADLESS");
-    return h && *h ? h : "build/pc/nds4nspire-headless";
+    return h && *h ? h : NDSPIRE_BUILD_DIR "/pc/nds4nspire-headless";
 }
 
 /* Runs the headless; returns 1 when its "done frames=N" line came. insns7: the "cpu: block" line's ARM7 count. */

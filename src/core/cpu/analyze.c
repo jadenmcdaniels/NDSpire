@@ -297,7 +297,7 @@ static int an_scan(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm
         /* Thumb BL pair: fuse the suffix with the prefix just before it (analyze.c:828-833, 930-954) */
         if (thumb && r->kind == AK_BL_SUFFIX && n > 0 && buf[n - 1].kind == AK_BL_PREFIX) {
             an_rec_t *p = &buf[n - 1];
-            uint32_t lr = p->pc + 4 + (uint32_t) (((int32_t) (p->hw << 21) >> 21) * 4096);
+            uint32_t lr = p->pc + 4 + (uint32_t) ((int32_t) ((uint32_t) p->hw << 21) >> 21) * 4096u;
             uint32_t t = lr + (r->hw & 0x7FFu) * 2;
             int blx = (r->hw & 0xF800) == 0xE800;
             r->kind = blx ? AK_BLX_IMM : AK_BL;

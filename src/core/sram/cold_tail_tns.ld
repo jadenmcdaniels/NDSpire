@@ -15,6 +15,15 @@
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *v35_codec.o *prof.o *jit_tpl.o *src/noods/*.o
                  *ndma.o *sd_mmc.o *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *clock_switch_nspire.o *.a:*) *(.text.*)
     . = ALIGN(0x1000) - 0x1000 + 0x97c >= . ? ALIGN(0x1000) - 0x1000 + 0x97c : ALIGN(0x1000) + 0x97c;
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *src/noods/core/hle/*.o *src/noods/core/io/*.o *src/noods/core/memory/*.o
+                 *ndma.o *sd_mmc.o *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *clock_switch_nspire.o *.a:*) *(.text.*)
+    /* Issue #101: and what is behind the CPU core, the GPU and the 3D of NooDS (main's at 1b09bd6): rockwrestler's loop runs
+     * through Ipc::writeIpcSync, and lost 17% when that moved by 304 bytes against the page */
+    . = ALIGN(0x1000) - 0x1000 + 0x36c >= . ? ALIGN(0x1000) - 0x1000 + 0x36c : ALIGN(0x1000) + 0x36c;
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *src/noods/core/memory/dma.o *src/noods/core/memory/memory.o
+                 *ndma.o *sd_mmc.o *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *clock_switch_nspire.o *.a:*) *(.text.*)
+    /* ... and what is behind cartridge.o (issue #92 made it 1 KB longer) */
+    . = ALIGN(0x1000) - 0x1000 + 0x5b0 >= . ? ALIGN(0x1000) - 0x1000 + 0x5b0 : ALIGN(0x1000) + 0x5b0;
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o
                  *ndma.o *sd_mmc.o *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *clock_switch_nspire.o *.a:*) *(.text.*)
     . = ALIGN(0x1000) - 0x1000 + 0x9f0 >= . ? ALIGN(0x1000) - 0x1000 + 0x9f0 : ALIGN(0x1000) + 0x9f0;

@@ -784,7 +784,7 @@ general:
         s->e0 = (uint16_t)(e.horizontal ? width : e.x2 + 1 - x);
         s->e1 = (uint16_t)(e.horizontal ? width : e.x3 - x);
         s->z = (uint32_t)e.ze[0] << 8;
-        s->dz = scan_z_step(e.ze[1] - e.ze[0], (uint32_t)width);
+        s->dz = scan_z_step(WRAP_SUB(e.ze[1], e.ze[0]), (uint32_t)width);
         s->s0 = (int16_t)e.se[0]; s->s1 = (int16_t)e.se[1]; s->t0 = (int16_t)e.te[0]; s->t1 = (int16_t)e.te[1];
         s->w0 = (uint16_t)e.we[0]; s->w1 = (uint16_t)e.we[1];
         if (!p->flat) for (int t = 0; t < 2; t++) {

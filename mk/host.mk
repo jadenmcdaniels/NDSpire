@@ -3,7 +3,7 @@
 PC_CC  ?= gcc
 PC_CXX ?= g++
 PC_OPT ?= -O2 -g $(PC_DEBUG_MAP)
-SAN_FLAGS := -fsanitize=address,undefined -fno-omit-frame-pointer
+SAN_FLAGS := -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 PC_SAN := $(if $(SAN),$(SAN_FLAGS))
 # CPU=block: the PC build also has the lockstep store log (NDS_LOCKSTEP); STATS=1 adds the M3 report counters
 PC_CPUDEFS  = $(if $(CPU_DEFS),-DNDS_LOCKSTEP $(if $(STATS),-DIP_STATS))

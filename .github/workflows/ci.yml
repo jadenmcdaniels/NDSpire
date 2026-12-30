@@ -117,3 +117,28 @@ jobs:
             build/tns/nds4nspire.elf
           if-no-files-found: error
           retention-days: 14
+
+  # Issue #101: the host suites once more with AddressSanitizer and UndefinedBehaviorSanitizer, which stop at the first
+  # read or write behind an array and the first undefined operation. A job of its own, beside build-test: another build
+  # folder, and minutes of its own (tests/suites/r3df alone takes four).
+  sanitizers:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: ${{ needs.image.outputs.ref }}
+    env:
+      CAPMEM: "off"
+      CCACHE_DIR: ${{ github.workspace }}/../ccache
+      CCACHE_MAXSIZE: 1G
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/../ccache
+          key: ccache-san-1-${{ github.sha }}
+          restore-keys: ccache-san-1-
+
+      - name: make test with the sanitizers
+        run: make -j"$(nproc)" BUILD=build/san SAN=1 TARGETS=host test

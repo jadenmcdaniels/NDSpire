@@ -7,6 +7,7 @@
 #include "geom_ref.h"
 #include "../../noods/core/gpu/exact_div.h"
 #include "../../noods/core/settings.h"
+#include "../../common/wrap.h"
 const uint8_t GeomRef::paramCounts[] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x00-0x0F
     1, 0, 1, 1, 1, 0, 16, 12, 16, 12, 9, 3, 3, 0, 0, 0, // 0x10-0x1F
@@ -160,8 +161,8 @@ uint32_t GeomRef::rgb5ToRgb6(uint16_t color) {
 
 Vertex GeomRef::intersection(Vertex *vtx1, Vertex *vtx2, int32_t val1, int32_t val2) {
     // Calculate the interpolation coefficients
-    int64_t d1 = val1 + vtx1->w;
-    int64_t d2 = val2 + vtx2->w;
+    int64_t d1 = WRAP_ADD(val1, vtx1->w);
+    int64_t d2 = WRAP_ADD(val2, vtx2->w);
     if (d2 == d1) return *vtx1;
 
     // Interpolate the vertex coordinates (one reciprocal of d2 - d1 for the nine divisions, exact: exact_div.h)
@@ -189,7 +190,8 @@ bool GeomRef::clipPolygon(Vertex *unclipped, Vertex *clipped, uint8_t *size) {
     bool inside = true;
     for (int j = 0; j < *size; j++) {
         Vertex *v = &unclipped[j];
-        if (v->x < -v->w || -v->x < -v->w || v->y < -v->w || -v->y < -v->w || v->z < -v->w || -v->z < -v->w) {
+        int32_t nw = WRAP_NEG(v->w);
+        if (v->x < nw || WRAP_NEG(v->x) < nw || v->y < nw || WRAP_NEG(v->y) < nw || v->z < nw || WRAP_NEG(v->z) < nw) {
             inside = false;
             break;
         }
@@ -217,22 +219,22 @@ bool GeomRef::clipPolygon(Vertex *unclipped, Vertex *clipped, uint8_t *size) {
             int32_t currentVal, previousVal;
             switch (i) {
                 case 0: currentVal = current->x; previousVal = previous->x; break;
-                case 1: currentVal = -current->x; previousVal = -previous->x; break;
+                case 1: currentVal = WRAP_NEG(current->x); previousVal = WRAP_NEG(previous->x); break;
                 case 2: currentVal = current->y; previousVal = previous->y; break;
-                case 3: currentVal = -current->y; previousVal = -previous->y; break;
+                case 3: currentVal = WRAP_NEG(current->y); previousVal = WRAP_NEG(previous->y); break;
                 case 4: currentVal = current->z; previousVal = previous->z; break;
-                case 5: currentVal = -current->z; previousVal = -previous->z; break;
+                case 5: currentVal = WRAP_NEG(current->z); previousVal = WRAP_NEG(previous->z); break;
             }
 
             // Add the clipped vertices
-            if (currentVal >= -current->w) { // Current vertex in bounds
-                if (previousVal < -previous->w) { // Previous vertex not in bounds
+            if (currentVal >= WRAP_NEG(current->w)) { // Current vertex in bounds
+                if (previousVal < WRAP_NEG(previous->w)) { // Previous vertex not in bounds
                     clipped[(*size)++] = intersection(current, previous, currentVal, previousVal);
                     clip = true;
                 }
                 clipped[(*size)++] = *current;
             }
-            else if (previousVal >= -previous->w) { // Previous vertex in bounds
+            else if (previousVal >= WRAP_NEG(previous->w)) { // Previous vertex in bounds
                 clipped[(*size)++] = intersection(current, previous, currentVal, previousVal);
                 clip = true;
             }
@@ -373,7 +375,7 @@ void GeomRef::processVertices() {
             r.set((int64_t)verticesIn[i].w * 2);
             verticesIn[i].x = (r.div(( (int64_t)verticesIn[i].x + verticesIn[i].w) * w) + x) & xMask;
             verticesIn[i].y = (r.div((-(int64_t)verticesIn[i].y + verticesIn[i].w) * h) + y) & yMask;
-            verticesIn[i].z = (((r.div(((int64_t)verticesIn[i].z << 14) * 2)) + 0x3FFF) << 9);
+            verticesIn[i].z = (int32_t)((uint32_t)((r.div((int64_t)verticesIn[i].z * (1 << 14) * 2)) + 0x3FFF) << 9);
         }
     }
 
@@ -441,8 +443,8 @@ void GeomRef::addVertex() {
     if (textureCoordMode == 3) {
         // Get the texture matrix with the texture coordinates
         Matrix matrix = texture;
-        matrix.data[12] = (int32_t)s << 12;
-        matrix.data[13] = (int32_t)t << 12;
+        matrix.data[12] = WRAP_SHL(s, 12);
+        matrix.data[13] = WRAP_SHL(t, 12);
 
         // Multiply the vertex with the texture matrix
         Vertex vertex = verticesIn[vertexCountIn] * matrix;
@@ -490,12 +492,12 @@ void GeomRef::addPolygon() {
         SWAP(unclipped[2], unclipped[3]);
 
     // Get the components of the second and third vertices, relative to the first
-    int64_t x1 = unclipped[1].x - unclipped[0].x;
-    int64_t y1 = unclipped[1].y - unclipped[0].y;
-    int64_t w1 = unclipped[1].w - unclipped[0].w;
-    int64_t x2 = unclipped[2].x - unclipped[0].x;
-    int64_t y2 = unclipped[2].y - unclipped[0].y;
-    int64_t w2 = unclipped[2].w - unclipped[0].w;
+    int64_t x1 = WRAP_SUB(unclipped[1].x, unclipped[0].x);
+    int64_t y1 = WRAP_SUB(unclipped[1].y, unclipped[0].y);
+    int64_t w1 = WRAP_SUB(unclipped[1].w, unclipped[0].w);
+    int64_t x2 = WRAP_SUB(unclipped[2].x, unclipped[0].x);
+    int64_t y2 = WRAP_SUB(unclipped[2].y, unclipped[0].y);
+    int64_t w2 = WRAP_SUB(unclipped[2].w, unclipped[0].w);
 
     // Calculate the 3D cross product of the vertices
     int64_t xc = y1 * w2 - w1 * y2;
@@ -1035,8 +1037,8 @@ void GeomRef::normalCmd(uint32_t param) {
 
         // Get the texture matrix with the texture coordinates
         Matrix matrix = texture;
-        matrix.data[12] = s << 12;
-        matrix.data[13] = t << 12;
+        matrix.data[12] = WRAP_SHL(s, 12);
+        matrix.data[13] = WRAP_SHL(t, 12);
 
         // Multiply the vertex with the matrix
         vertex = vertex * matrix;
@@ -1065,7 +1067,10 @@ void GeomRef::normalCmd(uint32_t param) {
             if (shininessLevel > (1 << 12)) shininessLevel = (1 << 12);
             shininessLevel = (shininessLevel * shininessLevel) >> 12;
 
-            if (shininessEnabled) shininessLevel = shininess[shininessLevel >> 5] << 4;
+            if (shininessEnabled) {
+                int idx = shininessLevel >> 5;
+                shininessLevel = (idx < 128 ? shininess[idx] : (uint8_t)viewport[0]) << 4;
+            }
 
             int r = (savedVertex.color >> 0) & 0x3F;
             int g = (savedVertex.color >> 6) & 0x3F;
@@ -1101,8 +1106,8 @@ void GeomRef::texCoordCmd(uint32_t param) {
     if (textureCoordMode == 1) {
         // Create a vertex with the texture coordinates
         Vertex vertex;
-        vertex.x = s << 8;
-        vertex.y = t << 8;
+        vertex.x = s * 256;
+        vertex.y = t * 256;
         vertex.z = 1 << 8;
         vertex.w = 1 << 8;
 
@@ -1387,9 +1392,9 @@ void GeomRef::vecTestCmd(uint32_t param) {
     // Multiply the vector with the directional matrix and set the result
     // The result has 4-bit signs and 12-bit fractions
     vector = vector * direction;
-    vecResult[0] = ((int16_t)(vector.x << 3)) >> 3;
-    vecResult[1] = ((int16_t)(vector.y << 3)) >> 3;
-    vecResult[2] = ((int16_t)(vector.z << 3)) >> 3;
+    vecResult[0] = ((int16_t)((uint32_t)vector.x << 3)) >> 3;
+    vecResult[1] = ((int16_t)((uint32_t)vector.y << 3)) >> 3;
+    vecResult[2] = ((int16_t)((uint32_t)vector.z << 3)) >> 3;
 
     // Clear the busy bit if no more test commands are queued
     if (--testQueue == 0)

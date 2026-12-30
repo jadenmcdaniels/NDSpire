@@ -4,7 +4,7 @@
 #include "check.h"
 #include "plugtest.h"
 
-#define OUT "build/plugin_tests/sram.out"
+#define OUT NDSPIRE_BUILD_DIR "/plugin_tests/sram.out"
 
 static double per_pixel_prog(char prog, const char *extra)
 {

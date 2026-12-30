@@ -2,7 +2,7 @@
 #ifndef R3DF_INT_H
 #define R3DF_INT_H
 #include "r3df.h"
-
+#include "../../common/wrap.h"
 #define R3DF_INLINE static inline __attribute__((always_inline))
 /* EXP-0118: new code of the profiled units: behind all that was there (cold_tail_*.ld .palextx) */
 #if defined(__arm__)
@@ -225,6 +225,23 @@ void r3df_copy_band_ref(const r3d_ctx *c, int L0);
  * their profile's version's, and a unit whose .bss keeps its size moves nothing behind it (EXP-0118: docs/experiments) */
 struct r3df_slot { const uint8_t *p; uint32_t gen, epoch; };
 extern struct r3df_slot r3df_slots[10]; /* texture 0-3, palette 0-5 (r3dx_texgen.c) */
+void r3df_hash_pal_words(const r3d_ctx *c, uint32_t *ha, uint32_t *hb, uint32_t addr, uint32_t nwords);
+extern const uint16_t r3df_zero2[2];
+#define R3DF_NZ_MASK(u) ((uintptr_t)((intptr_t)((uintptr_t)(u) | ((uintptr_t)0 - (uintptr_t)(u))) >> (sizeof(uintptr_t) * 8 - 1)))
+static inline __attribute__((always_inline)) const uint8_t *r3df_tex_at(const r3d_ctx *c, uint32_t a) {
+    uintptr_t u = (uintptr_t)R3D_SLOT(c->tex3D, a >> 17, 4);
+    return (const uint8_t *)(u + ((a & 0x1FFFF) & R3DF_NZ_MASK(u)));
+}
+static inline __attribute__((always_inline)) const uint8_t *r3df_pal_at(const r3d_ctx *c, uint32_t a) {
+    uintptr_t u = (uintptr_t)R3D_SLOT(c->pal3D, a >> 14, 6);
+    return (const uint8_t *)(u + ((a & 0x3FFF) & R3DF_NZ_MASK(u)));
+}
+static inline __attribute__((always_inline)) int r3df_pal_pair(const r3d_ctx *c, uint32_t pa, uintptr_t *u0, uintptr_t *u1) {
+    *u0 = (uintptr_t)r3df_pal_at(c, pa);
+    *u1 = (uintptr_t)r3df_pal_at(c, pa + 4);
+    if (!(*u0 | *u1) || !c->pal3D) return 0;
+    return 1;
+}
 extern int32_t r3df_vcu[257];
 _Static_assert(sizeof(void *) != 4 || sizeof r3df_vcu + sizeof r3df_edges + sizeof r3df_noedge + sizeof r3df_slots + sizeof r3df_solid +
     sizeof r3df_polylines == 2052, "r3df_tex.c's .bss");

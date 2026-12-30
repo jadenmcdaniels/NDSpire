@@ -415,7 +415,7 @@ struct BlkGlue {
     {
         Memory &m = core.memory;
         if (a < Memory::MAP_BYTES)
-            return (arm7 ? (write ? m.writeMap7 : m.readMap7) : (write ? m.writeMap9A : m.readMap9A))[a >> 12];
+            return arm7 ? (write ? m.writeMap7[a >> 12] : m.readMap7[a >> 12]) : (write ? m.writeMap9A[a >> 12] : m.readMap9A[a >> 12]);
         if (arm7) return nullptr;
         Cp15 &c = core.cp15;
         uint32_t page = a & ~0xFFFu;
@@ -1667,8 +1667,8 @@ static inline int jit_io_direct(interp_cpu_t *st, Core &core, int arm7, uint32_t
     if (!st->jit_iod) return 0;
     uint32_t top = a >> 24;
     if (top != 4 && (top != 7 || arm7 || (a & 0xFFFFFFu) >= 0x800u)) return 0;
-    return !(arm7 ? core.memory.readMap7 : core.memory.readMap9A)[a >> 12] &&
-           !(arm7 ? core.memory.writeMap7 : core.memory.writeMap9A)[a >> 12];
+    return !(arm7 ? core.memory.readMap7[a >> 12] : core.memory.readMap9A[a >> 12]) &&
+           !(arm7 ? core.memory.writeMap7[a >> 12] : core.memory.writeMap9A[a >> 12]);
 }
 /* jit.c, at every slice-loop entry: whether the direct path may be used (st->jit_iod, on the CPU's hot line) */
 extern "C" void interp_g_jit_iod(interp_ctx_t *x)
@@ -2154,7 +2154,7 @@ extern "C" uint32_t jit_io_thunk(interp_cpu_t *st, uint32_t a, int size, int sto
             }
         } else if (size == 2) {
             static const fn_t tl[4] = { jit_tk_r_tm0l, jit_tk_r_tm1l, jit_tk_r_tm2l, jit_tk_r_tm3l }, th[4] = { jit_tk_r_tm0h, jit_tk_r_tm1h, jit_tk_r_tm2h, jit_tk_r_tm3h };
-            if (r >= 0x100 && r < 0x110) f = ((r & 2) ? th : tl)[(r - 0x100) >> 2];
+            if (r >= 0x100 && r < 0x110) f = (r & 2) ? th[(r - 0x100) >> 2] : tl[(r - 0x100) >> 2];
             else switch (r) {
             case 0x004: f = jit_tk_r_dispstat; break;
             case 0x006: f = jit_tk_r_vcount; break;
