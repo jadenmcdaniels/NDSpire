@@ -250,19 +250,18 @@ void suite_run(void)
         CHECK(nds_core_backup_flush(D "/imp_out.sav") == 0);
         CHECK(read_buf(D "/imp_out.sav", outbuf, sizeof outbuf) == 8192 && !memcmp(outbuf, base8k, 8192));
 
-        /* 4. Cut short (4,096 B) -> refused (-1), core save untouched */
-        CHECK(write_buf(D "/imp.sav", base8k, 8192) == 0);
-        CHECK(nds_core_backup_load(D "/imp.sav") == 0);
-        CHECK(write_buf(D "/imp.sav", base8k, 4096) == 0);
-        CHECK(nds_core_backup_load(D "/imp.sav") == -1);
-        CHECK(nds_core_backup_flush(D "/imp_out.sav") == 0);
-        CHECK(read_buf(D "/imp_out.sav", outbuf, sizeof outbuf) == 8192 && !memcmp(outbuf, base8k, 8192));
-
-        /* 5. Empty (0 B) -> refused (-1), core save untouched */
-        CHECK(write_buf(D "/imp.sav", base8k, 0) == 0);
-        CHECK(nds_core_backup_load(D "/imp.sav") == -1);
-        CHECK(nds_core_backup_flush(D "/imp_out.sav") == 0);
-        CHECK(read_buf(D "/imp_out.sav", outbuf, sizeof outbuf) == 8192 && !memcmp(outbuf, base8k, 8192));
+        /* 4. Cut short (4,096 B) and 5. empty (0 B) -> filled up with 0xFF to the chip's 8 KB */
+        for (size_t cut = 4096; ; cut = 0) {
+            CHECK(write_buf(D "/imp.sav", base8k, 8192) == 0);
+            CHECK(nds_core_backup_load(D "/imp.sav") == 0);
+            CHECK(write_buf(D "/imp.sav", base8k, cut) == 0);
+            CHECK(nds_core_backup_load(D "/imp.sav") == 0);
+            memset(work, 0xFF, 8192);
+            memcpy(work, base8k, cut);
+            CHECK(nds_core_backup_flush(D "/imp_out.sav") == 0);
+            CHECK(read_buf(D "/imp_out.sav", outbuf, sizeof outbuf) == 8192 && !memcmp(outbuf, work, 8192));
+            if (!cut) break;
+        }
 
         /* 5b. Missing / unreadable path -> temporary I/O error (-2), distinct from invalid format (-1) */
         CHECK(nds_core_backup_load(D "/no_such_save.sav") == -2);
@@ -286,13 +285,20 @@ void suite_run(void)
         CHECK(read_buf(D "/imp_out.sav", outbuf, sizeof outbuf) == 64 * 1024 && !memcmp(outbuf, work, 64 * 1024));
         nds_core_close();
 
-        /* 8. Database type unknown (-1): valid sizes & .dsv accepted; cut-short (4 KB) & empty (0 B) refused */
+        /* 8. Database type unknown (-1): valid sizes & .dsv accepted; empty (0 B): no save yet, the chip open; cut short in
+         * whole blocks (4 KB): filled up to the next chip (tests/suites/save_files plays all of these) */
         noods_set_save_db(save_unknown);
         CHECK(nds_core_open(&o2) == 0);
-        CHECK(write_buf(D "/imp.sav", base8k, 4096) == 0);
-        CHECK(nds_core_backup_load(D "/imp.sav") != 0);   /* cut short refused when DB unknown */
         CHECK(write_buf(D "/imp.sav", base8k, 0) == 0);
-        CHECK(nds_core_backup_load(D "/imp.sav") != 0);   /* empty refused when DB unknown */
+        CHECK(nds_core_backup_load(D "/imp.sav") == 0 && !nds_core_backup_dirty());
+        CHECK(write_buf(D "/imp.sav", base8k, 4096) == 0);
+        CHECK(nds_core_backup_load(D "/imp.sav") == 0);
+        memset(work, 0xFF, 8192);
+        memcpy(work, base8k, 4096);
+        CHECK(nds_core_backup_flush(D "/imp_out.sav") == 0);
+        CHECK(read_buf(D "/imp_out.sav", outbuf, sizeof outbuf) == 8192 && !memcmp(outbuf, work, 8192));
+        CHECK(write_buf(D "/imp.sav", base8k, 4100) == 0);
+        CHECK(nds_core_backup_load(D "/imp.sav") == -1);   /* no chip's size and no whole blocks */
         CHECK(write_buf(D "/imp.sav", base8k, 8192) == 0);
         CHECK(nds_core_backup_load(D "/imp.sav") == 0);
         CHECK(nds_core_backup_flush(D "/imp_out.sav") == 0);

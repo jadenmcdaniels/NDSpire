@@ -442,7 +442,11 @@ static void open_drive_save(const char *game_path)
     if (have_held) {
         uint32_t hsize, hcrc;
         held_crc(&hsize, &hcrc);
-        int drive_newer = f == 1 && !(size == hsize && crc == hcrc) &&
+        /* (HELD is the whole chip. A shorter file on the drive, or an empty one, was cut short there: loading fills it up
+         * with 0xFF, and it must not win over a whole save) */
+        int cut_off = f == 1 && size < hsize;
+        if (cut_off) platform_log("battery: the drive's save is cut short (%u of %u bytes): the kept one plays", (unsigned) size, (unsigned) hsize);
+        int drive_newer = f == 1 && !cut_off && !(size == hsize && crc == hcrc) &&
                           !(mark.known && mark.there && size == mark.size && crc == mark.crc);
         if (drive_newer) {
             /* review-usbdrive2 6/7/N16: the drive's save changed since this calculator last knew it (MARK), or MARK

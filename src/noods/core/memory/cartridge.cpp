@@ -38,9 +38,18 @@ struct CartSaveAux {
     uint8_t readAddrVotes[4];    // counts of consistent 0x03 reads hinting 1-, 2-, or 3-byte addresses
     bool readProved1Byte;        // observed a 0x03 read with n == 2 (impossible for 2- or 3-byte addr)
     bool readRuledOut3Byte;      // observed a 0x03 read with n == 3 (impossible for 3-byte addr)
+    bool readZeros;              // every byte after 0x03 in the current read was 0
+    bool undecided;              // a loaded file that fits more than one chip (cartLoadUnlisted)
+    int contentEnd;              // of that file: all behind it is 0x00 or 0xFF
     uint8_t detectBuf[kDetectBufCap];
 };
 CartSaveAux g_saveAux[8];
+int g_undecided;                 // how many of them are undecided: 0 for every game in gamedb.bin
+
+void setUndecided(CartSaveAux *s, bool on) {
+    if (s->undecided != on) g_undecided += on ? 1 : -1;
+    s->undecided = on;
+}
 
 void resetDetectState(CartSaveAux *s) {
     if (!s) return;
@@ -49,6 +58,8 @@ void resetDetectState(CartSaveAux *s) {
     memset(s->readAddrVotes, 0, sizeof(s->readAddrVotes));
     s->readProved1Byte = false;
     s->readRuledOut3Byte = false;
+    s->readZeros = true;
+    setUndecided(s, false);
 }
 
 CartSaveAux *findSaveAux(const Cartridge *c, bool create) {
@@ -80,13 +91,19 @@ bool canAutoGrow(const Cartridge *c) {
     return aux && aux->dbSize < 0;
 }
 
+// n: the bytes after 0x03 in a finished read, the address and the data. Nintendo's library starts with a read of one
+// byte at address 0 (seen in 6 of 8 games traced: 3 bytes with an EEPROM of 8 KB, 4 with FLASH), which gives the
+// address width away before the game reads anything it uses.
 void noteReadLength(CartSaveAux *aux, uint16_t n) {
     if (!aux || n < 2) return;
     if (n == 2) {
         aux->readProved1Byte = true;
     } else if (n == 3) {
         aux->readRuledOut3Byte = true;
-    } else if (n >= 5) {
+        if (aux->readZeros && aux->readAddrVotes[2] < 255) aux->readAddrVotes[2]++;
+    } else if (n == 4) {
+        if (aux->readZeros && aux->readAddrVotes[3] < 255) aux->readAddrVotes[3]++;
+    } else {
         uint16_t rem = n & 3u;
         if (rem == 1 && n <= 257) {
             if (aux->readAddrVotes[1] < 255) aux->readAddrVotes[1]++;
@@ -109,6 +126,59 @@ int inferredReadAddrBytes(const CartSaveAux *aux) {
     if (v3 > 0 && v1 == 0 && v2 == 0) return 3;
     return 0;
 }
+
+// What an unlisted game's chip answers for bytes no file and no write gave it: erased. (A listed game's: 0, as NooDS.)
+uint8_t pastEnd(const Cartridge *c) { return canAutoGrow(c) ? 0xFF : 0; }
+
+// The chip of an undecided file, once the address width is known. What is cut off is 0x00 or 0xFF only.
+void decideChip(Cartridge *c, CartSaveAux *aux, int addrBytes) {
+    int size = c->getSaveSize(), chip = size;
+    if (addrBytes == 1 && aux->contentEnd <= 0x200) chip = 0x200;
+    else if (addrBytes != 3 && aux->contentEnd <= 0x10000 && size > 0x10000) chip = 0x10000;   // (8 to 64 KB: one protocol)
+    setUndecided(aux, false);
+    if (chip != size) {
+        LOG_INFO("The save file of %d bytes is for a chip of %d\n", size, chip);
+        c->resizeSave(chip, false);
+    }
+}
+}
+
+/* The save file of a game that is not in gamedb.bin (noods_core.cpp nds_core_backup_load_fp), 1 to 8 MB long. Cut short:
+ * filled up with 0xFF to the next chip's size. Padded, as flash cards write a small chip's save to 512 KB: only the
+ * game's own accesses tell which chip it is for (undecided: writeAuxSpiData), or the address width in a DeSmuME file
+ * (addrBytes 1 to 3; 0: not known). False: no memory. */
+bool cartLoadUnlisted(Cartridge &c, const uint8_t *data, int size, int addrBytes) {
+    static const int chips[] = { 0x200, 0x2000, 0x8000, 0x10000, 0x20000, 0x40000, 0x80000, 0x100000, 0x800000 };
+    int chip = 0;
+    for (int s : chips) if (s >= size) { chip = s; break; }
+    if (size <= 0 || !chip) return false;
+    if (chip == size) {
+        if (!c.loadSaveData(data, size)) return false;
+    } else {
+        uint8_t *full = new (std::nothrow) uint8_t[chip];
+        if (!full) return false;
+        memcpy(full, data, size);
+        memset(full + size, 0xFF, chip - size);
+        bool ok = c.loadSaveData(full, chip);
+        delete[] full;
+        if (!ok) return false;
+    }
+    CartSaveAux *aux = findSaveAux(&c, false);
+    if (!aux) return true;
+    int end = size;
+    while (end > 0 && (data[end - 1] == 0x00 || data[end - 1] == 0xFF)) end--;
+    aux->contentEnd = end;
+    if ((chip > 0x10000 && end <= 0x10000) || (chip > 0x200 && end <= 0x200)) {
+        setUndecided(aux, true);
+        if (addrBytes >= 1 && addrBytes <= 3) decideChip(&c, aux, addrBytes);
+    }
+    return true;
+}
+
+/* Whether that is still open: nds_core_reset gives the same bytes to a new machine */
+bool cartSaveUndecided(const Cartridge &c) {
+    CartSaveAux *aux = findSaveAux(&c, false);
+    return aux && aux->undecided;
 }
 
 Cartridge::~Cartridge() {
@@ -641,14 +711,46 @@ void CartridgeNds::writeAuxSpiData(bool cpu, uint8_t value) {
         auxCommand[cpu] = value;
         auxAddress[cpu] = 0;
         auxSpiData[cpu] = 0;
-        if (saveSize == -1) {
+        if (saveSize == -1 || g_undecided) {
             if (CartSaveAux *aux = findSaveAux(this, false)) {
                 aux->detectLen = 0;
                 aux->readCount = 0;
+                aux->readZeros = true;
             }
         }
     }
     else {
+        if (g_undecided) {
+            // An unlisted game's padded file. Reads are answered with a 2-byte address (the chips of every game traced
+            // that has no read of one byte at the start, and of half of all games) until the length of one tells.
+            CartSaveAux *aux = findSaveAux(this, false);
+            if (aux && aux->undecided) {
+                int width = inferredReadAddrBytes(aux);
+                switch (auxCommand[cpu]) {
+                case 0x03:
+                    if (aux->readCount < 0xFFFFu) aux->readCount++;
+                    if (value) aux->readZeros = false;
+                    if (aux->readCount <= 2) {
+                        auxAddress[cpu] |= value << ((2 - aux->readCount) * 8);
+                        auxSpiData[cpu] = 0;
+                    } else {
+                        auxSpiData[cpu] = (auxAddress[cpu] < (uint32_t)saveSize) ? save[auxAddress[cpu]] : 0xFF;
+                        auxAddress[cpu]++;
+                    }
+                    if (auxSpiCnt[cpu] & BIT(6)) {
+                        auxWriteCount[cpu]++;
+                    } else {
+                        noteReadLength(aux, aux->readCount);
+                        if ((width = inferredReadAddrBytes(aux))) decideChip(this, aux, width);
+                        auxWriteCount[cpu] = 0;
+                    }
+                    return;
+                case 0x02: decideChip(this, aux, width ? width : 2); break;   // (FLASH writes with 0x0A)
+                case 0x0A: decideChip(this, aux, width == 1 ? 1 : 3); break;
+                case 0x0B: decideChip(this, aux, 1); break;
+                }
+            }
+        }
         if (saveSize == -1 && Settings::saveDb) {
             // Dynamic save type detection for games absent from gamedb.bin:
             // - Observe 0x03 read lengths to infer 1-, 2-, or 3-byte address width before the first write.
@@ -661,6 +763,7 @@ void CartridgeNds::writeAuxSpiData(bool cpu, uint8_t value) {
             case 0x03: // Read before any write: blank erased chip; record length to infer address width
                 auxSpiData[cpu] = 0xFF;
                 if (aux && aux->readCount < 0xFFFFu) aux->readCount++;
+                if (aux && value) aux->readZeros = false;
                 if (auxSpiCnt[cpu] & BIT(6)) {
                     auxWriteCount[cpu]++;
                 } else {
@@ -701,7 +804,10 @@ void CartridgeNds::writeAuxSpiData(bool cpu, uint8_t value) {
                 size_t n = aux ? aux->detectLen : 0;
                 const uint8_t *dbuf = aux ? aux->detectBuf : nullptr;
                 // Commit FLASH early once past any possible 1-byte-addr length so long writes never overflow detectBuf.
-                size_t flashEarly = (readHint == 1) ? 18 : 4;
+                // (An address of 512 KB or more, first byte 8 up, is no FLASH's that is detected here: the upper half of
+                // 0.5 KB, written before anything was read.)
+                bool upperHalf = readHint == 1 || (readHint == 0 && n > 0 && dbuf[0] >= kMaxAutoFlash >> 16);
+                size_t flashEarly = upperHalf ? 18 : 4;
                 if (hold && n < flashEarly) {
                     auxWriteCount[cpu]++;
                     return;
@@ -714,7 +820,7 @@ void CartridgeNds::writeAuxSpiData(bool cpu, uint8_t value) {
                 int detected = 0x40000;
                 int addrBytes = 3;
                 uint32_t addr = 0;
-                if (!hold && (n == 2 || n == 3 || (readHint == 1 && n <= 17))) {
+                if (!hold && (n == 2 || n == 3 || (upperHalf && n <= 17))) {
                     detected = 0x200;
                     addrBytes = 1;
                     addr = 0x100u + dbuf[0];
@@ -933,7 +1039,7 @@ void CartridgeNds::writeAuxSpiData(bool cpu, uint8_t value) {
                 }
                 else {
                     // On writes 4+, read data from the save and send it back
-                    auxSpiData[cpu] = (auxAddress[cpu] < saveSize) ? save[auxAddress[cpu]] : 0;
+                    auxSpiData[cpu] = (auxAddress[cpu] < saveSize) ? save[auxAddress[cpu]] : pastEnd(this);
                     auxAddress[cpu]++;
                 }
                 break;
@@ -980,7 +1086,7 @@ void CartridgeNds::writeAuxSpiData(bool cpu, uint8_t value) {
                 }
                 else {
                     // On writes 5+, read data from the save and send it back
-                    auxSpiData[cpu] = (auxAddress[cpu] < saveSize) ? save[auxAddress[cpu]] : 0;
+                    auxSpiData[cpu] = (auxAddress[cpu] < saveSize) ? save[auxAddress[cpu]] : pastEnd(this);
                     auxAddress[cpu]++;
                 }
                 break;

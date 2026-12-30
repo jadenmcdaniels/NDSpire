@@ -914,7 +914,7 @@ void suite_run(void)
         for (int i = 0; i < 400 && !held_there(); i++) saves_tick();
         CHECK(held_there() && !saves_unsaved());
 
-        /* Review #114 fix #7: with an older HELD already present and drive out, a failed HELD write must NOT
+        /* with an older HELD already present and drive out, a failed HELD write must NOT
          * show "save kept on the calculator" (put_held must not run after flush_core failed). */
         fill(c3, 43); memcpy(save_mem, c3, SAVE_N); dirty = 1;
         said[0] = 0;
@@ -927,7 +927,7 @@ void suite_run(void)
         plug();
         CHECK(saves_flush() == 0 && !held_there() && drive_save_is(c3) == 1);
 
-        /* Review #114 fix #1 (USB): a successful USB state load clears bj.retry after a failed HELD write. */
+        /* a successful USB state load clears bj.retry after a failed HELD write. */
         state_frame = 77;
         CHECK(saves_state_save(GAME, 1, NULL) == 0);
         fill(a, 44); memcpy(save_mem, a, SAVE_N); dirty = 1;
@@ -941,7 +941,7 @@ void suite_run(void)
         CHECK(saves_flush() == 0 && !held_there() && drive_save_is(c3) == 1);
         saves_close();
 
-        /* Review #114 fix #4 (USB): an empty (0 B) or truncated USB save must not beat a good kept calculator copy. */
+        /* an empty (0 B) or cut-off save on the drive must not beat a whole one kept on the calculator. */
         for (int bad_len = 0; bad_len <= 4096; bad_len += 4096) {
             plug();
             saves_open(GAME);

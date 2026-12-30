@@ -1468,7 +1468,7 @@ static void test_saves(void)
         remove(sav0); remove(oth1); remove(oth2); remove(oth3);
     }
 
-    /* Review #114 fix #1: loading a state after a failed battery write clears bj.retry so the state's older
+    /* loading a state after a failed battery write clears bj.retry so the state's older
      * backup RAM is never flushed over the newer save file on disk. */
     {
         struct rlimit orig_fsize, small_fsize;
@@ -1522,7 +1522,7 @@ static void test_saves(void)
         remove(sav); remove(st1);
     }
 
-    /* Review #114 fix #6: temporary load failures (-2 I/O, -3 OOM) do NOT divert progress into "(other N)" */
+    /* temporary load failures (-2 I/O, -3 OOM) do NOT divert progress into "(other N)" */
     {
         const char *gtmp = "somewhere/TempFail.nds.tns";
         char sav[512], oth1[600];

@@ -466,6 +466,10 @@ extern "C" int nds_core_turned(int screen)
 }
 /* dec05 twod (headless): the lines decided again as the 3D line (Gpu2D::flushDue, DEVNOTES "A 3D line again") */
 extern "C" uint32_t nds_core_d3_again(void) { return g_core ? g_core->gpuTurn.d3Again : 0; }
+/* core/memory/cartridge.cpp: the save file of a game that is not in gamedb.bin */
+bool cartLoadUnlisted(Cartridge &c, const uint8_t *data, int size, int addrBytes);
+bool cartSaveUndecided(const Cartridge &c);
+
 extern "C" int nds_core_reset(void)
 {
     /* Power-on again with the same ROM and options; the battery save (bytes and dirty flag) is carried over. The
@@ -474,7 +478,7 @@ extern "C" int nds_core_reset(void)
     g_damaged = 0;   /* (power-on again: whatever a failed load left is gone) */
     g_turn[0] = g_turn[1] = nullptr;   /* dec05 twod */
     int size = g_core->cartridgeNds.getSaveSize();
-    bool dirty = g_core->cartridgeNds.isSaveDirty();
+    bool dirty = g_core->cartridgeNds.isSaveDirty(), undecided = cartSaveUndecided(g_core->cartridgeNds);
     uint8_t *save = nullptr;
     if (size > 0) {
         save = new (std::nothrow) uint8_t[size];
@@ -499,7 +503,7 @@ extern "C" int nds_core_reset(void)
     else if ((g_opt_flags & NDS_OPT_AUDIO) && !g_core->spu.tapEnable()) { ret = -3; del_core(g_core); g_core = nullptr; }
     if (g_core) {
         if (save) {
-            if (!g_core->cartridgeNds.loadSaveData(save, size)) {
+            if (!(undecided ? cartLoadUnlisted(g_core->cartridgeNds, save, size, 0) : g_core->cartridgeNds.loadSaveData(save, size))) {
                 ret = -3;
                 del_core(g_core);
                 g_core = nullptr;
@@ -769,72 +773,54 @@ extern "C" int nds_core_backup_flush_fp(FILE *f)
     return 0;
 }
 
-/* Issue #92 (B2): unified backup loader for calculator and USB drive saves.
- * Return codes:
- *   0: loaded;
- *  -1: invalid / unreadable save format or size (empty/cut-off/garbage);
- *  -2: temporary I/O failure (seek/read error);
- *  -3: out of memory (temporary).
- * Rules:
- * - Strips DeSmuME's 122-byte .dsv footer ("|-DESMUME SAVE-|" in the last 16 bytes).
- * - When the game database knows the chip size (dbSize > 0):
- *     * exact size: load as-is;
- *     * shorter (including empty 0 B or cut-off files): refuse (-1) so empty/damaged files never overwrite
- *       a good copy or silently reset progress;
- *     * longer: if all trailing bytes past dbSize are 0x00 or 0xFF padding, trim to dbSize;
- *       else if the full payload is another valid DS chip size, silently accept it; else refuse (-1).
- * - When dbSize == 0 (no save chip): accept only empty payload, refuse non-empty files.
- * - When dbSize < 0 (game not in DB): accept any positive valid DS chip size, refuse others. */
+/* Issue #92 (B2): a battery save from the calculator or the USB drive, made by this program or by another. 0: loaded; -1:
+ * not a save this game can use; -2: not read (an I/O error); -3: no memory. After -2 and -3 the file may be a good one:
+ * the caller must not treat it as a bad save.
+ *   - DeSmuME's footer (.dsv: 122 bytes, "|-DESMUME SAVE-|" at the end) is taken off.
+ *   - The game's chip is known (gamedb.bin): a longer file is cut to it when all behind is 0x00 or 0xFF (flash cards pad to
+ *     512 KB), a shorter or empty one is filled up with 0xFF. Real data behind the chip's end and the size of another chip:
+ *     the file is right and the database wrong (some hacks have a larger chip), so the game gets that chip.
+ *   - The game is not in gamedb.bin: cartLoadUnlisted finds the chip. An empty file is no save: the chip is found when the
+ *     game first writes. A size that is neither a chip's nor whole 512-byte blocks (a copy that stopped) is no save.
+ *   - The game has no save chip: only an empty file is right. */
 extern "C" int nds_core_backup_load_fp(FILE *f)
 {
-    static const long kMaxSave = 0x800000L;
-    static const long kDsvFooter = 122L;
-    static const char kDsvMagic[16] = {
-        '|', '-', 'D', 'E', 'S', 'M', 'U', 'M', 'E', ' ', 'S', 'A', 'V', 'E', '-', '|'
-    };
+    static const long kMaxSave = 0x800000L, kFooter = 122L;
+    static const char kMagic[] = "|-DESMUME SAVE-|";
     if (!g_core || !f) return -1;
     if (fseek(f, 0, SEEK_END)) return -2;
-    long fileSize = ftell(f);
-    if (fileSize < 0) return -2;
-    if (fileSize > kMaxSave + kDsvFooter) return -1;
+    long size = ftell(f);
+    if (size < 0) return -2;
+    if (size > kMaxSave + kFooter) return -1;
     if (fseek(f, 0, SEEK_SET)) return -2;
 
-    uint8_t *buf = nullptr;
-    if (fileSize > 0) {
-        buf = new (std::nothrow) uint8_t[(size_t) fileSize];
-        if (!buf) return -3;
-        if (fread(buf, 1, (size_t) fileSize, f) != (size_t) fileSize) {
-            delete[] buf;
-            return -2;
-        }
+    CartridgeNds &cart = g_core->cartridgeNds;
+    const long chip = cart.getSaveDbSize();
+    const long room = std::max(std::max(size, chip), 1L);
+    uint8_t *buf = new (std::nothrow) uint8_t[(size_t) room];
+    if (!buf) return -3;
+    if (fread(buf, 1, (size_t) size, f) != (size_t) size) { delete[] buf; return -2; }
+
+    int addr_bytes = 0;
+    if (size >= kFooter && !memcmp(buf + size - 16, kMagic, 16)) {
+        size -= kFooter;
+        /* (its numbers, 32 bits each, begin 40 bytes before the end: bytes written, padded to, type, address bytes, ...) */
+        addr_bytes = buf[size + kFooter - 40 + 12];
     }
 
-    long payloadSize = fileSize;
-    if (fileSize >= kDsvFooter && memcmp(buf + fileSize - 16, kDsvMagic, 16) == 0)
-        payloadSize = fileSize - kDsvFooter;
-
     int ret = -1;
-    int dbSize = g_core->cartridgeNds.getSaveDbSize();
-    if (dbSize == 0) {
-        if (payloadSize == 0) ret = 0;
-    } else if (dbSize > 0) {
-        if (payloadSize == dbSize) {
-            ret = g_core->cartridgeNds.loadSaveData(buf, dbSize) ? 0 : -3;
-        } else if (payloadSize > dbSize) {
-            bool isPadding = true;
-            for (long i = dbSize; i < payloadSize; i++) {
-                if (buf[i] != 0x00 && buf[i] != 0xFF) { isPadding = false; break; }
-            }
-            if (isPadding) {
-                ret = g_core->cartridgeNds.loadSaveData(buf, dbSize) ? 0 : -3;
-            } else if (payloadSize <= kMaxSave && g_core->cartridgeNds.isValidSaveSize((int) payloadSize)) {
-                ret = g_core->cartridgeNds.loadSaveData(buf, (int) payloadSize) ? 0 : -3;
-            }
-        }
-    } else {
-        if (payloadSize > 0 && payloadSize <= kMaxSave && g_core->cartridgeNds.isValidSaveSize((int) payloadSize)) {
-            ret = g_core->cartridgeNds.loadSaveData(buf, (int) payloadSize) ? 0 : -3;
-        }
+    if (chip == 0) {
+        if (size == 0) ret = 0;
+    } else if (chip > 0) {
+        long end = size;
+        while (end > chip && (buf[end - 1] == 0x00 || buf[end - 1] == 0xFF)) end--;
+        if (size < chip) memset(buf + size, 0xFF, (size_t) (chip - size));
+        if (end <= chip) ret = cart.loadSaveData(buf, (int) chip) ? 0 : -3;
+        else if (cart.isValidSaveSize((int) size)) ret = cart.loadSaveData(buf, (int) size) ? 0 : -3;
+    } else if (size == 0) {
+        ret = 0;
+    } else if (size <= kMaxSave && size % 512 == 0) {
+        ret = cartLoadUnlisted(cart, buf, (int) size, addr_bytes) ? 0 : -3;
     }
 
     delete[] buf;

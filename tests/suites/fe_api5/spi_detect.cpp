@@ -175,6 +175,35 @@ extern "C" int fe_api5_test_spi_autodetect(void)
         if (c.getSaveSize() != 0x20000 || c.getSave()[0x12000] != 0xAA || c.getSave()[0x12003] != 0xDD) errs++;
     }
 
+    {
+        /* 8d: the read of one byte at address 0 that Nintendo's library begins with: 3 bytes -> 2-byte address (17 bytes
+         * written are 2 + 15), 4 bytes -> 3-byte address (a short 0x02 write is the 128 KB EEPROM's) */
+        std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+        CartridgeNds &c = core->cartridgeNds;
+        uint8_t zero[4] = {}, w15[2 + 15] = { 0x00, 0x40, 0xC0 };
+        spi_tx(c, 0x03, zero, 3, nullptr);
+        spi_tx(c, 0x02, w15, sizeof w15, nullptr);
+        if (c.getSaveSize() != 0x2000 || c.getSave()[0x40] != 0xC0) errs++;
+        /* behind the 8 KB found so far: erased, not 0 */
+        uint8_t far[4] = { 0x30, 0x00, 0, 0 }, got[4] = {};
+        spi_tx(c, 0x03, far, 4, got);
+        if (got[2] != 0xFF || got[3] != 0xFF) errs++;
+        std::unique_ptr<Core> core2(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+        CartridgeNds &c2 = core2->cartridgeNds;
+        uint8_t w4[3 + 4] = { 0x01, 0x20, 0x00, 0xAA, 0xBB, 0xCC, 0xDD };
+        spi_tx(c2, 0x03, zero, 4, nullptr);
+        spi_tx(c2, 0x02, w4, sizeof w4, nullptr);
+        if (c2.getSaveSize() != 0x20000 || c2.getSave()[0x12003] != 0xDD) errs++;
+    }
+    {
+        /* 8e: the upper half of 0.5 KB written before anything is read: 0x0A with a first byte no 512 KB FLASH has */
+        std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+        CartridgeNds &c = core->cartridgeNds;
+        uint8_t w16[1 + 16] = { 0x10, 0x31, 0x32 };
+        spi_tx(c, 0x0A, w16, sizeof w16, nullptr);
+        if (c.getSaveSize() != 0x200 || c.getSave()[0x110] != 0x31 || c.getSave()[0x111] != 0x32) errs++;
+    }
+
     /* 9. Unknown-game saves keep growing after loadSaveData() and loadState(); known DB games stay fixed */
     {
         std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));

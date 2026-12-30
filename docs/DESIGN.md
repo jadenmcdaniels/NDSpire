@@ -490,11 +490,12 @@ For comparison, NooDS's Core is 49.5 MB and DraStic's `nds_t` is 59.2 MiB (core/
 - The save type comes from game_database.xml (SeedlessDS assets; GPL-3.0, generated from melonDS's database), converted to a binary table of 8-byte entries: game code (4 B), type and log2 size (1 B), flash chip ID for RDID (3 B). 6,775 entries, 54,200 B. Verified: AMCE FLASH 0x40000 id 204013 (game_database.xml:4523-4526), A2DE EEPROM 0x2000 (:4637-4640), CPUE FLASH 0x80000 (:10475-10478).
 - 50 of the 6,775 cartridges have no `<save>` element: they get type "none". 130 entries are NAND saves: unsupported in 1.0 (the game runs, the list shows "no save", and nothing is written).
 - EEPROM address width follows the size, with DeSmuME's per-code exceptions (mc.cpp:623-630).
-- NooDS's own detection guessed 512 KB FLASH for MKDS and 64 KB EEPROM for NSMB, which would corrupt both saves. Games not in the DB get 512 KB FLASH (cart.c:479-484), with an override in the menu.
+- NooDS's own detection guessed 512 KB FLASH for MKDS and 64 KB EEPROM for NSMB, which would corrupt both saves. Games not in the DB: the core finds the chip from the game's own accesses (`cartridge.cpp`, issue #92). The length of its reads gives the address bytes (Nintendo's library begins with a read of one byte at address 0: 3 bytes sent with an 8 to 64 KB EEPROM, 4 with FLASH), the first write the kind, and later writes let it grow (8, 32, 64 KB; 256, 512 KB). Checked with eight games run as if they were not in the DB: every one that saved got its chip.
 - The M1 hash runs keep the DB hook off, because the bench states were made with NooDS's guesses (runs/nsmb/boot.state.txt: 65,536 B). M2 regenerates the bench states with DB types under new goldens.
 - The save is a RAM image with 512 B dirty bits, written 60 frames after the last write (spi/memory.c:89-96) and on menu, exit and the power-off hotkey.
 - Writes go to a whole temp file followed by a rename (512 KB in about 0.3 s), because appended files have come back garbled (PocketSNES notes 363-366, EXP-0057). In-place sector writes are used only after the probe validates them.
-- Formats: raw `.sav`, plus DeSmuME `.dsv` import (spi/memory.c:258-289).
+- Formats: raw `.sav`, plus DeSmuME `.dsv` import (spi/memory.c:258-289; the 122-byte footer is taken off). A file longer than the chip is cut when the rest is 0x00 or 0xFF (flash cards pad to 512 KB), a shorter or empty one is filled up with 0xFF; real data behind the chip's end and the size of another chip: the file's chip is used. All of it without asking. A file that is no save is never written to: the game's saves go to `<game> (other N).sav.tns`, and the newest of those that loads is used next time (issue #92).
+- A save that can not be written (the calculator is full) is tried again with growing pauses (1 to 32 s), said once, and asked about before the game is left (issue #91).
 
 **Game DB:**
 - DraStic's 16-code timing table (gamedb.c:13-82), e.g. CLJ: extra_cycles 2, DMA cost 4/2 (gamedb.c:58-63); YPT: extra_cycles 2 (:43); B2F: force_line_finish (:70); VAA: VCOUNT 192 (:80).
@@ -1045,7 +1046,7 @@ Nothing here deploys to a calculator, copies the game dumps, or modifies a refer
 - **Unit tests added:**
   - `rom_cache`: 10^5 random 512 B reads at 2, 4 and 16 MB cache sizes vs the flat file, including page-crossing reads;
   - `ndz`: byte-exact round trip on the 8 homebrew ROMs (and, in `make test-games`, the three bench games);
-  - `gamedb`: 6,775 entries load; AMCE → FLASH 0x40000 id 204013, A2DE → EEPROM 0x2000, CPUE → FLASH 0x80000; 50 → none; 130 → NAND; unknown → FLASH 512 KB;
+  - `gamedb`: 6,775 entries load; AMCE → FLASH 0x40000 id 204013, A2DE → EEPROM 0x2000, CPUE → FLASH 0x80000; 50 → none; 130 → NAND; unknown → not found;
   - `banner`: icon RGB565 CRC vs NooDS nds_icon.cpp decode.
 - **Verify:** `make test SUITE=rom_cache`, plus `tools/ndz.py` on the bench game dumps writing to `build/ndz/` only.
 - **Expected result:** .ndz sizes 18.76 / 14.03 / 51.82 MiB (used 24.38 / 19.65 / 99.76 MiB); gamedb.bin = 54,200 B; 0 mismatches.
