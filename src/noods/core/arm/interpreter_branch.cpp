@@ -96,7 +96,7 @@ int Interpreter::blxRegT(uint16_t opcode) { // BLX Rs
 
 int Interpreter::beqT(uint16_t opcode) { // BEQ label
     // Branch to offset if equal (THUMB)
-    int32_t op0 = (int8_t)opcode << 1;
+    int32_t op0 = (int8_t)opcode * 2;
     if (~cpsr & BIT(30)) return 1;
     *registers[15] += op0;
     flushPipeline();
@@ -105,7 +105,7 @@ int Interpreter::beqT(uint16_t opcode) { // BEQ label
 
 int Interpreter::bneT(uint16_t opcode) { // BNE label
     // Branch to offset if not equal (THUMB)
-    int32_t op0 = (int8_t)opcode << 1;
+    int32_t op0 = (int8_t)opcode * 2;
     if (cpsr & BIT(30)) return 1;
     *registers[15] += op0;
     flushPipeline();
@@ -114,7 +114,7 @@ int Interpreter::bneT(uint16_t opcode) { // BNE label
 
 int Interpreter::bcsT(uint16_t opcode) { // BCS label
     // Branch to offset if carry set (THUMB)
-    int32_t op0 = (int8_t)opcode << 1;
+    int32_t op0 = (int8_t)opcode * 2;
     if (~cpsr & BIT(29)) return 1;
     *registers[15] += op0;
     flushPipeline();
@@ -123,7 +123,7 @@ int Interpreter::bcsT(uint16_t opcode) { // BCS label
 
 int Interpreter::bccT(uint16_t opcode) { // BCC label
     // Branch to offset if carry clear (THUMB)
-    int32_t op0 = (int8_t)opcode << 1;
+    int32_t op0 = (int8_t)opcode * 2;
     if (cpsr & BIT(29)) return 1;
     *registers[15] += op0;
     flushPipeline();
@@ -132,7 +132,7 @@ int Interpreter::bccT(uint16_t opcode) { // BCC label
 
 int Interpreter::bmiT(uint16_t opcode) { // BMI label
     // Branch to offset if negative (THUMB)
-    int32_t op0 = (int8_t)opcode << 1;
+    int32_t op0 = (int8_t)opcode * 2;
     if (~cpsr & BIT(31)) return 1;
     *registers[15] += op0;
     flushPipeline();
@@ -141,7 +141,7 @@ int Interpreter::bmiT(uint16_t opcode) { // BMI label
 
 int Interpreter::bplT(uint16_t opcode) { // BPL label
     // Branch to offset if positive (THUMB)
-    int32_t op0 = (int8_t)opcode << 1;
+    int32_t op0 = (int8_t)opcode * 2;
     if (cpsr & BIT(31)) return 1;
     *registers[15] += op0;
     flushPipeline();
@@ -150,7 +150,7 @@ int Interpreter::bplT(uint16_t opcode) { // BPL label
 
 int Interpreter::bvsT(uint16_t opcode) { // BVS label
     // Branch to offset if overflow set (THUMB)
-    int32_t op0 = (int8_t)opcode << 1;
+    int32_t op0 = (int8_t)opcode * 2;
     if (~cpsr & BIT(28)) return 1;
     *registers[15] += op0;
     flushPipeline();
@@ -159,7 +159,7 @@ int Interpreter::bvsT(uint16_t opcode) { // BVS label
 
 int Interpreter::bvcT(uint16_t opcode) { // BVC label
     // Branch to offset if overflow clear (THUMB)
-    int32_t op0 = (int8_t)opcode << 1;
+    int32_t op0 = (int8_t)opcode * 2;
     if (cpsr & BIT(28)) return 1;
     *registers[15] += op0;
     flushPipeline();
@@ -168,7 +168,7 @@ int Interpreter::bvcT(uint16_t opcode) { // BVC label
 
 int Interpreter::bhiT(uint16_t opcode) { // BHI label
     // Branch to offset if higher (THUMB)
-    int32_t op0 = (int8_t)opcode << 1;
+    int32_t op0 = (int8_t)opcode * 2;
     if ((cpsr & 0x60000000) != 0x20000000) return 1;
     *registers[15] += op0;
     flushPipeline();
@@ -177,7 +177,7 @@ int Interpreter::bhiT(uint16_t opcode) { // BHI label
 
 int Interpreter::blsT(uint16_t opcode) { // BLS label
     // Branch to offset if lower or same (THUMB)
-    int32_t op0 = (int8_t)opcode << 1;
+    int32_t op0 = (int8_t)opcode * 2;
     if ((cpsr & 0x60000000) == 0x20000000) return 1;
     *registers[15] += op0;
     flushPipeline();
@@ -186,7 +186,7 @@ int Interpreter::blsT(uint16_t opcode) { // BLS label
 
 int Interpreter::bgeT(uint16_t opcode) { // BGE label
     // Branch to offset if signed greater or equal (THUMB)
-    int32_t op0 = (int8_t)opcode << 1;
+    int32_t op0 = (int8_t)opcode * 2;
     if ((cpsr ^ (cpsr << 3)) & BIT(31)) return 1;
     *registers[15] += op0;
     flushPipeline();
@@ -195,7 +195,7 @@ int Interpreter::bgeT(uint16_t opcode) { // BGE label
 
 int Interpreter::bltT(uint16_t opcode) { // BLT label
     // Branch to offset if signed less than (THUMB)
-    int32_t op0 = (int8_t)opcode << 1;
+    int32_t op0 = (int8_t)opcode * 2;
     if (~(cpsr ^ (cpsr << 3)) & BIT(31)) return 1;
     *registers[15] += op0;
     flushPipeline();
@@ -204,7 +204,7 @@ int Interpreter::bltT(uint16_t opcode) { // BLT label
 
 int Interpreter::bgtT(uint16_t opcode) { // BGT label
     // Branch to offset if signed greater than (THUMB)
-    int32_t op0 = (int8_t)opcode << 1;
+    int32_t op0 = (int8_t)opcode * 2;
     if (((cpsr ^ (cpsr << 3)) | (cpsr << 1)) & BIT(31)) return 1;
     *registers[15] += op0;
     flushPipeline();
@@ -213,7 +213,7 @@ int Interpreter::bgtT(uint16_t opcode) { // BGT label
 
 int Interpreter::bleT(uint16_t opcode) { // BLE label
     // Branch to offset if signed less or equal (THUMB)
-    int32_t op0 = (int8_t)opcode << 1;
+    int32_t op0 = (int8_t)opcode * 2;
     if (~((cpsr ^ (cpsr << 3)) | (cpsr << 1)) & BIT(31)) return 1;
     *registers[15] += op0;
     flushPipeline();
@@ -231,7 +231,7 @@ int Interpreter::bT(uint16_t opcode) { // B label
 int Interpreter::blSetupT(uint16_t opcode) { // BL/BLX label
     // Set the upper 11 bits of the target address for a long BL/BLX (THUMB)
     int32_t op0 = (int16_t)(opcode << 5) >> 4;
-    *registers[14] = *registers[15] + (op0 << 11);
+    *registers[14] = *registers[15] + (uint32_t)((uint32_t)op0 << 11);
     return 1;
 }
 

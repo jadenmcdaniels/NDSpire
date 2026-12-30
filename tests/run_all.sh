@@ -5,11 +5,28 @@ if [ -z "$CAPMEM_IN" ]; then d=$(cd "$(dirname "$0")" && pwd); while [ ! -x "$d/
 # arm-none-eabi-gcc, runs arm suites under qemu-arm -cpu arm926 (never the default CPU), prints one line
 # per suite "<name> N checks, F failed" and a total, exits 1 on any failure or build error.
 cd "$(dirname "$0")/.." || exit 2
-BUILD=${BUILD:-build}
 # qemu-arm: $QEMU, else the one on PATH, else the toolchain folder's own build
 QEMU=${QEMU:-$(command -v qemu-arm || echo "$HOME/nspire/build/tools/qemu/root/usr/bin/qemu-arm")}
-MAKE_ARGS=(BUILD="$BUILD")
+TARGETS_NORM=""
+if [ -n "$TARGETS" ]; then
+    TARGETS_NORM="${TARGETS//,/ }"
+    for t in $TARGETS_NORM; do
+        case "$t" in
+            host|arm) ;;
+            *) echo "Invalid TARGETS entry '$t' (expected host and/or arm)" >&2; exit 2 ;;
+        esac
+    done
+    if [ -z "${TARGETS_NORM// /}" ]; then
+        echo "Invalid empty TARGETS='$TARGETS'" >&2; exit 2
+    fi
+fi
+MAKE_ARGS=()
+# Only override BUILD on make's command line when explicitly requested; otherwise let Makefile pick
+# (e.g. V2D=check -> build/v2dcheck, VIEWCACHE=0 -> build/nocache).
+[ -n "$BUILD" ] && MAKE_ARGS+=(BUILD="$BUILD")
 [ -n "$SAN" ] && MAKE_ARGS+=(SAN="$SAN")
+[ -n "$TARGETS_NORM" ] && MAKE_ARGS+=(TARGETS="$TARGETS_NORM")
+BUILD=$(make -s "${MAKE_ARGS[@]}" print-build) || exit 1
 
 run_suite() {
     local s=$1 targets=$2 probes=$3 report=$4 split=$5
@@ -21,13 +38,13 @@ run_suite() {
     t0=$(date +%s%N)
     # Each target's exit status goes to REPORT.TARGET.rc. With SUITE_<name>_SPLIT the targets write different files
     # (the ARM run's carry an "arm-" prefix) and run at the same time; otherwise one after the other, as before.
-    if [ -n "$TARGETS" ]; then
+    if [ -n "$TARGETS_NORM" ]; then
         local filtered=""
         for t in $targets; do
-            case " $TARGETS " in *" $t "*) filtered+="$t ";; esac
+            case " $TARGETS_NORM " in *" $t "*) filtered+="$t ";; esac
         done
         targets=$filtered
-        probes=$(case " $TARGETS " in *" arm "*) printf '%s' "$probes";; esac)
+        probes=$(case " $TARGETS_NORM " in *" arm "*) printf '%s' "$probes";; esac)
     fi
     for t in $targets; do
         if [ "$t" = host ]; then cmd=("$BUILD"/tests/host/"$s"/"$s"); else cmd=(qemu_slot "$QEMU" -cpu arm926 "$BUILD"/tests/arm/"$s"/"$s".elf); fi
@@ -100,16 +117,20 @@ cpus=$(nproc) || exit 1
 t0=$(date +%s)
 
 # The toolchain: arm-none-eabi-gcc on PATH, else the script NSPIRE_TOOLS names (default ~/nspire/build/env.sh)
-if ! command -v arm-none-eabi-gcc >/dev/null; then
-    NSPIRE_TOOLS=${NSPIRE_TOOLS:-$HOME/nspire/build/env.sh}
-    [ -r "$NSPIRE_TOOLS" ] && . "$NSPIRE_TOOLS"
-    command -v arm-none-eabi-gcc >/dev/null || { echo "arm-none-eabi-gcc not on PATH (set NSPIRE_TOOLS to a script that puts it there)" >&2; exit 2; }
+if [ -z "$TARGETS_NORM" ] || [[ " $TARGETS_NORM " == *" arm "* ]]; then
+    if ! command -v arm-none-eabi-gcc >/dev/null; then
+        NSPIRE_TOOLS=${NSPIRE_TOOLS:-$HOME/nspire/build/env.sh}
+        [ -r "$NSPIRE_TOOLS" ] && . "$NSPIRE_TOOLS"
+        command -v arm-none-eabi-gcc >/dev/null || { echo "arm-none-eabi-gcc not on PATH (set NSPIRE_TOOLS to a script that puts it there)" >&2; exit 2; }
+    fi
 fi
+# Separate invocations in the same checkout (including BUILD=build/san vs BUILD=build) share scratch fixtures
+# under build/tests/, so always create build/tests and take the checkout-wide lock there.
+mkdir -p build/tests || exit 1
+exec 8>build/tests/runner.lock || exit 1
+flock 8 || exit 1
 reports=$BUILD/tests/reports/$MODE
 mkdir -p "$reports" || exit 1
-# Separate invocations in the same checkout share build products, saves and screenshots.
-exec 8>"$BUILD/tests/runner.lock" || exit 1
-flock 8 || exit 1
 slot_dir=$BUILD/tests/reports
 mkdir -p "$slot_dir" || exit 1
 plan=$(make -s "${MAKE_ARGS[@]}" MODE=$MODE SUITE="$SUITE" suite-run-plan) || exit 1
@@ -173,7 +194,22 @@ trap 'stop_workers 129' HUP
 # Report order is the plan's; dispatch order is longest first (the previous run's times in this checkout, else
 # tests/suite_ms.txt, else unknown suites first), so the longest suites do not start last behind short ones.
 plan_lines=()
-while IFS= read -r line; do plan_lines+=("$line"); done <<< "$plan"
+while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    if [ -n "$TARGETS_NORM" ]; then
+        IFS='|' read -r _s _targets _rest <<< "$line"
+        _keep=""
+        for _t in $_targets; do
+            case " $TARGETS_NORM " in *" $_t "*) _keep=1; break;; esac
+        done
+        [ -n "$_keep" ] || continue
+    fi
+    plan_lines+=("$line")
+done <<< "$plan"
+if (( ${#plan_lines[@]} == 0 )); then
+    echo "no suites selected for TARGETS='$TARGETS' (MODE=$MODE SUITE=$SUITE)" >&2
+    exit 1
+fi
 for i in "${!plan_lines[@]}"; do
     s=${plan_lines[i]%%|*}
     names+=("$s"); files+=("$reports/$i-$s")

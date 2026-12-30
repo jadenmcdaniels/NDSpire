@@ -112,7 +112,7 @@ R3DF_INLINE void kern_body(r3df_kspan *k, const uint32_t F) {
             const uint32_t kk = (uint32_t)q;
             qf = kk ? (int32_t)r3d_udiv_var(((uint32_t)cc * kk) << 8, (uint32_t)dden * ((uint32_t)den - kk) + (uint32_t)cc * kk) : 0;
         }
-        if ((F & R3DF_KF_PERSP) && (F & R3DF_KF_WBUF)) d = (int32_t)((((int32_t)D + (int32_t)dD * qf) >> dsh) << dlsh);
+        if ((F & R3DF_KF_PERSP) && (F & R3DF_KF_WBUF)) d = (int32_t)((uint32_t)((int32_t)(D + (uint32_t)dD * (uint32_t)qf) >> dsh) << dlsh);
         else d = (int32_t)((D >> dsh) << dlsh);
         int32_t old = *dp;
         int pass;
@@ -132,14 +132,18 @@ R3DF_INLINE void kern_body(r3df_kspan *k, const uint32_t F) {
         {
             uint32_t vc = color;
             if ((F & R3DF_KF_GOUR) && (F & R3DF_KF_PERSP))
-                vc = (color & 0xFC0000) | ((uint32_t)((B + dB * qf) >> 15) << 12) | ((uint32_t)((G + dG * qf) >> 15) << 6) |
-                    (uint32_t)((R + dR * qf) >> 15);
+                vc = (color & 0xFC0000) | ((uint32_t)((int32_t)((uint32_t)B + (uint32_t)dB * (uint32_t)qf) >> 15) << 12) |
+                    ((uint32_t)((int32_t)((uint32_t)G + (uint32_t)dG * (uint32_t)qf) >> 15) << 6) |
+                    (uint32_t)((int32_t)((uint32_t)R + (uint32_t)dR * (uint32_t)qf) >> 15);
             else if (F & R3DF_KF_GOUR)
                 vc = (color & 0xFC0000) | ((uint32_t)(B >> 15) << 12) | ((uint32_t)(G >> 15) << 6) | (uint32_t)(R >> 15);
             uint32_t col;
             if (F & R3DF_KF_ANYTEX) {
                 int s, t;
-                if (F & R3DF_KF_PERSP) { s = (S + dS * qf) >> 16; t = (T + dT * qf) >> 16; }
+                if (F & R3DF_KF_PERSP) {
+                    s = (int32_t)((uint32_t)S + (uint32_t)dS * (uint32_t)qf) >> 16;
+                    t = (int32_t)((uint32_t)T + (uint32_t)dT * (uint32_t)qf) >> 16;
+                }
                 else { s = S >> 16; t = T >> 16; }
                 uint32_t texel;
                 if (F & R3DF_KF_UNCACHED) {
@@ -321,7 +325,7 @@ R3DF_INLINE int k2_pass1(r3df_kspan *k, const uint32_t F) {
 #else
 #define QQ q
 #endif
-        if ((F & R3DF_KF_PERSP) && (F & R3DF_KF_WBUF)) d = (int32_t)((((int32_t)D + (int32_t)dD * QQ) >> dsh) << dlsh);
+        if ((F & R3DF_KF_PERSP) && (F & R3DF_KF_WBUF)) d = (int32_t)((uint32_t)((int32_t)(D + (uint32_t)dD * (uint32_t)QQ) >> dsh) << dlsh);
         else d = (int32_t)((D >> dsh) << dlsh);
         if (dp[i] > d) { o->p = (int32_t *)dp + i; o->u = (F & R3DF_KF_PERSP) ? QQ : i; o->d = d; o++; }
         if (F & R3DF_KF_PERSP) {
@@ -353,7 +357,8 @@ R3DF_INLINE void k2_pass2(r3df_kspan *k, int cnt, const uint32_t F) {
     for (; it < end; it++) {
         const int32_t u = it->u;
         int32_t *px = it->p;
-        int s = (S + dS * u) >> 16, t = (T + dT * u) >> 16;
+        int s = (int32_t)((uint32_t)S + (uint32_t)dS * (uint32_t)u) >> 16;
+        int t = (int32_t)((uint32_t)T + (uint32_t)dT * (uint32_t)u) >> 16;
         if (F & R3DF_KF_FLIP) {
             if (s & (int)k->fbS) s = ~s;
             if (t & (int)k->fbT) t = ~t;
@@ -365,8 +370,9 @@ R3DF_INLINE void k2_pass2(r3df_kspan *k, int cnt, const uint32_t F) {
         uint32_t col;
         if (F & R3DF_KF_WHITE) col = texel;
         else if (F & R3DF_KF_GOUR) {
-            uint32_t vc = (color & 0xFC0000) | ((uint32_t)((B + dB * u) >> 15) << 12) | ((uint32_t)((G + dG * u) >> 15) << 6) |
-                (uint32_t)((R + dR * u) >> 15);
+            uint32_t vc = (color & 0xFC0000) | ((uint32_t)((int32_t)((uint32_t)B + (uint32_t)dB * (uint32_t)u) >> 15) << 12) |
+                ((uint32_t)((int32_t)((uint32_t)G + (uint32_t)dG * (uint32_t)u) >> 15) << 6) |
+                (uint32_t)((int32_t)((uint32_t)R + (uint32_t)dR * (uint32_t)u) >> 15);
             col = modulate(texel, vc);
         }
         else col = modulate(texel, color);

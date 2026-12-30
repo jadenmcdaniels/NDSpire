@@ -16,7 +16,7 @@ int v2d_defer_nkinds(void);
 int v2d_defer(int kind, unsigned seed, const char **name);
 int v2d_palette(int mode);
 void v2d_batch565_check(long *diff, long *batches, long *lines);
-void v2d_batch565_fuzz(int nseeds, long *diff, long *batches, long *lines, long *eng_b_batches);
+void v2d_batch565_fuzz(int nseeds, long *diff, long *batches, long *lines, long *eng_b_batches, long lay_batches[6]);
 
 #define ROM NDSPIRE_TESTROMS_DIR "nmap.nds"   /* only to construct the Core */
 #ifdef __arm__
@@ -305,16 +305,19 @@ void suite_run(void)
                 blines, bdiff, (unsigned) (g2d_turn8_calls - t8));
     }
     {
-        long fdiff = 0, fbatches = 0, flines = 0, fb_b = 0;
-        v2d_batch565_fuzz(BATCH_FUZZ_SEEDS, &fdiff, &fbatches, &flines, &fb_b);
+        long fdiff = 0, fbatches = 0, flines = 0, fb_b = 0, flay[6] = { 0 };
+        v2d_batch565_fuzz(BATCH_FUZZ_SEEDS, &fdiff, &fbatches, &flines, &fb_b, flay);
         CHECK_EQ_U32(fdiff, 0);
 #ifdef __arm__
         CHECK(fbatches >= 40 && flines >= 2000 && fb_b >= 10);
+        for (int k = 0; k < 5; k++) CHECK(flay[k] >= 5);
 #else
         CHECK(fbatches >= 250 && flines >= 15000 && fb_b >= 80);
+        for (int k = 0; k < 5; k++) CHECK(flay[k] >= 30);
 #endif
-        fprintf(stderr, "v2d: batch565 fuzz (%d seeds): %ld batches (%ld engine B, %ld lines): %ld errors\n",
-                BATCH_FUZZ_SEEDS, fbatches, fb_b, flines, fdiff);
+        CHECK_EQ_U32(flay[5], 0);
+        fprintf(stderr, "v2d: batch565 fuzz (%d seeds): %ld batches (%ld engine B, %ld lines, lay=%ld/%ld/%ld/%ld/%ld/%ld): %ld errors\n",
+                BATCH_FUZZ_SEEDS, fbatches, fb_b, flines, flay[0], flay[1], flay[2], flay[3], flay[4], flay[5], fdiff);
     }
     for (int mode = 0; mode < 9; mode++) CHECK(v2d_palette(mode));   /* 5..8: EXP-0113 */
     long tot = 0, fb = 0;

@@ -342,7 +342,7 @@ static void rand_span(r3df_kspan *k, int kind, uint32_t flags) {
     int W = rr(1, 255), k0 = rr(0, W - 1);
     int n = rr(1, W - k0);
     k->n = (uint32_t)n;
-    k->S = rr(-4096, 4096) << 12; k->T = rr(-4096, 4096) << 12;
+    k->S = rr(-4096, 4096) * 4096; k->T = rr(-4096, 4096) * 4096;
     k->R = rr(0, 511) << 12; k->G = rr(0, 511) << 12; k->B = rr(0, 511) << 12;
     k->dsh = k->dsk = 8; k->dlsh = (uint32_t)(rr(0, 2) * 4);
     if (kind == 0) {
@@ -354,8 +354,8 @@ static void rand_span(r3df_kspan *k, int kind, uint32_t flags) {
         if (k->B + k->dB * n < 0 || k->B + k->dB * n >= (512 << 12)) k->dB = 0;
     }
     else {
-        k->dS = rr(-8192, 8192) << 4; k->dT = rr(-8192, 8192) << 4;
-        k->dR = (rr(0, 511) - (k->R >> 12)) << 4; k->dG = (rr(0, 511) - (k->G >> 12)) << 4; k->dB = (rr(0, 511) - (k->B >> 12)) << 4;
+        k->dS = rr(-8192, 8192) * 16; k->dT = rr(-8192, 8192) * 16;
+        k->dR = (rr(0, 511) - (k->R >> 12)) * 16; k->dG = (rr(0, 511) - (k->G >> 12)) * 16; k->dB = (rr(0, 511) - (k->B >> 12)) * 16;
         if (kind == 2) { int w0 = rr(1, 0xFFFF), w1 = rr(1, 0xFFFF); k->D = (uint32_t)w0 << 8; k->dD = (uint32_t)(w1 - w0); }
         else { k->D = (uint32_t)rr(0, 0xFFFFFF) << 8; k->dD = (uint32_t)rr(-20000, 20000); }
         /* the factor of a span of width W from x1, at k0 (r3df_raster.c span_state) */
@@ -901,7 +901,7 @@ static void unflip_tests(void) {
         k0s.D = (uint32_t)w0 << 8; k0s.dD = (uint32_t)-w0; k0s.dsh = k0s.dsk = 8; k0s.dlsh = 0;
         if (kb == R3DF_KB_WHITE) { k0s.color = 0xFFFFFF; k0s.dR = k0s.dG = k0s.dB = 0; }
         else if (!trans) k0s.color |= 0x3Fu << 18;
-        const int32_t d = rr(1, 4096) << 4, edge = rr(-3, 3) * 64 << 16; /* (S + 255 d < edge <= S + 256 d, or away from it) */
+        const int32_t d = rr(1, 4096) << 4, edge = rr(-3, 3) * 64 * 65536; /* (S + 255 d < edge <= S + 256 d, or away from it) */
         const int32_t v = edge - 256 * d + (rnd() & 1 ? rr(0, d / 16 - 1) * 16 : rr(-8, 8) * d);
         if (rnd() & 1) { k0s.S = v; k0s.dS = d; } else { k0s.T = v; k0s.dT = d; }
         across += v + 255 * d < edge && v + 256 * d >= edge;
@@ -1243,7 +1243,7 @@ static void index_tests(void) {
 }
 
 static void texgen_tests(void) {
-    static uint8_t bank[0x98000];
+    static uint8_t bank[0x98000 + 0x200];   /* 512 B tail after pal[5] (as Memory has vramH/I and suite_run has PAL_SLOT * 5) */
     static const uint32_t at[7] = { 0, 0x20000, 0x40000, 0x60000, 0x80000, 0x90000, 0x94000 };
     static r3df_out out;
     uint32_t gen[9] = { 0 };
@@ -1588,7 +1588,7 @@ static void bands_tests(void) {
 
 static void setup_tests(void) {
     enum { NP = 400, RUNS = 240, SEQ = 4 };
-    static uint8_t bank[0x98000];
+    static uint8_t bank[0x98000 + 0x200];   /* 512 B tail after pal[5] (as Memory has vramH/I and suite_run has PAL_SLOT * 5) */
     static const uint32_t at[7] = { 0, 0x20000, 0x40000, 0x60000, 0x80000, 0x90000, 0x94000 };
     static r3df_out out;
     static r3d_poly p[NP];
@@ -2004,8 +2004,8 @@ static void kernels(void) {
                     int n = (rep == 0) ? W : rr(1, W - k0);
                     uint32_t num = (uint32_t)k0 << 8;
                     ka.n = (uint32_t)n;
-                    ka.S = rr(-2048, 2048) << 12; ka.T = rr(-2048, 2048) << 12;
-                    ka.dS = constS ? 0 : (rr(-4096, 4096) << 4);
+                    ka.S = rr(-2048, 2048) * 4096; ka.T = rr(-2048, 2048) * 4096;
+                    ka.dS = constS ? 0 : (rr(-4096, 4096) * 16);
                     ka.dT = 0;
                     ka.D = (uint32_t)rr(0, 0xFFFFFF) << 8; ka.dD = 0;
                     ka.dsh = ka.dsk = 8; ka.dlsh = 0;
@@ -2393,7 +2393,7 @@ static void wide_tests(void) {
         if (rnd() % 64 == 0) w1 = 0; /* (the factor is 256 but for the first pixel) */
         r3df_kspan a, b;
         memset(&a, 0, sizeof a);
-        a.S = rr(-30000, 30000) << 12; a.dS = rr(-30000, 30000) << 4; a.T = rr(-30000, 30000) << 12; a.dT = rr(-30000, 30000) << 4;
+        a.S = rr(-30000, 30000) * 4096; a.dS = rr(-30000, 30000) * 16; a.T = rr(-30000, 30000) * 4096; a.dT = rr(-30000, 30000) * 16;
         a.R = rr(0, 504) << 12; a.G = rr(0, 504) << 12; a.B = rr(0, 504) << 12;
         a.dR = (rr(0, 504) - (a.R >> 12)) * 16; a.dG = (rr(0, 504) - (a.G >> 12)) * 16; a.dB = (rr(0, 504) - (a.B >> 12)) * 16;
         a.D = w0 << 8; a.dD = w1 - w0; a.n = (uint32_t)n; a.st = st;

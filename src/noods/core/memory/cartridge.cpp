@@ -154,12 +154,12 @@ void Cartridge::resizeSave(int newSize, bool dirty) {
     if (saveSize < newSize) { // New save is larger
         // Copy all of the old save and fill the rest with 0xFF
         if (saveSize < 0) saveSize = 0;
-        memcpy(newSave, save, saveSize * sizeof(uint8_t));
+        if (save && saveSize > 0) memcpy(newSave, save, saveSize * sizeof(uint8_t));
         memset(&newSave[saveSize], 0xFF, (newSize - saveSize) * sizeof(uint8_t));
     }
     else { // New save is smaller
         // Copy as much of the old save as possible
-        memcpy(newSave, save, newSize * sizeof(uint8_t));
+        if (save && newSize > 0) memcpy(newSave, save, newSize * sizeof(uint8_t));
     }
 
     // Swap the old save for the new one

@@ -28,7 +28,7 @@ Dldi::~Dldi() {
 
 void Dldi::patchRom(uint8_t *rom, uint32_t offset, uint32_t size) {
     // Scan the ROM for DLDI drivers and patch them if found
-    for (uint32_t i = 0; i < size; i += 4) {
+    for (uint32_t i = 0; i + 0x68 <= size; i += 4) {
         // Check for the DLDI magic number
         if (U8TO32(rom, i) != 0xBF8DA5ED)
         next:

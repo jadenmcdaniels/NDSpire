@@ -122,8 +122,8 @@ void test_arith() {
     const int ms[] = { 0, 1, 2, 63, 64, 126, 128 }, ps[] = { 0, 1, 64, 126, 128 }, ds[] = { 0, 1, 2, 4 };
     uint32_t bad = 0, n = 0;
     auto ref = [](int64_t x, int m, int pan, int d, bool left) {
-        int64_t data = x << (4 - d);
-        data = (data << 7) * m / 128;
+        int64_t data = x * (1 << (4 - d));
+        data = (data * 128) * m / 128;
         return (int32_t)((left ? data * (128 - pan) / 128 : data * pan / 128) >> 3);
     };
     for (int mi = 0; mi < 7; mi++)

@@ -15,11 +15,12 @@ set -u
 cd "$(dirname "$0")/.."
 ROMS=${ROMS:-$(tools/romdir.sh)}
 STEP=${STEP:-3}
+BUILD=${BUILD:-build}
+BIN=${BIN:-$BUILD/pc/nds4nspire-headless}
 OUT=build/r3dcmp
-make -s pc >/dev/null || exit 1
+[ -x "$BIN" ] || make -s BUILD="$BUILD" ${SAN:+SAN="$SAN"} pc >/dev/null || exit 1
 mkdir -p $OUT/states build/shots/r3df
 gcc -O2 -Wall -o $OUT/r3dcmp tools/r3dcmp/r3dcmp.c || exit 1
-BIN=build/pc/nds4nspire-headless
 SCENES=("$@")
 [ ${#SCENES[@]} -eq 0 ] && SCENES=(mkds nsmb platinum nsmb-map mkds-menu-L3 plat-bag plat-door jamclown delve nmap minecraftds traffic_escape)
 fail=0

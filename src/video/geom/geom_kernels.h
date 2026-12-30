@@ -15,12 +15,12 @@
 static inline int32_t mulRow(int32_t x, int32_t y, int32_t z, int32_t a, int32_t b, int32_t c, int32_t d) {
     int32_t one = 1 << 12;
     __asm__("" : "+r"(one));
-    int64_t s = (int64_t)x * a + (int64_t)y * b + (int64_t)z * c + (int64_t)d * one;
-    return (int32_t)(s >> 12);
+    uint64_t s = (uint64_t)((int64_t)x * a) + (uint64_t)((int64_t)y * b) + (uint64_t)((int64_t)z * c) + (uint64_t)((int64_t)d * one);
+    return (int32_t)((int64_t)s >> 12);
 }
 static inline int32_t mulRow3(int32_t x, int32_t y, int32_t z, int32_t a, int32_t b, int32_t c) {
-    int64_t s = (int64_t)x * a + (int64_t)y * b + (int64_t)z * c;
-    return (int32_t)(s >> 12);
+    uint64_t s = (uint64_t)((int64_t)x * a) + (uint64_t)((int64_t)y * b) + (uint64_t)((int64_t)z * c);
+    return (int32_t)((int64_t)s >> 12);
 }
 
 // d = a x b in 20.12 fixed point. Load a column of b before writing any of its results,

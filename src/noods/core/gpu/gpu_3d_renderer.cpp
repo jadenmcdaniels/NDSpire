@@ -683,13 +683,15 @@ void Gpu3DRenderer::finishScanlineNoods(int line) {
 
 uint8_t *Gpu3DRenderer::getTexture(uint32_t address) {
     // Get a pointer to texture data
-    uint8_t *slot = core->memory.tex3D[address >> 17];
+    uint32_t idx = address >> 17;
+    uint8_t *slot = idx < 4 ? core->memory.tex3D[idx] : nullptr;
     return slot ? &slot[address & 0x1FFFF] : nullptr;
 }
 
 uint8_t *Gpu3DRenderer::getPalette(uint32_t address) {
     // Get a pointer to palette data
-    uint8_t *slot = core->memory.pal3D[address >> 14];
+    uint32_t idx = address >> 14;
+    uint8_t *slot = idx < 6 ? core->memory.pal3D[idx] : nullptr;
     return slot ? &slot[address & 0x3FFF] : nullptr;
 }
 
@@ -997,8 +999,8 @@ void Gpu3DRenderer::drawPolygon(int line, int polygonIndex) {
     }
     else if (abs(vertices[v[1]]->x - vertices[v[0]]->x) > vertices[v[1]]->y - vertices[v[0]]->y) { // X-major
         // Interpolate with an extra bit of precision so the result can be rounded
-        x1 = interpolateLinear(vertices[v[0]]->x << 1, vertices[v[1]]->x << 1, vertices[v[0]]->y, line, vertices[v[1]]->y) + 1;
-        x2 = interpolateLinear(vertices[v[0]]->x << 1, vertices[v[1]]->x << 1, vertices[v[0]]->y, line + 1, vertices[v[1]]->y) + 1;
+        x1 = interpolateLinear(vertices[v[0]]->x * 2, vertices[v[1]]->x * 2, vertices[v[0]]->y, line, vertices[v[1]]->y) + 1;
+        x2 = interpolateLinear(vertices[v[0]]->x * 2, vertices[v[1]]->x * 2, vertices[v[0]]->y, line + 1, vertices[v[1]]->y) + 1;
 
         bool negative = (vertices[v[0]]->x > vertices[v[1]]->x);
 
@@ -1010,8 +1012,8 @@ void Gpu3DRenderer::drawPolygon(int line, int polygonIndex) {
 
         // Calculate the edge alpha values if anti-aliasing is enabled
         if (disp3DCnt & BIT(4)) {
-            x1a = interpolateLinear(vertices[v[0]]->y << 6, vertices[v[1]]->y << 6, vertices[v[0]]->x << 1, x1, vertices[v[1]]->x << 1) & 0x3F;
-            x2a = interpolateLinear(vertices[v[0]]->y << 6, vertices[v[1]]->y << 6, vertices[v[0]]->x << 1, x2 - 2, vertices[v[1]]->x << 1) & 0x3F;
+            x1a = interpolateLinear(vertices[v[0]]->y * 64, vertices[v[1]]->y * 64, vertices[v[0]]->x * 2, x1, vertices[v[1]]->x * 2) & 0x3F;
+            x2a = interpolateLinear(vertices[v[0]]->y * 64, vertices[v[1]]->y * 64, vertices[v[0]]->x * 2, x2 - 2, vertices[v[1]]->x * 2) & 0x3F;
 
             if (negative) {
                 x1a = 0x3F - x1a;
@@ -1026,9 +1028,9 @@ void Gpu3DRenderer::drawPolygon(int line, int polygonIndex) {
         // Interpolate with extra precision for edge alpha calculation
         // Note that negative Y-major edges seem to be interpolated in reverse from positive ones
         if (vertices[v[0]]->x > vertices[v[1]]->x)
-            x1 = interpolateLinRev(vertices[v[0]]->x << 6, vertices[v[1]]->x << 6, vertices[v[0]]->y, line, vertices[v[1]]->y) - 1;
+            x1 = interpolateLinRev(vertices[v[0]]->x * 64, vertices[v[1]]->x * 64, vertices[v[0]]->y, line, vertices[v[1]]->y) - 1;
         else
-            x1 = interpolateLinear(vertices[v[0]]->x << 6, vertices[v[1]]->x << 6, vertices[v[0]]->y, line, vertices[v[1]]->y);
+            x1 = interpolateLinear(vertices[v[0]]->x * 64, vertices[v[1]]->x * 64, vertices[v[0]]->y, line, vertices[v[1]]->y);
 
         // Set the edge alpha values if anti-aliasing is enabled
         if (disp3DCnt & BIT(4)) {
@@ -1060,8 +1062,8 @@ void Gpu3DRenderer::drawPolygon(int line, int polygonIndex) {
     }
     else if (abs(vertices[v[3]]->x - vertices[v[2]]->x) > vertices[v[3]]->y - vertices[v[2]]->y) { // X-major
         // Interpolate with an extra bit of precision so the result can be rounded
-        x3 = interpolateLinear(vertices[v[2]]->x << 1, vertices[v[3]]->x << 1, vertices[v[2]]->y, line, vertices[v[3]]->y) + 1;
-        x4 = interpolateLinear(vertices[v[2]]->x << 1, vertices[v[3]]->x << 1, vertices[v[2]]->y, line + 1, vertices[v[3]]->y) + 1;
+        x3 = interpolateLinear(vertices[v[2]]->x * 2, vertices[v[3]]->x * 2, vertices[v[2]]->y, line, vertices[v[3]]->y) + 1;
+        x4 = interpolateLinear(vertices[v[2]]->x * 2, vertices[v[3]]->x * 2, vertices[v[2]]->y, line + 1, vertices[v[3]]->y) + 1;
 
         bool negative = (vertices[v[2]]->x > vertices[v[3]]->x);
 
@@ -1073,8 +1075,8 @@ void Gpu3DRenderer::drawPolygon(int line, int polygonIndex) {
 
         // Calculate the edge alpha values if anti-aliasing is enabled
         if (disp3DCnt & BIT(4)) {
-            x3a = interpolateLinear(vertices[v[2]]->y << 6, vertices[v[3]]->y << 6, vertices[v[2]]->x << 1, x3, vertices[v[3]]->x << 1) & 0x3F;
-            x4a = interpolateLinear(vertices[v[2]]->y << 6, vertices[v[3]]->y << 6, vertices[v[2]]->x << 1, x4 - 2, vertices[v[3]]->x << 1) & 0x3F;
+            x3a = interpolateLinear(vertices[v[2]]->y * 64, vertices[v[3]]->y * 64, vertices[v[2]]->x * 2, x3, vertices[v[3]]->x * 2) & 0x3F;
+            x4a = interpolateLinear(vertices[v[2]]->y * 64, vertices[v[3]]->y * 64, vertices[v[2]]->x * 2, x4 - 2, vertices[v[3]]->x * 2) & 0x3F;
 
             if (!negative) {
                 x3a = 0x3F - x3a;
@@ -1089,9 +1091,9 @@ void Gpu3DRenderer::drawPolygon(int line, int polygonIndex) {
         // Interpolate with extra precision for edge alpha calculation
         // Note that negative Y-major edges seem to be interpolated in reverse from positive ones
         if (vertices[v[2]]->x > vertices[v[3]]->x)
-            x3 = interpolateLinRev(vertices[v[2]]->x << 6, vertices[v[3]]->x << 6, vertices[v[2]]->y, line, vertices[v[3]]->y) - 1;
+            x3 = interpolateLinRev(vertices[v[2]]->x * 64, vertices[v[3]]->x * 64, vertices[v[2]]->y, line, vertices[v[3]]->y) - 1;
         else
-            x3 = interpolateLinear(vertices[v[2]]->x << 6, vertices[v[3]]->x << 6, vertices[v[2]]->y, line, vertices[v[3]]->y);
+            x3 = interpolateLinear(vertices[v[2]]->x * 64, vertices[v[3]]->x * 64, vertices[v[2]]->y, line, vertices[v[3]]->y);
 
         // Set the edge alpha values if anti-aliasing is enabled
         if (disp3DCnt & BIT(4)) {
@@ -1297,7 +1299,7 @@ void Gpu3DRenderer::drawPolygon(int line, int polygonIndex) {
             depth = (factor == -1) ? interpolateLinear(we[0], we[1], x1, x, x4, rs) :
                 interpolateFactor(factor, 8, we[0], we[1]);
             if (polygon->wShift > 0)
-                depth <<= polygon->wShift;
+                depth = (int32_t)((uint32_t)depth << polygon->wShift);
             else if (polygon->wShift < 0)
                 depth >>= -polygon->wShift;
         }

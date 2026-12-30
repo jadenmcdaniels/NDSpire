@@ -367,7 +367,7 @@ static void r_xform(void)
     for (int i = 0; i < 6400; i++) {
         int64_t x = verts[i * 3], y = verts[i * 3 + 1], z = verts[i * 3 + 2];
         for (int r = 0; r < 4; r++) {
-            int64_t s = x * mtx[r] + y * mtx[4 + r] + z * mtx[8 + r] + ((int64_t) mtx[12 + r] << 12);
+            int64_t s = x * mtx[r] + y * mtx[4 + r] + z * mtx[8 + r] + (int64_t) mtx[12 + r] * 4096;
             clip_out[i * 4 + r] = (int32_t) (s >> 12);
         }
     }
@@ -382,10 +382,10 @@ static void k_xform(void)
     for (int i = 0; i < 6400; i++, v += 3, o += 4) {
         int32_t x = v[0], y = v[1], z = v[2];
         int64_t s;
-        s = (int64_t) x * m0 + (int64_t) y * m4 + (int64_t) z * m8 + ((int64_t) m12 << 12);  o[0] = (int32_t) (s >> 12);
-        s = (int64_t) x * m1 + (int64_t) y * m5 + (int64_t) z * m9 + ((int64_t) m13 << 12);  o[1] = (int32_t) (s >> 12);
-        s = (int64_t) x * m2 + (int64_t) y * m6 + (int64_t) z * m10 + ((int64_t) m14 << 12); o[2] = (int32_t) (s >> 12);
-        s = (int64_t) x * m3 + (int64_t) y * m7 + (int64_t) z * m11 + ((int64_t) m15 << 12); o[3] = (int32_t) (s >> 12);
+        s = (int64_t) x * m0 + (int64_t) y * m4 + (int64_t) z * m8 + (int64_t) m12 * 4096;  o[0] = (int32_t) (s >> 12);
+        s = (int64_t) x * m1 + (int64_t) y * m5 + (int64_t) z * m9 + (int64_t) m13 * 4096;  o[1] = (int32_t) (s >> 12);
+        s = (int64_t) x * m2 + (int64_t) y * m6 + (int64_t) z * m10 + (int64_t) m14 * 4096; o[2] = (int32_t) (s >> 12);
+        s = (int64_t) x * m3 + (int64_t) y * m7 + (int64_t) z * m11 + (int64_t) m15 * 4096; o[3] = (int32_t) (s >> 12);
     }
 }
 static const void *o_xform(void) { return clip_out; }

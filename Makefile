@@ -363,9 +363,10 @@ $(TEST_ROMS_STAMP): FORCE
 	@cmp -s $@.new $@ || mv -f $@.new $@
 HARNESS_SRC := tests/harness/main.c
 TEST_INC := -Itests/harness -Isrc/common -Isrc/fe
-HOST_TEST_CFLAGS = -std=gnu11 -O2 -g $(PC_SAN) -Wall -Wextra -Wno-unused-parameter $(TEST_INC) $(TEST_ROM_DEFS)
-HOST_BINS = $(foreach s,$(SEL_SET),$(if $(filter host,$(SUITE_$(s)_TARGET)),$(BUILD)/tests/host/$(s)/$(s)))
-ARM_BINS  = $(foreach s,$(SEL_SET),$(if $(filter arm,$(SUITE_$(s)_TARGET)),$(BUILD)/tests/arm/$(s)/$(s).elf))
+HOST_TEST_CFLAGS = -std=gnu11 -O2 -g $(PC_SAN) -Wall -Wextra -Wno-unused-parameter $(TEST_INC) $(TEST_ROM_DEFS) -DNDSPIRE_BUILD_DIR='"$(BUILD)"'
+TEST_TARGETS := $(if $(strip $(TARGETS)),$(subst $(comma), ,$(TARGETS)),host arm)
+HOST_BINS = $(if $(filter host,$(TEST_TARGETS)),$(foreach s,$(SEL_SET),$(if $(filter host,$(SUITE_$(s)_TARGET)),$(BUILD)/tests/host/$(s)/$(s))))
+ARM_BINS  = $(if $(filter arm,$(TEST_TARGETS)),$(foreach s,$(SEL_SET),$(if $(filter arm,$(SUITE_$(s)_TARGET)),$(BUILD)/tests/arm/$(s)/$(s).elf)))
 
 define SUITE_RULES
 $$(BUILD)/tests/host/$(1)/$(1): $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) tests/harness/check.h $$(SUITE_$(1)_HOSTOBJS) $$(TEST_ROMS_STAMP)
@@ -388,14 +389,16 @@ suite-skip-list:
 suite-info:
 	@echo '$(SUITE_$(S)_TARGET)|$(SUITE_$(S)_PROBES)'
 
-.PHONY: suite-run-plan
+.PHONY: suite-run-plan print-build
 suite-run-plan:
 	@$(foreach s,$(SEL_SET),$(if $(SUITE_$(s)_TARGET),,$(error No targets for suite $(s)))echo '$(s)|$(SUITE_$(s)_TARGET)|$(SUITE_$(s)_PROBES)|$(SUITE_$(s)_RESOURCE)$(if $(strip $(SUITE_$(s)_SPLIT)),|split)';)
+print-build:
+	@echo $(BUILD)
 
 test:
-	@BUILD=$(BUILD) SAN=$(SAN) tests/run_all.sh
+	@BUILD=$(BUILD) SAN=$(SAN) TARGETS="$(TARGETS)" tests/run_all.sh
 test-games:
-	@BUILD=$(BUILD) SAN=$(SAN) tests/run_all.sh --games
+	@BUILD=$(BUILD) SAN=$(SAN) TARGETS="$(TARGETS)" tests/run_all.sh --games
 
 .PHONY: docs-check
 docs-check:
@@ -416,8 +419,8 @@ build/ref/.stamp:
 build/ref/probe: build/ref/.stamp tests/suites/noods_memmap/ref_probe.cpp tests/suites/noods_memmap/probe_common.h src/noods/rtc_fixed.cpp
 	@mkdir -p build/ref/obj
 	$(MAKE) -s -f mk/refprobe.mk
-test-build: $(if $(filter noods_memmap,$(SEL_SET)),build/ref/probe)
-test-build: $(if $(filter noods_games noods_audio_games,$(SEL_SET)),$(BUILD)/pc/nds4nspire-headless)
+test-build: $(if $(filter host,$(TEST_TARGETS)),$(if $(filter noods_memmap,$(SEL_SET)),build/ref/probe))
+test-build: $(if $(filter host,$(TEST_TARGETS)),$(if $(filter noods_games noods_audio_games arm7_fast_input arm7_fast_games slice_games spu_pcm_games snd_games_new snd_shadow_games r3df_homebrew,$(SEL_SET)),$(BUILD)/pc/nds4nspire-headless))
 
 # ---- WI-3: plugin test programs and bench kernels (tools/calc_speed, tools/bench) ------------------------
 $(BUILD)/plugin_tests/progs.elf: tools/calc_speed/plugin_progs.S
@@ -436,10 +439,8 @@ probe-tns:
 	$(MAKE) -C tools/sram_probe tns
 
 # ---- Frontend F1: the suites that run the PC frontend program (src/app) ----
-test-build: $(if $(filter fe_e2e fe_games,$(SEL_SET)),$(BUILD)/pc/nds4nspire $(BUILD)/pc/nds4nspire-headless)
+test-build: $(if $(filter host,$(TEST_TARGETS)),$(if $(filter fe_e2e fe_games fe_sound,$(SEL_SET)),$(BUILD)/pc/nds4nspire $(BUILD)/pc/nds4nspire-headless))
+test-build: $(if $(filter host,$(TEST_TARGETS)),$(if $(filter fe_usb fe_ui fe_mem fe_usb_games,$(SEL_SET)),$(BUILD)/pc/nds4nspire))
 
 # ---- Frontend F2: the calculator link's checks read the elf ----
-test-build: $(if $(filter tns_link,$(SEL_SET)),$(TNS_OUT))
-test-build: $(if $(filter fe_sound,$(SEL_SET)),$(BUILD)/pc/nds4nspire $(BUILD)/pc/nds4nspire-headless)
-# ---- the USB drive (branch fe/usbdrive) ----
-test-build: $(if $(filter fe_usb,$(SEL_SET)),$(BUILD)/pc/nds4nspire)
+test-build: $(if $(filter host,$(TEST_TARGETS)),$(if $(filter tns_link,$(SEL_SET)),$(TNS_OUT)))

@@ -984,13 +984,16 @@ extern "C" void v2d_batch565_check(long *diff, long *batches, long *lines)
 /* Issue #101 (T13): helpers for the shipped 2D strip-path fuzzer (V2DPaletteTest::fuzz below). */
 static void fuzz_vram_layout(int kind)
 {
+    /* Each valid layout (0..4) maps disjoint banks to both Engine A and Engine B so g2d_batch_565 accepts it.
+     * Layout 5 intentionally overlaps banks on both engines (A+B on engABg, C+H on engBBg, D+I on engBObj) to
+     * confirm that overlapping VRAM configurations are declined. */
     static const uint8_t lay[6][9] = {
         { 0x81, 0x89, 0x91, 0x99, 0x82, 0x84, 0x8C, 0x81, 0x82 },   /* 0: 512 KB A BG, E A OBJ, F/G A ext, H/I B */
         { 0x81, 0x82, 0x84, 0x84, 0x84, 0x85, 0x00, 0x82, 0x83 },   /* 1: 128 KB A BG/OBJ, C/D B, ext palettes */
-        { 0x00, 0x82, 0x84, 0x84, 0x82, 0x81, 0x89, 0x81, 0x82 },   /* 2: 32 KB A BG (F+G), 32 KB B BG (H), partial */
-        { 0x81, 0x00, 0x84, 0x00, 0x82, 0x00, 0x81, 0x81, 0x00 },   /* 3: sparse / partially unmapped banks */
-        { 0x81, 0x89, 0x84, 0x82, 0x84, 0x85, 0x8C, 0x81, 0x82 },   /* 4: mixed A/B with ext palettes */
-        { 0x81, 0x81, 0x84, 0x84, 0x84, 0x85, 0x00, 0x82, 0x83 },   /* 5: overlapping A BG banks (must decline) */
+        { 0x00, 0x00, 0x00, 0x00, 0x82, 0x81, 0x89, 0x81, 0x82 },   /* 2: 32 KB A BG (F+G), 64 KB A OBJ (E), 32 KB B BG (H), 16 KB B OBJ (I) */
+        { 0x89, 0x00, 0x00, 0x00, 0x00, 0x81, 0x8A, 0x81, 0x81 },   /* 3: sparse / partially unmapped banks (gaps in A BG/OBJ, H+I B BG, no B OBJ) */
+        { 0x81, 0x89, 0x84, 0x84, 0x82, 0x84, 0x8C, 0x82, 0x83 },   /* 4: 256 KB A BG, E A OBJ, C/D B BG/OBJ, ext palettes on A and B */
+        { 0x81, 0x81, 0x84, 0x84, 0x84, 0x85, 0x00, 0x81, 0x82 },   /* 5: overlapping banks on both A and B (must decline) */
     };
     for (int i = 0; i < 9; i++) C->memory.writeVramCnt(i, lay[kind][i]);
 }
@@ -1143,7 +1146,7 @@ struct V2DPaletteTest {
         gpu.fastOut.palette = 1;
     }
 
-    static void fuzz(int nseeds, long *diff, long *batches, long *lines, long *eng_b_batches) {
+    static void fuzz(int nseeds, long *diff, long *batches, long *lines, long *eng_b_batches, long lay_batches[6]) {
         static uint32_t ref32[192][256];
         static uint16_t ref565[192][256];
         static uint16_t lin_raw[(192 + 2) * 256];
@@ -1152,6 +1155,7 @@ struct V2DPaletteTest {
         static uint32_t pk_pal[1024], pk_idx[192 * 128];
         static uint8_t pk_cov[192];
         long d = 0, nb = 0, nl = 0, nbb = 0;
+        for (int i = 0; i < 6; i++) lay_batches[i] = 0;
 
         for (int s = 1; s <= nseeds; s++) {
             rs = (uint32_t) s * 2654435761u + 17u;
@@ -1315,6 +1319,7 @@ struct V2DPaletteTest {
                     nb++;
                     nl += n;
                     if (eng == 1) nbb++;
+                    lay_batches[lay]++;
                     for (int y = 0; y < 192; y++) {
                         for (int x = 0; x < 256; x++) {
                             uint16_t want = (y >= y_from && y < end) ? ref565[y][x] : 0xCAFEu;
@@ -1406,7 +1411,7 @@ struct V2DPaletteTest {
 };
 
 extern "C" int v2d_palette(int mode) { return V2DPaletteTest::run(mode); }
-extern "C" void v2d_batch565_fuzz(int nseeds, long *diff, long *batches, long *lines, long *eng_b_batches)
+extern "C" void v2d_batch565_fuzz(int nseeds, long *diff, long *batches, long *lines, long *eng_b_batches, long lay_batches[6])
 {
-    V2DPaletteTest::fuzz(nseeds, diff, batches, lines, eng_b_batches);
+    V2DPaletteTest::fuzz(nseeds, diff, batches, lines, eng_b_batches, lay_batches);
 }

@@ -707,7 +707,7 @@ int HleBios::swiGetPitchTable(uint32_t **registers) {
     };
 
     // Read a value from the pitch table
-    *registers[0] = pitchTable[std::min(*registers[0], 0x300U)];
+    *registers[0] = pitchTable[std::min(*registers[0], (uint32_t)(sizeof(pitchTable) / sizeof(pitchTable[0]) - 1))];
     return 3;
 }
 
@@ -808,7 +808,7 @@ int HleBios::swiGetVolumeTable(uint32_t **registers) {
     };
 
     // Read a value from the volume table
-    *registers[0] = volumeTable[std::min(*registers[0], 0x2D4U)];
+    *registers[0] = volumeTable[std::min(*registers[0], (uint32_t)(sizeof(volumeTable) / sizeof(volumeTable[0]) - 1))];
     return 3;
 }
 

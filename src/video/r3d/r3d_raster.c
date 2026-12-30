@@ -352,15 +352,15 @@ void r3d_draw_polygon(r3d_ctx *c, int line, int idx) {
         }
         else if (abs(b->x - a->x) > b->y - a->y) {
             rcp r = rcp_span(a->y, b->y);
-            x1 = ilin_r(a->x << 1, b->x << 1, a->y, line, b->y, r) + 1;
-            x2 = ilin_r(a->x << 1, b->x << 1, a->y, line + 1, b->y, r) + 1;
+            x1 = ilin_r(a->x * 2, b->x * 2, a->y, line, b->y, r) + 1;
+            x2 = ilin_r(a->x * 2, b->x * 2, a->y, line + 1, b->y, r) + 1;
             int negative = (a->x > b->x);
             if (negative) { R3D_SWAP(v[0], v[1]); R3D_SWAP(x1, x2); }
             if (aa) {
                 const r3d_vertex *a2 = vertices[v[0]], *b2 = vertices[v[1]];
-                rcp r2 = rcp_span(a2->x << 1, b2->x << 1);
-                x1a = ilin_r(a2->y << 6, b2->y << 6, a2->x << 1, x1, b2->x << 1, r2) & 0x3F;
-                x2a = ilin_r(a2->y << 6, b2->y << 6, a2->x << 1, x2 - 2, b2->x << 1, r2) & 0x3F;
+                rcp r2 = rcp_span(a2->x * 2, b2->x * 2);
+                x1a = ilin_r(a2->y * 64, b2->y * 64, a2->x * 2, x1, b2->x * 2, r2) & 0x3F;
+                x2a = ilin_r(a2->y * 64, b2->y * 64, a2->x * 2, x2 - 2, b2->x * 2, r2) & 0x3F;
                 if (negative) { x1a = 0x3F - x1a; x2a = 0x3F - x2a; }
             }
             x1 >>= 1;
@@ -368,9 +368,9 @@ void r3d_draw_polygon(r3d_ctx *c, int line, int idx) {
         }
         else {
             if (a->x > b->x)
-                x1 = ilinrev(a->x << 6, b->x << 6, a->y, line, b->y) - 1;
+                x1 = ilinrev(a->x * 64, b->x * 64, a->y, line, b->y) - 1;
             else
-                x1 = ilin(a->x << 6, b->x << 6, a->y, line, b->y);
+                x1 = ilin(a->x * 64, b->x * 64, a->y, line, b->y);
             if (aa) {
                 if (abs(b->x - a->x) == b->y - a->y) x2a = x1a = 0x20;
                 else x2a = x1a = 0x3F - (x1 & 0x3F);
@@ -393,15 +393,15 @@ void r3d_draw_polygon(r3d_ctx *c, int line, int idx) {
         }
         else if (abs(b->x - a->x) > b->y - a->y) {
             rcp r = rcp_span(a->y, b->y);
-            x3 = ilin_r(a->x << 1, b->x << 1, a->y, line, b->y, r) + 1;
-            x4 = ilin_r(a->x << 1, b->x << 1, a->y, line + 1, b->y, r) + 1;
+            x3 = ilin_r(a->x * 2, b->x * 2, a->y, line, b->y, r) + 1;
+            x4 = ilin_r(a->x * 2, b->x * 2, a->y, line + 1, b->y, r) + 1;
             int negative = (a->x > b->x);
             if (negative) { R3D_SWAP(v[2], v[3]); R3D_SWAP(x3, x4); }
             if (aa) {
                 const r3d_vertex *a2 = vertices[v[2]], *b2 = vertices[v[3]];
-                rcp r2 = rcp_span(a2->x << 1, b2->x << 1);
-                x3a = ilin_r(a2->y << 6, b2->y << 6, a2->x << 1, x3, b2->x << 1, r2) & 0x3F;
-                x4a = ilin_r(a2->y << 6, b2->y << 6, a2->x << 1, x4 - 2, b2->x << 1, r2) & 0x3F;
+                rcp r2 = rcp_span(a2->x * 2, b2->x * 2);
+                x3a = ilin_r(a2->y * 64, b2->y * 64, a2->x * 2, x3, b2->x * 2, r2) & 0x3F;
+                x4a = ilin_r(a2->y * 64, b2->y * 64, a2->x * 2, x4 - 2, b2->x * 2, r2) & 0x3F;
                 if (!negative) { x3a = 0x3F - x3a; x4a = 0x3F - x4a; }
             }
             x3 >>= 1;
@@ -409,9 +409,9 @@ void r3d_draw_polygon(r3d_ctx *c, int line, int idx) {
         }
         else {
             if (a->x > b->x)
-                x3 = ilinrev(a->x << 6, b->x << 6, a->y, line, b->y) - 1;
+                x3 = ilinrev(a->x * 64, b->x * 64, a->y, line, b->y) - 1;
             else
-                x3 = ilin(a->x << 6, b->x << 6, a->y, line, b->y);
+                x3 = ilin(a->x * 64, b->x * 64, a->y, line, b->y);
             if (aa) {
                 if (abs(b->x - a->x) == b->y - a->y) x4a = x3a = 0x20;
                 else x4a = x3a = x3 & 0x3F;

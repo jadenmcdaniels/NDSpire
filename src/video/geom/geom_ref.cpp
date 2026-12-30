@@ -160,8 +160,8 @@ uint32_t GeomRef::rgb5ToRgb6(uint16_t color) {
 
 Vertex GeomRef::intersection(Vertex *vtx1, Vertex *vtx2, int32_t val1, int32_t val2) {
     // Calculate the interpolation coefficients
-    int64_t d1 = val1 + vtx1->w;
-    int64_t d2 = val2 + vtx2->w;
+    int64_t d1 = (int32_t)((uint32_t)val1 + (uint32_t)vtx1->w);
+    int64_t d2 = (int32_t)((uint32_t)val2 + (uint32_t)vtx2->w);
     if (d2 == d1) return *vtx1;
 
     // Interpolate the vertex coordinates (one reciprocal of d2 - d1 for the nine divisions, exact: exact_div.h)
@@ -183,13 +183,16 @@ Vertex GeomRef::intersection(Vertex *vtx1, Vertex *vtx2, int32_t val1, int32_t v
     return vertex;
 }
 
+static inline int32_t neg32(int32_t x) { return (int32_t)(0u - (uint32_t)x); }
+
 bool GeomRef::clipPolygon(Vertex *unclipped, Vertex *clipped, uint8_t *size) {
     // A polygon with every vertex inside all six planes (-w <= x, y, z <= w, the tests below) comes out of the
     // Sutherland-Hodgman passes unchanged and in the same order: copy it once instead of six times (M2)
     bool inside = true;
     for (int j = 0; j < *size; j++) {
         Vertex *v = &unclipped[j];
-        if (v->x < -v->w || -v->x < -v->w || v->y < -v->w || -v->y < -v->w || v->z < -v->w || -v->z < -v->w) {
+        int32_t nw = neg32(v->w);
+        if (v->x < nw || neg32(v->x) < nw || v->y < nw || neg32(v->y) < nw || v->z < nw || neg32(v->z) < nw) {
             inside = false;
             break;
         }
@@ -217,22 +220,22 @@ bool GeomRef::clipPolygon(Vertex *unclipped, Vertex *clipped, uint8_t *size) {
             int32_t currentVal, previousVal;
             switch (i) {
                 case 0: currentVal = current->x; previousVal = previous->x; break;
-                case 1: currentVal = -current->x; previousVal = -previous->x; break;
+                case 1: currentVal = neg32(current->x); previousVal = neg32(previous->x); break;
                 case 2: currentVal = current->y; previousVal = previous->y; break;
-                case 3: currentVal = -current->y; previousVal = -previous->y; break;
+                case 3: currentVal = neg32(current->y); previousVal = neg32(previous->y); break;
                 case 4: currentVal = current->z; previousVal = previous->z; break;
-                case 5: currentVal = -current->z; previousVal = -previous->z; break;
+                case 5: currentVal = neg32(current->z); previousVal = neg32(previous->z); break;
             }
 
             // Add the clipped vertices
-            if (currentVal >= -current->w) { // Current vertex in bounds
-                if (previousVal < -previous->w) { // Previous vertex not in bounds
+            if (currentVal >= neg32(current->w)) { // Current vertex in bounds
+                if (previousVal < neg32(previous->w)) { // Previous vertex not in bounds
                     clipped[(*size)++] = intersection(current, previous, currentVal, previousVal);
                     clip = true;
                 }
                 clipped[(*size)++] = *current;
             }
-            else if (previousVal >= -previous->w) { // Previous vertex in bounds
+            else if (previousVal >= neg32(previous->w)) { // Previous vertex in bounds
                 clipped[(*size)++] = intersection(current, previous, currentVal, previousVal);
                 clip = true;
             }
@@ -373,7 +376,7 @@ void GeomRef::processVertices() {
             r.set((int64_t)verticesIn[i].w * 2);
             verticesIn[i].x = (r.div(( (int64_t)verticesIn[i].x + verticesIn[i].w) * w) + x) & xMask;
             verticesIn[i].y = (r.div((-(int64_t)verticesIn[i].y + verticesIn[i].w) * h) + y) & yMask;
-            verticesIn[i].z = (((r.div(((int64_t)verticesIn[i].z << 14) * 2)) + 0x3FFF) << 9);
+            verticesIn[i].z = (int32_t)((uint32_t)((r.div((int64_t)verticesIn[i].z * (1 << 14) * 2)) + 0x3FFF) << 9);
         }
     }
 
@@ -441,8 +444,8 @@ void GeomRef::addVertex() {
     if (textureCoordMode == 3) {
         // Get the texture matrix with the texture coordinates
         Matrix matrix = texture;
-        matrix.data[12] = (int32_t)s << 12;
-        matrix.data[13] = (int32_t)t << 12;
+        matrix.data[12] = (int32_t)((uint32_t)s << 12);
+        matrix.data[13] = (int32_t)((uint32_t)t << 12);
 
         // Multiply the vertex with the texture matrix
         Vertex vertex = verticesIn[vertexCountIn] * matrix;
@@ -490,12 +493,12 @@ void GeomRef::addPolygon() {
         SWAP(unclipped[2], unclipped[3]);
 
     // Get the components of the second and third vertices, relative to the first
-    int64_t x1 = unclipped[1].x - unclipped[0].x;
-    int64_t y1 = unclipped[1].y - unclipped[0].y;
-    int64_t w1 = unclipped[1].w - unclipped[0].w;
-    int64_t x2 = unclipped[2].x - unclipped[0].x;
-    int64_t y2 = unclipped[2].y - unclipped[0].y;
-    int64_t w2 = unclipped[2].w - unclipped[0].w;
+    int64_t x1 = (int32_t)((uint32_t)unclipped[1].x - (uint32_t)unclipped[0].x);
+    int64_t y1 = (int32_t)((uint32_t)unclipped[1].y - (uint32_t)unclipped[0].y);
+    int64_t w1 = (int32_t)((uint32_t)unclipped[1].w - (uint32_t)unclipped[0].w);
+    int64_t x2 = (int32_t)((uint32_t)unclipped[2].x - (uint32_t)unclipped[0].x);
+    int64_t y2 = (int32_t)((uint32_t)unclipped[2].y - (uint32_t)unclipped[0].y);
+    int64_t w2 = (int32_t)((uint32_t)unclipped[2].w - (uint32_t)unclipped[0].w);
 
     // Calculate the 3D cross product of the vertices
     int64_t xc = y1 * w2 - w1 * y2;
@@ -1035,8 +1038,8 @@ void GeomRef::normalCmd(uint32_t param) {
 
         // Get the texture matrix with the texture coordinates
         Matrix matrix = texture;
-        matrix.data[12] = s << 12;
-        matrix.data[13] = t << 12;
+        matrix.data[12] = (int32_t)((uint32_t)s << 12);
+        matrix.data[13] = (int32_t)((uint32_t)t << 12);
 
         // Multiply the vertex with the matrix
         vertex = vertex * matrix;
@@ -1065,7 +1068,10 @@ void GeomRef::normalCmd(uint32_t param) {
             if (shininessLevel > (1 << 12)) shininessLevel = (1 << 12);
             shininessLevel = (shininessLevel * shininessLevel) >> 12;
 
-            if (shininessEnabled) shininessLevel = shininess[shininessLevel >> 5] << 4;
+            if (shininessEnabled) {
+                int idx = shininessLevel >> 5;
+                shininessLevel = (idx < 128 ? shininess[idx] : (uint8_t)viewport[0]) << 4;
+            }
 
             int r = (savedVertex.color >> 0) & 0x3F;
             int g = (savedVertex.color >> 6) & 0x3F;
@@ -1101,8 +1107,8 @@ void GeomRef::texCoordCmd(uint32_t param) {
     if (textureCoordMode == 1) {
         // Create a vertex with the texture coordinates
         Vertex vertex;
-        vertex.x = s << 8;
-        vertex.y = t << 8;
+        vertex.x = s * 256;
+        vertex.y = t * 256;
         vertex.z = 1 << 8;
         vertex.w = 1 << 8;
 
@@ -1387,9 +1393,9 @@ void GeomRef::vecTestCmd(uint32_t param) {
     // Multiply the vector with the directional matrix and set the result
     // The result has 4-bit signs and 12-bit fractions
     vector = vector * direction;
-    vecResult[0] = ((int16_t)(vector.x << 3)) >> 3;
-    vecResult[1] = ((int16_t)(vector.y << 3)) >> 3;
-    vecResult[2] = ((int16_t)(vector.z << 3)) >> 3;
+    vecResult[0] = ((int16_t)((uint32_t)vector.x << 3)) >> 3;
+    vecResult[1] = ((int16_t)((uint32_t)vector.y << 3)) >> 3;
+    vecResult[2] = ((int16_t)((uint32_t)vector.z << 3)) >> 3;
 
     // Clear the busy bit if no more test commands are queued
     if (--testQueue == 0)
