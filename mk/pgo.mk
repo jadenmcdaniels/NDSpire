@@ -12,8 +12,14 @@ include pgo/profile.mk
 HOT_LD_TNS := pgo/hot_tns.ld
 ifneq ($(L3_ORDER),)
 HOT_LD_TNS := $(BUILD)/gen/hot_tns_l3.ld
-$(shell sed $(L3_ORDER) pgo/hot_tns.ld > $(HOT_LD_TNS).new; \
-        cmp -s $(HOT_LD_TNS).new $(HOT_LD_TNS) || cp $(HOT_LD_TNS).new $(HOT_LD_TNS); rm -f $(HOT_LD_TNS).new)
+ifeq ($(STAMP_NO_WRITE),)
+$(shell mkdir -p $(BUILD)/gen; p="$(HOT_LD_TNS).tmp.$$$$"; sed $(L3_ORDER) pgo/hot_tns.ld > "$$p" && \
+        if cmp -s "$$p" "$(HOT_LD_TNS)" 2>/dev/null; then rm -f "$$p"; else mv -f "$$p" "$(HOT_LD_TNS)"; fi)
+else ifneq ($(STAMP_DRY),)
+STAMP_GEN_STALE += $(shell sed $(L3_ORDER) pgo/hot_tns.ld | cmp -s - "$(HOT_LD_TNS)" 2>/dev/null || printf '%s ' "$(HOT_LD_TNS)")
+endif
+$(BUILD)/gen/hot_tns_l3.ld:
+	@mkdir -p $(dir $@); p="$@.tmp.$$$$"; sed $(L3_ORDER) pgo/hot_tns.ld > "$$p" && if cmp -s "$$p" "$@" 2>/dev/null; then rm -f "$$p"; else mv -f "$$p" "$@"; fi
 endif
 # the counters where the training's dump path names them (GCC keys local functions on it)
 $(PGO_DUMPDIR)%.gcda: pgo/%.gcda

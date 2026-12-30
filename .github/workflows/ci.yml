@@ -98,6 +98,10 @@ jobs:
       - name: make test
         run: make -j"$(nproc)" test
 
+      # Issue #102: after the builds, so that it only asks make questions about them (and builds make arm-pgo's few objects)
+      - name: make notices changed flags and file lists
+        run: JOBS="$(nproc)" tests/check_stamps.sh
+
       - name: tools/calc_run.sh against a fake calculator
         run: tests/calc_run_test.sh
 

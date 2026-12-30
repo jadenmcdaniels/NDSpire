@@ -8,6 +8,17 @@
 SHELL := /bin/bash
 # The shared compiler cache when ccache is installed (mk/ccache.mk; sets the compilers before mk/*.mk default them)
 include mk/ccache.mk
+# Dry-run (-n, -q, -t) or query/clean-only goals: never create or mutate files during parse (mk/stamps.mk).
+STAMP_DRY := $(findstring n,$(firstword -$(MAKEFLAGS)))$(findstring q,$(firstword -$(MAKEFLAGS)))$(findstring t,$(firstword -$(MAKEFLAGS)))
+STAMP_QUERY_GOALS := help suite-list suite-skip-list suite-info suite-run-plan docs-check clean
+STAMP_NO_WRITE := $(or $(STAMP_DRY),$(if $(strip $(MAKECMDGOALS)),$(if $(filter-out $(STAMP_QUERY_GOALS),$(MAKECMDGOALS)),,1)))
+STAMP_WRITE_SH = f=$$1; v=$$2; mkdir -p "$${f%/*}"; t="$$f.tmp.$$$$"; printf '%s\n' "$$v" > "$$t" && \
+    if cmp -s "$$t" "$$f" 2>/dev/null; then rm -f "$$t"; else mv -f "$$t" "$$f"; fi
+STAMP_GEN_STALE :=
+define _STAMP_NL
+
+
+endef
 # V2D=check: both 2D renderers on every line, differences reported (TESTING.md "g2d check build"), built under
 # build/v2dcheck; V2D=noods: NooDS's 2D renderer only (A/B), under build/v2dnoods; V2D=defer: lines drawn late checked
 # against their moment (build/v2ddefer)
@@ -158,11 +169,21 @@ L3_DEF   := -DNDS_SRAM_LEVEL3=1
 endif
 HOT_LD_ARM := $(BUILD)/gen/hot_sections_arm.ld
 HOT_LD_TNS := $(BUILD)/gen/hot_sections_tns.ld
-# (made when make reads this file, as cpu.txt below: every ARM link names them; rewritten only when they change)
-$(shell mkdir -p $(BUILD)/gen; for t in arm tns; do o=$(BUILD)/gen/hot_sections_$$t.ld; \
-        { sed $(VIEW_ORDER) $(L3_ORDER) -e '$$d' $(HOT_LD); cat src/core/sram/cold_tail_$$t.ld; } > $$o.new; \
-        cmp -s $$o.new $$o || mv -f $$o.new $$o; done; \
-        l=$(BUILD)/gen/sram_l3.txt; echo '$(SRAM_L3)' | cmp -s - $$l || echo '$(SRAM_L3)' > $$l)
+HOT_LD_GEN = { sed $(VIEW_ORDER) $(L3_ORDER) -e '$$d' $(HOT_LD); cat src/core/sram/cold_tail_$(1).ld; }
+# (made when make reads this file, as stamps in mk/stamps.mk: every ARM link names them; rewritten only when they change)
+ifeq ($(STAMP_NO_WRITE),)
+$(shell mkdir -p $(BUILD)/gen; for t in arm tns; do o=$(BUILD)/gen/hot_sections_$$t.ld; p="$$o.tmp.$$$$"; \
+        { sed $(VIEW_ORDER) $(L3_ORDER) -e '$$d' $(HOT_LD); cat src/core/sram/cold_tail_$$t.ld; } > "$$p" && \
+        if cmp -s "$$p" "$$o" 2>/dev/null; then rm -f "$$p"; else mv -f "$$p" "$$o"; fi; done)
+else ifneq ($(STAMP_DRY),)
+STAMP_GEN_STALE += $(shell for t in arm tns; do o=$(BUILD)/gen/hot_sections_$$t.ld; \
+        { sed $(VIEW_ORDER) $(L3_ORDER) -e '$$d' $(HOT_LD); cat src/core/sram/cold_tail_$$t.ld; } | \
+        cmp -s - "$$o" 2>/dev/null || printf '%s ' "$$o"; done)
+endif
+$(BUILD)/gen/hot_sections_arm.ld:
+	@mkdir -p $(dir $@); p="$@.tmp.$$$$"; $(call HOT_LD_GEN,arm) > "$$p" && if cmp -s "$$p" "$@" 2>/dev/null; then rm -f "$$p"; else mv -f "$$p" "$@"; fi
+$(BUILD)/gen/hot_sections_tns.ld:
+	@mkdir -p $(dir $@); p="$@.tmp.$$$$"; $(call HOT_LD_GEN,tns) > "$$p" && if cmp -s "$$p" "$@" 2>/dev/null; then rm -f "$$p"; else mv -f "$$p" "$@"; fi
 # CPU=block (M3a) adds the block interpreter (src/core/cpu, -DNDS_CPU_BLOCK; NooDS's interpreter stays as the oracle,
 # selected at run time with cpu=noods); CPU=noods builds NooDS's interpreter only. Each variant has its own object
 # directory (build/pc/obj, build/pc/obj-block) and the program is relinked when CPU changes (build/<target>/cpu.txt).
@@ -213,9 +234,6 @@ R3DX_ARM_ASM := $(sort $(wildcard src/video/r3d/r3dx_*.S))
 NOODS_SRCS   += $(R3DX_SRCS)
 NOODS_PC_OBJS  := $(patsubst %,$(PC_OBJ)/%.o,$(basename $(NOODS_SRCS)))
 NOODS_ARM_OBJS := $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(patsubst %.S,$(ARM_OBJ)/%.o,$(G2D_ARM_ASM) $(JIT_ARM_ASM) $(R3DX_ARM_ASM))
-$(shell mkdir -p $(BUILD)/pc $(BUILD)/arm-qemu $(BUILD)/tns; echo $(PC_VARIANT) | cmp -s - $(BUILD)/pc/cpu.txt || echo $(PC_VARIANT) > $(BUILD)/pc/cpu.txt; \
-        echo $(CPU)$(if $(LOCKSTEP),-ls) | cmp -s - $(BUILD)/arm-qemu/cpu.txt || echo $(CPU)$(if $(LOCKSTEP),-ls) > $(BUILD)/arm-qemu/cpu.txt; \
-        echo $(CPU) | cmp -s - $(BUILD)/tns/cpu.txt || echo $(CPU) > $(BUILD)/tns/cpu.txt)
 ifeq ($(CORE),stub)
 CORE_SRCS ?= src/core_stub/core_stub.c
 INCLUDES  := -Isrc/fe -Isrc/common
@@ -267,6 +285,9 @@ LS_OBJ := $(BUILD)/arm-qemu/obj-block-ls
 ifneq ($(ARM_OBJ),$(LS_OBJ))
 $(addprefix $(LS_OBJ)/,$(SND_COLD_SRCS:.cpp=.o)): ARM_CXXFLAGS += $(SND_COLD_FLAGS)
 $(addprefix $(LS_OBJ)/,$(SND_OS_SRCS:.cpp=.o)): ARM_CXXFLAGS += -Os
+$(LS_OBJ)/$(V35_FAST_SRC:.cpp=.o): ARM_CXXFLAGS += $(SND_COLD_FLAGS) -Os -fno-jump-tables
+$(LS_OBJ)/$(TPL_CXX_OBJ): ARM_CXXFLAGS += $(SND_COLD_FLAGS) -Os -fno-jump-tables -fno-tree-switch-conversion
+$(LS_OBJ)/$(TPL_C_OBJ): ARM_CFLAGS += -Os -fno-jump-tables -fno-tree-switch-conversion
 endif
 
 # An existing C++ object with no depfile has lost its header dependencies.
@@ -282,7 +303,7 @@ $(ARM_OBJ)/src/video/r3d/r3df_scan_arm.o $(if $(ARMP_OBJ),$(ARMP_OBJ)/src/video/
 $(ARM_OBJ)/src/video/r3d/r3df_palette_arm.o $(if $(ARMP_OBJ),$(ARMP_OBJ)/src/video/r3d/r3df_palette_arm.o) $(TNS_OBJ)/src/video/r3d/r3df_palette_arm.o: src/video/r3d/r3df_scan_job.h
 
 # EXP-0116: level 3 of the SRAM mover, only in a build made with SRAM_L3 (the calculator's: mk/tns.mk)
-ARM_L3_OBJS := $(ARM_OBJ)/src/core/sram/sram.o $(if $(ARMP_OBJ),$(ARMP_OBJ)/src/core/sram/sram.o)
+ARM_L3_OBJS := $(ARM_OBJ)/src/core/sram/sram.o $(if $(ARMP_OBJ),$(ARMP_OBJ)/src/core/sram/sram.o) $(if $(filter-out $(ARM_OBJ),$(LS_OBJ)),$(LS_OBJ)/src/core/sram/sram.o)
 $(ARM_L3_OBJS): private ARM_CFLAGS += $(L3_DEF)
 $(ARM_L3_OBJS): $(BUILD)/gen/sram_l3.txt
 
@@ -355,12 +376,7 @@ SEL_SET   = $(foreach s,$(MODE_SET),$(if $(call SUITE_MISSING,$(s)),,$(s)))
 SKIP_SET  = $(foreach s,$(MODE_SET),$(if $(call SUITE_MISSING,$(s)),$(s)))
 TEST_ROM_DEFS = -DNDSPIRE_TESTROMS_DIR='"$(if $(strip $(NDSPIRE_TESTROMS)),$(abspath $(NDSPIRE_TESTROMS))/)"' \
                 -DNDSPIRE_GAMES_DIR='"$(if $(strip $(NDSPIRE_GAMES)),$(abspath $(NDSPIRE_GAMES))/)"'
-# the folders are compiled into the suites: a change of either rebuilds them (as the .sound stamp in mk/app.mk)
-TEST_ROMS_STAMP := $(BUILD)/tests/.romdirs
-$(TEST_ROMS_STAMP): FORCE
-	@mkdir -p $(dir $@)
-	@echo '$(TEST_ROM_DEFS)' > $@.new
-	@cmp -s $@.new $@ || mv -f $@.new $@
+# (TEST_ROM_DEFS is tracked in each suite's .flags stamp in mk/stamps.mk)
 HARNESS_SRC := tests/harness/main.c
 TEST_INC := -Itests/harness -Isrc/common -Isrc/fe
 HOST_TEST_CFLAGS = -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter $(TEST_INC) $(TEST_ROM_DEFS)
@@ -368,11 +384,15 @@ HOST_BINS = $(foreach s,$(SEL_SET),$(if $(filter host,$(SUITE_$(s)_TARGET)),$(BU
 ARM_BINS  = $(foreach s,$(SEL_SET),$(if $(filter arm,$(SUITE_$(s)_TARGET)),$(BUILD)/tests/arm/$(s)/$(s).elf))
 
 define SUITE_RULES
-$$(BUILD)/tests/host/$(1)/$(1): $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) tests/harness/check.h $$(SUITE_$(1)_HOSTOBJS) $$(TEST_ROMS_STAMP)
+$$(BUILD)/tests/host/$(1)/.flags:
+	$$(call STAMP_RECIPE,$$(call SUITE_HOST_FLAGS,$(1)))
+$$(BUILD)/tests/host/$(1)/$(1): $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) tests/harness/check.h $$(SUITE_$(1)_HOSTOBJS) $$(BUILD)/tests/host/$(1)/.flags
 	@mkdir -p $$(dir $$@)
 	gcc $$(HOST_TEST_CFLAGS) $$(SUITE_$(1)_CFLAGS) $$(addprefix -I,$$(SUITE_$(1)_INC)) -DSUITE_NAME='"$(1)"' \
 	    $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) $$(SUITE_$(1)_HOSTOBJS) $$(SUITE_$(1)_LIBS) -o $$@
-$$(BUILD)/tests/arm/$(1)/$(1).elf: $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) tests/harness/check.h $$(TEST_SHIMS) $$(SHIMS) $$(SUITE_$(1)_ARMOBJS) $$(TEST_ROMS_STAMP)
+$$(BUILD)/tests/arm/$(1)/.flags:
+	$$(call STAMP_RECIPE,$$(call SUITE_ARM_FLAGS,$(1)))
+$$(BUILD)/tests/arm/$(1)/$(1).elf: $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) tests/harness/check.h $$(TEST_SHIMS) $$(SHIMS) $$(SUITE_$(1)_ARMOBJS) $$(HOT_LD_ARM) $$(BUILD)/tests/arm/$(1)/.flags
 	@mkdir -p $$(dir $$@)
 	$$(ARM_CC) $$(ARM_CFLAGS) -std=gnu11 -Wall -Wextra -Wno-unused-parameter $$(TEST_INC) $$(TEST_ROM_DEFS) $$(SUITE_$(1)_CFLAGS) \
 	    $$(addprefix -I,$$(SUITE_$(1)_INC)) -DSUITE_NAME='"$(1)"' $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) \
@@ -424,6 +444,7 @@ $(BUILD)/plugin_tests/progs.elf: tools/calc_speed/plugin_progs.S
 	@mkdir -p $(dir $@)
 	$(ARM_CC) -marm -march=armv5te -nostdlib -static -Wl,-Ttext=0x10000 $< -o $@
 -include tools/bench/bench.mk
+include mk/stamps.mk
 
 # ---- WI-4: calculator probes (tools/calc_probe, tools/sram_probe); the .tns files run on a calculator ---
 .PHONY: probe probe-host probe-tns

@@ -14,16 +14,16 @@ PC_OBJS := $(patsubst %.c,$(PC_OBJ)/%.o,$(filter %.c,$(APP_SRCS))) \
 PC_LINK := $(if $(filter %.cpp,$(APP_SRCS)),$(PC_CXX),$(PC_CC))
 
 pc: $(BUILD)/pc/nds4nspire-headless $(BUILD)/pc/nds4nspire
-$(PC_OBJ)/%.o: %.c
+$(PC_OBJ)/%.o: %.c $(PC_OBJ)/.cflags
 	@mkdir -p $(dir $@)
 	$(PC_CC) -std=gnu11 $(PC_CFLAGS) -c $< -o $@
-$(PC_OBJ)/%.o: %.cpp
+$(PC_OBJ)/%.o: %.cpp $(PC_OBJ)/.cxxflags
 	@mkdir -p $(dir $@)
 	$(PC_CXX) $(PC_CXXFLAGS) -c $< -o $@
-$(BUILD)/pc/nds4nspire-headless: $(PC_OBJS) $(BUILD)/pc/cpu.txt
+$(BUILD)/pc/nds4nspire-headless: $(PC_OBJS) $(BUILD)/pc/cpu.txt $(BUILD)/pc/nds4nspire-headless.link
 	$(PC_LINK) $(PC_SAN) $(PC_OBJS) $(PC_LDEXTRA) -o $@
 # The frontend program (mk/app.mk): the app objects + the core's objects (not the headless runner's)
 PC_CORE_OBJS = $(filter-out $(patsubst %.c,$(PC_OBJ)/%.o,$(FE_SRCS)),$(PC_OBJS))
-$(BUILD)/pc/nds4nspire: $(APP_PC_OBJS) $(PC_CORE_OBJS) $(PC_OBJ)/src/core/sram/sram_iowrap.o $(BUILD)/pc/cpu.txt
+$(BUILD)/pc/nds4nspire: $(APP_PC_OBJS) $(PC_CORE_OBJS) $(PC_OBJ)/src/core/sram/sram_iowrap.o $(BUILD)/pc/cpu.txt $(BUILD)/pc/nds4nspire.link
 	$(PC_LINK) $(PC_SAN) $(APP_PC_OBJS) $(PC_CORE_OBJS) $(PC_OBJ)/src/core/sram/sram_iowrap.o $(PC_LDEXTRA) $(APP_PC_LD) -lz -o $@
 -include $(PC_OBJS:.o=.d)
