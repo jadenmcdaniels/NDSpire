@@ -803,20 +803,34 @@ extern "C" int nds_core_backup_load_fp(FILE *f)
 
     int addr_bytes = 0;
     if (size >= kFooter && !memcmp(buf + size - 16, kMagic, 16)) {
-        size -= kFooter;
         /* (its numbers, 32 bits each, begin 40 bytes before the end: bytes written, padded to, type, address bytes, ...) */
-        addr_bytes = buf[size + kFooter - 40 + 12];
+        const uint8_t *p = buf + size - 40 + 12;
+        uint32_t ab = (uint32_t) p[0] | ((uint32_t) p[1] << 8) | ((uint32_t) p[2] << 16) | ((uint32_t) p[3] << 24);
+        if (ab >= 1 && ab <= 3) addr_bytes = (int) ab;
+        size -= kFooter;
     }
 
     int ret = -1;
-    if (chip == 0) {
+    if (size > kMaxSave) {
+        ret = -1;
+    } else if (chip == 0) {
         if (size == 0) ret = 0;
     } else if (chip > 0) {
-        long end = size;
-        while (end > chip && (buf[end - 1] == 0x00 || buf[end - 1] == 0xFF)) end--;
-        if (size < chip) memset(buf + size, 0xFF, (size_t) (chip - size));
-        if (end <= chip) ret = cart.loadSaveData(buf, (int) chip) ? 0 : -3;
-        else if (cart.isValidSaveSize((int) size)) ret = cart.loadSaveData(buf, (int) size) ? 0 : -3;
+        if (size < chip) {
+            if (size == 0 || size % 512 == 0 || (chip == 0x200 && size == 0x100)) {
+                memset(buf + size, 0xFF, (size_t) (chip - size));
+                ret = cart.loadSaveData(buf, (int) chip) ? 0 : -3;
+            }
+        } else {
+            long end = size;
+            if (size > chip) {
+                uint8_t pad = buf[size - 1];
+                if (pad == 0x00 || pad == 0xFF)
+                    while (end > chip && buf[end - 1] == pad) end--;
+            }
+            if (end <= chip) ret = cart.loadSaveData(buf, (int) chip) ? 0 : -3;
+            else if (cart.isValidSaveSize((int) size)) ret = cart.loadSaveData(buf, (int) size) ? 0 : -3;
+        }
     } else if (size == 0) {
         ret = 0;
     } else if (size <= kMaxSave && size % 512 == 0) {

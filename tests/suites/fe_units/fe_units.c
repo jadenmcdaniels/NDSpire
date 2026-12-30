@@ -1320,19 +1320,39 @@ static void test_saves(void)
         CHECK(saves_unsaved());
         CHECK_EQ_U32(fake_osd_count, 1);
         CHECK(strstr(fake_osd_last, "Calculator full") != NULL);
-        /* 65 more frames: must not have retried yet (backoff is 120), OSD still once */
+        /* Restore disk space immediately: 65 frames must NOT retry yet (proving backoff doubled to 120) */
+        CHECK(setrlimit(RLIMIT_FSIZE, &orig_fsize) == 0);
         for (int i = 0; i < 65; i++) saves_tick();
         CHECK(saves_unsaved() && fake_osd_count == 1);
-        CHECK(saves_flush_wait() != 0);              /* explicit flush fails while still full, keeps retry set */
-        CHECK(saves_unsaved() && fake_osd_count == 1);
-        /* Restore disk space: retry succeeds automatically on ticks, file now has new_a */
-        CHECK(setrlimit(RLIMIT_FSIZE, &orig_fsize) == 0);
-        for (int i = 0; i < 2000 && saves_unsaved(); i++) saves_tick();
+        /* 65 more frames (total 130 >= 121): retry fires at 120 and writes new_a */
+        for (int i = 0; i < 65; i++) saves_tick();
         CHECK(!saves_unsaved());
         CHECK(saves_flush_wait() == 0);
         memset(fake_backup, 0, FAKE_BACKUP);
         CHECK(nds_core_backup_load(sav_a) == 0);
         CHECK_MEM(fake_backup, new_a, FAKE_BACKUP);
+
+        /* Second consecutive failure doubles backoff again (60 -> 120 -> 240) */
+        fake_osd_count = 0; fake_osd_last[0] = 0;
+        memcpy(fake_backup, v2_a, FAKE_BACKUP);
+        fake_dirty = 1;
+        CHECK(setrlimit(RLIMIT_FSIZE, &small_fsize) == 0);
+        CHECK(saves_flush_wait() != 0);              /* 1st fail: backoff 60 -> 120, OSD once */
+        CHECK(saves_unsaved() && fake_osd_count == 1);
+        CHECK(saves_flush_wait() != 0);              /* 2nd fail: backoff 120 -> 240, OSD still once */
+        CHECK(saves_unsaved() && fake_osd_count == 1);
+        CHECK(setrlimit(RLIMIT_FSIZE, &orig_fsize) == 0);
+        for (int i = 0; i < 130; i++) saves_tick();  /* past 120, before 240 -> must NOT have retried yet */
+        CHECK(saves_unsaved());
+        for (int i = 0; i < 120; i++) saves_tick();  /* total 250 >= 241 -> retries and writes v2_a */
+        CHECK(!saves_unsaved());
+        memset(fake_backup, 0, FAKE_BACKUP);
+        CHECK(nds_core_backup_load(sav_a) == 0);
+        CHECK_MEM(fake_backup, v2_a, FAKE_BACKUP);
+        /* Restore new_a on disk for test 2 below */
+        memcpy(fake_backup, new_a, FAKE_BACKUP);
+        fake_dirty = 1;
+        CHECK(saves_flush_wait() == 0);
 
         /* 2. Whole write to .part succeeds (clears fake_dirty) and rename fails -> retry stays set -> succeeds once unblocked */
         CHECK(mkdir(tmp_a, 0777) == 0);
@@ -1553,6 +1573,27 @@ static void test_saves(void)
         }
 
         remove(sav); remove(oth1);
+    }
+
+    /* GAMEDB_NONE (no save chip) with a stray non-empty .sav.tns: untouched, no misleading "(other 1)" OSD */
+    {
+        const char *gnone = "somewhere/NoSave.nds.tns";
+        char sav[512], oth1[600];
+        saves_battery_path(gnone, sav, sizeof sav);
+        snprintf(oth1, sizeof oth1, "%s/NoSave.nds (other 1).sav.tns", DIR "/files");
+        remove(sav); remove(oth1);
+
+        const char stray[] = "STRAY_FILE_BYTES!";
+        { FILE *bf = fopen(sav, "wb"); CHECK(bf != NULL); if (bf) { fwrite(stray, 1, sizeof stray, bf); fclose(bf); } }
+        fake_osd_count = 0; fake_osd_last[0] = 0;
+        saves_set_no_save(1);
+        saves_open(gnone);
+        CHECK_EQ_U32(fake_osd_count, 0);
+        CHECK(strstr(fake_osd_last, "(other") == NULL);
+        saves_close();
+        CHECK(exists(sav) && fsize(sav) == (long) sizeof stray);
+        CHECK(!exists(oth1));
+        remove(sav);
     }
 }
 

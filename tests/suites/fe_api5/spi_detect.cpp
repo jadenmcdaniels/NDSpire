@@ -11,6 +11,9 @@ extern "C" {
 
 static int32_t db_unknown(const uint8_t *, uint32_t) { return -1; }
 static int32_t db_8k(const uint8_t *, uint32_t) { return 0x2000; }
+static int32_t db_none(const uint8_t *, uint32_t) { return 0; }
+
+bool cartLoadUnlisted(Cartridge &c, const uint8_t *data, int size, int addrBytes);
 
 static void spi_tx(CartridgeNds &c, uint8_t cmd, const uint8_t *bytes, size_t n, uint8_t *out)
 {
@@ -254,6 +257,180 @@ extern "C" int fe_api5_test_spi_autodetect(void)
         uint8_t wover[2 + 4] = { 0x20, 0x10, 0x11, 0x22, 0x33, 0x44 };
         spi_tx(c, 0x02, wover, sizeof wover, nullptr);
         if (c.getSaveSize() != 0x2000) errs++;
+    }
+    {
+        /* 10. GAMEDB_NONE (chip == 0): resizeSave(0, false) has no UB, saveSize == 0, save == nullptr */
+        noods_set_save_db(db_none);
+        std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+        CartridgeNds &c = core->cartridgeNds;
+        if (c.getSaveSize() != 0 || c.getSaveDbSize() != 0 || c.getSave() != nullptr) errs++;
+        uint8_t w[2 + 4] = { 0x00, 0x00, 0xAA, 0xBB, 0xCC, 0xDD };
+        spi_tx(c, 0x02, w, sizeof w, nullptr);
+        if (c.getSaveSize() != 0 || c.isSaveDirty()) errs++;
+    }
+
+    noods_set_save_db(db_unknown);
+
+    /* 11. Non-multiple-of-4 reads (3, 5, 6 data bytes on 2-byte chip) must NOT misvote 1- or 3-byte */
+    {
+        std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+        CartridgeNds &c = core->cartridgeNds;
+        uint8_t r3[2 + 3] = { 0x00, 0x10, 0, 0, 0 };
+        uint8_t r5[2 + 5] = { 0x00, 0x20, 0, 0, 0, 0, 0 };
+        uint8_t r6[2 + 6] = { 0x00, 0x30, 0, 0, 0, 0, 0, 0 };
+        spi_tx(c, 0x03, r3, sizeof r3, nullptr);
+        spi_tx(c, 0x03, r5, sizeof r5, nullptr);
+        spi_tx(c, 0x03, r6, sizeof r6, nullptr);
+        uint8_t w8[2 + 8] = { 0x00, 0x40, 1, 2, 3, 4, 5, 6, 7, 8 };
+        spi_tx(c, 0x02, w8, sizeof w8, nullptr);
+        if (c.getSaveSize() != 0x2000 || c.getSave()[0x40] != 1 || c.getSave()[0x47] != 8) errs++;
+    }
+
+    /* 12. KIND_UNDECIDED first-read accuracy:
+     *     - 256 KB & 512 KB nearly-empty FLASH 1-byte read at 0x000000 (n == 4) returns save[0], NOT save[1]
+     *     - 256 KB nearly-empty FLASH direct 16-byte read (no probe) returns exact save[0..15]
+     *     - 512 KB nearly-empty FLASH read at 0x000123 (non-zero A0) returns exact save[0x123..0x12A]
+     *     - 0.5 KB EEPROM padded to 512 KB 1-byte read at 0x10 (n == 2) returns exact save[0x10] & shrinks to 0x200
+     *     - 2-byte chip on padded 64 KB file doing 2-byte read at 0x0000 (n == 4) returns exact save[0], save[1] */
+    {
+        uint8_t *buf512 = new uint8_t[0x80000];
+        memset(buf512, 0xFF, 0x80000);
+        for (int i = 0; i < 3000; i++) buf512[i] = (uint8_t)(i * 11 + 3);
+
+        /* 12a: 256 KB FLASH 1-byte read at 0x000000 returns exact save[0] */
+        {
+            std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+            CartridgeNds &c = core->cartridgeNds;
+            if (!cartLoadUnlisted(c, buf512, 0x40000, 0)) errs++;
+            uint8_t q[4] = { 0, 0, 0, 0 }, out[4] = {};
+            spi_tx(c, 0x03, q, 4, out);
+            if (out[3] != buf512[0]) errs++;
+            uint8_t q16[3 + 16] = {}, out16[3 + 16] = {};
+            spi_tx(c, 0x03, q16, sizeof q16, out16);
+            if (memcmp(out16 + 3, buf512, 16) != 0 || c.getSaveSize() != 0x40000) errs++;
+        }
+        /* 12b: 256 KB FLASH direct 16-byte read (no 1-byte probe) returns exact save[0..15] */
+        {
+            std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+            CartridgeNds &c = core->cartridgeNds;
+            if (!cartLoadUnlisted(c, buf512, 0x40000, 0)) errs++;
+            uint8_t q16[3 + 16] = {}, out16[3 + 16] = {};
+            spi_tx(c, 0x03, q16, sizeof q16, out16);
+            if (memcmp(out16 + 3, buf512, 16) != 0 || c.getSaveSize() != 0x40000) errs++;
+        }
+        /* 12c: 512 KB FLASH 1-byte read at 0x000000 returns exact save[0]; read at 0x000123 returns exact data */
+        {
+            std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+            CartridgeNds &c = core->cartridgeNds;
+            if (!cartLoadUnlisted(c, buf512, 0x80000, 0)) errs++;
+            uint8_t q[4] = { 0, 0, 0, 0 }, out[4] = {};
+            spi_tx(c, 0x03, q, 4, out);
+            if (out[3] != buf512[0]) errs++;
+        }
+        {
+            std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+            CartridgeNds &c = core->cartridgeNds;
+            if (!cartLoadUnlisted(c, buf512, 0x80000, 0)) errs++;
+            uint8_t q[3 + 8] = { 0x00, 0x01, 0x23 }, out[3 + 8] = {};
+            spi_tx(c, 0x03, q, sizeof q, out);
+            if (memcmp(out + 3, buf512 + 0x123, 8) != 0 || c.getSaveSize() != 0x80000) errs++;
+        }
+        /* 12d: 2-byte chip on padded 512 KB doing n == 4 all-zeros read followed by n == 18 decides 64 KB (not stuck!) */
+        {
+            std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+            CartridgeNds &c = core->cartridgeNds;
+            if (!cartLoadUnlisted(c, buf512, 0x80000, 0)) errs++;
+            uint8_t q4[4] = { 0, 0, 0, 0 };
+            spi_tx(c, 0x03, q4, 4, nullptr);
+            uint8_t q16[2 + 16] = {};
+            spi_tx(c, 0x03, q16, sizeof q16, nullptr);
+            if (c.getSaveSize() != 0x10000) errs++;
+        }
+        /* 12e: 2-byte chip on padded 64 KB doing n == 4 all-zeros read returns exact save[0], save[1] */
+        {
+            std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+            CartridgeNds &c = core->cartridgeNds;
+            if (!cartLoadUnlisted(c, buf512, 0x10000, 0)) errs++;
+            uint8_t q4[4] = { 0, 0, 0, 0 }, out4[4] = {};
+            spi_tx(c, 0x03, q4, 4, out4);
+            if (out4[2] != buf512[0] || out4[3] != buf512[1]) errs++;
+        }
+        /* 12f: 0.5 KB EEPROM padded to 512 KB: 1-byte read at 0x10 returns exact save[0x10] & shrinks to 0x200 */
+        {
+            uint8_t *buf512_small = new uint8_t[0x80000];
+            memset(buf512_small, 0xFF, 0x80000);
+            for (int i = 0; i < 200; i++) buf512_small[i] = (uint8_t)(0x40 + i);
+            std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+            CartridgeNds &c = core->cartridgeNds;
+            if (!cartLoadUnlisted(c, buf512_small, 0x80000, 0)) errs++;
+            uint8_t q2[2] = { 0x10, 0x00 }, out2[2] = {};
+            spi_tx(c, 0x03, q2, 2, out2);
+            if (out2[1] != buf512_small[0x10] || c.getSaveSize() != 0x200) errs++;
+            delete[] buf512_small;
+        }
+
+        /* 13. Write-before-read under KIND_UNDECIDED:
+         *     13a: 128 KB EEPROM native file (contentEnd <= 64 KB) + short 0x02 write -> stays 128 KB (NOT shrunk!)
+         *     13b: 128 KB EEPROM padded to 512 KB + 256-byte 0x02 write (n = 259) -> shrinks to 128 KB EEPROM
+         *     13c: 0.5 KB EEPROM padded to 512 KB + 16-byte 0x02 write (n = 17) -> shrinks to 0.5 KB EEPROM
+         *     13d: 0.5 KB EEPROM padded to 512 KB + upper-half 0x0A write (n = 17) -> shrinks to 0.5 KB EEPROM */
+        {
+            std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+            CartridgeNds &c = core->cartridgeNds;
+            if (!cartLoadUnlisted(c, buf512, 0x20000, 0)) errs++;
+            uint8_t w4[3 + 4] = { 0x01, 0x20, 0x00, 0xAA, 0xBB, 0xCC, 0xDD };
+            spi_tx(c, 0x02, w4, sizeof w4, nullptr);
+            if (c.getSaveSize() != 0x20000 || c.getSave()[0x12000] != 0xAA || c.getSave()[0x12003] != 0xDD) errs++;
+        }
+        {
+            std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+            CartridgeNds &c = core->cartridgeNds;
+            if (!cartLoadUnlisted(c, buf512, 0x80000, 0)) errs++;
+            uint8_t w256[3 + 256];
+            w256[0] = 0x01; w256[1] = 0x00; w256[2] = 0x00;
+            for (int i = 0; i < 256; i++) w256[3 + i] = (uint8_t)(i + 5);
+            spi_tx(c, 0x02, w256, sizeof w256, nullptr);
+            if (c.getSaveSize() != 0x20000 || c.getSave()[0x10000] != 5 || c.getSave()[0x100FF] != (uint8_t)(255 + 5)) errs++;
+        }
+        {
+            uint8_t *buf512_small = new uint8_t[0x80000];
+            memset(buf512_small, 0xFF, 0x80000);
+            for (int i = 0; i < 200; i++) buf512_small[i] = (uint8_t)(i + 1);
+            std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+            CartridgeNds &c = core->cartridgeNds;
+            if (!cartLoadUnlisted(c, buf512_small, 0x80000, 0)) errs++;
+            uint8_t w16[1 + 16];
+            w16[0] = 0x20;
+            for (int i = 0; i < 16; i++) w16[1 + i] = (uint8_t)(0x80 + i);
+            spi_tx(c, 0x02, w16, sizeof w16, nullptr);
+            if (c.getSaveSize() != 0x200 || c.getSave()[0x20] != 0x80 || c.getSave()[0x2F] != 0x8F) errs++;
+
+            std::unique_ptr<Core> core2(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+            CartridgeNds &c2 = core2->cartridgeNds;
+            if (!cartLoadUnlisted(c2, buf512_small, 0x80000, 0)) errs++;
+            uint8_t wu[1 + 16];
+            wu[0] = 0x10;
+            for (int i = 0; i < 16; i++) wu[1 + i] = (uint8_t)(0x50 + i);
+            spi_tx(c2, 0x0A, wu, sizeof wu, nullptr);
+            if (c2.getSaveSize() != 0x200 || c2.getSave()[0x110] != 0x50 || c2.getSave()[0x11F] != 0x5F) errs++;
+            delete[] buf512_small;
+        }
+
+        /* 14. Cut-short 128 KB unlisted FLASH (non-undecided 0x20000): 0x0A write grows to 256 KB FLASH */
+        {
+            uint8_t *cut128 = new uint8_t[0x20000];
+            for (int i = 0; i < 0x20000; i++) cut128[i] = (uint8_t)((i * 7 + 1) & 0xFF);
+            cut128[0x1FFFF] = 0x5A;
+            std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+            CartridgeNds &c = core->cartridgeNds;
+            if (!cartLoadUnlisted(c, cut128, 0x20000, 0) || c.getSaveSize() != 0x20000) errs++;
+            uint8_t wf[3 + 4] = { 0x02, 0x01, 0x00, 0xDE, 0xAD, 0xBE, 0xEF };
+            spi_tx(c, 0x0A, wf, sizeof wf, nullptr);
+            if (c.getSaveSize() != 0x40000 || !c.isSaveDirty() ||
+                c.getSave()[0x1FFFF] != 0x5A || c.getSave()[0x20100] != 0xDE || c.getSave()[0x20103] != 0xEF) errs++;
+            delete[] cut128;
+        }
+        delete[] buf512;
     }
 
     noods_set_save_db(NULL);

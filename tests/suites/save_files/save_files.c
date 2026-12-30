@@ -29,6 +29,7 @@ int32_t rom_read(uint32_t off, void *dst, uint32_t len)
 int fe_vblank(const nds_frame_t *f) { (void) f; return 0; }
 static int32_t db_says;
 static int32_t db(const uint8_t *h, uint32_t n) { (void) h; (void) n; return db_says; }
+int fe_api5_test_spi_autodetect(void);
 
 /* ---- the game ---- */
 typedef struct { const char *name; uint32_t size, width, wcmd, begin; } chip_t;
@@ -152,7 +153,6 @@ static void every_file(const chip_t *c)
                 memset(file + s, pad_byte[b], pads[p] - s);
                 /* listed: cut to the chip. Not listed: to 0.5 KB, or to 64 KB, which every chip of two address bytes reads alike */
                 uint32_t chip = listed || c->width == 1 ? s : c->width == 2 ? 64 * KB : pads[p];
-                memcpy(out, file, chip);
                 static uint8_t held[MAXS];
                 memcpy(held, file, chip);
                 snprintf(t, sizeof t, "padded to %u KB with %02X", pads[p] / KB, pad_byte[b]);
@@ -197,7 +197,7 @@ static void core_tests(void)
     for (unsigned i = 0; i < sizeof chips / sizeof *chips; i++) every_file(&chips[i]);
 
     /* a FLASH game that has written little: nearly all of its own file is erased, and it must not be taken for a small
-     * chip's padded save */
+     * chip's padded save; test both with and without a 1-byte probe at start */
     const chip_t *fl = &chips[5], *ee = &chips[1];
     CHECK(make_rom(fl, "ZZZZ") == 0);
     memset(base, 0xFF, sizeof base);
@@ -206,16 +206,63 @@ static void core_tests(void)
     play("nearly empty", 256 * KB, 0, fl, base, 256 * KB);
     memcpy(file, base, 512 * KB);
     play("nearly empty, in a file of 512 KB", 512 * KB, 0, fl, base, 512 * KB);
+    {
+        static const chip_t fl_no_probe = { "FLASH 256 KB (no probe)", 256 * KB, 3, 0x0A, 0 };
+        CHECK(make_rom(&fl_no_probe, "ZZZZ") == 0);
+        memcpy(file, base, 256 * KB);
+        play("nearly empty", 256 * KB, 0, &fl_no_probe, base, 256 * KB);
+    }
+
+    /* cut-short 128 KB unlisted FLASH: loaded as 128 KB, grows to 256 KB on 0x0A write without losing the first 128 KB */
+    {
+        static uint8_t cut128[MAXS];
+        CHECK(make_rom(fl, "ZZZZ") == 0);
+        memset(cut128, 0xFF, sizeof cut128);
+        for (uint32_t i = 0; i < 128 * KB; i++) cut128[i] = (uint8_t) (i * 19u + (i >> 8) * 3u + 5u);
+        cut128[128 * KB - 1] = 0xA5;
+        memcpy(file, cut128, 128 * KB);
+        play("cut short 128 KB", 128 * KB, 0, fl, cut128, 256 * KB);
+    }
+
+    /* GAMEDB_NONE (chip == 0): resizeSave(0, false) with no UB; empty file ok, non-empty files refused */
+    {
+        nds_options_t opt0 = { FE_API_VERSION, NDS_OPT_ROM_STREAM | NDS_OPT_SAVE_DB, 0, 4096 };
+        CHECK(make_rom(ee, "ZZZZ") == 0);
+        db_says = 0;
+        CHECK(nds_core_open(&opt0) == 0);
+        CHECK(put(D "/in.sav", file, 0) == 0);
+        CHECK(nds_core_backup_load(D "/in.sav") == 0);
+        memcpy(file, "CORRUPT_SAVE_DATA", 17);
+        CHECK(put(D "/in.sav", file, 17) == 0);
+        CHECK(nds_core_backup_load(D "/in.sav") == -1);
+        memset(file, 0x5A, 8 * KB);
+        CHECK(put(D "/in.sav", file, 8 * KB) == 0);
+        CHECK(nds_core_backup_load(D "/in.sav") == -1);
+        CHECK_EQ_U32(nds_core_run(FRAMES), FRAMES);
+        CHECK(!nds_core_backup_dirty());
+        CHECK(nds_core_backup_flush(D "/out.sav") == 0);
+        nds_core_close();
+    }
 
     /* the database is wrong: real data behind the chip it names, and the size of another chip */
     CHECK(make_rom(ee, "ZZZZ") == 0);
     for (uint32_t i = 0; i < 64 * KB; i++) base[i] = (uint8_t) (i * 5 + (i >> 8) + 1);
     memcpy(file, base, 64 * KB);
     play("64 KB of real data", 64 * KB, 1, ee, base, 64 * KB);
-    /* no save at all */
+    /* no save at all: arbitrary small garbage files and mixed 0x00/0xFF tails must be refused on listed games too */
+    memcpy(file, "CORRUPT_SAVE_DATA", 17);
+    refused("17 bytes", 17, 1, ee);
+    refused("17 bytes", 17, 1, fl);
+    memcpy(file, base, 4100);
+    refused("4,100 bytes", 4100, 1, ee);
+    refused("4,100 bytes", 4100, 1, fl);
     memcpy(file, base, 17000);
     refused("17,000 bytes", 17000, 1, ee);
     refused("17,000 bytes", 17000, 0, ee);
+    refused("17,000 bytes", 17000, 1, fl);
+    memcpy(file, base, 8 * KB);
+    for (uint32_t i = 8 * KB; i < 9000; i++) file[i] = (i & 1) ? 0xFF : 0x00;
+    refused("9,000 bytes mixed 00/FF tail", 9000, 1, ee);
     CHECK_EQ_U32((uint32_t) nds_core_backup_load(D "/in.sav"), (uint32_t) -1);   /* (no game open) */
 
     /* a reset before the game's first read keeps the question open, one after it keeps the answer */
@@ -234,6 +281,7 @@ static void core_tests(void)
         nds_core_close();
     }
     noods_set_save_db(NULL);
+    CHECK_EQ_U32(fe_api5_test_spi_autodetect(), 0);
 }
 
 /* ---- the frontend ---- */

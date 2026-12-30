@@ -38,10 +38,13 @@ struct CartDetect {
     CartDetect *next;
     uint16_t detectLen;
     uint16_t readCount;          // bytes after 0x03 in current read transaction
-    uint8_t readAddrVotes[4];    // counts of consistent 0x03 reads hinting 1-, 2-, or 3-byte addresses
+    uint8_t strongVotes[4];      // counts of aligned (mult-of-8, n >= 9) 0x03 reads hinting 1-, 2-, or 3-byte addr
+    uint8_t weakVotes[4];        // counts of weaker hints (n == 3/4 zeros, or mult-of-4 n >= 13)
+    uint8_t readHead[3];         // first 3 bytes after 0x03 while KIND_UNDECIDED
     bool readProved1Byte;        // observed a 0x03 read with n == 2 (impossible for 2- or 3-byte addr)
     bool readRuledOut3Byte;      // observed a 0x03 read with n == 3 (impossible for 3-byte addr)
     bool readZeros;              // every byte after 0x03 in the current read was 0
+    bool readUse3;               // current KIND_UNDECIDED read is using 3-byte addressing from byte 4+
     int contentEnd;              // KIND_UNDECIDED, a loaded file that fits more than one chip: behind this it is 0x00 or 0xFF
     uint8_t detectBuf[kDetectBufCap];
 };
@@ -79,38 +82,55 @@ bool canAutoGrow(const Cartridge *c) {
 }
 
 // n: the bytes after 0x03 in a finished read, the address and the data. Nintendo's library starts with a read of one
-// byte at address 0 (seen in 6 of 8 games traced: 3 bytes with an EEPROM of 8 KB, 4 with FLASH), which gives the
-// address width away before the game reads anything it uses.
+// byte at address 0 (seen in 6 of 8 games traced: 3 bytes with an EEPROM of 8 KB, 4 with FLASH), which gives a weak
+// hint before the game reads anything it uses; aligned block reads (mult of 8, n >= 9) give strong votes, avoiding
+// misclassification on short non-multiple-of-4 reads (n = 5, 6, 7, 8) or 2-byte reads at 0 (n = 4).
 void noteReadLength(CartDetect *aux, uint16_t n) {
     if (!aux || n < 2) return;
     if (n == 2) {
         aux->readProved1Byte = true;
     } else if (n == 3) {
         aux->readRuledOut3Byte = true;
-        if (aux->readZeros && aux->readAddrVotes[2] < 255) aux->readAddrVotes[2]++;
+        if (aux->readZeros && aux->weakVotes[2] < 255) aux->weakVotes[2]++;
     } else if (n == 4) {
-        if (aux->readZeros && aux->readAddrVotes[3] < 255) aux->readAddrVotes[3]++;
-    } else {
-        uint16_t rem = n & 3u;
-        if (rem == 1 && n <= 257) {
-            if (aux->readAddrVotes[1] < 255) aux->readAddrVotes[1]++;
-        } else if (rem == 2) {
-            if (aux->readAddrVotes[2] < 255) aux->readAddrVotes[2]++;
-        } else if (rem == 3) {
-            if (aux->readAddrVotes[3] < 255) aux->readAddrVotes[3]++;
+        if (aux->readZeros && aux->weakVotes[3] < 255) aux->weakVotes[3]++;
+    } else if (n >= 9) {
+        uint16_t rem8 = n & 7u;
+        if (rem8 == 1 && n <= 257) {
+            if (aux->strongVotes[1] < 255) aux->strongVotes[1]++;
+        } else if (rem8 == 2) {
+            if (aux->strongVotes[2] < 255) aux->strongVotes[2]++;
+        } else if (rem8 == 3) {
+            if (aux->strongVotes[3] < 255) aux->strongVotes[3]++;
+        } else if (n >= 13) {
+            uint16_t rem4 = n & 3u;
+            if (rem4 == 1 && n <= 257) {
+                if (aux->weakVotes[1] < 255) aux->weakVotes[1]++;
+            } else if (rem4 == 2) {
+                if (aux->weakVotes[2] < 255) aux->weakVotes[2]++;
+            } else if (rem4 == 3) {
+                if (aux->weakVotes[3] < 255) aux->weakVotes[3]++;
+            }
         }
     }
 }
 
-int inferredReadAddrBytes(const CartDetect *aux) {
+int inferredReadAddrBytes(const CartDetect *aux, bool strongOnly = false) {
     if (!aux) return 0;
     if (aux->readProved1Byte) return 1;
-    uint8_t v1 = aux->readAddrVotes[1];
-    uint8_t v2 = aux->readAddrVotes[2];
-    uint8_t v3 = aux->readRuledOut3Byte ? 0 : aux->readAddrVotes[3];
-    if (v1 > 0 && v2 == 0 && v3 == 0) return 1;
-    if (v2 > 0 && v1 == 0 && v3 == 0) return 2;
-    if (v3 > 0 && v1 == 0 && v2 == 0) return 3;
+    uint8_t s1 = aux->strongVotes[1];
+    uint8_t s2 = aux->strongVotes[2];
+    uint8_t s3 = aux->readRuledOut3Byte ? 0 : aux->strongVotes[3];
+    if (s1 > 0 && s2 == 0 && s3 == 0) return 1;
+    if (s2 > 0 && s1 == 0 && s3 == 0) return 2;
+    if (s3 > 0 && s1 == 0 && s2 == 0) return 3;
+    if (strongOnly || s1 || s2 || s3) return 0;
+    uint8_t w1 = aux->weakVotes[1];
+    uint8_t w2 = aux->weakVotes[2];
+    uint8_t w3 = aux->readRuledOut3Byte ? 0 : aux->weakVotes[3];
+    if (w1 > 0 && w2 == 0 && w3 == 0) return 1;
+    if (w2 > 0 && w1 == 0 && w3 == 0) return 2;
+    if (w3 > 0 && w1 == 0 && w2 == 0) return 3;
     return 0;
 }
 
@@ -118,10 +138,11 @@ int inferredReadAddrBytes(const CartDetect *aux) {
 uint8_t pastEnd(const Cartridge *c) { return canAutoGrow(c) ? 0xFF : 0; }
 
 // The chip of an undecided file, once the address width is known. What is cut off is 0x00 or 0xFF only.
-void decideChip(Cartridge *c, const CartDetect *aux, int addrBytes) {
+void decideChip(Cartridge *c, const CartDetect *aux, int addrBytes, bool eepromWrite = false) {
     int size = c->getSaveSize(), chip = size;
     if (addrBytes == 1 && aux->contentEnd <= 0x200) chip = 0x200;
-    else if (addrBytes != 3 && aux->contentEnd <= 0x10000 && size > 0x10000) chip = 0x10000;   // (8 to 64 KB: one protocol)
+    else if (addrBytes == 2 && aux->contentEnd <= 0x10000 && size > 0x10000) chip = 0x10000;   // (8 to 64 KB: one protocol)
+    else if (addrBytes == 3 && eepromWrite && aux->contentEnd <= 0x20000 && size > 0x20000) chip = 0x20000;
     c->saveKindRef() &= ~KIND_UNDECIDED;
     if (chip != size) {
         LOG_INFO("The save file of %d bytes is for a chip of %d\n", size, chip);
@@ -314,7 +335,7 @@ bool Cartridge::resizeSave(int newSize, bool dirty) {
     }
 
     // Resize the save
-    if (saveSize < newSize) { // New save is larger
+    if (newSize > 0 && saveSize < newSize) { // New save is larger
         // Copy all of the old save and fill the rest with 0xFF
         if (saveSize < 0) saveSize = 0;
         if (save && saveSize > 0) memcpy(newSave, save, saveSize * sizeof(uint8_t));
@@ -360,8 +381,8 @@ void CartridgeNds::loadState(FILE *file) {
     // Read state data from the file
     // Size the save buffer first: the original read into whatever buffer the cartridge happened to have, which
     // overflows (or is null) when the state's save is larger than the one loaded from a file
-    int32_t stateSaveSize;
-    fread(&stateSaveSize, sizeof(stateSaveSize), 1, file);
+    int32_t stateSaveSize = 0;
+    if (fread(&stateSaveSize, sizeof(stateSaveSize), 1, file) != 1) return;
     if (stateSaveSize > 0) {
         if (saveSize != stateSaveSize && !resizeSave(stateSaveSize, false))
             fseek(file, stateSaveSize, SEEK_CUR);
@@ -702,32 +723,164 @@ void CartridgeNds::writeAuxSpiData(bool cpu, uint8_t value) {
     }
     else {
         if (saveKind & KIND_UNDECIDED) {
-            // An unlisted game's padded file. Reads are answered with a 2-byte address (the chips of every game traced
-            // that has no read of one byte at the start, and of half of all games) until the length of one tells.
+            // An unlisted game's file whose trailing data fits a smaller chip. During SPI address bytes the master
+            // ignores MISO, so byte 2 can safely serve 1-byte chips and byte 3 can safely serve 2-byte chips. From
+            // byte 4+, pick 3-byte addressing for non-pad 3-byte file sizes (128 KB / 256 KB / >= 1 MB), non-dummy
+            // 3rd address bytes, 1-byte probes at 0, or prior weak 3-byte probes. Buffer first 0x02/0x0A writes
+            // until the transaction length clarifies 1-, 2-, or 3-byte addressing before deciding.
             CartDetect *aux = findDetect(this, false);
             if (aux) {
-                int width = inferredReadAddrBytes(aux);
                 switch (auxCommand[cpu]) {
-                case 0x03:
+                case 0x03: {
+                    bool hold = (auxSpiCnt[cpu] & BIT(6)) != 0;
                     if (aux->readCount < 0xFFFFu) aux->readCount++;
                     if (value) aux->readZeros = false;
-                    if (aux->readCount <= 2) {
-                        auxAddress[cpu] |= value << ((2 - aux->readCount) * 8);
+                    if (aux->readCount == 1) {
+                        aux->readHead[0] = value;
+                        aux->readUse3 = false;
                         auxSpiData[cpu] = 0;
+                    } else if (aux->readCount == 2) {
+                        aux->readHead[1] = value;
+                        uint32_t a1 = aux->readHead[0];
+                        auxSpiData[cpu] = (a1 < (uint32_t)saveSize) ? save[a1] : 0xFF;
+                    } else if (aux->readCount == 3) {
+                        aux->readHead[2] = value;
+                        uint32_t a2 = ((uint32_t)aux->readHead[0] << 8) | aux->readHead[1];
+                        auxAddress[cpu] = a2 + 1;
+                        auxSpiData[cpu] = (a2 < (uint32_t)saveSize) ? save[a2] : 0xFF;
+                    } else if (aux->readCount == 4) {
+                        bool default3 = (saveSize == 0x20000 || saveSize == 0x40000 || saveSize >= 0x100000);
+                        bool addr3Byte = (aux->readHead[2] != 0 && aux->readHead[2] != 0xFF);
+                        bool probe3 = (!hold && aux->readZeros);
+                        bool priorWeak3 = (!aux->readRuledOut3Byte && aux->weakVotes[3] > 0 && aux->weakVotes[2] == 0);
+                        if (saveSize > 0x10000 && !aux->readRuledOut3Byte &&
+                            (default3 || addr3Byte || probe3 || priorWeak3)) {
+                            aux->readUse3 = true;
+                            auxAddress[cpu] = ((uint32_t)aux->readHead[0] << 16)
+                                            | ((uint32_t)aux->readHead[1] << 8)
+                                            | aux->readHead[2];
+                        }
+                        auxSpiData[cpu] = (auxAddress[cpu] < (uint32_t)saveSize) ? save[auxAddress[cpu]] : 0xFF;
+                        auxAddress[cpu]++;
                     } else {
                         auxSpiData[cpu] = (auxAddress[cpu] < (uint32_t)saveSize) ? save[auxAddress[cpu]] : 0xFF;
                         auxAddress[cpu]++;
                     }
-                    if (auxSpiCnt[cpu] & BIT(6)) {
+                    if (hold) {
                         auxWriteCount[cpu]++;
                     } else {
                         noteReadLength(aux, aux->readCount);
-                        if ((width = inferredReadAddrBytes(aux))) decideChip(this, aux, width);
+                        int decided = inferredReadAddrBytes(aux, true);
+                        if (!decided && aux->readRuledOut3Byte && aux->contentEnd > 0x200)
+                            decided = 2;
+                        if ((decided == 1 && aux->contentEnd > 0x200) ||
+                            (decided == 3 && saveSize <= 0x10000))
+                            decided = 0;
+                        if (decided) decideChip(this, aux, decided);
                         auxWriteCount[cpu] = 0;
                     }
                     return;
-                case 0x02: decideChip(this, aux, width ? width : 2); break;   // (FLASH writes with 0x0A)
-                case 0x0A: decideChip(this, aux, width == 1 ? 1 : 3); break;
+                }
+                case 0x02: {
+                    if (aux->detectLen < kDetectBufCap)
+                        aux->detectBuf[aux->detectLen++] = value;
+                    auxSpiData[cpu] = 0;
+                    bool hold = (auxSpiCnt[cpu] & BIT(6)) != 0;
+                    size_t n = aux->detectLen;
+                    const uint8_t *dbuf = aux->detectBuf;
+                    if (hold && n < (size_t)kDetectBufCap) {
+                        auxWriteCount[cpu]++;
+                        return;
+                    }
+                    if (!hold && n <= 1) {
+                        aux->detectLen = 0;
+                        auxWriteCount[cpu] = 0;
+                        return;
+                    }
+                    int readHint = inferredReadAddrBytes(aux);
+                    bool can1 = aux->contentEnd <= 0x200;
+                    bool can3 = saveSize > 0x10000 && !aux->readRuledOut3Byte;
+                    int addrBytes = 2;
+                    if (n == 2 && can1) addrBytes = 1;
+                    else if (n >= (size_t)kDetectBufCap) addrBytes = 2;
+                    else if (readHint == 1 && can1 && n <= 17) addrBytes = 1;
+                    else if (readHint == 3 && can3 && n >= 4) addrBytes = 3;
+                    else if (readHint == 2) addrBytes = 2;
+                    else if (n == 17 && can1) addrBytes = 1;
+                    else if (can3 && (n == 259 || (n > 130 && (n & 3u) == 3u) || (saveSize == 0x20000 && n >= 4))) addrBytes = 3;
+                    else addrBytes = 2;
+                    decideChip(this, aux, addrBytes, true);
+                    uint32_t addr = 0;
+                    if (addrBytes == 1) addr = dbuf[0];
+                    else if (addrBytes == 3) addr = ((uint32_t)dbuf[0] << 16) | ((uint32_t)dbuf[1] << 8) | dbuf[2];
+                    else addr = ((uint32_t)dbuf[0] << 8) | dbuf[1];
+                    mutex.lock();
+                    for (size_t i = (size_t)addrBytes; i < n; i++) {
+                        if (addr < (uint32_t)saveSize) {
+                            save[addr] = dbuf[i];
+                            saveDirty = true;
+                        }
+                        addr++;
+                    }
+                    mutex.unlock();
+                    auxAddress[cpu] = addr;
+                    aux->detectLen = 0;
+                    if (hold) auxWriteCount[cpu]++;
+                    else auxWriteCount[cpu] = 0;
+                    return;
+                }
+                case 0x0A: {
+                    if (aux->detectLen < kDetectBufCap)
+                        aux->detectBuf[aux->detectLen++] = value;
+                    auxSpiData[cpu] = 0;
+                    int readHint = inferredReadAddrBytes(aux);
+                    bool hold = (auxSpiCnt[cpu] & BIT(6)) != 0;
+                    size_t n = aux->detectLen;
+                    const uint8_t *dbuf = aux->detectBuf;
+                    bool can1 = aux->contentEnd <= 0x200;
+                    bool can3 = saveSize > 0x10000 && !aux->readRuledOut3Byte;
+                    bool upperHalf = can1 && (readHint == 1 || !can3 || (readHint == 0 && n > 0 && dbuf[0] >= (kMaxAutoFlash >> 16)));
+                    size_t flashEarly = upperHalf ? 18 : 4;
+                    if (hold && n < flashEarly) {
+                        auxWriteCount[cpu]++;
+                        return;
+                    }
+                    if (!hold && n <= 1) {
+                        aux->detectLen = 0;
+                        auxWriteCount[cpu] = 0;
+                        return;
+                    }
+                    int addrBytes = 3;
+                    uint32_t addr = 0;
+                    if (can1 && !hold && (n == 2 || n == 3 || (upperHalf && n <= 17))) {
+                        addrBytes = 1;
+                        decideChip(this, aux, 1);
+                        addr = 0x100u + dbuf[0];
+                    } else {
+                        addrBytes = 3;
+                        decideChip(this, aux, 3);
+                        addr = ((uint32_t)dbuf[0] << 16) | ((uint32_t)dbuf[1] << 8) | dbuf[2];
+                        if (saveSize < 0x40000 && canAutoGrow(this))
+                            resizeSave(addr + (uint32_t)(n - 3) > 0x40000u ? kMaxAutoFlash : 0x40000, false);
+                        else if (saveSize < kMaxAutoFlash && addr + (uint32_t)(n - 3) > (uint32_t)saveSize &&
+                                 addr + (uint32_t)(n - 3) <= (uint32_t)kMaxAutoFlash && canAutoGrow(this))
+                            resizeSave(kMaxAutoFlash, false);
+                    }
+                    mutex.lock();
+                    for (size_t i = (size_t)addrBytes; i < n; i++) {
+                        if (addr < (uint32_t)saveSize) {
+                            save[addr] = dbuf[i];
+                            saveDirty = true;
+                        }
+                        addr++;
+                    }
+                    mutex.unlock();
+                    auxAddress[cpu] = addr;
+                    aux->detectLen = 0;
+                    if (hold) auxWriteCount[cpu]++;
+                    else auxWriteCount[cpu] = 0;
+                    return;
+                }
                 case 0x0B: decideChip(this, aux, 1); break;
                 }
             }
@@ -1046,6 +1199,27 @@ void CartridgeNds::writeAuxSpiData(bool cpu, uint8_t value) {
                     }
 
                     auxAddress[cpu]++;
+                    auxSpiData[cpu] = 0;
+                }
+                break;
+
+            case 0x0A: // Cut-short unlisted FLASH (e.g. 128 KB file loaded as 0x20000): grow to 256 KB FLASH
+                if (saveSize == 0x20000 && canAutoGrow(this) && resizeSave(0x40000, false)) {
+                    if (auxWriteCount[cpu] < 4) {
+                        auxAddress[cpu] |= value << ((3 - auxWriteCount[cpu]) * 8);
+                        auxSpiData[cpu] = 0;
+                    } else {
+                        if (auxAddress[cpu] < (uint32_t)saveSize) {
+                            mutex.lock();
+                            save[auxAddress[cpu]] = value;
+                            saveDirty = true;
+                            mutex.unlock();
+                        }
+                        auxAddress[cpu]++;
+                        auxSpiData[cpu] = 0;
+                    }
+                } else {
+                    LOG_CRIT("Write to AUX SPI with unknown EEPROM/FRAM command: 0x%X\n", auxCommand[cpu]);
                     auxSpiData[cpu] = 0;
                 }
                 break;

@@ -941,6 +941,34 @@ void suite_run(void)
         CHECK(saves_flush() == 0 && !held_there() && drive_save_is(c3) == 1);
         saves_close();
 
+        /* saves_hold_now() rename failure after nds_core_backup_flush clears dirty must set bj.retry = 1,
+         * so choosing Wait and retrying Leave or replugging the drive still persists the save. */
+        {
+            char tmp_h[600], blk_h[640];
+            snprintf(tmp_h, sizeof tmp_h, "%s.tmp", HELD);
+            snprintf(blk_h, sizeof blk_h, "%s/block", tmp_h);
+            remove(blk_h); rmdir(tmp_h);
+            plug();
+            saves_open(GAME);
+            fill(a, 71); memcpy(save_mem, a, SAVE_N); dirty = 1;
+            CHECK(saves_flush() == 0 && drive_save_is(a) == 1);
+            fill(b, 72); memcpy(save_mem, b, SAVE_N); dirty = 1;
+            pull();
+            CHECK(mkdir(tmp_h, 0777) == 0);
+            { FILE *bf = fopen(blk_h, "wb"); CHECK(bf != NULL); if (bf) { fputc('x', bf); fclose(bf); } }
+            /* write_held writes HELD.part (clearing dirty), then rename(part, tmp) fails -> -1 AND saves_unsaved() */
+            CHECK(saves_hold_now() == -1);
+            CHECK(!dirty && saves_unsaved() && !held_there());
+            /* Simulate Wait + space/unblock -> retry saves_hold_now() succeeds, then replug + flush writes to drive */
+            remove(blk_h);
+            CHECK(rmdir(tmp_h) == 0);
+            CHECK(saves_hold_now() == 1);
+            CHECK(held_there() && !saves_unsaved());
+            plug();
+            CHECK(saves_flush() == 0 && !held_there() && drive_save_is(b) == 1);
+            saves_close();
+        }
+
         /* an empty (0 B) or cut-off save on the drive must not beat a whole one kept on the calculator. */
         for (int bad_len = 0; bad_len <= 4096; bad_len += 4096) {
             plug();

@@ -17,7 +17,7 @@ void clock_mode_release(int held) __attribute__((weak));
 
 static char battery[512];
 static uint32_t quiet, retry_wait;
-static int was_dirty, have_game, full_said;
+static int was_dirty, have_game, full_said, no_save_chip;
 #define RETRY_MIN 60u
 #define RETRY_MAX 1920u
 
@@ -82,6 +82,7 @@ void saves_state_path(const char *game_path, int slot, char *out, size_t n)
 }
 
 void saves_set_code(const uint8_t code[4]) { memcpy(game_code, code, 4); }
+void saves_set_no_save(int no_save) { no_save_chip = no_save != 0; }
 
 static int exists(const char *p)
 {
@@ -511,41 +512,46 @@ static void open_calc_unreadable(const char *game_path)
     uint32_t seen[(CALC_OTHER_MAX + 32) / 32] = { 0 };
     int max_k = 0;
     DIR *d = opendir(dir);
-    if (d) {
-        struct dirent *e;
-        while ((e = readdir(d)) != NULL) {
-            const char *name = e->d_name;
-            size_t nlen = strlen(name);
-            /* Also notice interrupted .tmp / .rollback of an (other N) save so saves_recover can restore it. */
-            if (nlen > 4 && !strcmp(name + nlen - 4, ".tmp")) nlen -= 4;
-            else if (nlen > 9 && !strcmp(name + nlen - 9, ".rollback")) nlen -= 9;
-            if (nlen <= plen + slen) continue;
-            if (memcmp(name, prefix, plen) != 0) continue;
-            if (memcmp(name + nlen - slen, suffix, slen) != 0) continue;
-            const char *p = name + plen, *end = name + nlen - slen;
-            if (*p < '1' || *p > '9') continue;
-            int k = 0, ok = 1;
-            for (; p < end; p++) {
-                if (*p < '0' || *p > '9') { ok = 0; break; }
-                k = k * 10 + (*p - '0');
-                if (k > CALC_OTHER_MAX) { ok = 0; break; }
-            }
-            if (ok && k >= 1 && k <= CALC_OTHER_MAX) {
-                seen[k >> 5] |= 1u << (k & 31);
-                if (k > max_k) max_k = k;
-            }
-        }
-        closedir(d);
+    if (!d) {
+        dropped = 1;
+        platform_log("battery: primary unreadable and can't open %s: saving off for this game", dir);
+        app_osd("Can't read the save: saving off for this game");
+        return;
     }
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        const char *name = e->d_name;
+        size_t nlen = strlen(name);
+        /* Also notice interrupted .tmp / .rollback of an (other N) save so saves_recover can restore it. */
+        if (nlen > 4 && !strcmp(name + nlen - 4, ".tmp")) nlen -= 4;
+        else if (nlen > 9 && !strcmp(name + nlen - 9, ".rollback")) nlen -= 9;
+        if (nlen <= plen + slen) continue;
+        if (memcmp(name, prefix, plen) != 0) continue;
+        if (memcmp(name + nlen - slen, suffix, slen) != 0) continue;
+        const char *p = name + plen, *end = name + nlen - slen;
+        if (*p < '1' || *p > '9') continue;
+        int k = 0, ok = 1;
+        for (; p < end; p++) {
+            if (*p < '0' || *p > '9') { ok = 0; break; }
+            k = k * 10 + (*p - '0');
+            if (k > CALC_OTHER_MAX) { ok = 0; break; }
+        }
+        if (ok && k >= 1 && k <= CALC_OTHER_MAX) {
+            seen[k >> 5] |= 1u << (k & 31);
+            if (k > max_k) max_k = k;
+        }
+    }
+    closedir(d);
 
     for (int k = max_k; k >= 1; k--) {
         if (!(seen[k >> 5] & (1u << (k & 31)))) continue;
-        snprintf(cand, sizeof cand, "%s/%s (other %d).sav.tns", dir, b, k);
+        int n = snprintf(cand, sizeof cand, "%s/%s (other %d).sav.tns", dir, b, k);
+        if (n < 0 || (size_t) n >= sizeof cand || (size_t) n >= sizeof battery) continue;
         saves_recover(cand);
         if (!exists(cand)) continue;
         int cr = nds_core_backup_load(cand);
         if (cr == 0) {
-            snprintf(battery, sizeof battery, "%s", cand);
+            memcpy(battery, cand, (size_t) n + 1);
             snprintf(msg, sizeof msg, "Save unreadable: using (other %d)", k);
             platform_log("battery: primary unreadable; loaded latest valid %s", battery);
             app_osd(msg);
@@ -561,7 +567,9 @@ static void open_calc_unreadable(const char *game_path)
 
     for (int k = 1; k <= CALC_OTHER_MAX; k++) {
         if (seen[k >> 5] & (1u << (k & 31))) continue;
-        snprintf(battery, sizeof battery, "%s/%s (other %d).sav.tns", dir, b, k);
+        int n = snprintf(cand, sizeof cand, "%s/%s (other %d).sav.tns", dir, b, k);
+        if (n < 0 || (size_t) n >= sizeof cand || (size_t) n >= sizeof battery) break;
+        memcpy(battery, cand, (size_t) n + 1);
         snprintf(msg, sizeof msg, "Save unreadable: saving as (other %d)", k);
         platform_log("battery: primary unreadable; saving session to %s", battery);
         app_osd(msg);
@@ -604,7 +612,14 @@ void saves_open(const char *game_path)
     if (exists(battery)) {
         int r = nds_core_backup_load(battery);
         platform_log("battery load %s: %d", battery, r);
-        if (r == -1) open_calc_unreadable(game_path);
+        if (r == -1) {
+            if (no_save_chip) {
+                dropped = 1;
+                platform_log("battery: game has no save chip; leaving stray %s untouched", battery);
+            } else {
+                open_calc_unreadable(game_path);
+            }
+        }
         else if (r < 0) {
             /* Temporary load failure (I/O error or out of memory): do not treat the primary save as corrupt
              * or divert progress into "(other N)", which a later launch would ignore once the primary loads. */
@@ -778,7 +793,11 @@ int saves_hold_now(void)
         bj.retry = 0;
         full_said = 0;
         retry_wait = RETRY_MIN;
+        quiet = 0;
+        was_dirty = 0;
         say_once("USB drive out: save kept on the calculator");
+    } else {
+        bj.retry = 1;
     }
     return r ? -1 : 1;
 }
@@ -880,6 +899,7 @@ void saves_close(void)
     saves_flush_wait();
     bj_reset_state();
     have_game = 0;
+    no_save_chip = 0;
 }
 
 /* ---- states ---- */
@@ -1012,7 +1032,15 @@ int saves_state_load(const char *game_path, int slot, state_timing *timing)
     char path[512];
     uint32_t start = state_now(timing);
     state_reason = VFS_DRIVE_OK;
-    if (bj.step != BJ_IDLE) bj_finish();
+    if (bj.step != BJ_IDLE) {
+        dev_quiet_wait(QW_BATTERY);
+        int held = clock_mode_hold ? clock_mode_hold() : 0;
+        devices_call_begin();
+        bj_finish();
+        devices_call_end();
+        if (clock_mode_release) clock_mode_release(held);
+        dev_quiet_done(QW_BATTERY);
+    }
     if (on_usb(game_path)) {
         int told = drive_told();
         if (told) saves_state_path(game_path, slot, path, sizeof path);

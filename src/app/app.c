@@ -1431,6 +1431,7 @@ static void run_game_body(const char *path)
         pending_slot = 0;
         audio_new_game();
         if (romsrc_header()) saves_set_code(romsrc_header() + 0x0C);
+        saves_set_no_save(app_opt_save_db && romsrc_header() && app_save_db(romsrc_header(), 0) == 0);
         saves_open(path);
         thumbs_open(path);
         restart_audio();

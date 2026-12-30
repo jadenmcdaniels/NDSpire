@@ -41,6 +41,8 @@ int saves_unsaved(void);
 int saves_hold_now(void);
 /* the open game's code (cartridge header 0x0C), before saves_open: a drive game's name guard (gpSP's ".id") */
 void saves_set_code(const uint8_t code[4]);
+/* 1 when gamedb says the open game has no save chip (GAMEDB_NONE), before saves_open */
+void saves_set_no_save(int no_save);
 void saves_drop(void);
 int saves_held(void);
 /* why the last state save of a drive game failed (vfs.h VFS_DRIVE_*; 0 for a calculator game); after a load that
