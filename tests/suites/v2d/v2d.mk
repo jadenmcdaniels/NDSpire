@@ -13,10 +13,10 @@ SUITE_v2d_INC     := src/video
 # The oracle includes core.h, so it must be rebuilt whenever any core header changes Core's layout (a stale object
 # allocates the wrong sizeof(Core) and crashes in the constructor), and when the CPU variant changes
 V2D_CORE_HDRS     := $(wildcard src/noods/core/*.h src/noods/core/*/*.h src/video/*.h src/video/r3d/*.h src/core/cpu/*.h src/noods/*.h)
-$(V2D_ORACLE_PC): tests/suites/v2d/v2d_oracle.cpp $(V2D_CORE_HDRS) $(BUILD)/pc/cpu.txt
+$(V2D_ORACLE_PC): tests/suites/v2d/v2d_oracle.cpp $(V2D_CORE_HDRS) $(BUILD)/pc/cpu.txt $(PC_OBJ)/.cxxflags
 	@mkdir -p $(dir $@)
 	$(PC_CXX) $(PC_CXXFLAGS) -c $< -o $@
-$(V2D_ORACLE_ARM): tests/suites/v2d/v2d_oracle.cpp $(V2D_CORE_HDRS) $(BUILD)/arm-qemu/cpu.txt
+$(V2D_ORACLE_ARM): tests/suites/v2d/v2d_oracle.cpp $(V2D_CORE_HDRS) $(BUILD)/arm-qemu/cpu.txt $(ARM_OBJ)/.cxxflags
 	@mkdir -p $(dir $@)
 	$(ARM_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -c $< -o $@
 SUITE_v2d_ROMS := testroms

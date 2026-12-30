@@ -12,10 +12,10 @@ BI_SRCS := $(filter-out $(BI_CPU_SRCS),$(NOODS_SRCS)) $(BI_CPU_SRCS)
 BI_BLOCK_OBJS := $(patsubst %,$(BUILD)/pc/obj-block/%.o,$(basename $(BI_SRCS)))
 ifneq ($(CPU),block)
 BI_INC := $(filter-out -DNDS_CPU_BLOCK,$(INCLUDES)) -DNDS_CPU_BLOCK -DNDS_LOCKSTEP
-$(BUILD)/pc/obj-block/%.o: %.cpp
+$(BUILD)/pc/obj-block/%.o: %.cpp $(BUILD)/pc/obj-block/.cxxflags
 	@mkdir -p $(dir $@)
 	$(PC_CXX) $(PC_OPT) -std=c++11 -w $(BI_INC) -MMD -MP -c $< -o $@
-$(BUILD)/pc/obj-block/%.o: %.c
+$(BUILD)/pc/obj-block/%.o: %.c $(BUILD)/pc/obj-block/.cflags
 	@mkdir -p $(dir $@)
 	$(PC_CC) -std=gnu11 $(PC_OPT) -w $(BI_INC) -MMD -MP -c $< -o $@
 -include $(BI_BLOCK_OBJS:.o=.d)

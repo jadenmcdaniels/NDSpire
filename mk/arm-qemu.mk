@@ -41,16 +41,16 @@ $(ARM_OBJ)/%.o: %.cpp $(ARM_OBJ)/.cxxflags
 	@mkdir -p $(dir $@)
 	$(ARM_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
 # malloc and friends for newlib under qemu (Ndless provides them on the calculator): no builtins
-$(BUILD)/arm-qemu/shim/newlib_shim.o: $(SHIM_DIR)/newlib_shim.c
+$(BUILD)/arm-qemu/shim/newlib_shim.o: $(SHIM_DIR)/newlib_shim.c $(BUILD)/arm-qemu/shim/.cflags
 	@mkdir -p $(dir $@)
 	$(ARM_CC) $(ARCH) -O2 -fno-builtin -c $< -o $@
-$(BUILD)/arm-qemu/shim/atomic_shim.o: $(SHIM_DIR)/atomic_shim.c
+$(BUILD)/arm-qemu/shim/atomic_shim.o: $(SHIM_DIR)/atomic_shim.c $(BUILD)/arm-qemu/shim/.cflags
 	@mkdir -p $(dir $@)
 	$(ARM_CC) $(ARCH) -O2 -c $< -o $@
-$(BUILD)/arm-qemu/shim/arena_shim.o: $(SHIM_DIR)/arena_shim.c
+$(BUILD)/arm-qemu/shim/arena_shim.o: $(SHIM_DIR)/arena_shim.c $(BUILD)/arm-qemu/shim/.cflags
 	@mkdir -p $(dir $@)
 	$(ARM_CC) $(ARCH) -O2 -c $< -o $@
-$(BUILD)/arm-qemu/shim/arena_shim_test.o: $(SHIM_DIR)/arena_shim.c
+$(BUILD)/arm-qemu/shim/arena_shim_test.o: $(SHIM_DIR)/arena_shim.c $(BUILD)/arm-qemu/shim/.cflags
 	@mkdir -p $(dir $@)
 	$(ARM_CC) $(ARCH) -O2 -DARENA_MB=16 -c $< -o $@
 # perf/core-stack: the C library's OS calls from the core's stack go back to the OS's (core_stack_wrap.c, CS_WRAP_LD)
