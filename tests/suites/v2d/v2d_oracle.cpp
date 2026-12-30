@@ -8,7 +8,6 @@
 #include "core/core.h"
 
 extern "C" {
-#include "rom_flat.h"
 }
 
 static Core *C;
@@ -688,9 +687,8 @@ static const Case cases[] = {
 
 extern "C" int v2d_ncases(void) { return (int) (sizeof cases / sizeof cases[0]); }
 
-extern "C" int v2d_open(const char *rom)
+extern "C" int v2d_open(void)
 {
-    if (rom_flat_open(rom)) return -1;
     Settings::directBoot = 1;
     Settings::romInRam = 1;
     Settings::highRes3D = 0;

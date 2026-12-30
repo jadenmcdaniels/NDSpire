@@ -6,7 +6,7 @@
 #include "check.h"
 #include "plugtest.h"
 
-#define OUT "build/plugin_tests/self.out"
+#define OUT NDSPIRE_BUILD_DIR "/plugin_tests/self.out"
 
 void suite_run(void)
 {
@@ -114,10 +114,10 @@ void suite_run(void)
     for (int tlb = 0; tlb < 2; tlb++)
     {
 	char ex[200];
-	snprintf(ex, sizeof ex, ",itrace=%s/build/plugin_tests/self.itrace,itrace_from=0,itrace_n=1,pertb=0%s",
-		 getenv("PWD"), tlb ? ",tlb=1" : "");
+	snprintf(ex, sizeof ex, ",itrace=%s%s" NDSPIRE_BUILD_DIR "/plugin_tests/self.itrace,itrace_from=0,itrace_n=1,pertb=0%s",
+		 NDSPIRE_BUILD_DIR[0] == '/' ? "" : getenv("PWD"), NDSPIRE_BUILD_DIR[0] == '/' ? "" : "/", tlb ? ",tlb=1" : "");
 	CHECK(pt_run('0', OUT, ex) == 0);
-	FILE *f = fopen("build/plugin_tests/self.itrace", "rb");
+	FILE *f = fopen(NDSPIRE_BUILD_DIR "/plugin_tests/self.itrace", "rb");
 	CHECK(f != NULL);
 	if (!f)
 	    continue;
