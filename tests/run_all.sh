@@ -109,7 +109,8 @@ if [ -z "$JOBS" ] && [[ " ${MAKEFLAGS%% -- *} " =~ [[:space:]]-j([1-9][0-9]*)[[:
     JOBS=${BASH_REMATCH[1]}
 fi
 # Unset: tools/gate_jobs.sh sizes the workers to the idle CPUs and free memory now (2..8 on the shared machine).
-JOBS=${JOBS:-$(tools/gate_jobs.sh)}
+# (Under the sanitizers a suite takes one to two GB: three at a time, or tools/capmem.sh's 8 GB run out.)
+JOBS=${JOBS:-$(GATE_JOBS_MAX=${GATE_JOBS_MAX:-${SAN:+3}} tools/gate_jobs.sh)}
 if ! [[ $JOBS =~ ^[1-9][0-9]*$ ]]; then echo "JOBS must be a positive integer" >&2; exit 2; fi
 (( JOBS > 8 )) && JOBS=8
 cpus=$(nproc) || exit 1
