@@ -155,7 +155,7 @@ public:
         return data;
     }
     // Opcode-fetch pointer to the 4KB block holding address, or null (fallback to read<T>)
-    uint8_t *pcMap(bool arm7, uint32_t address) { return address >= MAP_BYTES ? nullptr : (arm7 ? readMap7 : readMap9A)[address >> 12]; }
+    uint8_t *pcMap(bool arm7, uint32_t address) { return address >= MAP_BYTES ? nullptr : arm7 ? readMap7[address >> 12] : readMap9A[address >> 12]; }
     const uint8_t *mainRamBase() const { return ram; }
     template <typename T> T read(bool arm7, uint32_t address, bool tcm = true);
     template <typename T> void write(bool arm7, uint32_t address, T value, bool tcm = true);
