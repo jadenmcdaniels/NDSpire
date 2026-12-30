@@ -136,13 +136,15 @@ trap 'rm -rf "$T" "$TC" "$C"' EXIT
 #    this build/. The .link and .zehn stamps stand for their programs.
 tar cf - Makefile mk pgo src tests tools data third_party | tar xpf - -C "$C"
 ln -s "$PWD/$B" "$C/$B"
+# (with ccache the PC's flags name the folder, mk/ccache.mk: the copy is given this one's)
+map=$(make -s --eval='stamp-map: ; @echo "$(PC_DEBUG_MAP)"' stamp-map)
 typed() {   # FILE SED TARGET...
     local file=$1 edit=$2 t
     shift 2
-    for t in "$@"; do expect same "$t" -C "$C"; done
+    for t in "$@"; do expect same "$t" -C "$C" PC_DEBUG_MAP="$map"; done
     sed -i "$edit" "$C/$file"
     check "$(cmp -s "$file" "$C/$file" && echo 0 || echo 1)" "the edit of $file applies: $edit"
-    for t in "$@"; do expect remade "$t" -C "$C"; done
+    for t in "$@"; do expect remade "$t" -C "$C" PC_DEBUG_MAP="$map"; done
     cp -p "$file" "$C/$file"
 }
 typed mk/host.mk 's/\$(PC_LDEXTRA) -o \$@/$(PC_LDEXTRA) -lm -o $@/' $B/pc/nds4nspire-headless
