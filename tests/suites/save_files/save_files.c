@@ -278,11 +278,23 @@ static void core_tests(void)
     for (uint32_t i = 0; i < 64 * KB; i++) base[i] = (uint8_t) (i * 5 + (i >> 8) + 1);
     memcpy(file, base, 64 * KB);
     play("64 KB of real data", 64 * KB, 1, ee, base, 64 * KB);
-    /* no save of this game: real data behind the chip's end, and no chip's size; and longer than any chip */
+    /* no save of this game: real data behind the chip's end, and no chip's size; above 512 KB non-chip on unlisted; and longer than any chip */
     memcpy(file, base, 17000);
     refused("17,000 bytes", 17000, 1, ee);
     memcpy(file, base, 9000);
     refused("9,000 bytes", 9000, 1, ee);
+    CHECK(run("truncate -s 524400 " D "/wrap.sav") == 0);
+    CHECK(run("truncate -s 1048600 " D "/over1m.sav") == 0);
+    CHECK(run("truncate -s 1048576 " D "/ok1m.sav") == 0);
+    {
+        nds_options_t unl = { FE_API_VERSION, NDS_OPT_ROM_STREAM | NDS_OPT_SAVE_DB, 0, 4096 };
+        db_says = -1;
+        CHECK(nds_core_open(&unl) == 0);
+        CHECK(nds_core_backup_load(D "/wrap.sav") == -1);
+        CHECK(nds_core_backup_load(D "/over1m.sav") == -1);
+        CHECK(nds_core_backup_load(D "/ok1m.sav") == 0);
+        nds_core_close();
+    }
     CHECK(run("truncate -s 9000000 " D "/big.sav") == 0);
     for (int listed = 0; listed < 2; listed++) {
         nds_options_t big = { FE_API_VERSION, NDS_OPT_ROM_STREAM | NDS_OPT_SAVE_DB, 0, 4096 };

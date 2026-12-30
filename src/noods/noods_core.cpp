@@ -782,7 +782,8 @@ extern "C" int nds_core_backup_flush_fp(FILE *f)
  *     the file is right and the database wrong (some hacks have a larger chip), so the game gets that chip.
  *   - The game is not in gamedb.bin: cartLoadUnlisted finds the chip. An empty file is no save: the chip is found when the
  *     game first writes. A file cut short to 64 KB or less may be any chip's: it is filled up to 512 KB, as a flash card
- *     pads it, and the game's own accesses tell the chip.
+ *     pads it, and the game's own accesses tell the chip. Above 512 KB, only an exact chip size is accepted (refusing
+ *     unrecognised wrapped formats or large non-save files instead of rounding them up to 1 MB / 8 MB).
  *   - The game has no save chip: only an empty file is right. */
 extern "C" int nds_core_backup_load_fp(FILE *f)
 {
@@ -797,7 +798,8 @@ extern "C" int nds_core_backup_load_fp(FILE *f)
 
     CartridgeNds &cart = g_core->cartridgeNds;
     const long chip = cart.getSaveDbSize();
-    const long room = std::max(std::max(size, chip), 1L);
+    const long pad_room = (chip < 0 && size > 0 && size <= 0x10000L + kFooter && !cart.isValidSaveSize((int) size)) ? 0x80000L : 0L;
+    const long room = std::max(std::max(size, std::max(chip, pad_room)), 1L);
     uint8_t *buf = new (std::nothrow) uint8_t[(size_t) room];
     if (!buf) return -3;
     if (fread(buf, 1, (size_t) size, f) != (size_t) size) { delete[] buf; return -2; }
@@ -824,18 +826,11 @@ extern "C" int nds_core_backup_load_fp(FILE *f)
         else if (cart.isValidSaveSize((int) size)) ret = cart.loadSaveData(buf, (int) size) ? 0 : -3;
     } else if (size == 0) {
         ret = 0;
-    } else if (size > 0x10000 || cart.isValidSaveSize((int) size)) {
+    } else if (cart.isValidSaveSize((int) size) || (size > 0x10000L && size <= 0x80000L)) {
         ret = cartLoadUnlisted(cart, buf, (int) size, addr_bytes) ? 0 : -3;
-    } else {
-        const int whole_size = 0x80000;
-        uint8_t *whole = new (std::nothrow) uint8_t[whole_size];
-        ret = -3;
-        if (whole) {
-            memcpy(whole, buf, (size_t) size);
-            memset(whole + size, 0xFF, (size_t) (whole_size - size));
-            if (cartLoadUnlisted(cart, whole, whole_size, addr_bytes)) ret = 0;
-            delete[] whole;
-        }
+    } else if (size <= 0x10000L) {
+        memset(buf + size, 0xFF, (size_t) (0x80000L - size));
+        ret = cartLoadUnlisted(cart, buf, 0x80000, addr_bytes) ? 0 : -3;
     }
 
     delete[] buf;

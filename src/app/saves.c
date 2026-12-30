@@ -361,7 +361,7 @@ static int put_held(void)
         char to[600];
         int k;
         if (other_name(to, sizeof to, &k)) { say_once("USB drive failed: save kept on calculator"); return 1; }
-        if (!mark.known) {
+        if (!mark.known && size >= hsize) {
             /* N4's retry: this session started without the drive's save (not told at the open): the drive's is the
              * game's, this one is kept beside it as "(other N)", and so are its later saves this session */
             snprintf(other_path, sizeof other_path, "%s", to);

@@ -969,26 +969,30 @@ void suite_run(void)
             saves_close();
         }
 
-        /* an empty (0 B) or cut-off save on the drive must not beat a whole one kept on the calculator. */
-        for (int bad_len = 0; bad_len <= 4096; bad_len += 4096) {
-            plug();
-            saves_open(GAME);
-            fill(a, 50 + bad_len / 4096); memcpy(save_mem, a, SAVE_N); dirty = 1;
-            CHECK(saves_flush() == 0 && drive_save_is(a) == 1);
-            fill(b, 60 + bad_len / 4096); memcpy(save_mem, b, SAVE_N); dirty = 1;
-            pull();
-            CHECK(saves_flush() == 0 && held_there());
-            saves_close();
+        /* an empty (0 B) or cut-off save on the drive must not beat a whole one kept on the calculator,
+         * even when .mark is missing. */
+        for (int drop_mark = 0; drop_mark < 2; drop_mark++) {
+            for (int bad_len = 0; bad_len <= 4096; bad_len += 4096) {
+                plug();
+                saves_open(GAME);
+                fill(a, 50 + drop_mark * 4 + bad_len / 4096); memcpy(save_mem, a, SAVE_N); dirty = 1;
+                CHECK(saves_flush() == 0 && drive_save_is(a) == 1);
+                fill(b, 60 + drop_mark * 4 + bad_len / 4096); memcpy(save_mem, b, SAVE_N); dirty = 1;
+                pull();
+                CHECK(saves_flush() == 0 && held_there());
+                saves_close();
+                if (drop_mark) remove(HELD ".mark");
 
-            plug();
-            uint8_t trunc[4096];
-            memset(trunc, 0xEE, sizeof trunc);
-            CHECK(vfs_put(SAV, trunc, (uint32_t) bad_len));
-            memset(loaded, 0, SAVE_N);
-            saves_open(GAME);
-            CHECK(!memcmp(loaded, b, SAVE_N));
-            CHECK(drive_save_is(b) == 1 && !held_there());
-            saves_close();
+                plug();
+                uint8_t trunc[4096];
+                memset(trunc, 0xEE, sizeof trunc);
+                CHECK(vfs_put(SAV, trunc, (uint32_t) bad_len));
+                memset(loaded, 0, SAVE_N);
+                saves_open(GAME);
+                CHECK(!memcmp(loaded, b, SAVE_N));
+                CHECK(drive_save_is(b) == 1 && !held_there());
+                saves_close();
+            }
         }
     }
 
