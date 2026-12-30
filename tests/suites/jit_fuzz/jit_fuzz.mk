@@ -9,13 +9,13 @@ JF_OBJS := $(patsubst %,$(JF_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(patsubst %.S,
 ifneq ($(ARM_OBJ),$(JF_OBJ))
 $(JF_OBJ)/%.o: %.c $(JF_OBJ)/.cflags
 	@mkdir -p $(dir $@)
-	$(ARM_CC) -std=gnu11 $(ARM_CFLAGS) -DNDS_LOCKSTEP -w $(INCLUDES) -MMD -MP -c $< -o $@
+	$(ARM_CC) -std=gnu11 $(ARM_CFLAGS) -DNDS_LOCKSTEP -Wall -Wextra -Wno-unused-parameter $(INCLUDES) -MMD -MP -c $< -o $@
 $(JF_OBJ)/%.o: %.cpp $(JF_OBJ)/.cxxflags
 	@mkdir -p $(dir $@)
 	$(ARM_CXX) $(ARM_CXXFLAGS) -DNDS_LOCKSTEP $(INCLUDES) -MMD -MP -c $< -o $@
 $(JF_OBJ)/%.o: %.S $(JF_OBJ)/.asflags
 	@mkdir -p $(dir $@)
-	$(ARM_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -c $< -o $@
+	$(ARM_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -MMD -MP -c $< -o $@
 $(JF_OBJ)/src/core/jit/jit_stubs.o $(JF_OBJ)/src/core/jit/jit_tpl_arm.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h src/core/jit/jit_tpl.h
 -include $(JF_OBJS:.o=.d)
 endif

@@ -66,8 +66,7 @@ $(BUILD)/pc/app/%.o: %.c $(BUILD)/pc/app/.sound $(BUILD)/pc/app/.cflags
 BUILD_ID_H := $(BUILD)/gen/build_id.h
 $(BUILD_ID_H): FORCE
 	@mkdir -p $(dir $@)
-	@sh tools/build_id.sh > $@.new
-	@cmp -s $@.new $@ || mv -f $@.new $@
+	@p="$@.tmp.$$$$"; sh tools/build_id.sh > "$$p" && if cmp -s "$$p" "$@" 2>/dev/null; then rm -f "$$p"; else mv -f "$$p" "$@"; fi
 $(BUILD)/pc/app/src/app/proflog.o: $(BUILD_ID_H)
 $(BUILD)/pc/app/src/app/proflog.o: XFLAGS = -I$(BUILD)/gen
 $(BUILD)/pc/app/$(BUILD)/gen/%.o: $(BUILD)/gen/%.c $(PC_OBJ)/.cflags

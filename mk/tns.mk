@@ -96,10 +96,6 @@ ifeq ($(SRAM_PROBE),1)
 AUTOTEST_OBJS += $(TNS_OBJ)/autotest/sram3_job.o
 $(TNS_OBJ)/src/fe/tns_autotest.o: private TNS_CFLAGS += -DAUTOTEST_SRAM_PROBE
 endif
-$(BUILD)/gen/sram_probe.txt: FORCE
-	@mkdir -p $(dir $@)
-	@echo '$(SRAM_PROBE)' | cmp -s - $@ || echo '$(SRAM_PROBE)' > $@
-$(TNS_OBJ)/src/fe/tns_autotest.o $(BUILD)/tns/autotest.elf: $(BUILD)/gen/sram_probe.txt
 SRAM3_JOB_CC := nspire-gcc -marm -mcpu=arm926ej-s -fomit-frame-pointer -fno-strict-aliasing -Wall -Wextra -DNDS_SRAM_LEVEL3=1 -DSRAM_L3_PROVEN=0x1FFFu
 SRAM3_WEAK   := blk_sram_regions2 noods_sram_regions3 nds_l3_data nds_l3_end nds_l3_pf r3df_pf_onchip jit_write_code
 $(TNS_OBJ)/autotest/sram3_job.o: tools/sram_probe/sram3_probe.c tools/sram_probe/probe_common.h tools/sram_probe/l3_known.h \
@@ -130,8 +126,8 @@ $(TNS_OBJ)/src/fe/autotest_rom.o: XFLAGS = $(APP_INCLUDES)
 AUTOTEST_ID_H := $(BUILD)/gen/autotest/build_id.h
 $(AUTOTEST_ID_H): FORCE
 	@mkdir -p $(dir $@)
-	@sh tools/build_id.sh autotest $(if $(filter 1,$(PGO)),,-nopgo)$(if $(filter 0,$(SRAM_L3)),,-l3.$(SRAM_L3)) > $@.new
-	@cmp -s $@.new $@ || mv -f $@.new $@
+	@p="$@.tmp.$$$$"; sh tools/build_id.sh autotest $(if $(filter 1,$(PGO)),,-nopgo)$(if $(filter 0,$(SRAM_L3)),,-l3.$(SRAM_L3)) > "$$p" && \
+	if cmp -s "$$p" "$@" 2>/dev/null; then rm -f "$$p"; else mv -f "$$p" "$@"; fi
 $(TNS_OBJ)/src/fe/tns_autotest.o: $(AUTOTEST_ID_H)
 $(TNS_OBJ)/src/fe/clock_switch_timing.o: src/app/dev/clock_switch_nspire.S
 $(BUILD)/tns/autotest.elf: $(AUTOTEST_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS) $(BUILD)/tns/autotest.elf.link

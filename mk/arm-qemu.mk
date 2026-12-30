@@ -70,8 +70,6 @@ ARM_LINK_OBJS := $(shell python3 -c 'import random, sys; a = sys.argv[2:]; rando
 else
 ARM_LINK_OBJS := $(ARM_OBJS)
 endif
-$(shell mkdir -p $(BUILD)/arm-qemu; echo '$(filter-out 0,$(LAYOUT_SEED))' | cmp -s - $(BUILD)/arm-qemu/layout.txt || \
-        echo '$(filter-out 0,$(LAYOUT_SEED))' > $(BUILD)/arm-qemu/layout.txt)
 $(BUILD)/arm-qemu/nds4nspire.elf: $(ARM_OBJS) $(CS_WRAP_OBJ) $(SHIMS) $(BUILD)/arm-qemu/cpu.txt $(BUILD)/arm-qemu/layout.txt $(HOT_LD_ARM) $(BUILD)/arm-qemu/nds4nspire.elf.link
 	$(ARM_LINK) $(ARM_LINK_OBJS) $(CS_WRAP_OBJ) $(SHIMS) $(ARM_LDFLAGS) -Wl,--wrap=fwrite,--wrap=fread $(CS_WRAP_LD) -o $@   # (M7 L2-1: sram_io_check)
 -include $(ARM_OBJS:.o=.d)

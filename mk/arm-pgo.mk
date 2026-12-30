@@ -10,14 +10,30 @@ ARMP_OBJ  := $(BUILD)/arm-pgo/obj$(OBJ_SUFFIX)
 ARMP_OBJS := $(patsubst $(ARM_OBJ)/%,$(ARMP_OBJ)/%,$(ARM_OBJS))
 ARMP_MK   := $(BUILD)/gen/arm_pgo.mk
 HOT_LD_ARMP := $(BUILD)/gen/hot_arm_pgo.ld
+ARMP_MK_SED = sed -e 's/PGO_TNS_OBJ/ARMP_OBJ/g; s/PGO_OBJS/ARMP_PGO_OBJS/g; s/TNS_CFLAGS/ARM_CFLAGS/g' pgo/profile.mk
+HOT_LD_ARMP_GEN = { sed $(L3_ORDER) -e '/perf\/snd-hle2: the cold tail of the calculator/,$$d' pgo/hot_tns.ld; \
+    sed 's|^    nds_small_end = .;$$|&\n    *(.jitcold)|' src/core/sram/cold_tail_arm.ld; }
 # profile.mk's rules for these objects, and its link order with the arm-qemu link's cold tail in place of Ndless's
 # (both end the file; rewritten only when they change, as the other ordering files in the Makefile)
+ifeq ($(STAMP_NO_WRITE),)
 $(shell mkdir -p $(BUILD)/gen; \
-        sed -e 's/PGO_TNS_OBJ/ARMP_OBJ/g; s/PGO_OBJS/ARMP_PGO_OBJS/g; s/TNS_CFLAGS/ARM_CFLAGS/g' pgo/profile.mk > $(ARMP_MK).new; \
-        { sed $(L3_ORDER) -e '/perf\/snd-hle2: the cold tail of the calculator/,$$d' pgo/hot_tns.ld; \
-          sed 's|^    nds_small_end = .;$$|&\n    *(.jitcold)|' src/core/sram/cold_tail_arm.ld; } > $(HOT_LD_ARMP).new; \
-        for f in $(ARMP_MK) $(HOT_LD_ARMP); do cmp -s $$f.new $$f || cp $$f.new $$f; rm -f $$f.new; done)
+        p1="$(ARMP_MK).tmp.$$$$"; $(ARMP_MK_SED) > "$$p1" && \
+        if cmp -s "$$p1" "$(ARMP_MK)" 2>/dev/null; then rm -f "$$p1"; else mv -f "$$p1" "$(ARMP_MK)"; fi; \
+        p2="$(HOT_LD_ARMP).tmp.$$$$"; $(HOT_LD_ARMP_GEN) > "$$p2" && \
+        if cmp -s "$$p2" "$(HOT_LD_ARMP)" 2>/dev/null; then rm -f "$$p2"; else mv -f "$$p2" "$(HOT_LD_ARMP)"; fi)
 include $(ARMP_MK)
+else
+_ARMP_MK_TXT := $(subst @NL@,$(_STAMP_NL),$(shell $(ARMP_MK_SED) | sed 's/$$/@NL@/'))
+$(eval $(value _ARMP_MK_TXT))
+ifneq ($(STAMP_DRY),)
+STAMP_GEN_STALE += $(shell $(ARMP_MK_SED) | cmp -s - "$(ARMP_MK)" 2>/dev/null || printf '%s ' "$(ARMP_MK)"; \
+        $(HOT_LD_ARMP_GEN) | cmp -s - "$(HOT_LD_ARMP)" 2>/dev/null || printf '%s ' "$(HOT_LD_ARMP)")
+endif
+endif
+$(ARMP_MK):
+	@mkdir -p $(dir $@); p="$@.tmp.$$$$"; $(ARMP_MK_SED) > "$$p" && if cmp -s "$$p" "$@" 2>/dev/null; then rm -f "$$p"; else mv -f "$$p" "$@"; fi
+$(HOT_LD_ARMP):
+	@mkdir -p $(dir $@); p="$@.tmp.$$$$"; $(HOT_LD_ARMP_GEN) > "$$p" && if cmp -s "$$p" "$@" 2>/dev/null; then rm -f "$$p"; else mv -f "$$p" "$@"; fi
 $(ARMP_OBJ)/src/video/r3d/r3df_raster.o: ARM_CFLAGS += -DNDS_TNS_PARITY
 $(ARMP_OBJ)/src/core/cpu/interp_glue.o: ARM_CXXFLAGS += -DNDS_TNS_PARITY
 $(ARMP_PGO_OBJS): $(ARMP_MK)   # (as mk/pgo.mk: a flag changed in profile.mk compiles them again)
