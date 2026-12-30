@@ -25,76 +25,63 @@
 #include "../../../core/sram/core_stack.h"   // perf/core-stack: the frontend's ROM reads from the OS's stack
 
 namespace {
-/* Issue #92 (B2): per-Cartridge DB size and runtime SPI autodetect state stored out-of-line so
- * Core/Cartridge member layouts and Core's PGO profiles remain unchanged. */
+/* Issue #92 (B2). A game's save chip: Cartridge::saveKind has gamedb.bin's answer, one byte in the class's padding, so that
+ * no member moves; on the same source lines as before, so that core.cpp keeps its profile. What finding the chip of a game
+ * that is not listed takes (CartDetect) is on the heap and only made for such a game: a static table here moved the
+ * globals behind it to other lines of the data cache (platinum-boot 1.5%). */
+enum { KIND_SIZE = 0x1F, KIND_NONE = 0x1F, KIND_UNDECIDED = 0x40 };   // the size's log2, or no chip; 0: not listed
 static const int kMaxAutoFlash = 0x80000;   // matches memory_for()'s 512 KB budget for unknown games
 static const int kDetectBufCap = 260;       // 3-byte addr + 256-byte EEPROM 128 KB page = 259; byte 260 proves FRAM
 
-struct CartSaveAux {
+struct CartDetect {
     const Cartridge *owner;
-    int dbSize;                  // >= 0 from gamedb.bin, -1 when game is not in gamedb.bin
+    CartDetect *next;
     uint16_t detectLen;
     uint16_t readCount;          // bytes after 0x03 in current read transaction
     uint8_t readAddrVotes[4];    // counts of consistent 0x03 reads hinting 1-, 2-, or 3-byte addresses
     bool readProved1Byte;        // observed a 0x03 read with n == 2 (impossible for 2- or 3-byte addr)
     bool readRuledOut3Byte;      // observed a 0x03 read with n == 3 (impossible for 3-byte addr)
     bool readZeros;              // every byte after 0x03 in the current read was 0
-    bool undecided;              // a loaded file that fits more than one chip (cartLoadUnlisted)
-    int contentEnd;              // of that file: all behind it is 0x00 or 0xFF
+    int contentEnd;              // KIND_UNDECIDED, a loaded file that fits more than one chip: behind this it is 0x00 or 0xFF
     uint8_t detectBuf[kDetectBufCap];
 };
-CartSaveAux g_saveAux[8];
-int g_undecided;                 // how many of them are undecided: 0 for every game in gamedb.bin
+CartDetect *g_detect;
 
-void setUndecided(CartSaveAux *s, bool on) {
-    if (s->undecided != on) g_undecided += on ? 1 : -1;
-    s->undecided = on;
+void setDbSize(Cartridge *c, int size) {   // -1: not listed
+    c->saveKindRef() = size < 0 ? 0 : size == 0 ? KIND_NONE : __builtin_ctz(size);
 }
 
-void resetDetectState(CartSaveAux *s) {
-    if (!s) return;
-    s->detectLen = 0;
-    s->readCount = 0;
-    memset(s->readAddrVotes, 0, sizeof(s->readAddrVotes));
-    s->readProved1Byte = false;
-    s->readRuledOut3Byte = false;
-    s->readZeros = true;
-    setUndecided(s, false);
+CartDetect *findDetect(const Cartridge *c, bool create) {
+    for (CartDetect *d = g_detect; d; d = d->next) if (d->owner == c) return d;
+    if (!create) return nullptr;
+    CartDetect *d = new (std::nothrow) CartDetect();
+    if (!d) return nullptr;
+    d->owner = c;
+    d->readZeros = true;
+    d->next = g_detect;
+    return g_detect = d;
 }
 
-CartSaveAux *findSaveAux(const Cartridge *c, bool create) {
-    CartSaveAux *freeSlot = nullptr;
-    for (auto &s : g_saveAux) {
-        if (s.owner == c) return &s;
-        if (!s.owner && !freeSlot) freeSlot = &s;
-    }
-    if (!create || !freeSlot) return nullptr;
-    freeSlot->owner = c;
-    freeSlot->dbSize = -1;
-    resetDetectState(freeSlot);
-    return freeSlot;
-}
-
-void dropSaveAux(const Cartridge *c) {
-    for (auto &s : g_saveAux) {
-        if (s.owner == c) {
-            s.owner = nullptr;
-            s.dbSize = -1;
-            resetDetectState(&s);
+// The game starts, or its save memory is another one: nothing seen yet
+void dropDetect(Cartridge *c) {
+    c->saveKindRef() &= ~KIND_UNDECIDED;
+    for (CartDetect **p = &g_detect; *p; p = &(*p)->next)
+        if ((*p)->owner == c) {
+            CartDetect *d = *p;
+            *p = d->next;
+            delete d;
+            return;
         }
-    }
 }
 
 bool canAutoGrow(const Cartridge *c) {
-    if (!Settings::saveDb) return false;
-    CartSaveAux *aux = findSaveAux(c, false);
-    return aux && aux->dbSize < 0;
+    return Settings::saveDb && c->getSaveDbSize() < 0;
 }
 
 // n: the bytes after 0x03 in a finished read, the address and the data. Nintendo's library starts with a read of one
 // byte at address 0 (seen in 6 of 8 games traced: 3 bytes with an EEPROM of 8 KB, 4 with FLASH), which gives the
 // address width away before the game reads anything it uses.
-void noteReadLength(CartSaveAux *aux, uint16_t n) {
+void noteReadLength(CartDetect *aux, uint16_t n) {
     if (!aux || n < 2) return;
     if (n == 2) {
         aux->readProved1Byte = true;
@@ -115,7 +102,7 @@ void noteReadLength(CartSaveAux *aux, uint16_t n) {
     }
 }
 
-int inferredReadAddrBytes(const CartSaveAux *aux) {
+int inferredReadAddrBytes(const CartDetect *aux) {
     if (!aux) return 0;
     if (aux->readProved1Byte) return 1;
     uint8_t v1 = aux->readAddrVotes[1];
@@ -131,11 +118,11 @@ int inferredReadAddrBytes(const CartSaveAux *aux) {
 uint8_t pastEnd(const Cartridge *c) { return canAutoGrow(c) ? 0xFF : 0; }
 
 // The chip of an undecided file, once the address width is known. What is cut off is 0x00 or 0xFF only.
-void decideChip(Cartridge *c, CartSaveAux *aux, int addrBytes) {
+void decideChip(Cartridge *c, const CartDetect *aux, int addrBytes) {
     int size = c->getSaveSize(), chip = size;
     if (addrBytes == 1 && aux->contentEnd <= 0x200) chip = 0x200;
     else if (addrBytes != 3 && aux->contentEnd <= 0x10000 && size > 0x10000) chip = 0x10000;   // (8 to 64 KB: one protocol)
-    setUndecided(aux, false);
+    c->saveKindRef() &= ~KIND_UNDECIDED;
     if (chip != size) {
         LOG_INFO("The save file of %d bytes is for a chip of %d\n", size, chip);
         c->resizeSave(chip, false);
@@ -163,28 +150,26 @@ bool cartLoadUnlisted(Cartridge &c, const uint8_t *data, int size, int addrBytes
         delete[] full;
         if (!ok) return false;
     }
-    CartSaveAux *aux = findSaveAux(&c, false);
-    if (!aux) return true;
     int end = size;
     while (end > 0 && (data[end - 1] == 0x00 || data[end - 1] == 0xFF)) end--;
-    aux->contentEnd = end;
-    if ((chip > 0x10000 && end <= 0x10000) || (chip > 0x200 && end <= 0x200)) {
-        setUndecided(aux, true);
+    CartDetect *aux;
+    if (((chip > 0x10000 && end <= 0x10000) || (chip > 0x200 && end <= 0x200)) && (aux = findDetect(&c, true))) {
+        aux->contentEnd = end;
+        c.saveKindRef() |= KIND_UNDECIDED;
         if (addrBytes >= 1 && addrBytes <= 3) decideChip(&c, aux, addrBytes);
     }
     return true;
 }
 
 /* Whether that is still open: nds_core_reset gives the same bytes to a new machine */
-bool cartSaveUndecided(const Cartridge &c) {
-    CartSaveAux *aux = findSaveAux(&c, false);
-    return aux && aux->undecided;
+bool cartSaveUndecided(Cartridge &c) {
+    return c.saveKindRef() & KIND_UNDECIDED;
 }
 
 Cartridge::~Cartridge() {
     // Update the save file before exiting
     writeSave();
-    dropSaveAux(this);
+    dropDetect(this);
 
     // Free the ROM and save memory
     if (rom) delete[] rom;
@@ -257,8 +242,8 @@ void Cartridge::loadRomSection(size_t offset, size_t size) {
 }
 
 int Cartridge::getSaveDbSize() const {
-    CartSaveAux *aux = findSaveAux(this, false);
-    return aux ? aux->dbSize : -1;
+    const int k = saveKind & KIND_SIZE;
+    return k == 0 ? -1 : k == KIND_NONE ? 0 : 1 << k;
 }
 
 bool Cartridge::loadSaveData(const uint8_t *data, int size) {
@@ -275,7 +260,7 @@ bool Cartridge::loadSaveData(const uint8_t *data, int size) {
     saveSize = size;
     saveDirty = false;
     // Keep dbSize intact so unknown games (dbSize == -1) continue to grow past an initial guess after load/reset.
-    resetDetectState(findSaveAux(this, false));
+    dropDetect(this);
     mutex.unlock();
     return true;
 }
@@ -405,7 +390,7 @@ void CartridgeNds::loadState(FILE *file) {
     // Don't overwrite the save file right away; wait until it's modified.
     // Keep dbSize intact so unknown games (dbSize == -1) can still grow after a state load.
     saveDirty = false;
-    resetDetectState(findSaveAux(this, false));
+    dropDetect(this);
 }
 
 bool CartridgeNds::loadRom() {
@@ -464,16 +449,12 @@ bool CartridgeNds::loadRom() {
     }
 
     // Ask the save-type database, when enabled and the cart has no save file loaded
-    if (CartSaveAux *aux = findSaveAux(this, true)) {
-        aux->dbSize = -1;
-        resetDetectState(aux);
-    }
+    setDbSize(this, -1);
+    dropDetect(this);
     if (Settings::saveDb && saveSize == -1 && romSize >= 0x200) {
         int32_t type = noods_save_db_lookup(rom, (uint32_t)romSize);
         if (type >= 0 && isValidSaveSize(type)) {
-            if (resizeSave(type, false)) {
-                if (CartSaveAux *aux = findSaveAux(this, true)) aux->dbSize = type;
-            }
+            if (resizeSave(type, false)) setDbSize(this, type);
         }
     }
     return true;
@@ -711,8 +692,8 @@ void CartridgeNds::writeAuxSpiData(bool cpu, uint8_t value) {
         auxCommand[cpu] = value;
         auxAddress[cpu] = 0;
         auxSpiData[cpu] = 0;
-        if (saveSize == -1 || g_undecided) {
-            if (CartSaveAux *aux = findSaveAux(this, false)) {
+        if (saveSize == -1 || (saveKind & KIND_UNDECIDED)) {
+            if (CartDetect *aux = findDetect(this, false)) {
                 aux->detectLen = 0;
                 aux->readCount = 0;
                 aux->readZeros = true;
@@ -720,11 +701,11 @@ void CartridgeNds::writeAuxSpiData(bool cpu, uint8_t value) {
         }
     }
     else {
-        if (g_undecided) {
+        if (saveKind & KIND_UNDECIDED) {
             // An unlisted game's padded file. Reads are answered with a 2-byte address (the chips of every game traced
             // that has no read of one byte at the start, and of half of all games) until the length of one tells.
-            CartSaveAux *aux = findSaveAux(this, false);
-            if (aux && aux->undecided) {
+            CartDetect *aux = findDetect(this, false);
+            if (aux) {
                 int width = inferredReadAddrBytes(aux);
                 switch (auxCommand[cpu]) {
                 case 0x03:
@@ -758,7 +739,7 @@ void CartridgeNds::writeAuxSpiData(bool cpu, uint8_t value) {
             //   committing early so arbitrarily long writes never drop bytes; cap auto-FLASH at kMaxAutoFlash.
             // - On 0x02, buffer up to 259 bytes (EEPROM 128 KB max page) and commit FRAM 32 KB immediately on
             //   byte 260 so long FRAM writes stream without dropping any bytes past 259/512.
-            CartSaveAux *aux = findSaveAux(this, true);
+            CartDetect *aux = findDetect(this, true);
             switch (auxCommand[cpu]) {
             case 0x03: // Read before any write: blank erased chip; record length to infer address width
                 auxSpiData[cpu] = 0xFF;
@@ -1360,7 +1341,7 @@ void CartridgeGba::loadState(FILE *file) {
     // Don't overwrite the save file right away; wait until it's modified.
     // Keep dbSize intact so unknown games (dbSize == -1) can still grow after a state load.
     saveDirty = false;
-    resetDetectState(findSaveAux(this, false));
+    dropDetect(this);
 }
 
 bool CartridgeGba::findString(std::string string) {

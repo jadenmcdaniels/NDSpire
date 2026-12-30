@@ -468,7 +468,7 @@ extern "C" int nds_core_turned(int screen)
 extern "C" uint32_t nds_core_d3_again(void) { return g_core ? g_core->gpuTurn.d3Again : 0; }
 /* core/memory/cartridge.cpp: the save file of a game that is not in gamedb.bin */
 bool cartLoadUnlisted(Cartridge &c, const uint8_t *data, int size, int addrBytes);
-bool cartSaveUndecided(const Cartridge &c);
+bool cartSaveUndecided(Cartridge &c);
 
 extern "C" int nds_core_reset(void)
 {

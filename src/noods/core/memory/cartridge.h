@@ -48,7 +48,7 @@ public:
     bool resizeSave(int newSize, bool dirty = true);
 
     int getRomSize() { return romSize; }
-    int getSaveSize() { return saveSize; } int getSaveDbSize() const;
+    int getSaveSize() { return saveSize; } int getSaveDbSize() const; uint8_t &saveKindRef() { return saveKind; }
     const uint8_t *getSave() { return save; }
     bool isSaveDirty() { return saveDirty; }
     void clearSaveDirty() { saveDirty = false; }
@@ -62,7 +62,7 @@ protected:
     bool romFile = false; // reading sections through rom_read() instead of holding the whole ROM in rom
     uint8_t *rom = nullptr, *save = nullptr;
     int romSize = 0, saveSize = -1;
-    bool saveDirty = false;
+    bool saveDirty = false; uint8_t saveKind = 0; // gamedb.bin's answer (cartridge.cpp KIND_*), in what was padding
     std::mutex mutex;
 
     std::vector<uint32_t> saveSizes;

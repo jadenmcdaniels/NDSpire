@@ -11,3 +11,4 @@ SUITE_fe_api5_ROMS := testroms
 $(FE_API5_SPI_PC): tests/suites/fe_api5/spi_detect.cpp $(BUILD)/pc/cpu.txt
 	@mkdir -p $(dir $@)
 	$(PC_CXX) $(PC_CXXFLAGS) -c $< -o $@
+-include $(FE_API5_SPI_PC:.o=.d)   # (it includes core.h: an object made before Core changed has another size of it)
