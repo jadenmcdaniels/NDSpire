@@ -4507,6 +4507,10 @@ static void suite_scenes(void) {
 #endif
     printf("  r3df: the fast frames' hash %08X (master f5b7b8d's full-size frames: %08X)\n", fast_hash, want);
     CHECK(fast_hash == want);
+    /* 11 to 16 corners (issue #93), with every walker as the frames above; the random numbers go on as without them */
+    const uint32_t rngWas = rng;
+    scenes_corners(60);
+    rng = rngWas;
     printf("  r3df walk2: %llu frames drawn with the stepping walker on and off, %llu differ\n", (unsigned long long)w2_frames,
         (unsigned long long)w2_frames_bad);
     CHECK(w2_frames_bad == 0);

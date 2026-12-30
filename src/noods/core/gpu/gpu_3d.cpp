@@ -241,28 +241,23 @@ Matrix Matrix::operator*(Matrix &mtx) {
     // Multiply 2 matrices
     Matrix result;
     for (int y = 0; y < 4; y++)
-        for (int x = 0; x < 4; x++) {
-            uint64_t acc = (uint64_t)((int64_t)data[y * 4 + 0] * mtx.data[0 + x])
-                         + (uint64_t)((int64_t)data[y * 4 + 1] * mtx.data[4 + x])
-                         + (uint64_t)((int64_t)data[y * 4 + 2] * mtx.data[8 + x])
-                         + (uint64_t)((int64_t)data[y * 4 + 3] * mtx.data[12 + x]);
-            result.data[y * 4 + x] = (int64_t)acc >> 12;
-        }
+        for (int x = 0; x < 4; x++)
+            result.data[y * 4 + x] = WRAP_Q12(WRAP_PROD(data[y * 4 + 0], mtx.data[0 + x]) + WRAP_PROD(data[y * 4 + 1], mtx.data[4 + x]) +
+                WRAP_PROD(data[y * 4 + 2], mtx.data[8 + x]) + WRAP_PROD(data[y * 4 + 3], mtx.data[12 + x]));
     return result;
 }
 
 int32_t Vector::operator*(Vector &vtr) {
     // Multiply 2 vectors
-    uint64_t acc = (uint64_t)((int64_t)x * vtr.x) + (uint64_t)((int64_t)y * vtr.y) + (uint64_t)((int64_t)z * vtr.z);
-    return (int64_t)acc >> 12;
+    return WRAP_Q12(WRAP_PROD(x, vtr.x) + WRAP_PROD(y, vtr.y) + WRAP_PROD(z, vtr.z));
 }
 
 Vector Vector::operator*(Matrix &mtx) {
     // Multiply a vector with a matrix
     Vector result;
-    result.x = (int64_t)((uint64_t)((int64_t)x * mtx.data[0]) + (uint64_t)((int64_t)y * mtx.data[4]) + (uint64_t)((int64_t)z * mtx.data[8])) >> 12;
-    result.y = (int64_t)((uint64_t)((int64_t)x * mtx.data[1]) + (uint64_t)((int64_t)y * mtx.data[5]) + (uint64_t)((int64_t)z * mtx.data[9])) >> 12;
-    result.z = (int64_t)((uint64_t)((int64_t)x * mtx.data[2]) + (uint64_t)((int64_t)y * mtx.data[6]) + (uint64_t)((int64_t)z * mtx.data[10])) >> 12;
+    result.x = WRAP_Q12(WRAP_PROD(x, mtx.data[0]) + WRAP_PROD(y, mtx.data[4]) + WRAP_PROD(z, mtx.data[8]));
+    result.y = WRAP_Q12(WRAP_PROD(x, mtx.data[1]) + WRAP_PROD(y, mtx.data[5]) + WRAP_PROD(z, mtx.data[9]));
+    result.z = WRAP_Q12(WRAP_PROD(x, mtx.data[2]) + WRAP_PROD(y, mtx.data[6]) + WRAP_PROD(z, mtx.data[10]));
     return result;
 }
 
@@ -504,8 +499,8 @@ static inline Vertex intersectPlane(const R &rd, int64_t d1, int64_t d2, const V
 
 static __attribute__((noinline)) Vertex intersectionPlane(const Vertex *vtx1, const Vertex *vtx2, int32_t val1, int32_t val2, int plane) {
     // Calculate the interpolation coefficients (preserving NooDS's 32-bit signed val + w semantics)
-    int64_t d1 = (int32_t)((uint32_t)val1 + (uint32_t)vtx1->w);
-    int64_t d2 = (int32_t)((uint32_t)val2 + (uint32_t)vtx2->w);
+    int64_t d1 = WRAP_ADD(val1, vtx1->w);
+    int64_t d2 = WRAP_ADD(val2, vtx2->w);
     if (d2 == d1) return *vtx1;
     // Exact clip-plane identity holds whenever |coord|, |w| < 0x3FFFFFFF (no 32-bit negation or addition overflow)
     bool useId = false;
@@ -531,17 +526,15 @@ Vertex Gpu3D::intersection(Vertex *vtx1, Vertex *vtx2, int32_t val1, int32_t val
     return intersectionPlane(vtx1, vtx2, val1, val2, -1);
 }
 
-static inline int32_t neg32(int32_t x) { return (int32_t)(0u - (uint32_t)x); }
-
 static inline uint32_t clipOutcode(const Vertex *v, uint32_t *rejOut) {
-    int32_t vx = v->x, vy = v->y, vz = v->z, vw = v->w, nw = neg32(vw);
+    int32_t vx = v->x, vy = v->y, vz = v->z, vw = v->w, nw = WRAP_NEG(vw);
     uint32_t oc = 0;
     if (vx < nw) oc |= 1u;
-    if (neg32(vx) < nw) oc |= 2u;
+    if (WRAP_NEG(vx) < nw) oc |= 2u;
     if (vy < nw) oc |= 4u;
-    if (neg32(vy) < nw) oc |= 8u;
+    if (WRAP_NEG(vy) < nw) oc |= 8u;
     if (vz < nw) oc |= 16u;
-    if (neg32(vz) < nw) oc |= 32u;
+    if (WRAP_NEG(vz) < nw) oc |= 32u;
     // Conservative sound trivial reject: plane 0 is exact (no prior clip passes); planes 1..5 require ALL four
     // coordinates of every vertex to have |c| < 0x3FFFFFFF (so no prior clip pass can overflow 32-bit val + w
     // and turn interpolation into extrapolation) plus margin -12 for integer truncation across prior passes.
@@ -563,23 +556,23 @@ template <int Axis, int Sign>
 static inline int clipPlane(const Vertex *src, int oldSize, Vertex *dst, bool *clip, bool knownOut) {
     auto getVal = [](const Vertex *v) -> int32_t {
         int32_t c = (Axis == 0) ? v->x : (Axis == 1) ? v->y : v->z;
-        return (Sign > 0) ? c : neg32(c);
+        return (Sign > 0) ? c : WRAP_NEG(c);
     };
     if (!knownOut) {
         bool all = true;
         for (int j = 0; j < oldSize; j++) {
-            if (getVal(&src[j]) < neg32(src[j].w)) { all = false; break; }
+            if (getVal(&src[j]) < WRAP_NEG(src[j].w)) { all = false; break; }
         }
         if (all) return -1; // unchanged
     }
     int n = 0;
     const Vertex *previous = &src[oldSize - 1];
     int32_t previousVal = getVal(previous);
-    bool prevIn = previousVal >= neg32(previous->w);
+    bool prevIn = previousVal >= WRAP_NEG(previous->w);
     for (int j = 0; j < oldSize; j++) {
         const Vertex *current = &src[j];
         int32_t currentVal = getVal(current);
-        bool curIn = currentVal >= neg32(current->w);
+        bool curIn = currentVal >= WRAP_NEG(current->w);
         if (curIn) {
             if (!prevIn) {
                 dst[n++] = intersectionPlane(current, previous, currentVal, previousVal, Axis * 2 + (Sign < 0));

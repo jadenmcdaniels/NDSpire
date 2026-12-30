@@ -154,11 +154,11 @@ uint32_t r3d_rgba5_to_rgba6(uint32_t color) { return rgba5to6(color); }
 
 /* ---- texture reads: Gpu3DRenderer::readTexture (gpu_3d_renderer.cpp:433-630), exact ---------------------------- */
 R3D_INLINE uint8_t *get_tex(const r3d_ctx *c, uint32_t address) {
-    uint8_t *slot = c->tex3D[address >> 17];
+    uint8_t *slot = R3D_SLOT(c->tex3D, address >> 17, 4);
     return slot ? &slot[address & 0x1FFFF] : 0;
 }
 R3D_INLINE uint8_t *get_pal(const r3d_ctx *c, uint32_t address) {
-    uint8_t *slot = c->pal3D[address >> 14];
+    uint8_t *slot = R3D_SLOT(c->pal3D, address >> 14, 6);
     return slot ? &slot[address & 0x3FFF] : 0;
 }
 
@@ -308,7 +308,7 @@ typedef struct span {
 /* drawPolygon's edge walk (gpu_3d_renderer.cpp:632-957), exact */
 void r3d_draw_polygon(r3d_ctx *c, int line, int idx) {
     const r3d_poly *polygon = &c->polys[idx];
-    const r3d_vertex *vertices[10];
+    const r3d_vertex *vertices[R3D_CORNERS];
     int size = polygon->size;
     for (int i = 0; i < size; i++) vertices[i] = &c->verts[polygon->vertices + i];
     if (polygon->crossed) R3D_SWAP(vertices[2], vertices[3]);

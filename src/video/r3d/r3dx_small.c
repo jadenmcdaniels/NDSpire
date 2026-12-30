@@ -21,6 +21,7 @@ _Static_assert(offsetof(r3df_kspan, S) == 0 && offsetof(r3df_kspan, T) == 4 && o
     R3DF_KF_NOEND == 1 << 21, "r3df_small_lines_arm's kernel record");
 enum { SMF_EDGE = 1, SMF_TRANS = 2, SMF_ALLTRANS = 4, SMF_GOUR = 8, SMF_TEX = 16, SMF_CW = 32, SMF_FAR = 64 /* R3DF_CUT_FAR << 1 */, SMF_SOLID = 128 };
 _Static_assert(SMF_FAR == R3DF_CUT_FAR << 1 && offsetof(r3df_kspan, over) == 192, "r3df_small_lines_arm's spans over the clear plane");
+_Static_assert(R3D_CORNERS == 64, "the vertices in the frames of r3df_small_lines_arm (SF_VT) and r3df_w3_poly_arm (BF_VT)");
 int r3df_small_lines_arm(const r3df_poly *P, int la, int lb, uint32_t features, r3df_kspan *k, r3df_kernel_fn kernL, uint32_t flagsL);
 void r3df_small_poly_ref(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);
 int r3df_w3z_poly_arm(const r3df_poly *P, int la, int lb, uint32_t d3, r3df_kspan *k);

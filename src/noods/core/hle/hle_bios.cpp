@@ -600,8 +600,9 @@ int HleBios::swiGetSineTable(uint32_t **registers) {
         0x7D89, 0x7E1D, 0x7E9C, 0x7F09, 0x7F61, 0x7FA6, 0x7FD8, 0x7FF5
     };
 
-    // Read a value from the sine table
-    *registers[0] = sineTable[std::min(*registers[0], 0x40U)];
+    // Read a value from the sine table; an index behind its end gets the last one (issue #107)
+    static_assert(sizeof(sineTable) / sizeof(sineTable[0]) == 0x40, "sineTable");
+    *registers[0] = sineTable[std::min(*registers[0], 0x3FU)];
     return 3;
 }
 
@@ -706,8 +707,9 @@ int HleBios::swiGetPitchTable(uint32_t **registers) {
         0xFC51, 0xFCC7, 0xFD3C, 0xFDB2, 0xFE28, 0xFE9E, 0xFF14, 0xFF8A
     };
 
-    // Read a value from the pitch table
-    *registers[0] = pitchTable[std::min(*registers[0], (uint32_t)(sizeof(pitchTable) / sizeof(pitchTable[0]) - 1))];
+    // Read a value from the pitch table; an index behind its end gets the last one (issue #107)
+    static_assert(sizeof(pitchTable) / sizeof(pitchTable[0]) == 0x300, "pitchTable");
+    *registers[0] = pitchTable[std::min(*registers[0], 0x2FFU)];
     return 3;
 }
 
@@ -807,8 +809,9 @@ int HleBios::swiGetVolumeTable(uint32_t **registers) {
         0x7C, 0x7D, 0x7E, 0x7F
     };
 
-    // Read a value from the volume table
-    *registers[0] = volumeTable[std::min(*registers[0], (uint32_t)(sizeof(volumeTable) / sizeof(volumeTable[0]) - 1))];
+    // Read a value from the volume table; an index behind its end gets the last one (issue #107)
+    static_assert(sizeof(volumeTable) / sizeof(volumeTable[0]) == 0x2D4, "volumeTable");
+    *registers[0] = volumeTable[std::min(*registers[0], 0x2D3U)];
     return 3;
 }
 
@@ -836,8 +839,8 @@ extern "C" uint32_t hle_bios_swi7_halt(void *core, uint32_t num)
 
 // nds4nspire dec05 arm7 (src/core/jit/jit_emit.c, the ARM7's table SWIs in line): for the ARM7 HLE BIOS of this core,
 // SWI num (0x1B GetPitchTable, 0x1C GetVolumeTable) as a table: what the SWI's own function puts in r0 for r0 = 0 ..
-// *n - 1 (each value got from that function, once), *esize its bytes, *cycles what it returns. *n stops below the
-// function's clamp (min(r0, last) reads one element past its array there: those r0 stay with the function). 0 when the
+// *n - 1 (each value got from that function, once), *esize its bytes, *cycles what it returns. *n is the table's length:
+// a larger r0, which the function gives the last entry, stays with the function. 0 when the
 // ARM7 has no HLE BIOS, uses another table (GBA mode) or num is not one of these SWIs. Nothing here changes the core.
 extern "C" const void *hle_bios_swi7_table(void *core, uint32_t num, uint32_t *n, uint32_t *esize, uint32_t *cycles)
 {

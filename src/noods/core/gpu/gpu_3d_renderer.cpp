@@ -48,7 +48,7 @@ static_assert(R3D_SAME(textureAddr) && R3D_SAME(paletteAddr) && R3D_SAME(sizeS) 
     R3D_SAME(transparent0) && R3D_SAME(vertices) && R3D_SAME(size) && R3D_SAME(wShift) && R3D_SAME(wBuffer) &&
     R3D_SAME(crossed) && R3D_SAME(clockwise) && R3D_SAME(mode) && R3D_SAME(alpha) && R3D_SAME(id) &&
     R3D_SAME(transNewDepth) && R3D_SAME(depthTestEqual) && R3D_SAME(fog), "r3d_poly layout");
-static_assert(sizeof(bool) == 1, "stencilClear is read as bytes");
+static_assert(sizeof(bool) == 1, "stencilClear is read as bytes"); static_assert(R3D_CORNERS == GEOM_CLIP_MAX, "R3D_CORNERS");
 #undef R3D_SAME
 
 Gpu3DRenderer::Gpu3DRenderer(Core *core): core(core) {
@@ -683,15 +683,13 @@ void Gpu3DRenderer::finishScanlineNoods(int line) {
 
 uint8_t *Gpu3DRenderer::getTexture(uint32_t address) {
     // Get a pointer to texture data
-    uint32_t idx = address >> 17;
-    uint8_t *slot = idx < 4 ? core->memory.tex3D[idx] : nullptr;
+    uint8_t *slot = R3D_SLOT(core->memory.tex3D, address >> 17, 4);
     return slot ? &slot[address & 0x1FFFF] : nullptr;
 }
 
 uint8_t *Gpu3DRenderer::getPalette(uint32_t address) {
     // Get a pointer to palette data
-    uint32_t idx = address >> 14;
-    uint8_t *slot = idx < 6 ? core->memory.pal3D[idx] : nullptr;
+    uint8_t *slot = R3D_SLOT(core->memory.pal3D, address >> 14, 6);
     return slot ? &slot[address & 0x3FFF] : nullptr;
 }
 
@@ -938,7 +936,7 @@ void Gpu3DRenderer::drawPolygon(int line, int polygonIndex) {
     _Polygon *polygon = &core->gpu3D.polygonsOut[polygonIndex];
 
     // Get the polygon vertices
-    Vertex *vertices[10];
+    Vertex *vertices[R3D_CORNERS]; // NooDS: [10]
     for (int i = 0; i < polygon->size; i++)
         vertices[i] = &core->gpu3D.verticesOut[polygon->vertices + i];
 

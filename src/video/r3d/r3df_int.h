@@ -2,7 +2,7 @@
 #ifndef R3DF_INT_H
 #define R3DF_INT_H
 #include "r3df.h"
-
+#include "../../common/wrap.h"
 #define R3DF_INLINE static inline __attribute__((always_inline))
 /* EXP-0118: new code of the profiled units: behind all that was there (cold_tail_*.ld .palextx) */
 #if defined(__arm__)

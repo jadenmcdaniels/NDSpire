@@ -169,6 +169,8 @@ leave the retraining to whoever makes the release.
 make test                 # the unit suites (host and ARM; the ARM ones under qemu-arm -cpu arm926)
 make test SUITE=ndz       # one suite
 make test-games           # suites that need your own game dumps
+make test TARGETS=host    # only the PC's half (or TARGETS=arm)
+make test BUILD=build/san SAN=1 TARGETS=host   # with the address and undefined-behaviour sanitizers, in their own folder
 ```
 
 On a calculator (CX II): `make tns-autotest` builds `_NDSpire_autotest.tns`, the headless runner as a server that takes
@@ -195,7 +197,7 @@ that runs a test, the emulator or qemu re-runs itself under `tools/capmem.sh` (a
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs `make tns`, `make pc` and `make test` on every push to `main` and every pull request,
+`.github/workflows/ci.yml` runs `make tns`, `make pc`, `make test` and the host suites with the sanitizers on every push to `main` and every pull request,
 in the toolchain image built from `ci/toolchain.Dockerfile` (Ubuntu 24.04, the Ndless SDK with its GCC 14.2, qemu-arm
 10.2; published to GHCR by `toolchain-image.yml`). No ROMs are needed there: the suites that read them are skipped.
 A pull request from a branch of this repository is also benched (`bench.yml`) on a self-hosted runner that holds the

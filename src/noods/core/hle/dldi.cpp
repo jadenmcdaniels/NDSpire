@@ -27,8 +27,11 @@ Dldi::~Dldi() {
 }
 
 void Dldi::patchRom(uint8_t *rom, uint32_t offset, uint32_t size) {
-    // Scan the ROM for DLDI drivers and patch them if found
-    for (uint32_t i = 0; i + 0x68 <= size; i += 4) {
+    // Scan the ROM for DLDI drivers and patch them if found. All that is read and written of one is its first 0x98 bytes:
+    // one with less than that left in this section is not touched (issue #94). A driver across the end of the ROM's first
+    // 0x5000 bytes is patched with the ARM9 program, which is loaded as a section of its own; one cut off by the end of
+    // that program is no driver the program could call.
+    for (uint32_t i = 0; size >= 0x98 && i <= size - 0x98; i += 4) {
         // Check for the DLDI magic number
         if (U8TO32(rom, i) != 0xBF8DA5ED)
         next:

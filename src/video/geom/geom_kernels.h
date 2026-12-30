@@ -6,7 +6,7 @@
 #include <cstring>
 #include "../../noods/core/gpu/exact_div.h"
 #include "../../noods/core/gpu/gpu_3d.h"
-
+#include "../../common/wrap.h"
 // M6 geometry kernels. One row of a vertex x matrix product with W = 1 (the fourth term is the last row shifted):
 // (x*a + y*b + z*c + 4096*d) >> 12, truncated to 32 bits, exactly as Vertex::operator* computes it with w = 1 << 12;
 // three 32x32->64 multiply-accumulates (smull/smlal). mulRow3 is the same without the fourth term (Vector::operator*).
@@ -15,12 +15,12 @@
 static inline int32_t mulRow(int32_t x, int32_t y, int32_t z, int32_t a, int32_t b, int32_t c, int32_t d) {
     int32_t one = 1 << 12;
     __asm__("" : "+r"(one));
-    uint64_t s = (uint64_t)((int64_t)x * a) + (uint64_t)((int64_t)y * b) + (uint64_t)((int64_t)z * c) + (uint64_t)((int64_t)d * one);
-    return (int32_t)((int64_t)s >> 12);
+    uint64_t s = WRAP_PROD(x, a) + WRAP_PROD(y, b) + WRAP_PROD(z, c) + WRAP_PROD(d, one);
+    return WRAP_Q12(s);
 }
 static inline int32_t mulRow3(int32_t x, int32_t y, int32_t z, int32_t a, int32_t b, int32_t c) {
-    uint64_t s = (uint64_t)((int64_t)x * a) + (uint64_t)((int64_t)y * b) + (uint64_t)((int64_t)z * c);
-    return (int32_t)((int64_t)s >> 12);
+    uint64_t s = WRAP_PROD(x, a) + WRAP_PROD(y, b) + WRAP_PROD(z, c);
+    return WRAP_Q12(s);
 }
 
 // d = a x b in 20.12 fixed point. Load a column of b before writing any of its results,

@@ -100,10 +100,11 @@ static r3d_poly *quad(int x0, int y0, int x1, int y1, const int *z, const int *w
     return p;
 }
 
-/* A random convex polygon of n vertices around (cx, cy), radius r */
+/* A random convex polygon of n vertices (3 to 16: a quad that crosses itself has up to 16 after the clipping, issue #93)
+ * around (cx, cy), radius r */
 static r3d_poly *convex(int cx, int cy, int r, int n) {
     r3d_poly *p = poly_new();
-    int used[16] = {0}, k = 0, ang[10];
+    int used[16] = {0}, k = 0, ang[16];
     while (k < n) { int a = rr(0, 15); if (!used[a]) { used[a] = 1; k++; } }
     k = 0;
     for (int a = 0; a < 16; a++) if (used[a]) ang[k++] = a;
@@ -374,6 +375,50 @@ static void scenes_soup(int scenes) {
     }
 }
 
+/* Polygons of 11 to 16 corners (issue #93), every attribute, on the screen and across its edges */
+static void scenes_corners(int scenes) {
+    for (int n = 0; n < scenes; n++) {
+        regs_default();
+        R.d3 |= (rnd() & 0x003E) | ((rnd() & 3) == 0 ? 0x0080 : 0);
+        int np = rr(1, 24);
+        for (int i = 0; i < np; i++) {
+            r3d_poly *p = convex(rr(-20, 275), rr(-20, 211), rr(4, 120), rr(11, 16));
+            rand_attrs(p);
+        }
+        run("corners");
+    }
+}
+
+/* Addresses behind the last slot (issue #97): a palette base of 0x18000 and more, a compressed texture whose own palette
+ * offset goes past slot 5, a texture that starts in slot 3 and runs past it. The DS has nothing there: the reads give 0,
+ * in both renderers. The slot tables stand in blocks of their own length, for the sanitizers */
+static void scenes_slots(void) {
+    uint8_t **t4 = malloc(4 * sizeof *t4), **p6 = malloc(6 * sizeof *p6);
+    memcpy(t4, tex, 4 * sizeof *t4); memcpy(p6, pal, 6 * sizeof *p6);
+    r3d_ctx c;
+    memset(&c, 0, sizeof c);
+    c.tex3D = t4; c.pal3D = p6;
+    for (uint32_t s = 0; s < 32; s++) {
+        CHECK(R3D_SLOT(c.tex3D, s, 4) == (s < 4 ? tex[s] : NULL));
+        CHECK(R3D_SLOT(c.pal3D, s, 6) == (s < 6 ? pal[s] : NULL));
+    }
+    free(t4); free(p6);
+    for (int fmt = 1; fmt <= 7; fmt++)
+        for (int k = 0; k < 3; k++) {
+            regs_default();
+            for (int i = 0; i < 12; i++) {
+                r3d_poly *p = convex(rr(30, 220), rr(30, 160), rr(20, 90), rr(3, 6));
+                rand_attrs(p);
+                p->alpha = 0x3F; p->mode = 0; p->textureFmt = fmt;
+                p->sizeS = 256; p->sizeT = 256; p->repeatS = p->repeatT = 1;
+                if (k == 0) p->paletteAddr = 0x18000 + (uint32_t) rr(0, 0x7FF) * 16;       /* slots 6 and 7 */
+                if (k == 1) p->paletteAddr = 0x14000 + (uint32_t) rr(0, 0x3FF) * 16;       /* slot 5, and a tile's own offset */
+                if (k == 2) { p->textureAddr = 0x7F000 + (uint32_t) rr(0, 0x1F) * 8; p->paletteAddr = 0; }
+            }
+            run("slots");
+        }
+}
+
 static void unit_helpers(void) {
     /* the blend's division by 63 */
     int bad = 0;
@@ -428,6 +473,8 @@ void suite_run(void) {
     scenes_edges();
     scenes_fog();
     scenes_misc();
+    scenes_slots();
+    scenes_corners(60);
     int soups = 250;
     const char *e = getenv("R3D_SOUPS");
     if (e) soups = atoi(e);

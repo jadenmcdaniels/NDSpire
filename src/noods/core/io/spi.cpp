@@ -275,9 +275,13 @@ void Spi::writeSpiData(uint8_t value) {
                 if (writeCount & 1) {
                     // Load a sample based on cycle time since the buffer was sent
                     // The sample is converted to an unsigned 12-bit value
+                    // (nds4nspire has no microphone: no buffer, and micStep is 0. No division then: issue #98)
                     mutex.lock();
-                    size_t index = std::min<size_t>((core->globalCycles - micCycles) / micStep, micBufSize);
-                    micSample = (micBufSize > 0) ? ((micBuffer[index] >> 4) + 0x800) : 0;
+                    micSample = 0;
+                    if (micBufSize > 0) {
+                        size_t index = std::min<size_t>((core->globalCycles - micCycles) / micStep, micBufSize - 1);
+                        micSample = (micBuffer[index] >> 4) + 0x800;
+                    }
                     mutex.unlock();
 
                     // Send the most significant 7 bits of the sample first
