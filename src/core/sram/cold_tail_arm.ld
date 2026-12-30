@@ -118,15 +118,19 @@
      * them as before: its 32 sets are taken by the number of the 4 KB or 64 KB page, and a megabyte the SRAM mover maps
      * (hot .bss, the Core) is split in such pages, so what else lies in it costs entries too. Ten pages on, or 32, some
      * hot blocks of the heap come to lie in a split megabyte: mkds-boot then has 4 times the TLB misses and loses
-     * 0.6 ms at equal instructions. Only here, as above */
-    . = nds_cold_end + 0x9000 + ((MAX(., nds_cold_end + 0x9000) - nds_cold_end - 0x9000 + 0x1FFFFF) & ~0x1FFFFF);
+     * 0.6 ms at equal instructions. Only here, as above. And at one place in its 2 MB (main's at 1b09bd6) whatever the code
+     * before it weighs: it lay a number of pages behind nds_cold_end, and the two pages that issues #92 and #101 added
+     * moved all data with them (plat-door and nsmb-boot +0.5%, nsmb-intro2 and minecraftds +0.4%, equal instructions) */
+    . = ALIGN(0x200000) - 0x200000 + 0x1cd664 >= . ? ALIGN(0x200000) - 0x200000 + 0x1cd664 : ALIGN(0x200000) + 0x1cd664;
 }
 .rodata : {
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(.rodata .rodata.* .gnu.linkonce.r.*)
     nds_cold_ro_begin = .;
     *snd_drv.o(.rodata .rodata.*) *snd_hle.o(.rodata .rodata.*) *snd_shadow.o(.rodata .rodata.*)
     *r3dx_*.o(.rodata .rodata.*)
-    . = nds_cold_ro_begin + ((. - nds_cold_ro_begin + 0xFFF) & ~0xFFF);
+    /* (at main's own offset in a page, 1b09bd6, whatever the constants weigh: .data and its hot variables come next. 104
+     * bytes more of cartridge.o's took them to other lines of the data cache: nsmb-boot +0.3%) */
+    . = ALIGN(0x1000) - 0x1000 + 0xde4 >= . ? ALIGN(0x1000) - 0x1000 + 0xde4 : ALIGN(0x1000) + 0xde4;
 }
 .data : {
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *geom_arm.o) *(.data .data.* .gnu.linkonce.d.*)
