@@ -113,6 +113,10 @@ const uint32_t *r3d_test_layer(void *h, int which);
  * so that the functions with it keep their profile (mk/pgo.mk). */
 #define R3D_SLOT(slots, i, n) ((uint8_t *) ((uintptr_t) (slots)[(i) & (0u - (uint32_t) ((i) < (n)))] & ((uintptr_t) 0 - (uintptr_t) ((i) < (n)))))
 
+/* The bytes of palette a texture of each format reads (0: none, or 4x4 blocks with offsets of their own). In r3dx_texgen.c,
+ * whose constants lie behind all others: 20 bytes more before them took the hot ones to other lines of the data cache */
+extern const uint16_t r3d_pal_bytes[8];
+
 #ifdef __cplusplus
 }
 #endif

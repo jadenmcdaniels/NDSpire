@@ -291,9 +291,8 @@ static void r3d_texd_init(const r3d_ctx *c, const r3d_poly *p, texd *td) {
     default: bytes = S * T; break;
     }
     uint32_t addr = p->textureAddr;
-    static const uint16_t palBytes[8] = { 0, 64, 8, 32, 512, 0, 16, 0 };
     if ((addr & 0x1FFFF) + bytes > 0x20000 || (addr >> 17) >= 4) return; /* generic reads */
-    if (palBytes[p->textureFmt] && (p->paletteAddr & 0x3FFF) + palBytes[p->textureFmt] > 0x4000) return; /* cross-slot palette */
+    if ((p->paletteAddr & 0x3FFF) + r3d_pal_bytes[p->textureFmt] > 0x4000) return; /* cross-slot palette */
     if (p->textureFmt == 5) {
         uint32_t a2 = 0x20000 + (addr % 0x20000) / 2 + ((addr / 0x20000 == 2) ? 0x10000 : 0);
         if ((a2 & 0x1FFFF) + bytes / 2 > 0x20000) return;
