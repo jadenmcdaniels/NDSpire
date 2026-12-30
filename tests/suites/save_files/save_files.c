@@ -80,6 +80,7 @@ static size_t dsv(uint8_t *p, size_t n, uint32_t written, uint32_t addr_bytes)
     return n + k + 40;
 }
 
+static int run(const char *cmd);
 static uint8_t base[MAXS], file[MAXS + 256], out[MAXS + 256], want[MAXS];
 
 /* One start of the game with FILE (len < 0: none): the load's result, what the game read, the file after its save. BEFORE:
@@ -158,6 +159,17 @@ static void every_file(const chip_t *c)
                 snprintf(t, sizeof t, "padded to %u KB with %02X", pads[p] / KB, pad_byte[b]);
                 play(t, pads[p], listed, c, held, chip);
             }
+        /* padded twice, by a tool and by a flash card: 0xFF and then 0x00, and the other way round */
+        for (int b = 0; b < 2 && told && s < 64 * KB; b++) {
+            memcpy(file, base, s);
+            memset(file + s, pad_byte[b], 64 * KB - s);
+            memset(file + 64 * KB, pad_byte[!b], 448 * KB);
+            uint32_t chip = listed || c->width == 1 ? s : 64 * KB;
+            static uint8_t held[MAXS];
+            memcpy(held, file, chip);
+            snprintf(t, sizeof t, "padded with %02X, then %02X", pad_byte[b], pad_byte[!b]);
+            play(t, 512 * KB, listed, c, held, chip);
+        }
         memcpy(file, base, s);
         play("DeSmuME", (long) dsv(file, s, s, c->width), listed, c, base, s);
         if (s < 64 * KB && c->width < 3) {
@@ -168,12 +180,28 @@ static void every_file(const chip_t *c)
                  listed || c->width == 1 ? s : 64 * KB);
         }
 
+        /* cut short, at whole blocks and between them. Not listed, up to 64 KB: the file may be any chip's, so the game's
+         * accesses tell it (as with a padded one); longer ones, and those of a chip's own size, are the next chip up */
         static uint8_t cut[MAXS];
-        memset(cut, 0xFF, sizeof cut);
-        memcpy(cut, base, s / 2);
-        memcpy(file, base, s);
-        if (listed) play("cut short", s / 2, 1, c, cut, s);
-        else if (s / 2 >= 512 && c->width == 2 && s == 8 * KB) play("cut short", s / 2, 0, c, cut, s);
+        const uint32_t cuts[] = { 1, 300, s / 2, s / 2 + 904, s - 1, 12 * KB, 40 * KB, 100000 };
+        for (unsigned k = 0; k < sizeof cuts / sizeof *cuts; k++) {
+            const uint32_t n = cuts[k];
+            if (n >= s || !told) continue;
+            uint32_t chip = s;
+            if (!listed) {
+                static const uint32_t sizes[] = { 512, 8 * KB, 32 * KB, 64 * KB, 128 * KB, 256 * KB, 512 * KB };
+                unsigned i = 0;
+                while (sizes[i] < n) i++;
+                if (c->width == 3 && n <= 64 * KB && sizes[i] == n) continue;   /* (another chip's own file, whole) */
+                chip = n > 64 * KB || sizes[i] == n ? sizes[i] : c->width == 1 ? 512 : c->width == 2 ? 64 * KB : 512 * KB;
+                if (c->wcmd == 0x0A && chip == 128 * KB) chip = 256 * KB;       /* (grows at the FLASH's first write) */
+            }
+            memset(cut, 0xFF, sizeof cut);
+            memcpy(cut, base, n);
+            memcpy(file, base, s);
+            snprintf(t, sizeof t, "cut short to %u bytes", (unsigned) n);
+            play(t, n, listed, c, cut, chip);
+        }
         memset(cut, 0xFF, sizeof cut);
         uint32_t fresh = listed ? s : c->width == 2 ? 8 * KB : s;   /* (two address bytes: 8 KB until the game writes behind) */
         if (told) {
@@ -191,6 +219,7 @@ static void core_tests(void)
         { "EEPROM 8 KB (begins as Castlevania)", 8 * KB, 2, 0x02, 0 },
         { "EEPROM 8 KB (begins as Super Mario 64 DS)", 8 * KB, 2, 0x02, 2 },
         { "EEPROM 64 KB", 64 * KB, 2, 0x02, 1 },
+        { "EEPROM 128 KB", 128 * KB, 3, 0x02, 1 },
         { "FLASH 256 KB", 256 * KB, 3, 0x0A, 1 },
     };
     noods_set_save_db(db);
@@ -198,7 +227,7 @@ static void core_tests(void)
 
     /* a FLASH game that has written little: nearly all of its own file is erased, and it must not be taken for a small
      * chip's padded save; test both with and without a 1-byte probe at start */
-    const chip_t *fl = &chips[5], *ee = &chips[1];
+    const chip_t *fl = &chips[6], *ee = &chips[1];
     CHECK(make_rom(fl, "ZZZZ") == 0);
     memset(base, 0xFF, sizeof base);
     for (int i = 0; i < 3000; i++) base[i] = (uint8_t) (i * 7 + 1);
@@ -249,20 +278,18 @@ static void core_tests(void)
     for (uint32_t i = 0; i < 64 * KB; i++) base[i] = (uint8_t) (i * 5 + (i >> 8) + 1);
     memcpy(file, base, 64 * KB);
     play("64 KB of real data", 64 * KB, 1, ee, base, 64 * KB);
-    /* no save at all: arbitrary small garbage files and mixed 0x00/0xFF tails must be refused on listed games too */
-    memcpy(file, "CORRUPT_SAVE_DATA", 17);
-    refused("17 bytes", 17, 1, ee);
-    refused("17 bytes", 17, 1, fl);
-    memcpy(file, base, 4100);
-    refused("4,100 bytes", 4100, 1, ee);
-    refused("4,100 bytes", 4100, 1, fl);
+    /* no save of this game: real data behind the chip's end, and no chip's size; and longer than any chip */
     memcpy(file, base, 17000);
     refused("17,000 bytes", 17000, 1, ee);
-    refused("17,000 bytes", 17000, 0, ee);
-    refused("17,000 bytes", 17000, 1, fl);
-    memcpy(file, base, 8 * KB);
-    for (uint32_t i = 8 * KB; i < 9000; i++) file[i] = (i & 1) ? 0xFF : 0x00;
-    refused("9,000 bytes mixed 00/FF tail", 9000, 1, ee);
+    memcpy(file, base, 9000);
+    refused("9,000 bytes", 9000, 1, ee);
+    CHECK(run("truncate -s 9000000 " D "/big.sav") == 0);
+    for (int listed = 0; listed < 2; listed++) {
+        nds_options_t big = { FE_API_VERSION, NDS_OPT_ROM_STREAM | NDS_OPT_SAVE_DB, 0, 4096 };
+        db_says = listed ? (int32_t) ee->size : -1;
+        CHECK(nds_core_open(&big) == 0 && nds_core_backup_load(D "/big.sav") == -1);
+        nds_core_close();
+    }
     CHECK_EQ_U32((uint32_t) nds_core_backup_load(D "/in.sav"), (uint32_t) -1);   /* (no game open) */
 
     /* a reset before the game's first read keeps the question open, one after it keeps the answer */

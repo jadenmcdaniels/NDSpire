@@ -151,7 +151,7 @@ void decideChip(Cartridge *c, const CartDetect *aux, int addrBytes, bool eepromW
 }
 }
 
-/* The save file of a game that is not in gamedb.bin (noods_core.cpp nds_core_backup_load_fp), 1 to 8 MB long. Cut short:
+/* The save file of a game that is not in gamedb.bin (noods_core.cpp nds_core_backup_load_fp), 1 B to 8 MB. Cut short:
  * filled up with 0xFF to the next chip's size. Padded, as flash cards write a small chip's save to 512 KB: only the
  * game's own accesses tell which chip it is for (undecided: writeAuxSpiData), or the address width in a DeSmuME file
  * (addrBytes 1 to 3; 0: not known). False: no memory. */
@@ -1246,7 +1246,7 @@ void CartridgeNds::writeAuxSpiData(bool cpu, uint8_t value) {
                 }
                 break;
 
-            case 0x0A: // Page write
+            case 0x02: case 0x0A: // Page program, page write (0x02 also: a 128 KB EEPROM whose unlisted game brought a 512 KB file)
                 if (auxWriteCount[cpu] < 4) {
                     // On writes 2-4, set the 3 byte address to write to
                     auxAddress[cpu] |= value << ((3 - auxWriteCount[cpu]) * 8);

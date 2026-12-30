@@ -285,20 +285,21 @@ void suite_run(void)
         CHECK(read_buf(D "/imp_out.sav", outbuf, sizeof outbuf) == 64 * 1024 && !memcmp(outbuf, work, 64 * 1024));
         nds_core_close();
 
-        /* 8. Database type unknown (-1): valid sizes & .dsv accepted; empty (0 B): no save yet, the chip open; cut short in
-         * whole blocks (4 KB): filled up to the next chip (tests/suites/save_files plays all of these) */
+        /* 8. Database type unknown (-1): valid sizes & .dsv accepted; empty (0 B): no save yet, the chip open; cut short
+         * (whole blocks or not): any chip's, so 512 KB filled up with 0xFF until the game's accesses tell the chip
+         * (tests/suites/save_files plays all of these) */
         noods_set_save_db(save_unknown);
         CHECK(nds_core_open(&o2) == 0);
         CHECK(write_buf(D "/imp.sav", base8k, 0) == 0);
         CHECK(nds_core_backup_load(D "/imp.sav") == 0 && !nds_core_backup_dirty());
-        CHECK(write_buf(D "/imp.sav", base8k, 4096) == 0);
-        CHECK(nds_core_backup_load(D "/imp.sav") == 0);
-        memset(work, 0xFF, 8192);
-        memcpy(work, base8k, 4096);
-        CHECK(nds_core_backup_flush(D "/imp_out.sav") == 0);
-        CHECK(read_buf(D "/imp_out.sav", outbuf, sizeof outbuf) == 8192 && !memcmp(outbuf, work, 8192));
-        CHECK(write_buf(D "/imp.sav", base8k, 4100) == 0);
-        CHECK(nds_core_backup_load(D "/imp.sav") == -1);   /* no chip's size and no whole blocks */
+        for (size_t cut = 4096; cut <= 4100; cut += 4) {
+            CHECK(write_buf(D "/imp.sav", base8k, cut) == 0);
+            CHECK(nds_core_backup_load(D "/imp.sav") == 0 && !nds_core_backup_dirty());
+            memset(work, 0xFF, 512 * 1024);
+            memcpy(work, base8k, cut);
+            CHECK(nds_core_backup_flush(D "/imp_out.sav") == 0);
+            CHECK(read_buf(D "/imp_out.sav", outbuf, sizeof outbuf) == 512 * 1024 && !memcmp(outbuf, work, 512 * 1024));
+        }
         CHECK(write_buf(D "/imp.sav", base8k, 8192) == 0);
         CHECK(nds_core_backup_load(D "/imp.sav") == 0);
         CHECK(nds_core_backup_flush(D "/imp_out.sav") == 0);
