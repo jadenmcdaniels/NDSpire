@@ -181,9 +181,9 @@ static uint32_t r3d_tex_read(const r3d_ctx *c, const r3d_poly *p, int s, int t) 
         uint8_t *data = get_tex(c, p->textureAddr + (t * p->sizeS + s));
         if (!data) return 0;
         uint8_t index = *data;
-        uint8_t *pal = get_pal(c, p->paletteAddr);
+        uint8_t *pal = get_pal(c, p->paletteAddr + (index & 0x1F) * 2);
         if (!pal) return 0;
-        uint16_t color = U16AT(pal, (index & 0x1F) * 2) & ~BIT(15);
+        uint16_t color = U16AT(pal, 0) & ~BIT(15);
         uint8_t alpha = (index >> 5) * 4 + (index >> 5) / 2;
         return rgba5to6((alpha << 15) | color);
     }
@@ -192,27 +192,27 @@ static uint32_t r3d_tex_read(const r3d_ctx *c, const r3d_poly *p, int s, int t) 
         if (!data) return 0;
         uint8_t index = (*data >> ((s % 4) * 2)) & 0x03;
         if (p->transparent0 && index == 0) return 0;
-        uint8_t *pal = get_pal(c, p->paletteAddr);
+        uint8_t *pal = get_pal(c, p->paletteAddr + index * 2);
         if (!pal) return 0;
-        return rgba5to6((0x1F << 15) | U16AT(pal, index * 2));
+        return rgba5to6((0x1F << 15) | U16AT(pal, 0));
     }
     case 3: {
         uint8_t *data = get_tex(c, p->textureAddr + (t * p->sizeS + s) / 2);
         if (!data) return 0;
         uint8_t index = (*data >> ((s % 2) * 4)) & 0x0F;
         if (p->transparent0 && index == 0) return 0;
-        uint8_t *pal = get_pal(c, p->paletteAddr);
+        uint8_t *pal = get_pal(c, p->paletteAddr + index * 2);
         if (!pal) return 0;
-        return rgba5to6((0x1F << 15) | U16AT(pal, index * 2));
+        return rgba5to6((0x1F << 15) | U16AT(pal, 0));
     }
     case 4: {
         uint8_t *data = get_tex(c, p->textureAddr + (t * p->sizeS + s));
         if (!data) return 0;
         uint8_t index = *data;
         if (p->transparent0 && index == 0) return 0;
-        uint8_t *pal = get_pal(c, p->paletteAddr);
+        uint8_t *pal = get_pal(c, p->paletteAddr + index * 2);
         if (!pal) return 0;
-        return rgba5to6((0x1F << 15) | U16AT(pal, index * 2));
+        return rgba5to6((0x1F << 15) | U16AT(pal, 0));
     }
     case 5: {
         int tile = (t / 4) * (p->sizeS / 4) + (s / 4);
@@ -220,15 +220,15 @@ static uint32_t r3d_tex_read(const r3d_ctx *c, const r3d_poly *p, int s, int t) 
         if (!data) return 0;
         uint8_t index = (*data >> ((s % 4) * 2)) & 0x03;
         uint32_t address = 0x20000 + (p->textureAddr % 0x20000) / 2 + ((p->textureAddr / 0x20000 == 2) ? 0x10000 : 0);
-        if (!(data = get_tex(c, address))) return 0;
-        uint16_t palBase = U16AT(data, tile * 2);
-        uint8_t *pal = get_pal(c, p->paletteAddr + (palBase & 0x3FFF) * 4);
+        if (!(data = get_tex(c, address + tile * 2))) return 0;
+        uint16_t palBase = U16AT(data, 0);
+        uint8_t *pal = get_pal(c, p->paletteAddr + (palBase & 0x3FFF) * 4 + (((~palBase >> 14) & 1) * (index * 2)));
         if (!pal) return 0;
         uint32_t c1, c2;
         switch ((palBase & 0xC000) >> 14) {
         case 0:
             if (index == 3) return 0;
-            return rgba5to6((0x1F << 15) | U16AT(pal, index * 2));
+            return rgba5to6((0x1F << 15) | U16AT(pal, 0));
         case 1:
             switch (index) {
             case 2:
@@ -241,7 +241,7 @@ static uint32_t r3d_tex_read(const r3d_ctx *c, const r3d_poly *p, int s, int t) 
                 return rgba5to6((0x1F << 15) | U16AT(pal, index * 2));
             }
         case 2:
-            return rgba5to6((0x1F << 15) | U16AT(pal, index * 2));
+            return rgba5to6((0x1F << 15) | U16AT(pal, 0));
         default:
             switch (index) {
             case 2:
@@ -261,16 +261,16 @@ static uint32_t r3d_tex_read(const r3d_ctx *c, const r3d_poly *p, int s, int t) 
         uint8_t *data = get_tex(c, p->textureAddr + (t * p->sizeS + s));
         if (!data) return 0;
         uint8_t index = *data;
-        uint8_t *pal = get_pal(c, p->paletteAddr);
+        uint8_t *pal = get_pal(c, p->paletteAddr + (index & 0x07) * 2);
         if (!pal) return 0;
-        uint16_t color = U16AT(pal, (index & 0x07) * 2) & ~BIT(15);
+        uint16_t color = U16AT(pal, 0) & ~BIT(15);
         uint8_t alpha = index >> 3;
         return rgba5to6((alpha << 15) | color);
     }
     default: {
-        uint8_t *data = get_tex(c, p->textureAddr);
+        uint8_t *data = get_tex(c, p->textureAddr + (t * p->sizeS + s) * 2);
         if (!data) return 0;
-        uint16_t color = U16AT(data, (t * p->sizeS + s) * 2);
+        uint16_t color = U16AT(data, 0);
         uint8_t alpha = (color & BIT(15)) ? 0x1F : 0;
         return rgba5to6((alpha << 15) | color);
     }

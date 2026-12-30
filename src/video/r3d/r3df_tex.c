@@ -116,14 +116,14 @@ static inline uint32_t r3df_icolor_s(uint32_t c1, uint32_t c2, uint32_t x, uint3
 }
 
 /* the 4x4 block's four colours (readTexture case 5) */
-static void r3df_block_colors(const uint8_t *pal, uint32_t palBase, uint32_t out[4]) {
-    if (!pal) { out[0] = out[1] = out[2] = out[3] = 0; return; }
-    uint32_t c0 = rgba5to6((0x1F << 15) | U16AT(pal, 0)), c1 = rgba5to6((0x1F << 15) | U16AT(pal, 2));
+static void r3df_block_colors(const uint8_t *pal, const uint8_t *pal4, uint32_t palBase, uint32_t out[4]) {
+    if (!((uintptr_t)pal | (uintptr_t)pal4)) { out[0] = out[1] = out[2] = out[3] = 0; return; }
+    uintptr_t u0 = (uintptr_t)pal, u4 = (uintptr_t)pal4, k0 = R3DF_NZ_MASK(u0), k4 = R3DF_NZ_MASK(u4); const uint8_t *p0 = (const uint8_t *)(u0 | ((uintptr_t)r3df_zero2 & ~k0)), *p4 = (const uint8_t *)(u4 | ((uintptr_t)r3df_zero2 & ~k4)); uint32_t m0 = (uint32_t)k0, m4 = (uint32_t)k4, c0 = rgba5to6((0x1F << 15) | U16AT(p0, 0)) & m0, c1 = rgba5to6((0x1F << 15) | U16AT(p0, 2)) & m0;
     out[0] = c0; out[1] = c1;
     switch ((palBase & 0xC000) >> 14) {
-    case 0: out[2] = rgba5to6((0x1F << 15) | U16AT(pal, 4)); out[3] = 0; break;
+    case 0: out[2] = rgba5to6((0x1F << 15) | U16AT(p4, 0)) & m4; out[3] = 0; break;
     case 1: out[2] = r3df_icolor_s(c0, c1, 1, 1); out[3] = 0; break;
-    case 2: out[2] = rgba5to6((0x1F << 15) | U16AT(pal, 4)); out[3] = rgba5to6((0x1F << 15) | U16AT(pal, 6)); break;
+    case 2: out[2] = rgba5to6((0x1F << 15) | U16AT(p4, 0)) & m4; out[3] = rgba5to6((0x1F << 15) | U16AT(p4, 2)) & m4; break;
     default: out[2] = r3df_icolor_s(c0, c1, 3, 3); out[3] = r3df_icolor_s(c0, c1, 5, 3); break;
     }
 }
@@ -143,47 +143,47 @@ uint32_t r3df_tex_read_vram(const r3d_ctx *c, const r3d_poly *p, int s, int t) {
     switch (p->textureFmt) {
     case 1:
         if (!(d = r3df_tex_ptr(c, p->textureAddr + (t * p->sizeS + s)))) return 0;
-        if (!(pal = r3df_pal_ptr(c, p->paletteAddr))) return 0;
-        return rgba5to6((((*d >> 5) * 4 + (*d >> 5) / 2) << 15) | (U16AT(pal, (*d & 0x1F) * 2) & 0x7FFF));
+        if (!(pal = r3df_pal_ptr(c, p->paletteAddr + (*d & 0x1F) * 2))) return 0;
+        return rgba5to6((((*d >> 5) * 4 + (*d >> 5) / 2) << 15) | (U16AT(pal, 0) & 0x7FFF));
     case 2: {
         if (!(d = r3df_tex_ptr(c, p->textureAddr + (t * p->sizeS + s) / 4))) return 0;
         uint32_t i = (*d >> ((s % 4) * 2)) & 3;
         if (p->transparent0 && i == 0) return 0;
-        if (!(pal = r3df_pal_ptr(c, p->paletteAddr))) return 0;
-        return rgba5to6((0x1F << 15) | U16AT(pal, i * 2));
+        if (!(pal = r3df_pal_ptr(c, p->paletteAddr + i * 2))) return 0;
+        return rgba5to6((0x1F << 15) | U16AT(pal, 0));
     }
     case 3: {
         if (!(d = r3df_tex_ptr(c, p->textureAddr + (t * p->sizeS + s) / 2))) return 0;
         uint32_t i = (*d >> ((s % 2) * 4)) & 15;
         if (p->transparent0 && i == 0) return 0;
-        if (!(pal = r3df_pal_ptr(c, p->paletteAddr))) return 0;
-        return rgba5to6((0x1F << 15) | U16AT(pal, i * 2));
+        if (!(pal = r3df_pal_ptr(c, p->paletteAddr + i * 2))) return 0;
+        return rgba5to6((0x1F << 15) | U16AT(pal, 0));
     }
     case 4: {
         if (!(d = r3df_tex_ptr(c, p->textureAddr + (t * p->sizeS + s)))) return 0;
         uint32_t i = *d;
         if (p->transparent0 && i == 0) return 0;
-        if (!(pal = r3df_pal_ptr(c, p->paletteAddr))) return 0;
-        return rgba5to6((0x1F << 15) | U16AT(pal, i * 2));
+        if (!(pal = r3df_pal_ptr(c, p->paletteAddr + i * 2))) return 0;
+        return rgba5to6((0x1F << 15) | U16AT(pal, 0));
     }
     case 5: {
         int tile = (t / 4) * (p->sizeS / 4) + (s / 4);
         if (!(d = r3df_tex_ptr(c, p->textureAddr + (tile * 4 + t % 4)))) return 0;
         uint32_t i = (*d >> ((s % 4) * 2)) & 3;
-        const uint8_t *w = r3df_tex_ptr(c, r3df_tex4x4_index_addr(p->textureAddr));
+        const uint8_t *w = r3df_tex_at(c, r3df_tex4x4_index_addr(p->textureAddr) + tile * 2);
         if (!w) return 0;
-        uint32_t palBase = U16AT(w, tile * 2), col[4];
-        r3df_block_colors(r3df_pal_ptr(c, p->paletteAddr + (palBase & 0x3FFF) * 4), palBase, col);
-        if (!r3df_pal_ptr(c, p->paletteAddr + (palBase & 0x3FFF) * 4)) return 0;
+        uint32_t palBase = U16AT(w, 0), col[4], pa = p->paletteAddr + (palBase & 0x3FFF) * 4;
+        r3df_block_colors(r3df_pal_ptr(c, pa), r3df_pal_at(c, pa + 4), palBase, col);
+        if (!((uintptr_t)r3df_pal_at(c, pa) | (uintptr_t)r3df_pal_at(c, pa + 4)) || !c->pal3D) return 0;
         return col[i];
     }
     case 6:
         if (!(d = r3df_tex_ptr(c, p->textureAddr + (t * p->sizeS + s)))) return 0;
-        if (!(pal = r3df_pal_ptr(c, p->paletteAddr))) return 0;
-        return rgba5to6(((*d >> 3) << 15) | (U16AT(pal, (*d & 7) * 2) & 0x7FFF));
+        if (!(pal = r3df_pal_ptr(c, p->paletteAddr + (*d & 7) * 2))) return 0;
+        return rgba5to6(((*d >> 3) << 15) | (U16AT(pal, 0) & 0x7FFF));
     default: {
-        if (!(d = r3df_tex_ptr(c, p->textureAddr))) return 0;
-        uint32_t col = U16AT(d, (t * p->sizeS + s) * 2);
+        if (!(d = r3df_tex_ptr(c, p->textureAddr + (t * p->sizeS + s) * 2))) return 0;
+        uint32_t col = U16AT(d, 0);
         return rgba5to6(((col & 0x8000) ? (0x1Fu << 15) : 0) | col);
     }
     }
@@ -211,11 +211,11 @@ static void r3df_hash_tex_range(const r3d_ctx *c, hst *h, uint32_t addr, uint32_
         addr += n; len -= n;
     }
 }
-/* palette bytes [addr, addr + len) as pal_ptr reads them: from the slot of addr, past its end if need be */
+/* palette bytes [addr, addr + len) through the 16 KB palette slots (never reading past a slot) */
 static void r3df_hash_pal_range(const r3d_ctx *c, hst *h, uint32_t addr, uint32_t len) {
     const uint8_t *p = r3df_pal_ptr(c, addr & ~3u);
     len = (len + (addr & 3) + 3) & ~3u;
-    if (p) r3df_hash_words(h, (const uint32_t *)p, len >> 2);
+    if ((uintptr_t)p | (uintptr_t)r3df_pal_at(c, (addr & ~3u) + len - 4)) r3df_hash_pal_words(c, &h->a, &h->b, addr & ~3u, len >> 2);
     else { h->a = r3df_rotl(h->a, 13) ^ 0xA5A5A5A5u; h->b += len; }
     r3df_st.texBytesHashed += len;
 }
@@ -235,8 +235,8 @@ static uint32_t r3df_source_hash(const r3d_ctx *c, const r3d_poly *p, const r3df
         /* the 8 palette bytes of every set the blocks use (aligned on 4: palette words are 4-byte aligned) */
         uint32_t a = h.a, b = h.b;
         for (uint32_t k = 0; k < e->nsets; k++) {
-            const uint32_t *w = (const uint32_t *)r3df_pal_ptr(c, p->paletteAddr + (e->sets[k] & 0x3FFFu) * 4);
-            if (w) { a += w[0]; b = r3df_rotl(b ^ w[1], 5); }
+            uint32_t pa = p->paletteAddr + (e->sets[k] & 0x3FFFu) * 4; uintptr_t u0, u1;
+            if (r3df_pal_pair(c, pa, &u0, &u1)) { uintptr_t k0 = R3DF_NZ_MASK(u0), k1 = R3DF_NZ_MASK(u1); uint32_t v0 = *(const uint32_t *)(u0 | ((uintptr_t)r3df_zero2 & ~k0)), v1 = *(const uint32_t *)(u1 | ((uintptr_t)r3df_zero2 & ~k1)); a += v0 & (uint32_t)k0; b = r3df_rotl(b ^ (v1 & (uint32_t)k1) ^ ((uint32_t)~k0 & 1u) ^ ((uint32_t)~k1 & 2u), 5); }
             else { a = r3df_rotl(a, 9) ^ 0x3C3C3C3Cu; }
         }
         h.a = a; h.b = b;
@@ -372,8 +372,8 @@ static __attribute__((noinline)) int r3df_decode(const r3d_ctx *c, const r3d_pol
         static uint32_t setCol[R3DF_TEX_SETS * 4];
         for (int k = 0; k < nsets; k++) {
             uint32_t pw = setWord[k], off = (pw & 0x3FFF) * 4;
-            const uint8_t *pal = wd ? r3df_pal_ptr(c, p->paletteAddr + off) : 0;
-            r3df_block_colors(pal, pw, setCol + k * 4);
+            const uint8_t *pal = wd ? r3df_pal_ptr(c, p->paletteAddr + off) : 0, *pal4 = (const uint8_t *)((uintptr_t)r3df_pal_at(c, p->paletteAddr + off + 4) & R3DF_NZ_MASK(wd));
+            r3df_block_colors(pal, pal4, pw, setCol + k * 4);
             if (pal) { if (off < lo) lo = off; if (off + 8 > hi) hi = off + 8; }
         }
         /* more than 64 sets: at most 256 distinct colours still fit 8-bit indices (texel = remap[set * 4 + i]) */
@@ -445,21 +445,21 @@ static __attribute__((noinline)) int r3df_decode(const r3d_ctx *c, const r3d_pol
     switch (fmt) {
     case 1:
         e->lutN = 256;
-        for (uint32_t b = 0; b < 256; b++)
-            lut[b] = pal ? rgba5to6((((b >> 5) * 4 + (b >> 5) / 2) << 15) | (U16AT(pal, (b & 0x1F) * 2) & 0x7FFF)) : 0;
+        for (uint32_t b = 0; b < 256; b++) { const uint8_t *pe = r3df_pal_at(c, p->paletteAddr + (b & 0x1F) * 2);
+            lut[b] = __builtin_expect(pe != 0, 1) ? rgba5to6((((b >> 5) * 4 + (b >> 5) / 2) << 15) | (U16AT(pe, 0) & 0x7FFF)) : 0; }
         memcpy(o, src, n);
         break;
     case 6:
         e->lutN = 256;
-        for (uint32_t b = 0; b < 256; b++)
-            lut[b] = pal ? rgba5to6(((b >> 3) << 15) | (U16AT(pal, (b & 7) * 2) & 0x7FFF)) : 0;
+        for (uint32_t b = 0; b < 256; b++) { const uint8_t *pe = r3df_pal_at(c, p->paletteAddr + (b & 7) * 2);
+            lut[b] = __builtin_expect(pe != 0, 1) ? rgba5to6(((b >> 3) << 15) | (U16AT(pe, 0) & 0x7FFF)) : 0; }
         memcpy(o, src, n);
         break;
     case 2:
         e->lutN = 4;
         for (uint32_t b = 0; b < 256; b++) lut[b] = 0;
-        for (uint32_t b = 0; b < 4; b++) lut[b] = (pal && !(p->transparent0 && b == 0)) ? rgba5to6((0x1F << 15) | U16AT(pal, b * 2)) : 0;
-        e->opaque = (pal && !p->transparent0) ? 1 : 0;
+        for (uint32_t b = 0; b < 4; b++) { const uint8_t *pe = r3df_pal_at(c, p->paletteAddr + b * 2); lut[b] = (__builtin_expect(pe != 0, 1) && !(p->transparent0 && b == 0)) ? rgba5to6((0x1F << 15) | U16AT(pe, 0)) : 0; }
+        e->opaque = ((R3DF_NZ_MASK(pal) & R3DF_NZ_MASK(r3df_pal_at(c, p->paletteAddr + 6))) && !p->transparent0) ? 1 : 0;
         for (uint32_t i = 0; i < n / 4; i++) {
             uint32_t v = src[i];
             o[i * 4] = v & 3; o[i * 4 + 1] = (v >> 2) & 3; o[i * 4 + 2] = (v >> 4) & 3; o[i * 4 + 3] = v >> 6;
@@ -468,14 +468,14 @@ static __attribute__((noinline)) int r3df_decode(const r3d_ctx *c, const r3d_pol
     case 3:
         e->lutN = 16;
         for (uint32_t b = 0; b < 256; b++) lut[b] = 0;
-        for (uint32_t b = 0; b < 16; b++) lut[b] = (pal && !(p->transparent0 && b == 0)) ? rgba5to6((0x1F << 15) | U16AT(pal, b * 2)) : 0;
-        e->opaque = (pal && !p->transparent0) ? 1 : 0;
+        for (uint32_t b = 0; b < 16; b++) { const uint8_t *pe = r3df_pal_at(c, p->paletteAddr + b * 2); lut[b] = (__builtin_expect(pe != 0, 1) && !(p->transparent0 && b == 0)) ? rgba5to6((0x1F << 15) | U16AT(pe, 0)) : 0; }
+        e->opaque = ((R3DF_NZ_MASK(pal) & R3DF_NZ_MASK(r3df_pal_at(c, p->paletteAddr + 30))) && !p->transparent0) ? 1 : 0;
         for (uint32_t i = 0; i < n / 2; i++) { uint32_t v = src[i]; o[i * 2] = v & 15; o[i * 2 + 1] = v >> 4; }
         break;
     default: /* 4 */
         e->lutN = 256;
-        for (uint32_t b = 0; b < 256; b++) lut[b] = (pal && !(p->transparent0 && b == 0)) ? rgba5to6((0x1F << 15) | U16AT(pal, b * 2)) : 0;
-        e->opaque = (pal && !p->transparent0) ? 1 : 0;
+        for (uint32_t b = 0; b < 256; b++) { const uint8_t *pe = r3df_pal_at(c, p->paletteAddr + b * 2); lut[b] = (__builtin_expect(pe != 0, 1) && !(p->transparent0 && b == 0)) ? rgba5to6((0x1F << 15) | U16AT(pe, 0)) : 0; }
+        e->opaque = ((R3DF_NZ_MASK(pal) & R3DF_NZ_MASK(r3df_pal_at(c, p->paletteAddr + 510))) && !p->transparent0) ? 1 : 0;
         memcpy(o, src, n);
         break;
     }

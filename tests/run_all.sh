@@ -118,12 +118,9 @@ cpus=$(nproc) || exit 1
 t0=$(date +%s)
 
 # The toolchain: arm-none-eabi-gcc on PATH, else the script NSPIRE_TOOLS names (default ~/nspire/build/env.sh)
-if [ -z "$TARGETS_NORM" ] || [[ " $TARGETS_NORM " == *" arm "* ]]; then
-    if ! command -v arm-none-eabi-gcc >/dev/null; then
-        NSPIRE_TOOLS=${NSPIRE_TOOLS:-$HOME/nspire/build/env.sh}
-        [ -r "$NSPIRE_TOOLS" ] && . "$NSPIRE_TOOLS"
-        command -v arm-none-eabi-gcc >/dev/null || { echo "arm-none-eabi-gcc not on PATH (set NSPIRE_TOOLS to a script that puts it there)" >&2; exit 2; }
-    fi
+if ! command -v arm-none-eabi-gcc >/dev/null; then
+    NSPIRE_TOOLS=${NSPIRE_TOOLS:-$HOME/nspire/build/env.sh}
+    [ -r "$NSPIRE_TOOLS" ] && . "$NSPIRE_TOOLS"
 fi
 # Separate invocations in the same checkout (including BUILD=build/san vs BUILD=build) share scratch fixtures
 # under build/tests/, so always create build/tests and take the checkout-wide lock there.
@@ -157,6 +154,18 @@ if [ "$1" = "--expect-plan" ] && [[ -z $2 || $plan != "$2" ]]; then
 fi
 if [ -z "$plan" ]; then
     echo "no suites selected (MODE=$MODE SUITE=$SUITE)"; [ "$MODE" = games ] || [ -n "$skipped" ] && exit 0; exit 1
+fi
+need_arm_cc=""
+if [ -z "$TARGETS_NORM" ] || [[ " $TARGETS_NORM " == *" arm "* ]]; then
+    need_arm_cc=1
+else
+    while IFS='|' read -r _s _rest; do
+        case $_s in bounds|tns_link) need_arm_cc=1; break;; esac
+    done <<< "$plan"
+fi
+if [ -n "$need_arm_cc" ] && ! command -v arm-none-eabi-gcc >/dev/null; then
+    echo "arm-none-eabi-gcc not on PATH (set NSPIRE_TOOLS to a script that puts it there)" >&2
+    exit 2
 fi
 if ! make -s -j"$JOBS" "${MAKE_ARGS[@]}" MODE=$MODE SUITE="$SUITE" test-build >"$BUILD/tests/build.log" 2>&1; then
     echo "BUILD FAILED, see $BUILD/tests/build.log:"; grep -E 'error|Error' "$BUILD/tests/build.log" | head -10; exit 1

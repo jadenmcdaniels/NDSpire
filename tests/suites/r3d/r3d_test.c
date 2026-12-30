@@ -57,8 +57,14 @@ static void regs_default(void) {
 }
 
 static void fill_vram(void) {
-    for (int i = 0; i < 4; i++) for (int j = 0; j < TEX_SLOT * 2; j++) tex[i][j] = rnd();
-    for (int i = 0; i < 6; i++) for (int j = 0; j < PAL_SLOT * 5; j++) pal[i][j] = rnd();
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < TEX_SLOT; j++) tex[i][j] = rnd();
+        for (int j = TEX_SLOT; j < TEX_SLOT * 2; j++) (void)rnd(); /* preserve rng stream for r3df golden hash */
+    }
+    for (int i = 0; i < 6; i++) {
+        for (int j = 0; j < PAL_SLOT; j++) pal[i][j] = rnd();
+        for (int j = PAL_SLOT; j < PAL_SLOT * 5; j++) (void)rnd(); /* preserve rng stream for r3df golden hash */
+    }
 }
 
 static r3d_poly *poly_new(void) {
@@ -375,6 +381,34 @@ static void scenes_soup(int scenes) {
     }
 }
 
+/* 32 directions (cos, sin) * 1024 for convex polygons with > 16 corners (exercises >4-bit vertex keys in small_run / walk_line) */
+static const int dirs32[32][2] = {
+    {1024, 0}, {1004, 200}, {946, 392}, {851, 569}, {724, 724}, {569, 851}, {392, 946}, {200, 1004},
+    {0, 1024}, {-200, 1004}, {-392, 946}, {-569, 851}, {-724, 724}, {-851, 569}, {-946, 392}, {-1004, 200},
+    {-1024, 0}, {-1004, -200}, {-946, -392}, {-851, -569}, {-724, -724}, {-569, -851}, {-392, -946}, {-200, -1004},
+    {0, -1024}, {200, -1004}, {392, -946}, {569, -851}, {724, -724}, {851, -569}, {946, -392}, {1004, -200}
+};
+
+static r3d_poly *convex_many(int cx, int cy, int rx, int ry, int n) {
+    r3d_poly *p = poly_new();
+    int used[32] = {0}, k = 0, ang[32];
+    while (k < n) { int a = rr(0, 31); if (!used[a]) { used[a] = 1; k++; } }
+    k = 0;
+    for (int a = 0; a < 32; a++) if (used[a]) ang[k++] = a;
+    int gour = rnd() & 1;
+    uint32_t c = rcolor();
+    int zb = rr(0, 0xFFFFFF), wb = rr(1, 0xFFFFF);
+    for (int i = 0; i < n; i++) {
+        int x = cx + dirs32[ang[i]][0] * rx / 1024, y = cy + dirs32[ang[i]][1] * ry / 1024;
+        int z = zb + rr(-0x40000, 0x40000); if (z < 0) z = 0; if (z > 0xFFFFFF) z = 0xFFFFFF;
+        int w = wb + rr(-wb / 2, wb / 2); if (w < 1) w = 1;
+        vert_new(p, x, y, z, w, rr(-4096, 4096), rr(-4096, 4096), gour ? rcolor() : c);
+    }
+    p->clockwise = (rnd() % 10) != 0;
+    set_wshift(p);
+    return p;
+}
+
 /* Polygons of 11 to 16 corners (issue #93), every attribute, on the screen and across its edges */
 static void scenes_corners(int scenes) {
     for (int n = 0; n < scenes; n++) {
@@ -389,9 +423,39 @@ static void scenes_corners(int scenes) {
     }
 }
 
-/* Addresses behind the last slot (issue #97): a palette base of 0x18000 and more, a compressed texture whose own palette
- * offset goes past slot 5, a texture that starts in slot 3 and runs past it. The DS has nothing there: the reads give 0,
- * in both renderers. The slot tables stand in blocks of their own length, for the sanitizers */
+/* Polygons of 20 and 32 corners (issue #93): tall (r3df_walk_line / band / w3) and short Z-buffered (small_run, <= 8 lines) */
+static void scenes_many_corners(void) {
+    static const int counts[2] = { 20, 32 };
+    for (int ci = 0; ci < 2; ci++) {
+        int nc = counts[ci];
+        for (int n = 0; n < 12; n++) {
+            regs_default();
+            R.d3 |= (rnd() & 0x003E);
+            for (int i = 0; i < 6; i++) {
+                int short_band = (i & 1); /* short Z-buffered polygons hit small_run directly */
+                int rx = rr(20, 90), ry = short_band ? rr(2, 4) : rr(20, 80);
+                r3d_poly *p = convex_many(rr(30, 220), rr(20, 170), rx, ry, nc);
+                rand_attrs(p);
+                if (short_band) {
+                    p->wBuffer = 0;
+                    p->alpha = 0x3F;
+                    /* Mix equal-W (exercises r3df_small_lines_arm on ARM) and varying-W (exercises C small_run on ARM & PC) */
+                    if (i == 1) {
+                        for (int v = 0; v < p->size; v++) verts[p->vertices + v].w = 0x4000;
+                        p->wShift = 0;
+                    }
+                }
+            }
+            run("many_corners");
+        }
+    }
+}
+
+/* Addresses behind the last slot and crossing intra-slot boundaries (issue #97): a palette base of 0x18000 and more,
+ * a compressed texture whose own palette offset goes past slot 5 or sits at 0x17FFC, a compressed texture whose slot-1
+ * index table crosses slot 1, a palette crossing slot 5 (0x17FF0), and a texture that starts in slot 3 and runs past it.
+ * The DS has nothing past the last slot: the reads give 0, in all renderers. The slot tables stand in blocks of their
+ * own length, and each slot buffer is exact-sized (TEX_SLOT / PAL_SLOT), for the sanitizers. */
 static void scenes_slots(void) {
     uint8_t **t4 = malloc(4 * sizeof *t4), **p6 = malloc(6 * sizeof *p6);
     memcpy(t4, tex, 4 * sizeof *t4); memcpy(p6, pal, 6 * sizeof *p6);
@@ -404,7 +468,7 @@ static void scenes_slots(void) {
     }
     free(t4); free(p6);
     for (int fmt = 1; fmt <= 7; fmt++)
-        for (int k = 0; k < 3; k++) {
+        for (int k = 0; k < 5; k++) {
             regs_default();
             for (int i = 0; i < 12; i++) {
                 r3d_poly *p = convex(rr(30, 220), rr(30, 160), rr(20, 90), rr(3, 6));
@@ -414,9 +478,31 @@ static void scenes_slots(void) {
                 if (k == 0) p->paletteAddr = 0x18000 + (uint32_t) rr(0, 0x7FF) * 16;       /* slots 6 and 7 */
                 if (k == 1) p->paletteAddr = 0x14000 + (uint32_t) rr(0, 0x3FF) * 16;       /* slot 5, and a tile's own offset */
                 if (k == 2) { p->textureAddr = 0x7F000 + (uint32_t) rr(0, 0x1F) * 8; p->paletteAddr = 0; }
+                if (k == 3) { p->paletteAddr = 0x17FF0; p->textureAddr = (uint32_t) rr(0, 0x3F) * 0x1000; } /* palette crossing end of slot 5 */
+                if (k == 4) { p->textureAddr = 0x5F000; p->paletteAddr = 0x17FF0; }        /* fmt 5 index table crossing slot 1 + palette at slot 5 end */
             }
             run("slots");
         }
+    /* Explicit 4x4 compressed palette at 0x17FFC (4 bytes before end of slot 5) in all 4 interpolation modes */
+    {
+        uint8_t saved[16];
+        memcpy(saved, tex[1] + 0x0000, sizeof saved);
+        for (int m = 0; m < 4; m++) {
+            uint16_t w = (uint16_t)((m << 14) | 3u); /* 0x17FF0 + 3 * 4 = 0x17FFC */
+            tex[1][m * 2] = (uint8_t)w;
+            tex[1][m * 2 + 1] = (uint8_t)(w >> 8);
+        }
+        regs_default();
+        int Z[4] = { 0x100000, 0x100000, 0x100000, 0x100000 };
+        int W[4] = { 0x4000, 0x4000, 0x4000, 0x4000 };
+        int S[4] = { 0, 16 * 16, 16 * 16, 0 }, T[4] = { 0, 0, 8 * 16, 8 * 16 };
+        r3d_poly *p = quad(10, 10, 138, 74, Z, W, S, T, 0);
+        p->textureFmt = 5; p->sizeS = 16; p->sizeT = 8;
+        p->textureAddr = 0; p->paletteAddr = 0x17FF0;
+        p->repeatS = p->repeatT = 1; p->alpha = 0x3F; p->mode = 0;
+        run("slots_4x4_17ffc");
+        memcpy(tex[1] + 0x0000, saved, sizeof saved);
+    }
 }
 
 static void unit_helpers(void) {
@@ -462,8 +548,8 @@ static void unit_helpers(void) {
 
 #ifndef R3D_TEST_NO_MAIN
 void suite_run(void) {
-    for (int i = 0; i < 4; i++) { tex[i] = calloc(TEX_SLOT * 2, 1); texNull[i] = (i == 1) ? NULL : tex[i]; }
-    for (int i = 0; i < 6; i++) { pal[i] = calloc(PAL_SLOT * 5, 1); palNull[i] = (i == 2) ? NULL : pal[i]; }
+    for (int i = 0; i < 4; i++) { tex[i] = calloc(TEX_SLOT, 1); texNull[i] = (i == 1) ? NULL : tex[i]; }
+    for (int i = 0; i < 6; i++) { pal[i] = calloc(PAL_SLOT, 1); palNull[i] = (i == 2) ? NULL : pal[i]; }
     fill_vram();
     r3d_init();
     unit_helpers();
@@ -475,6 +561,7 @@ void suite_run(void) {
     scenes_misc();
     scenes_slots();
     scenes_corners(60);
+    scenes_many_corners();
     int soups = 250;
     const char *e = getenv("R3D_SOUPS");
     if (e) soups = atoi(e);

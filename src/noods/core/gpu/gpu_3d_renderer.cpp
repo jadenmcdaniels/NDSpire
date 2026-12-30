@@ -780,11 +780,11 @@ uint32_t Gpu3DRenderer::readTexture(_Polygon *polygon, int s, int t) {
         uint8_t index = *data;
 
         // Get the palette
-        uint8_t *palette = getPalette(polygon->paletteAddr);
+        uint8_t *palette = getPalette(polygon->paletteAddr + (index & 0x1F) * 2);
         if (!palette) return 0;
 
         // Return the palette color
-        uint16_t color = U8TO16(palette, (index & 0x1F) * 2) & ~BIT(15);
+        uint16_t color = U8TO16(palette, 0) & ~BIT(15);
         uint8_t alpha = (index >> 5) * 4 + (index >> 5) / 2;
         return rgba5ToRgba6((alpha << 15) | color);
     }
@@ -801,11 +801,11 @@ uint32_t Gpu3DRenderer::readTexture(_Polygon *polygon, int s, int t) {
             return 0;
 
         // Get the palette
-        uint8_t *palette = getPalette(polygon->paletteAddr);
+        uint8_t *palette = getPalette(polygon->paletteAddr + index * 2);
         if (!palette) return 0;
 
         // Return the palette color
-        return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, index * 2));
+        return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, 0));
     }
 
     case 3: { // 16-color palette
@@ -820,11 +820,11 @@ uint32_t Gpu3DRenderer::readTexture(_Polygon *polygon, int s, int t) {
             return 0;
 
         // Get the palette
-        uint8_t *palette = getPalette(polygon->paletteAddr);
+        uint8_t *palette = getPalette(polygon->paletteAddr + index * 2);
         if (!palette) return 0;
 
         // Return the palette color
-        return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, index * 2));
+        return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, 0));
     }
 
     case 4: { // 256-color palette
@@ -839,11 +839,11 @@ uint32_t Gpu3DRenderer::readTexture(_Polygon *polygon, int s, int t) {
             return 0;
 
         // Get the palette
-        uint8_t *palette = getPalette(polygon->paletteAddr);
+        uint8_t *palette = getPalette(polygon->paletteAddr + index * 2);
         if (!palette) return 0;
 
         // Return the palette color
-        return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, index * 2));
+        return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, 0));
     }
 
     case 5: { // 4x4 compressed
@@ -856,9 +856,9 @@ uint32_t Gpu3DRenderer::readTexture(_Polygon *polygon, int s, int t) {
 
         // Get the palette, using the base for the tile stored in slot 1
         address = 0x20000 + (polygon->textureAddr % 0x20000) / 2 + ((polygon->textureAddr / 0x20000 == 2) ? 0x10000 : 0);
-        if (!(data = getTexture(address))) return 0;
-        uint16_t palBase = U8TO16(data, tile * 2);
-        uint8_t *palette = getPalette(polygon->paletteAddr + (palBase & 0x3FFF) * 4);
+        if (!(data = getTexture(address + tile * 2))) return 0;
+        uint16_t palBase = U8TO16(data, 0);
+        uint8_t *palette = getPalette(polygon->paletteAddr + (palBase & 0x3FFF) * 4 + (((~palBase >> 14) & 1) * (index * 2)));
         if (!palette) return 0;
 
         // Return the palette color or a transparent or interpolated color based on the mode
@@ -866,7 +866,7 @@ uint32_t Gpu3DRenderer::readTexture(_Polygon *polygon, int s, int t) {
         switch ((palBase & 0xC000) >> 14) { // Interpolation mode
         case 0:
             if (index == 3) return 0;
-            return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, index * 2));
+            return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, 0));
 
         case 1:
             switch (index) {
@@ -883,7 +883,7 @@ uint32_t Gpu3DRenderer::readTexture(_Polygon *polygon, int s, int t) {
             }
 
         case 2:
-            return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, index * 2));
+            return rgba5ToRgba6((0x1F << 15) | U8TO16(palette, 0));
 
         case 3:
             switch (index) {
@@ -911,22 +911,22 @@ uint32_t Gpu3DRenderer::readTexture(_Polygon *polygon, int s, int t) {
         uint8_t index = *data;
 
         // Get the palette
-        uint8_t *palette = getPalette(polygon->paletteAddr);
+        uint8_t *palette = getPalette(polygon->paletteAddr + (index & 0x07) * 2);
         if (!palette) return 0;
 
         // Return the palette color
-        uint16_t color = U8TO16(palette, (index & 0x07) * 2) & ~BIT(15);
+        uint16_t color = U8TO16(palette, 0) & ~BIT(15);
         uint8_t alpha = index >> 3;
         return rgba5ToRgba6((alpha << 15) | color);
     }
 
     default: { // Direct color
         // Get the color data
-        uint8_t *data = getTexture(polygon->textureAddr);
+        uint8_t *data = getTexture(polygon->textureAddr + (t * polygon->sizeS + s) * 2);
         if (!data) return 0;
 
         // Return the direct color
-        uint16_t color = U8TO16(data, (t * polygon->sizeS + s) * 2);
+        uint16_t color = U8TO16(data, 0);
         uint8_t alpha = (color & BIT(15)) ? 0x1F : 0;
         return rgba5ToRgba6((alpha << 15) | color);
     }}

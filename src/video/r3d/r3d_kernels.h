@@ -291,7 +291,9 @@ static void r3d_texd_init(const r3d_ctx *c, const r3d_poly *p, texd *td) {
     default: bytes = S * T; break;
     }
     uint32_t addr = p->textureAddr;
+    static const uint16_t palBytes[8] = { 0, 64, 8, 32, 512, 0, 16, 0 };
     if ((addr & 0x1FFFF) + bytes > 0x20000 || (addr >> 17) >= 4) return; /* generic reads */
+    if (palBytes[p->textureFmt] && (p->paletteAddr & 0x3FFF) + palBytes[p->textureFmt] > 0x4000) return; /* cross-slot palette */
     if (p->textureFmt == 5) {
         uint32_t a2 = 0x20000 + (addr % 0x20000) / 2 + ((addr / 0x20000 == 2) ? 0x10000 : 0);
         if ((a2 & 0x1FFFF) + bytes / 2 > 0x20000) return;
@@ -331,7 +333,7 @@ R3D_INLINE int wrap_t(const texd *td, int t) {
 }
 
 /* the 4x4 block's palette word decoded: palette pointer and mode, kept while the texel stays in one block */
-typedef struct tile4 { uint32_t tile; const uint8_t *pl; uint32_t mode, valid; uint32_t col[4]; } tile4;
+typedef struct tile4 { uint32_t tile, palAddr; const uint8_t *pl; uint32_t mode, valid; uint32_t col[4]; } tile4;
 
 /* readTexture for a texd_direct texture, format FMT (1-7) */
 R3D_INLINE uint32_t tex_fetch(const r3d_ctx *c, const texd *td, tile4 *tc, int s, int t, const int FMT) {
@@ -367,7 +369,8 @@ R3D_INLINE uint32_t tex_fetch(const r3d_ctx *c, const texd *td, tile4 *tc, int s
         if (tile != tc->tile) {
             uint32_t palBase = U16AT(td->pidx, tile * 2);
             tc->tile = tile;
-            tc->pl = get_pal(c, td->palAddr + (palBase & 0x3FFF) * 4);
+            tc->palAddr = td->palAddr + (palBase & 0x3FFF) * 4;
+            tc->pl = get_pal(c, tc->palAddr);
             tc->mode = palBase >> 14;
             tc->valid = 0;
         }
@@ -375,21 +378,22 @@ R3D_INLINE uint32_t tex_fetch(const r3d_ctx *c, const texd *td, tile4 *tc, int s
         if (tc->valid & (1u << index)) return tc->col[index];
         const uint8_t *pl = tc->pl;
         uint32_t col;
-        if (!pl) col = 0;
-        else switch (tc->mode) {
-        case 0:
-            col = (index == 3) ? 0 : pal6(pl, index);
-            break;
-        case 1:
+        if (tc->mode == 0 || tc->mode == 2) {
+            if (tc->mode == 0 && index == 3) col = 0;
+            else {
+                const uint8_t *pe = (index < 2 || (tc->palAddr & 0x3FFF) <= 0x3FF8)
+                    ? (pl ? pl + index * 2 : 0)
+                    : get_pal(c, tc->palAddr + index * 2);
+                col = pe ? pal6(pe, 0) : 0;
+            }
+        }
+        else if (!pl) col = 0;
+        else if (tc->mode == 1) {
             col = (index == 2) ? icolor_s(pal6(pl, 0), pal6(pl, 1), 1, 1) : (index == 3) ? 0 : pal6(pl, index);
-            break;
-        case 2:
-            col = pal6(pl, index);
-            break;
-        default:
+        }
+        else {
             col = (index == 2) ? icolor_s(pal6(pl, 0), pal6(pl, 1), 3, 3) :
                   (index == 3) ? icolor_s(pal6(pl, 0), pal6(pl, 1), 5, 3) : pal6(pl, index);
-            break;
         }
         tc->valid |= 1u << index;
         tc->col[index] = col;
@@ -416,7 +420,7 @@ static uint32_t r3d_texd_read(const r3d_ctx *c, const r3d_poly *p, const texd *t
         if (td->fmt == 5) return 0; /* index words unmapped */
         if (td->fmt != 7 && !td->pal) return 0;
     }
-    tile4 tc = { 0xFFFFFFFFu, 0, 0, 0, { 0, 0, 0, 0 } };
+    tile4 tc = { 0xFFFFFFFFu, 0, 0, 0, 0, { 0, 0, 0, 0 } };
     switch (td->fmt) {
     case 1: return tex_fetch(c, td, &tc, s, t, 1);
     case 2: return tex_fetch(c, td, &tc, s, t, 2);
@@ -561,7 +565,7 @@ R3D_INLINE void span_persp(r3d_ctx *c, const r3d_poly *polygon, const span *sp, 
     if (FMT) {
         uint32_t lastST = 0x80008000u; /* no pixel has s = t = -32768 */
         uint32_t texel = 0, tcolor = 0, lastTexel = 0xFFFFFFFFu;
-        tile4 tc = { 0xFFFFFFFFu, 0, 0, 0, { 0, 0, 0, 0 } };
+        tile4 tc = { 0xFFFFFFFFu, 0, 0, 0, 0, { 0, 0, 0, 0 } };
         for (int i = 0; i < n; i++) {
             const uint32_t st = pst[i];
             if (GOUR) {
@@ -685,7 +689,7 @@ R3D_INLINE void span_fast(r3d_ctx *c, const r3d_poly *polygon, const span *sp, i
     }
     int lastS = 0x7FFFFFFF, lastT = 0x7FFFFFFF;
     uint32_t texel = 0, tcolor = 0, lastTexel = 0xFFFFFFFFu;
-    tile4 tc = { 0xFFFFFFFFu, 0, 0, 0, { 0, 0, 0, 0 } };
+    tile4 tc = { 0xFFFFFFFFu, 0, 0, 0, 0, { 0, 0, 0, 0 } };
     /* the interior (no edge) is x2 < x < x3 on a line that is not the polygon's top or bottom */
     const uint32_t ibase = x2 + 1, ilen = (!sp->horizontal && x3 > x2 + 1) ? x3 - x2 - 1 : 0;
 

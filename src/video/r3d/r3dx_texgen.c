@@ -102,3 +102,25 @@ TG_FN void r3df_tex_frame_open(const r3d_ctx *c) {
 TG_FN int r3df_same_textures_now(const r3d_ctx *c) {
     return r3df_same_textures(c);
 }
+
+const uint16_t r3df_zero2[2] = { 0, 0 };
+static inline uint32_t tg_rotl(uint32_t x, int r) { return (x << r) | (x >> (32 - r)); }
+static void tg_hash_words(uint32_t *ha, uint32_t *hb, const uint32_t *p, uint32_t n) {
+    uint32_t a = *ha, b = *hb;
+    for (; n >= 4; n -= 4, p += 4) {
+        a += p[0]; b = tg_rotl(b ^ p[1], 5); a = tg_rotl(a, 3) ^ p[2]; b += p[3];
+    }
+    for (; n; n--, p++) { a = tg_rotl(a + *p, 7); b ^= a; }
+    *ha = a; *hb = b;
+}
+/* palette words [addr, addr + nwords * 4) across 16 KB slots (addr 4-aligned): same hash as r3df_hash_words in-slot */
+TG_FN void r3df_hash_pal_words(const r3d_ctx *c, uint32_t *ha, uint32_t *hb, uint32_t addr, uint32_t nwords) {
+    uint32_t len = nwords << 2;
+    while (len) {
+        uint32_t s = addr >> 14, room = 0x4000 - (addr & 0x3FFF), n = len < room ? len : room;
+        const uint8_t *p = s < 6 ? c->pal3D[s] : 0;
+        if (p) tg_hash_words(ha, hb, (const uint32_t *)(p + (addr & 0x3FFF)), n >> 2);
+        else { *ha = tg_rotl(*ha, 13) ^ 0xA5A5A5A5u; *hb += n; }
+        addr += n; len -= n;
+    }
+}

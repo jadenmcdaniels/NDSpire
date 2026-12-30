@@ -1888,7 +1888,7 @@ R3DF_INLINE void small_run(const r3df_poly *P, int la, int lb, uint32_t d3, r3df
          * swap, the stencil group rule, the hidden edges, the edge values */
         while (!w.fdone && vt[w.v[1]]->y <= l) { w.v[0] = w.v[1]; w.v[1] = w.v[1] + 1 == size ? 0 : w.v[1] + 1; if (w.v[0] == start) w.fdone = 1; }
         while (!w.bdone && vt[w.v[3]]->y <= l) { w.v[2] = w.v[3]; w.v[3] = w.v[3] == 0 ? size - 1 : w.v[3] - 1; if (w.v[2] == start) w.bdone = 1; }
-        const int key = w.v[0] | (w.v[1] << 4) | (w.v[2] << 8) | (w.v[3] << 12);
+        const int key = w.v[0] | (w.v[1] << 8) | (w.v[2] << 16) | (w.v[3] << 24);
         if (key != w.key) {
             w.key = key;
             int v0 = w.v[0], v1 = w.v[1], v2 = w.v[2], v3 = w.v[3], t;

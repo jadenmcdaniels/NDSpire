@@ -278,7 +278,7 @@ void Spi::writeSpiData(uint8_t value) {
                     // (nds4nspire has no microphone: no buffer, and micStep is 0. No division then: issue #98)
                     mutex.lock();
                     micSample = 0;
-                    if (micBufSize > 0) {
+                    if (micBuffer && micBufSize > 0 && micStep > 0) {
                         size_t index = std::min<size_t>((core->globalCycles - micCycles) / micStep, micBufSize - 1);
                         micSample = (micBuffer[index] >> 4) + 0x800;
                     }

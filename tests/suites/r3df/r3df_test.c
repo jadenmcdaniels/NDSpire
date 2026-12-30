@@ -1243,7 +1243,7 @@ static void index_tests(void) {
 }
 
 static void texgen_tests(void) {
-    static uint8_t bank[0x98000 + 0x200];   /* 512 B tail after pal[5] (as Memory has vramH/I and suite_run has PAL_SLOT * 5) */
+    static uint8_t bank[0x98000];
     static const uint32_t at[7] = { 0, 0x20000, 0x40000, 0x60000, 0x80000, 0x90000, 0x94000 };
     static r3df_out out;
     uint32_t gen[9] = { 0 };
@@ -1588,7 +1588,7 @@ static void bands_tests(void) {
 
 static void setup_tests(void) {
     enum { NP = 400, RUNS = 240, SEQ = 4 };
-    static uint8_t bank[0x98000 + 0x200];   /* 512 B tail after pal[5] (as Memory has vramH/I and suite_run has PAL_SLOT * 5) */
+    static uint8_t bank[0x98000];
     static const uint32_t at[7] = { 0, 0x20000, 0x40000, 0x60000, 0x80000, 0x90000, 0x94000 };
     static r3df_out out;
     static r3d_poly p[NP];
@@ -4498,18 +4498,22 @@ static void suite_scenes(void) {
     CHECK(px_union && 100.0 * (double)px_w2 / (double)px_union >= 99.0);
     /* pixel-identical to the fast mode of master 7060cbb (r3d4's rule); a deliberate picture change updates it. The
      * ARM build's differs from the PC build's on master too (its asm kernels: some synthetic frames differ). nodetail
-     * (2026-12-06): the half-line and 5/8-scaled frames that followed these went with the modes; this is the hash of
-     * the same full-size frames on master f5b7b8d (printed there before its extra modes: PC 3E83F7A6, ARM B1F44755) */
+     * (2026-12-06): the half-line and 5/8-scaled frames that followed these went with the modes (master f5b7b8d:
+     * PC 3E83F7A6, ARM B1F44755). Issue #97: fixing intra-slot OOB reads in all three renderers and tightening tex[4] /
+     * pal[6] to exact slot sizes changes cross-slot textures/palettes in the seeded scenes from the old over-allocated
+     * slot tails to the actual next slot (or 0 when unmapped): PC 43A83A4F, ARM FE513C5A. */
 #if defined(__arm__)
-    const uint32_t want = 0xB1F44755u;
+    const uint32_t want = 0xFE513C5Au;
 #else
-    const uint32_t want = 0x3E83F7A6u;
+    const uint32_t want = 0x43A83A4Fu;
 #endif
-    printf("  r3df: the fast frames' hash %08X (master f5b7b8d's full-size frames: %08X)\n", fast_hash, want);
+    printf("  r3df: the fast frames' hash %08X (want %08X)\n", fast_hash, want);
     CHECK(fast_hash == want);
-    /* 11 to 16 corners (issue #93), with every walker as the frames above; the random numbers go on as without them */
+    /* 11 to 32 corners (issue #93) and slot boundaries (issue #97), with every walker as the frames above; the random numbers go on as without them */
     const uint32_t rngWas = rng;
     scenes_corners(60);
+    scenes_many_corners();
+    scenes_slots();
     rng = rngWas;
     printf("  r3df walk2: %llu frames drawn with the stepping walker on and off, %llu differ\n", (unsigned long long)w2_frames,
         (unsigned long long)w2_frames_bad);
@@ -4722,8 +4726,8 @@ static void suite_packed(void) {
 }
 
 void suite_run(void) {
-    for (int i = 0; i < 4; i++) { tex[i] = calloc(TEX_SLOT * 2, 1); texNull[i] = (i == 1) ? NULL : tex[i]; }
-    for (int i = 0; i < 6; i++) { pal[i] = calloc(PAL_SLOT * 5, 1); palNull[i] = (i == 2) ? NULL : pal[i]; }
+    for (int i = 0; i < 4; i++) { tex[i] = calloc(TEX_SLOT, 1); texNull[i] = (i == 1) ? NULL : tex[i]; }
+    for (int i = 0; i < 6; i++) { pal[i] = calloc(PAL_SLOT, 1); palNull[i] = (i == 2) ? NULL : pal[i]; }
     fill_vram();
     r3d_init();
     env = r3d_test_open_modes(R3D_MODE_ORACLE, R3D_MODE_FAST);

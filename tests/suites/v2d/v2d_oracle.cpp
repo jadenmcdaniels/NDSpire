@@ -1025,7 +1025,7 @@ static void fuzz_rand_oam(int e, int n, int bitmap_only, int allow_semi)
         W16(base + i * 8, a0);
         W16(base + i * 8 + 2, a1);
         W16(base + i * 8 + 4, a2);
-        if (i < 32) W16(base + i * 32 + 6, (uint16_t) rparam());   /* affine matrix params */
+        W16(base + i * 8 + 6, (uint16_t) rparam());   /* affine matrix params (128 params across 32 matrices) */
     }
 }
 
@@ -1311,6 +1311,17 @@ struct V2DPaletteTest {
                     d++;
                 }
             }
+            if (!lin_ok && pos > y_from && ref_ok) {
+                for (int y = y_from; y < pos; y++) {
+                    for (int x = 0; x < 256; x++) {
+                        if (fb565[y * 256 + x] != ref565[y][x]) {
+                            if (d < 5) fprintf(stderr, "batch565 fuzz partial lin diff s=%d eng=%d dc=%08X y=%d x=%d got=%04X ref=%04X\n",
+                                               s, eng, dc, y, x, fb565[y * 256 + x], ref565[y][x]);
+                            d++;
+                        }
+                    }
+                }
+            }
             if (lin_ok) {
                 if (!ref_ok) {
                     if (d < 5) fprintf(stderr, "batch565 fuzz accepted overlapping/invalid batch s=%d lay=%d\n", s, lay);
@@ -1335,7 +1346,37 @@ struct V2DPaletteTest {
                         if (d < 5) fprintf(stderr, "batch565 fuzz lin affine diff s=%d eng=%d\n", s, eng);
                         d++;
                     }
+                    /* Re-run with d3_was = d3now (same 2D state, exercising g2d_f_d3_is_full via d3_was) */
+                    if ((s & 1) && (d3now[0] | d3now[1] | d3now[2] | d3now[3] | d3now[4] | d3now[5])) {
+                        if (use_packed) pack_3d(gpu, pk_pal, pk_idx, pk_cov);
+                        g2d_engine again_e = start_e;
+                        g2d_fast_clear_held(&again_e);
+                        for (int i = 0; i < (192 + 2) * 256; i++) lin_raw[i] = 0xCAFEu;
+                        uint32_t d3now2[6] = {}, d3again = 0;
+                        g2d_batch_out bout2 = {};
+                        bout2.fb565 = fb565;
+                        bout2.due_win = dwin;
+                        bout2.d3_was = d3now;
+                        bout2.d3_now = d3now2;
+                        bout2.d3_again_cnt = &d3again;
+                        uint32_t *pk = use_packed ? gpu.packedLayer() : nullptr;
+                        if (!g2d_batch_565_layer(&again_e, y_from, n, &bout2, pk)) {
+                            if (d < 5) fprintf(stderr, "batch565 fuzz d3_was declined s=%d eng=%d\n", s, eng);
+                            d++;
+                        } else {
+                            for (int y = y_from; y < end; y++) {
+                                for (int x = 0; x < 256; x++) {
+                                    if (fb565[y * 256 + x] != ref565[y][x]) {
+                                        if (d < 5) fprintf(stderr, "batch565 fuzz d3_was diff s=%d eng=%d y=%d x=%d got=%04X ref=%04X\n",
+                                                           s, eng, y, x, fb565[y * 256 + x], ref565[y][x]);
+                                        d++;
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (!use_packed && (nb % 4 == 1)) {
+                        for (int y = 192; y < 263; y++) C->gpu2D[eng].updateWindows(y);
                         C->gpu2D[eng].reloadRegisters();
                         for (int y = 0; y < y_from; y++) C->gpu2D[eng].updateWindows(y);
                         for (int y = y_from; y < end; y++) {
@@ -1357,11 +1398,13 @@ struct V2DPaletteTest {
                 g2d_fast_clear_held(&bat_e);
                 for (int i = 0; i < 256 * 240 + 512; i++) turn_raw[i] = 0x5A5Au;
                 uint16_t *tbase = turn_raw + 256;
+                uint32_t td3now[6] = {};
                 g2d_batch_out tout = {};
                 tout.turn_at = tbase + 215;
                 tout.turn_pitch_bytes = 240 * 2;
                 tout.due_win = dwin;
-                tout.d3_now = d3now;
+                tout.d3_now = td3now;
+                if (s & 1) tout.d3_was = d3now;
                 int tpos = ty0, tend = ty0 + tn, turn_ok = 1;
                 int tpieces = 1 + (int) rn(4);
                 for (int p = 0; p < tpieces && tpos < tend; p++) {

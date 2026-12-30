@@ -264,10 +264,10 @@ Vector Vector::operator*(Matrix &mtx) {
 Vertex Vertex::operator*(Matrix &mtx) {
     // Multiply a vertex with a matrix
     Vertex result = *this;
-    result.x = ((int64_t)x * mtx.data[0] + (int64_t)y * mtx.data[4] + (int64_t)z * mtx.data[8] + (int64_t)w * mtx.data[12]) >> 12;
-    result.y = ((int64_t)x * mtx.data[1] + (int64_t)y * mtx.data[5] + (int64_t)z * mtx.data[9] + (int64_t)w * mtx.data[13]) >> 12;
-    result.z = ((int64_t)x * mtx.data[2] + (int64_t)y * mtx.data[6] + (int64_t)z * mtx.data[10] + (int64_t)w * mtx.data[14]) >> 12;
-    result.w = ((int64_t)x * mtx.data[3] + (int64_t)y * mtx.data[7] + (int64_t)z * mtx.data[11] + (int64_t)w * mtx.data[15]) >> 12;
+    result.x = WRAP_Q12(WRAP_PROD(x, mtx.data[0]) + WRAP_PROD(y, mtx.data[4]) + WRAP_PROD(z, mtx.data[8]) + WRAP_PROD(w, mtx.data[12]));
+    result.y = WRAP_Q12(WRAP_PROD(x, mtx.data[1]) + WRAP_PROD(y, mtx.data[5]) + WRAP_PROD(z, mtx.data[9]) + WRAP_PROD(w, mtx.data[13]));
+    result.z = WRAP_Q12(WRAP_PROD(x, mtx.data[2]) + WRAP_PROD(y, mtx.data[6]) + WRAP_PROD(z, mtx.data[10]) + WRAP_PROD(w, mtx.data[14]));
+    result.w = WRAP_Q12(WRAP_PROD(x, mtx.data[3]) + WRAP_PROD(y, mtx.data[7]) + WRAP_PROD(z, mtx.data[11]) + WRAP_PROD(w, mtx.data[15]));
     return result;
 }
 
