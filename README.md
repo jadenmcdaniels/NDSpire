@@ -146,6 +146,10 @@ make arm-qemu   # build/arm-qemu/nds4nspire.elf: the calculator's code for qemu-
 make clean
 ```
 
+A changed flag (`make tns ARM_OPT=-O2`, or an edit in `Makefile` or `mk/`) and a source file added to or taken from the
+program are noticed: what they touch is compiled and linked again, and a `make` with nothing changed does nothing
+(`mk/stamps.mk`, checked by `tests/check_stamps.sh`).
+
 `make tns` compiles the busiest modules with the GCC profile committed in `pgo/` (`-fprofile-use`, `mk/pgo.mk`)
 and orders their code by `pgo/hot_tns.ld`. The profile was written by arm-none-eabi GCC 14.2 and matches the
 committed sources exactly: with another GCC version, or after editing one of the files `pgo/profile.mk` names, GCC
