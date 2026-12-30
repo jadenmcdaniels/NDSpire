@@ -231,8 +231,8 @@ void Memory::updateMap9(uint32_t start, uint32_t end, bool tcm) {
     if (mapEnd > MAP_BYTES) mapEnd = MAP_BYTES;
     for (uint64_t address = start; address < mapEnd; address += 0x1000) {
         // Get the current read and write pointers; there are TCM and non-TCM maps
-        uint8_t *&read = (tcm ? readMap9A : readMap9B)[address >> 12];
-        uint8_t *&write = (tcm ? writeMap9A : writeMap9B)[address >> 12];
+        uint8_t *&read = tcm ? readMap9A[address >> 12] : readMap9B[address >> 12]; // (not (a ? b : c)[i]: GCC 14 with UBSan reads i unset)
+        uint8_t *&write = tcm ? writeMap9A[address >> 12] : writeMap9B[address >> 12];
         read = write = nullptr;
 
         // Map a 4KB block to the corresponding ARM9 memory, excluding special cases

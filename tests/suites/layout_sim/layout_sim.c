@@ -19,7 +19,7 @@ static long cycles;
 static int sim(const char *reloc, const char *fast, long v[4])
 {
     char cmd[512], line[256];
-    snprintf(cmd, sizeof cmd, "build/sim/layout_sim " DIR "/t.bin " DIR "/%s %s 8000 200000", reloc, fast);
+    snprintf(cmd, sizeof cmd, NDSPIRE_BUILD_DIR "/sim/layout_sim " DIR "/t.bin " DIR "/%s %s 8000 200000", reloc, fast);
     FILE *p = popen(cmd, "r");
     int ok = -1;
     while (p && fgets(line, sizeof line, p))
@@ -31,7 +31,7 @@ static int sim(const char *reloc, const char *fast, long v[4])
 
 void suite_run(void)
 {
-    CHECK(run("make -s layout-sim >/dev/null && mkdir -p " DIR) == 0);
+    CHECK(run("make -s BUILD=" NDSPIRE_BUILD_DIR " layout-sim >/dev/null && mkdir -p " DIR) == 0);
     /* five lines 4 KB apart (one cache set, five tags) fetched in turn, twice: round-robin with 4 ways misses all 10;
      * moved 32 bytes on (RELOC), the fifth line has its own set: 5 misses. A data access in another megabyte, twice:
      * one TLB miss; the code's megabyte: one more. */
