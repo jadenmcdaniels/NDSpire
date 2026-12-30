@@ -16,7 +16,8 @@
 #     own conditionals, filtered per object directory so PGO=0 cannot contaminate arm-qemu);
 #   - the active PGO object lists ($(PGO_OBJS) / $(ARMP_PGO_OBJS)), so removing a module from pgo/profile.mk
 #     recompiles it without PGO flags;
-#   - the compile recipes themselves (mk/stamp_cc.awk). tests/check_stamps.sh checks all this.
+#   - the recipes themselves (mk/stamp_cc.awk), those that compile, link and pack: a flag typed into one counts as well.
+# tests/check_stamps.sh checks all this.
 
 STAMP_SQ = '$(subst ','\'',$(1))'
 STAMP_STALE_SH = printf '%s\n' "$$2" | cmp -s - "$$1" 2>/dev/null || printf '%s ' "$$1"
@@ -40,6 +41,20 @@ $(eval $(value _STAMP_TSV_CODE))
 STAMP_RULES_FOR = $(foreach _t,$(sort $(filter $(2),$(STAMP_TSV_TARGETS_$(1)))),$(_t): $(STAMP_TSV_$(1)__$(_t));)
 # $(call STAMP_CC,FILES[,TARGET_REGEX[,EXCLUDE_REGEX]]): compile recipes in FILES, joining '\' continuations.
 STAMP_CC = $(shell awk $(if $(2),-v inc=$(call STAMP_SQ,$(2))) $(if $(3),-v exc=$(call STAMP_SQ,$(3))) -f mk/stamp_cc.awk $(1))
+# $(call STAMP_LNK,FILE): the recipes in FILE that link a program from its objects.
+STAMP_LNK = $(shell awk -v kind=link -f mk/stamp_cc.awk $(1))
+# $(eval $(value STAMP_FLUSH)): write the stamps collected in STAMP_CMDS (a dry run: note the stale ones), and collect
+# anew. Not one command for all: Linux takes 128 KB in one argument, make test's stamps are 450 (Debian's make alone
+# splits a longer one).
+define STAMP_FLUSH
+ifeq ($(STAMP_DRY),)
+$(shell u() { $(STAMP_WRITE_SH); }; $(STAMP_CMDS))
+else
+STAMP_STALE += $(shell u() { $(STAMP_STALE_SH); }; $(STAMP_CMDS))
+endif
+STAMP_CMDS :=
+endef
+STAMP_STALE := $(STAMP_GEN_STALE)
 
 # ---- Core variant/layout text stamps (cpu.txt, layout.txt, sram_l3.txt) ----
 STAMP_CMDS := \
@@ -79,8 +94,8 @@ endif
 
 STAMP_APP_PC_RULES    := $(call STAMP_RULES_FOR,XFLAGS,$(BUILD)/pc/app/%) $(call STAMP_RULES_FOR,PC_CFLAGS,$(BUILD)/pc/app/%) $(call STAMP_RULES_FOR,APP_INCLUDES,$(BUILD)/pc/app/%)
 STAMP_APP_PC_CFLAGS   := $(PC_CC) $(PC_CFLAGS) $(APP_INCLUDES) $(STAMP_APP_PC_RULES) $(call STAMP_CC,mk/app.mk,pc/app)
-STAMP_PC_HEADLESS_LNK := $(PC_LINK) $(PC_SAN) $(PC_OBJS) $(PC_LDEXTRA)
-STAMP_PC_APP_LNK      := $(PC_LINK) $(PC_SAN) $(APP_PC_OBJS) $(PC_CORE_OBJS) $(PC_OBJ)/src/core/sram/sram_iowrap.o $(PC_LDEXTRA) $(APP_PC_LD)
+STAMP_PC_HEADLESS_LNK := $(PC_LINK) $(PC_SAN) $(PC_OBJS) $(PC_LDEXTRA) $(call STAMP_LNK,mk/host.mk)
+STAMP_PC_APP_LNK      := $(PC_LINK) $(PC_SAN) $(APP_PC_OBJS) $(PC_CORE_OBJS) $(PC_OBJ)/src/core/sram/sram_iowrap.o $(PC_LDEXTRA) $(APP_PC_LD) $(call STAMP_LNK,mk/host.mk)
 
 STAMP_CMDS += \
     $(call STAMP_CMD,$(PC_OBJ)/.cflags,$(STAMP_PC_CFLAGS)) \
@@ -122,7 +137,7 @@ STAMP_ARM_ASFLAGS   := $(ARM_CC) $(ARCH) $(STAMP_ARM_CC)
 endif
 
 STAMP_ARM_SHIM_CFLAGS := $(ARM_CC) $(ARM_CXX) $(ARCH) $(call STAMP_CC,mk/arm-qemu.mk,arm-qemu/shim/)
-STAMP_ARM_LNK         := $(ARM_LINK) $(ARM_LINK_OBJS) $(CS_WRAP_OBJ) $(SHIMS) $(ARM_LDFLAGS) $(CS_WRAP_LD)
+STAMP_ARM_LNK         := $(ARM_LINK) $(ARM_LINK_OBJS) $(CS_WRAP_OBJ) $(SHIMS) $(ARM_LDFLAGS) $(CS_WRAP_LD) $(call STAMP_LNK,mk/arm-qemu.mk)
 
 STAMP_CMDS += \
     $(call STAMP_CMD,$(ARM_OBJ)/.cflags,$(STAMP_ARM_CFLAGS)) \
@@ -142,6 +157,8 @@ $(BUILD)/arm-qemu/shim/.cflags:
 $(BUILD)/arm-qemu/nds4nspire.elf.link:
 	$(call STAMP_RECIPE,$(STAMP_ARM_LNK))
 
+$(eval $(value STAMP_FLUSH))
+
 # ---- ARM PGO & arm-autotest (mk/arm-pgo.mk) ----
 ifneq ($(ARMP_OBJ),)
 STAMP_ARMP_CC        := $(call STAMP_CC,mk/arm-pgo.mk)
@@ -150,9 +167,9 @@ STAMP_ARMP_CXX_RULES := $(call STAMP_RULES_FOR,ARM_CXXFLAGS,$(ARMP_OBJ)/%) $(cal
 STAMP_ARMP_CFLAGS    := PGO=$(PGO) $(ARM_CC) $(ARM_CFLAGS) $(INCLUDES) $(ARMP_PGO_OBJS) $(STAMP_ARMP_C_RULES) $(STAMP_ARMP_CC)
 STAMP_ARMP_CXXFLAGS  := PGO=$(PGO) $(ARM_CXX) $(ARM_CXXFLAGS) $(INCLUDES) $(ARMP_PGO_OBJS) $(STAMP_ARMP_CXX_RULES) $(STAMP_ARMP_CC)
 STAMP_ARMP_ASFLAGS   := $(ARM_CC) $(ARCH) $(STAMP_ARMP_CC)
-STAMP_ARMP_LNK       := $(ARM_LINK) $(ARMP_LINK_OBJS) $(ARMP_WRAP_OBJ) $(SHIMS) $(subst $(HOT_LD_ARM),$(HOT_LD_ARMP),$(ARM_LDFLAGS)) $(CS_WRAP_LD)
+STAMP_ARMP_LNK       := $(ARM_LINK) $(ARMP_LINK_OBJS) $(ARMP_WRAP_OBJ) $(SHIMS) $(subst $(HOT_LD_ARM),$(HOT_LD_ARMP),$(ARM_LDFLAGS)) $(CS_WRAP_LD) $(call STAMP_LNK,mk/arm-pgo.mk)
 STAMP_ARMA_CFLAGS    := $(ARM_CC) $(ARM_CFLAGS) $(INCLUDES) $(APP_INCLUDES) $(call STAMP_CC,mk/arm-pgo.mk,ARMA_DIR)
-STAMP_ARMA_LNK       := $(ARM_LINK) $(ARMA_ROM) $(ARMA_LINK) $(ARMP_WRAP_OBJ) $(SHIMS) $(subst $(HOT_LD_ARM),$(HOT_LD_ARMP),$(ARM_LDFLAGS)) $(CS_WRAP_LD)
+STAMP_ARMA_LNK       := $(ARM_LINK) $(ARMA_ROM) $(ARMA_LINK) $(ARMP_WRAP_OBJ) $(SHIMS) $(subst $(HOT_LD_ARM),$(HOT_LD_ARMP),$(ARM_LDFLAGS)) $(CS_WRAP_LD) $(call STAMP_LNK,mk/arm-pgo.mk)
 
 STAMP_CMDS += \
     $(call STAMP_CMD,$(ARMP_OBJ)/.cflags,$(STAMP_ARMP_CFLAGS)) \
@@ -176,6 +193,8 @@ $(ARMA_DIR)/nds4nspire.elf.link:
 	$(call STAMP_RECIPE,$(STAMP_ARMA_LNK))
 endif
 
+$(eval $(value STAMP_FLUSH))
+
 # ---- Calculator TNS & tns-autotest (mk/tns.mk) ----
 STAMP_TNS_CC        := $(call STAMP_CC,mk/tns.mk,TNS_OBJ,sram3_job)
 STAMP_TNS_C_RULES   := $(call STAMP_RULES_FOR,TNS_CFLAGS,$(TNS_OBJ)/%) $(call STAMP_RULES_FOR,XFLAGS,$(TNS_OBJ)/%) $(call STAMP_RULES_FOR,INCLUDES,$(TNS_OBJ)/%) $(call STAMP_RULES_FOR,APP_INCLUDES,$(TNS_OBJ)/%)
@@ -183,9 +202,9 @@ STAMP_TNS_CXX_RULES := $(call STAMP_RULES_FOR,ARM_CXXFLAGS,$(TNS_OBJ)/%) $(call 
 STAMP_TNS_CFLAGS    := PGO=$(PGO) SRAM_PROBE=$(SRAM_PROBE) $(TNS_CC) $(TNS_CFLAGS) $(PGO_OBJS) $(STAMP_TNS_C_RULES) $(STAMP_TNS_CC)
 STAMP_TNS_CXXFLAGS  := PGO=$(PGO) $(TNS_CXX) $(ARM_CXXFLAGS) $(INCLUDES) $(PGO_OBJS) $(STAMP_TNS_CXX_RULES) $(STAMP_TNS_CC)
 STAMP_TNS_ASFLAGS   := $(TNS_CC) $(ARCH) $(STAMP_TNS_CC)
-STAMP_TNS_LNK       := PGO=$(PGO) $(TNS_LD) $(TNS_OBJS) $(TNS_LDFLAGS) $(HOT_LD_TNS)
-STAMP_AUTOTEST_LNK  := PGO=$(PGO) $(TNS_LD) $(AUTOTEST_OBJS) $(TNS_LDFLAGS) $(HOT_LD_TNS)
-STAMP_TNS_ZEHN      := $(TNS_ZEHN) $(call STAMP_CC,mk/tns.mk,_NDSpire_loop)
+STAMP_TNS_LNK       := PGO=$(PGO) $(TNS_LD) $(TNS_OBJS) $(TNS_LDFLAGS) $(HOT_LD_TNS) $(call STAMP_LNK,mk/tns.mk)
+STAMP_AUTOTEST_LNK  := PGO=$(PGO) $(TNS_LD) $(AUTOTEST_OBJS) $(TNS_LDFLAGS) $(HOT_LD_TNS) $(call STAMP_LNK,mk/tns.mk)
+STAMP_TNS_ZEHN      := $(TNS_ZEHN) $(value ZEHN_CX2) $(call STAMP_CC,mk/tns.mk,_NDSpire_loop) $(shell awk -v kind=zehn -f mk/stamp_cc.awk mk/tns.mk)
 STAMP_SRAM3_JOB     := $(SRAM3_JOB_CC) $(SRAM3_WEAK) $(call STAMP_CC,mk/tns.mk,sram3_job)
 
 # .sound (tests read it): SOUND's own stamp, which had a FORCE rule before, so that -n and -q took every object of the
@@ -223,14 +242,16 @@ $(TNS_OBJ)/autotest/.sram3_job.flags:
 	$(call STAMP_RECIPE,$(STAMP_SRAM3_JOB))
 $(TNS_OBJ)/autotest/sram3_job.o: $(TNS_OBJ)/autotest/.sram3_job.flags
 
+$(eval $(value STAMP_FLUSH))
+
 # ---- Present & calibration models (mk/present-model.mk) ----
 STAMP_PRESENT_CFLAGS   := $(ARM_CC) $(ARM_CFLAGS) $(INCLUDES) $(APP_INCLUDES) $(call STAMP_CC,mk/present-model.mk,PRESENT_DIR.*%)
-STAMP_PRESENT_LNK      := $(ARM_LINK) $(PRESENT_OBJS) $(filter-out $(ARM_OBJ)/src/fe/headless_main.o,$(ARM_OBJS)) $(CS_WRAP_OBJ) $(SHIMS) $(ARM_LDFLAGS) $(CS_WRAP_LD)
+STAMP_PRESENT_LNK      := $(ARM_LINK) $(PRESENT_OBJS) $(filter-out $(ARM_OBJ)/src/fe/headless_main.o,$(ARM_OBJS)) $(CS_WRAP_OBJ) $(SHIMS) $(ARM_LDFLAGS) $(CS_WRAP_LD) $(call STAMP_LNK,mk/present-model.mk)
 STAMP_CHECK_PACER      := $(PC_CC) $(call STAMP_CC,mk/present-model.mk,check-pacer)
 STAMP_CALIB_PC_CFLAGS  := $(PC_CC) $(PC_CFLAGS) $(APP_INCLUDES) $(call STAMP_CC,mk/present-model.mk,CALIB_DIR./pc/)
 STAMP_CALIB_ARM_CFLAGS := $(ARM_CC) $(ARM_CFLAGS) $(INCLUDES) $(APP_INCLUDES) $(call STAMP_CC,mk/present-model.mk,CALIB_DIR./arm/)
-STAMP_CALIB_PC_LNK     := $(PC_LINK) $(PC_SAN) $(CALIB_PC_OBJS) $(filter-out $(addprefix $(PC_OBJ)/,$(CALIB_FILTER)),$(PC_OBJS)) $(PC_LDEXTRA)
-STAMP_CALIB_ARM_LNK    := $(ARM_LINK) $(CALIB_ARM_OBJS) $(filter-out $(PRESENT_DIR)/src/fe/headless_main.o,$(PRESENT_OBJS)) $(filter-out $(addprefix $(ARM_OBJ)/,$(CALIB_FILTER)),$(ARM_OBJS)) $(CS_WRAP_OBJ) $(SHIMS) $(ARM_LDFLAGS) $(CS_WRAP_LD)
+STAMP_CALIB_PC_LNK     := $(PC_LINK) $(PC_SAN) $(CALIB_PC_OBJS) $(filter-out $(addprefix $(PC_OBJ)/,$(CALIB_FILTER)),$(PC_OBJS)) $(PC_LDEXTRA) $(call STAMP_LNK,mk/present-model.mk)
+STAMP_CALIB_ARM_LNK    := $(ARM_LINK) $(CALIB_ARM_OBJS) $(filter-out $(PRESENT_DIR)/src/fe/headless_main.o,$(PRESENT_OBJS)) $(filter-out $(addprefix $(ARM_OBJ)/,$(CALIB_FILTER)),$(ARM_OBJS)) $(CS_WRAP_OBJ) $(SHIMS) $(ARM_LDFLAGS) $(CS_WRAP_LD) $(call STAMP_LNK,mk/present-model.mk)
 
 STAMP_CMDS += \
     $(call STAMP_CMD,$(PRESENT_DIR)/.cflags,$(STAMP_PRESENT_CFLAGS)) \
@@ -256,6 +277,8 @@ $(CALIB_DIR)/headless.link:
 	$(call STAMP_RECIPE,$(STAMP_CALIB_PC_LNK))
 $(CALIB_DIR)/nds4nspire.elf.link:
 	$(call STAMP_RECIPE,$(STAMP_CALIB_ARM_LNK))
+
+$(eval $(value STAMP_FLUSH))
 
 # ---- Suite-private object builds (jit_fuzz.mk, block_interp.mk) ----
 ifneq ($(ARM_OBJ),$(JF_OBJ))
@@ -348,20 +371,22 @@ $(BUILD)/bench/.flags:
 $(BUILD)/bench/fe_bench.elf $(BUILD)/bench/snd_bench.elf $(BUILD)/bench/bench.elf $(BUILD)/bench/g2d_bench.elf \
 $(BUILD)/r3dbench/r3dbench.elf $(BUILD)/geombench/geombench.elf: $(HOT_LD_ARM) $(BUILD)/bench/.flags
 
+$(eval $(value STAMP_FLUSH))
+
 # ---- Per-suite link/compile stamps (Makefile SUITE_RULES) ----
-SUITE_HOST_FLAGS = $(HOST_TEST_CFLAGS) $(SUITE_$(1)_CFLAGS) $(SUITE_$(1)_INC) $(SUITE_$(1)_SRCS) $(SUITE_$(1)_HOSTOBJS) $(SUITE_$(1)_LIBS)
-SUITE_ARM_FLAGS  = $(ARM_CC) $(ARM_CFLAGS) $(TEST_INC) $(TEST_ROM_DEFS) $(SUITE_$(1)_CFLAGS) $(SUITE_$(1)_INC) $(SUITE_$(1)_SRCS) $(SUITE_$(1)_ARMOBJS) $(SUITE_$(1)_BIGHEAP) $(ARM_LDFLAGS) $(SUITE_$(1)_LIBS)
+STAMP_SUITE_CC  := $(shell awk -v def=SUITE_RULES -f mk/stamp_cc.awk Makefile)
+SUITE_HOST_FLAGS = $(STAMP_SUITE_CC) $(HOST_TEST_CFLAGS) $(SUITE_$(1)_CFLAGS) $(SUITE_$(1)_INC) $(SUITE_$(1)_SRCS) $(SUITE_$(1)_HOSTOBJS) $(SUITE_$(1)_LIBS)
+SUITE_ARM_FLAGS  = $(STAMP_SUITE_CC) $(ARM_CC) $(ARM_CFLAGS) $(TEST_INC) $(TEST_ROM_DEFS) $(SUITE_$(1)_CFLAGS) $(SUITE_$(1)_INC) $(SUITE_$(1)_SRCS) $(SUITE_$(1)_ARMOBJS) $(SUITE_$(1)_BIGHEAP) $(ARM_LDFLAGS) $(SUITE_$(1)_LIBS)
 # Sync only the suites requested by MAKECMDGOALS so `make pc` does not create 70+ test directories.
 STAMP_GOAL_SUITES := $(foreach g,$(filter $(BUILD)/tests/host/% $(BUILD)/tests/arm/%,$(MAKECMDGOALS)),$(word 4,$(subst /, ,$(patsubst $(BUILD)/%,x/%,$(g)))))
 STAMP_SUITES := $(sort $(if $(filter test-build,$(MAKECMDGOALS)),$(SEL_SET)) $(filter $(ALL_SUITES),$(STAMP_GOAL_SUITES)))
-STAMP_CMDS += $(foreach s,$(STAMP_SUITES),\
-    $(if $(filter host,$(SUITE_$(s)_TARGET)),$(call STAMP_CMD,$(BUILD)/tests/host/$(s)/.flags,$(call SUITE_HOST_FLAGS,$(s)))) \
-    $(if $(filter arm,$(SUITE_$(s)_TARGET)),$(call STAMP_CMD,$(BUILD)/tests/arm/$(s)/.flags,$(call SUITE_ARM_FLAGS,$(s)))))
+STAMP_SUITE_CMDS = $(if $(filter host,$(SUITE_$(1)_TARGET)),$(call STAMP_CMD,$(BUILD)/tests/host/$(1)/.flags,$(call SUITE_HOST_FLAGS,$(1)))) \
+    $(if $(filter arm,$(SUITE_$(1)_TARGET)),$(call STAMP_CMD,$(BUILD)/tests/arm/$(1)/.flags,$(call SUITE_ARM_FLAGS,$(1))))
 
 ifeq ($(STAMP_DRY),)
-$(shell u() { $(STAMP_WRITE_SH); }; $(STAMP_CMDS))
+$(foreach s,$(STAMP_SUITES),$(shell u() { $(STAMP_WRITE_SH); }; $(call STAMP_SUITE_CMDS,$(s))))
 else
-STAMP_STALE := $(STAMP_GEN_STALE) $(shell u() { $(STAMP_STALE_SH); }; $(STAMP_CMDS))
+STAMP_STALE += $(foreach s,$(STAMP_SUITES),$(shell u() { $(STAMP_STALE_SH); }; $(call STAMP_SUITE_CMDS,$(s))))
 ifneq ($(strip $(STAMP_STALE)),)
 $(STAMP_STALE): FORCE
 endif

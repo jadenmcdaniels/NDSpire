@@ -1,6 +1,8 @@
-# Extract compile/single-step compile+link recipe lines from makefiles,
-# joining backslash continuations and tracking the enclosing rule target.
-# Optional awk vars: inc (target regex to include), exc (target regex to exclude).
+# Extract recipe lines from makefiles, joining backslash continuations and tracking the enclosing rule target.
+# Optional awk vars: inc (target regex to include), exc (target regex to exclude);
+#   kind: "" the lines that compile (or compile and link in one step) and the objcopy/ld -r lines behind them,
+#         "link" those that link a program from its objects, "zehn" those that pack the calculator's program;
+#   def: the compile lines inside that define block (a template of rules), and nothing else.
 
 function ends_with_bs(s,    n, i) {
     n = 0
@@ -42,30 +44,42 @@ function find_rule_colon(s,    i, n, c, nx, pdepth) {
     return 0
 }
 
-function process_logical(raw,    s, col, rhs, cmd) {
+function wanted(cmd) {
+    if (kind == "link") return cmd ~ /\$\((PC_LINK|ARM_LINK|TNS_LD)\)/
+    if (kind == "zehn") return cmd ~ /(^|[ \t;@])(genzehn|make-prg)[ \t]/
+    if (cmd ~ / -S /) return 0
+    return cmd ~ / -c / || cmd ~ /(\$\((PC|ARM|TNS)_(CC|CXX)\)|nspire-gcc|gcc|g\+\+)([ \t].*)? -o / || cmd ~ /^arm-none-eabi-(objcopy|ld) /
+}
+
+function print_recipe(raw,    cmd) {
+    cmd = raw
+    sub(/^\t+/, "", cmd)
+    gsub(/[ \t]+/, " ", cmd)
+    sub(/[ \t]+$/, "", cmd)
+    if (cmd !~ /^[@+-]*#/ && wanted(cmd)) print cmd
+}
+
+function process_logical(raw,    s, col, rhs) {
     if (in_define) {
         if (raw ~ /^[ \t]*endef([ \t]|#|$)/) in_define = 0
+        else if (in_def && raw ~ /^\t/) print_recipe(raw)
         return
     }
     if (raw ~ /^[ \t]*((override|export|private)[ \t]+)*define[ \t]/) {
         in_define = 1
+        s = raw
+        sub(/^[ \t]*((override|export|private)[ \t]+)*define[ \t]+/, "", s)
+        sub(/[ \t:+?=#].*$/, "", s)
+        in_def = def != "" && s == def
         return
     }
 
     if (raw ~ /^\t/) {
+        if (def != "") return
         if (inc == "" && target ~ /(^|[ \t])calc-nn([ \t]|$)/) return
         if (exc != "" && target ~ exc) return
         if (inc != "" && target !~ inc) return
-
-        cmd = raw
-        sub(/^\t+/, "", cmd)
-        gsub(/[ \t]+/, " ", cmd)
-        sub(/[ \t]+$/, "", cmd)
-
-        if (cmd ~ / -S /) return
-        if (cmd ~ / -c / || cmd ~ /(\$\((PC|ARM|TNS)_(CC|CXX)\)|nspire-gcc|gcc|g\+\+)([ \t].*)? -o /) {
-            print cmd
-        }
+        print_recipe(raw)
         return
     }
 

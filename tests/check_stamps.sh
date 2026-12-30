@@ -3,8 +3,8 @@
 # programs, unit suites and bench binaries are built in build/ as usual; then `make -q` (which writes nothing) checks
 # them unchanged, with global/per-file flags changed, with sources/PGO modules removed, and for cross-target isolation
 # (PGO=0, CPU=noods ping-pong). All dry runs and query goals are verified to leave every file under build/ untouched
-# (sub-second timestamps). Last, isolated temp BUILD trees exercise real rebuilds (STAMP_WRITE_SH), real source
-# removal links, and `make clean <target>` (STAMP_RECIPE).
+# (sub-second timestamps). Then a flag typed into a recipe, in a copy of the makefiles. Last, isolated temp BUILD trees
+# exercise real rebuilds (STAMP_WRITE_SH), real source removal links, and `make clean <target>` (STAMP_RECIPE).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [ -z "${CAPMEM_IN:-}" ]; then exec tools/capmem.sh "$0" "$@"; fi
@@ -129,7 +129,48 @@ fi
 mkdir -p "$B/tmp"
 T=$(mktemp -d "$B/tmp/stamp-test.XXXXXX")
 TC=$(mktemp -d "$B/tmp/stamp-clean.XXXXXX")
-trap 'rm -rf "$T" "$TC"' EXIT
+C=$(mktemp -d "$B/tmp/stamp-copy.XXXXXX")
+trap 'rm -rf "$T" "$TC" "$C"' EXIT
+
+# 0. A flag typed into a recipe itself: a copy of the sources with their times, one makefile edited in it, is asked about
+#    this build/. The .link and .zehn stamps stand for their programs.
+tar cf - Makefile mk pgo src tests tools data third_party | tar xpf - -C "$C"
+ln -s "$PWD/$B" "$C/$B"
+typed() {   # FILE SED TARGET...
+    local file=$1 edit=$2 t
+    shift 2
+    for t in "$@"; do expect same "$t" -C "$C"; done
+    sed -i "$edit" "$C/$file"
+    check "$(cmp -s "$file" "$C/$file" && echo 0 || echo 1)" "the edit of $file applies: $edit"
+    for t in "$@"; do expect remade "$t" -C "$C"; done
+    cp -p "$file" "$C/$file"
+}
+typed mk/host.mk 's/\$(PC_LDEXTRA) -o \$@/$(PC_LDEXTRA) -lm -o $@/' $B/pc/nds4nspire-headless
+typed mk/host.mk 's/ -lz -o \$@/ -lz -lm -o $@/' $B/pc/nds4nspire.link
+typed mk/host.mk 's/-std=gnu11 \$(PC_CFLAGS)/-std=gnu11 -DX $(PC_CFLAGS)/' $PC/$TPL
+typed mk/arm-qemu.mk 's/-Wl,--wrap=fwrite/-Wl,--no-relax,--wrap=fwrite/' $B/arm-qemu/nds4nspire.elf
+typed mk/arm-pgo.mk 's/-Wl,--wrap=fwrite/-Wl,--no-relax,--wrap=fwrite/' $B/arm-pgo/nds4nspire.elf.link $B/arm-autotest/nds4nspire.elf.link
+typed mk/tns.mk 's/ -Wl,-Map=/ -Wl,--no-relax -Wl,-Map=/' $B/tns/nds4nspire.elf.link
+typed mk/tns.mk 's/-Wl,--wrap=_malloc_r/-Wl,--no-relax,--wrap=_malloc_r/' $B/tns/autotest.elf.link
+typed mk/tns.mk 's/genzehn --input \$</genzehn --verbose --input $</' $B/tns/.zehn
+typed mk/present-model.mk 's/-Wl,--wrap=fwrite/-Wl,--no-relax,--wrap=fwrite/' $B/present-model/nds4nspire.elf.link $B/calib-model/nds4nspire.elf.link
+typed Makefile 's/^\tgcc \$\$(HOST_TEST_CFLAGS)/\tgcc -DX $$(HOST_TEST_CFLAGS)/' "${suites[0]}"
+typed Makefile 's/^\t\$\$(ARM_CC) \$\$(ARM_CFLAGS) -std/\t$$(ARM_CC) -DX $$(ARM_CFLAGS) -std/' "${suites[1]}"
+
+# Linux takes 128 KB in one argument, so in the shell command of one $(shell): make test writes the most stamps. (Debian's
+# make splits a longer one into several arguments, GNU's own stops: so all of them count together)
+cat > "$C/longest-shell" <<'EOS'
+#!/bin/bash
+n=0
+for a in "$@"; do n=$((n + ${#a})); done
+[ "$n" -gt "$(cat "$LONGEST")" ] && echo "$n" > "$LONGEST"
+exec /bin/bash "$@"
+EOS
+chmod +x "$C/longest-shell"
+echo 0 > "$C/longest"
+LONGEST=$PWD/$C/longest make -s -n SHELL="$PWD/$C/longest-shell" test-build >/dev/null 2>&1 || true
+longest=$(cat "$C/longest")
+check "$(( longest > 1000 && longest < 131072 ))" "make test-build's longest shell command has $longest bytes (at most 131,071)"
 
 # 1. Real rebuild on flag change + idempotency + revert (exercises STAMP_WRITE_SH)
 t_obj=$T/arm-qemu/obj-block/$TPL
