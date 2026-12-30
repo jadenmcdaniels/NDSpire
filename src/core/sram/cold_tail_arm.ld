@@ -18,6 +18,11 @@
                  *ndma.o *sd_mmc.o *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *core_stack_wrap.o *_shim.o *.a:*) *(.text .stub .text.* .gnu.linkonce.t.*)
     *r3df_lcd.o(.text .text.*) *r3df_raster.o(.text .text.*) *r3df_span.o(.text .text.*) *r3df_tex.o(.text .text.*)
     . = ALIGN(0x1000) - 0x1000 + 0xfb4 >= . ? ALIGN(0x1000) - 0x1000 + 0xfb4 : ALIGN(0x1000) + 0xfb4;
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *src/noods/core/hle/*.o *src/noods/core/io/*.o *src/noods/core/memory/*.o
+                 *ndma.o *sd_mmc.o *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *core_stack_wrap.o *_shim.o *.a:*) *(.text .stub .text.* .gnu.linkonce.t.*)
+    /* Issue #101: and what is behind the CPU core, the GPU and the 3D of NooDS (main's at 1b09bd6): rockwrestler's loop runs
+     * through Ipc::writeIpcSync, and lost 17% when that moved by 304 bytes against the page */
+    . = ALIGN(0x1000) - 0x1000 + 0x37c >= . ? ALIGN(0x1000) - 0x1000 + 0x37c : ALIGN(0x1000) + 0x37c;
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o
                  *ndma.o *sd_mmc.o *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *core_stack_wrap.o *_shim.o *.a:*) *(.text .stub .text.* .gnu.linkonce.t.*)
     . = ALIGN(0x1000) - 0x1000 + 0xb8 >= . ? ALIGN(0x1000) - 0x1000 + 0xb8 : ALIGN(0x1000) + 0xb8;
