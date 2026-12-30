@@ -250,28 +250,22 @@ void suite_run(void)
         CHECK(nds_core_backup_flush(D "/imp_out.sav") == 0);
         CHECK(read_buf(D "/imp_out.sav", outbuf, sizeof outbuf) == 8192 && !memcmp(outbuf, base8k, 8192));
 
-        /* 4. Cut short (4,096 B) -> padded with 0xFF to 8 KB */
+        /* 4. Cut short (4,096 B) -> refused (-1), core save untouched */
+        CHECK(write_buf(D "/imp.sav", base8k, 8192) == 0);
+        CHECK(nds_core_backup_load(D "/imp.sav") == 0);
         CHECK(write_buf(D "/imp.sav", base8k, 4096) == 0);
-        CHECK(nds_core_backup_load(D "/imp.sav") == 0);
+        CHECK(nds_core_backup_load(D "/imp.sav") == -1);
         CHECK(nds_core_backup_flush(D "/imp_out.sav") == 0);
-        CHECK(read_buf(D "/imp_out.sav", outbuf, sizeof outbuf) == 8192);
-        CHECK(!memcmp(outbuf, base8k, 4096));
-        {
-            int all_ff = 1;
-            for (int i = 4096; i < 8192; i++) if (outbuf[i] != 0xFF) all_ff = 0;
-            CHECK(all_ff);
-        }
+        CHECK(read_buf(D "/imp_out.sav", outbuf, sizeof outbuf) == 8192 && !memcmp(outbuf, base8k, 8192));
 
-        /* 5. Empty (0 B) -> padded with 0xFF to 8 KB */
+        /* 5. Empty (0 B) -> refused (-1), core save untouched */
         CHECK(write_buf(D "/imp.sav", base8k, 0) == 0);
-        CHECK(nds_core_backup_load(D "/imp.sav") == 0);
+        CHECK(nds_core_backup_load(D "/imp.sav") == -1);
         CHECK(nds_core_backup_flush(D "/imp_out.sav") == 0);
-        CHECK(read_buf(D "/imp_out.sav", outbuf, sizeof outbuf) == 8192);
-        {
-            int all_ff = 1;
-            for (int i = 0; i < 8192; i++) if (outbuf[i] != 0xFF) all_ff = 0;
-            CHECK(all_ff);
-        }
+        CHECK(read_buf(D "/imp_out.sav", outbuf, sizeof outbuf) == 8192 && !memcmp(outbuf, base8k, 8192));
+
+        /* 5b. Missing / unreadable path -> temporary I/O error (-2), distinct from invalid format (-1) */
+        CHECK(nds_core_backup_load(D "/no_such_save.sav") == -2);
 
         /* 6. Non-padding tail with invalid chip size (9,000 B) -> refused, core save untouched */
         CHECK(write_buf(D "/imp.sav", base8k, 8192) == 0);

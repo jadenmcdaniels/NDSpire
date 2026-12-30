@@ -27,14 +27,29 @@
 namespace {
 /* Issue #92 (B2): per-Cartridge DB size and runtime SPI autodetect state stored out-of-line so
  * Core/Cartridge member layouts and Core's PGO profiles remain unchanged. */
+static const int kMaxAutoFlash = 0x80000;   // matches memory_for()'s 512 KB budget for unknown games
+static const int kDetectBufCap = 260;       // 3-byte addr + 256-byte EEPROM 128 KB page = 259; byte 260 proves FRAM
+
 struct CartSaveAux {
     const Cartridge *owner;
-    int dbSize;
-    bool autoDetected;
+    int dbSize;                  // >= 0 from gamedb.bin, -1 when game is not in gamedb.bin
     uint16_t detectLen;
-    uint8_t detectBuf[512];
+    uint16_t readCount;          // bytes after 0x03 in current read transaction
+    uint8_t readAddrVotes[4];    // counts of consistent 0x03 reads hinting 1-, 2-, or 3-byte addresses
+    bool readProved1Byte;        // observed a 0x03 read with n == 2 (impossible for 2- or 3-byte addr)
+    bool readRuledOut3Byte;      // observed a 0x03 read with n == 3 (impossible for 3-byte addr)
+    uint8_t detectBuf[kDetectBufCap];
 };
 CartSaveAux g_saveAux[8];
+
+void resetDetectState(CartSaveAux *s) {
+    if (!s) return;
+    s->detectLen = 0;
+    s->readCount = 0;
+    memset(s->readAddrVotes, 0, sizeof(s->readAddrVotes));
+    s->readProved1Byte = false;
+    s->readRuledOut3Byte = false;
+}
 
 CartSaveAux *findSaveAux(const Cartridge *c, bool create) {
     CartSaveAux *freeSlot = nullptr;
@@ -45,8 +60,7 @@ CartSaveAux *findSaveAux(const Cartridge *c, bool create) {
     if (!create || !freeSlot) return nullptr;
     freeSlot->owner = c;
     freeSlot->dbSize = -1;
-    freeSlot->autoDetected = false;
-    freeSlot->detectLen = 0;
+    resetDetectState(freeSlot);
     return freeSlot;
 }
 
@@ -55,10 +69,45 @@ void dropSaveAux(const Cartridge *c) {
         if (s.owner == c) {
             s.owner = nullptr;
             s.dbSize = -1;
-            s.autoDetected = false;
-            s.detectLen = 0;
+            resetDetectState(&s);
         }
     }
+}
+
+bool canAutoGrow(const Cartridge *c) {
+    if (!Settings::saveDb) return false;
+    CartSaveAux *aux = findSaveAux(c, false);
+    return aux && aux->dbSize < 0;
+}
+
+void noteReadLength(CartSaveAux *aux, uint16_t n) {
+    if (!aux || n < 2) return;
+    if (n == 2) {
+        aux->readProved1Byte = true;
+    } else if (n == 3) {
+        aux->readRuledOut3Byte = true;
+    } else if (n >= 5) {
+        uint16_t rem = n & 3u;
+        if (rem == 1 && n <= 257) {
+            if (aux->readAddrVotes[1] < 255) aux->readAddrVotes[1]++;
+        } else if (rem == 2) {
+            if (aux->readAddrVotes[2] < 255) aux->readAddrVotes[2]++;
+        } else if (rem == 3) {
+            if (aux->readAddrVotes[3] < 255) aux->readAddrVotes[3]++;
+        }
+    }
+}
+
+int inferredReadAddrBytes(const CartSaveAux *aux) {
+    if (!aux) return 0;
+    if (aux->readProved1Byte) return 1;
+    uint8_t v1 = aux->readAddrVotes[1];
+    uint8_t v2 = aux->readAddrVotes[2];
+    uint8_t v3 = aux->readRuledOut3Byte ? 0 : aux->readAddrVotes[3];
+    if (v1 > 0 && v2 == 0 && v3 == 0) return 1;
+    if (v2 > 0 && v1 == 0 && v3 == 0) return 2;
+    if (v3 > 0 && v1 == 0 && v2 == 0) return 3;
+    return 0;
 }
 }
 
@@ -107,8 +156,11 @@ bool Cartridge::loadRom() {
         fseek(saveFile, 0, SEEK_END);
         saveSize = ftell(saveFile);
         fseek(saveFile, 0, SEEK_SET);
-        save = new uint8_t[saveSize];
-        fread(save, sizeof(uint8_t), saveSize, saveFile);
+        if (saveSize > 0) {
+            save = new (std::nothrow) uint8_t[saveSize];
+            if (save) fread(save, sizeof(uint8_t), saveSize, saveFile);
+            else saveSize = -1;
+        }
         fclose(saveFile);
     }
 
@@ -139,20 +191,23 @@ int Cartridge::getSaveDbSize() const {
     return aux ? aux->dbSize : -1;
 }
 
-void Cartridge::loadSaveData(const uint8_t *data, int size) {
-    if (size <= 0 || !isValidSaveSize(size)) return;
+bool Cartridge::loadSaveData(const uint8_t *data, int size) {
+    if (size <= 0 || !isValidSaveSize(size)) return false;
     mutex.lock();
-    uint8_t *newSave = new uint8_t[size];
+    uint8_t *newSave = new (std::nothrow) uint8_t[size];
+    if (!newSave) {
+        mutex.unlock();
+        return false;
+    }
     memcpy(newSave, data, size);
     delete[] save;
     save = newSave;
     saveSize = size;
     saveDirty = false;
-    if (CartSaveAux *aux = findSaveAux(this, false)) {
-        aux->autoDetected = false;
-        aux->detectLen = 0;
-    }
+    // Keep dbSize intact so unknown games (dbSize == -1) continue to grow past an initial guess after load/reset.
+    resetDetectState(findSaveAux(this, false));
     mutex.unlock();
+    return true;
 }
 
 void Cartridge::writeSave() {
@@ -194,9 +249,14 @@ void Cartridge::trimRom() {
     }
 }
 
-void Cartridge::resizeSave(int newSize, bool dirty) {
+bool Cartridge::resizeSave(int newSize, bool dirty) {
+    if (newSize < 0) return false;
     mutex.lock();
-    uint8_t *newSave = new uint8_t[newSize];
+    uint8_t *newSave = newSize > 0 ? new (std::nothrow) uint8_t[newSize] : nullptr;
+    if (newSize > 0 && !newSave) {
+        mutex.unlock();
+        return false;
+    }
 
     // Resize the save
     if (saveSize < newSize) { // New save is larger
@@ -205,9 +265,9 @@ void Cartridge::resizeSave(int newSize, bool dirty) {
         if (save && saveSize > 0) memcpy(newSave, save, saveSize * sizeof(uint8_t));
         memset(&newSave[saveSize], 0xFF, (newSize - saveSize) * sizeof(uint8_t));
     }
-    else { // New save is smaller
+    else if (newSize > 0) { // New save is smaller
         // Copy as much of the old save as possible
-        if (save && newSize > 0) memcpy(newSave, save, newSize * sizeof(uint8_t));
+        if (save) memcpy(newSave, save, newSize * sizeof(uint8_t));
     }
 
     // Swap the old save for the new one
@@ -216,6 +276,7 @@ void Cartridge::resizeSave(int newSize, bool dirty) {
     saveSize = newSize;
     if (dirty) saveDirty = true;
     mutex.unlock();
+    return true;
 }
 
 void CartridgeNds::saveState(FILE *file) {
@@ -247,10 +308,13 @@ void CartridgeNds::loadState(FILE *file) {
     int32_t stateSaveSize;
     fread(&stateSaveSize, sizeof(stateSaveSize), 1, file);
     if (stateSaveSize > 0) {
-        if (saveSize != stateSaveSize) resizeSave(stateSaveSize, false);
-        fread(save, 1, stateSaveSize, file);
+        if (saveSize != stateSaveSize && !resizeSave(stateSaveSize, false))
+            fseek(file, stateSaveSize, SEEK_CUR);
+        else
+            fread(save, 1, stateSaveSize, file);
+    } else {
+        saveSize = stateSaveSize;
     }
-    saveSize = stateSaveSize;
     fread(&cmdMode, sizeof(cmdMode), 1, file);
     fread(encTable, 4, sizeof(encTable) / 4, file);
     fread(encCode, 4, sizeof(encCode) / 4, file);
@@ -268,12 +332,10 @@ void CartridgeNds::loadState(FILE *file) {
     fread(romCtrl, 4, sizeof(romCtrl) / 4, file);
     fread(romCmdOut, 8, sizeof(romCmdOut) / 8, file);
 
-    // Don't overwrite the save file right away; wait until it's modified
+    // Don't overwrite the save file right away; wait until it's modified.
+    // Keep dbSize intact so unknown games (dbSize == -1) can still grow after a state load.
     saveDirty = false;
-    if (CartSaveAux *aux = findSaveAux(this, false)) {
-        aux->autoDetected = false;
-        aux->detectLen = 0;
-    }
+    resetDetectState(findSaveAux(this, false));
 }
 
 bool CartridgeNds::loadRom() {
@@ -334,14 +396,14 @@ bool CartridgeNds::loadRom() {
     // Ask the save-type database, when enabled and the cart has no save file loaded
     if (CartSaveAux *aux = findSaveAux(this, true)) {
         aux->dbSize = -1;
-        aux->autoDetected = false;
-        aux->detectLen = 0;
+        resetDetectState(aux);
     }
     if (Settings::saveDb && saveSize == -1 && romSize >= 0x200) {
         int32_t type = noods_save_db_lookup(rom, (uint32_t)romSize);
         if (type >= 0 && isValidSaveSize(type)) {
-            resizeSave(type, false);
-            if (CartSaveAux *aux = findSaveAux(this, true)) aux->dbSize = type;
+            if (resizeSave(type, false)) {
+                if (CartSaveAux *aux = findSaveAux(this, true)) aux->dbSize = type;
+            }
         }
     }
     return true;
@@ -580,19 +642,34 @@ void CartridgeNds::writeAuxSpiData(bool cpu, uint8_t value) {
         auxAddress[cpu] = 0;
         auxSpiData[cpu] = 0;
         if (saveSize == -1) {
-            if (CartSaveAux *aux = findSaveAux(this, false)) aux->detectLen = 0;
+            if (CartSaveAux *aux = findSaveAux(this, false)) {
+                aux->detectLen = 0;
+                aux->readCount = 0;
+            }
         }
     }
     else {
         if (saveSize == -1 && Settings::saveDb) {
-            // Dynamic save type detection for games absent from gamedb.bin: wait for the first write
-            // transaction to finish (CS deassert) so address width and capacity can be inferred accurately.
+            // Dynamic save type detection for games absent from gamedb.bin:
+            // - Observe 0x03 read lengths to infer 1-, 2-, or 3-byte address width before the first write.
+            // - On 0x0A, treat >= 4 post-command bytes as FLASH (unless prior reads proved 1-byte EEPROM),
+            //   committing early so arbitrarily long writes never drop bytes; cap auto-FLASH at kMaxAutoFlash.
+            // - On 0x02, buffer up to 259 bytes (EEPROM 128 KB max page) and commit FRAM 32 KB immediately on
+            //   byte 260 so long FRAM writes stream without dropping any bytes past 259/512.
             CartSaveAux *aux = findSaveAux(this, true);
             switch (auxCommand[cpu]) {
-            case 0x03: // Read before any write: blank erased chip
+            case 0x03: // Read before any write: blank erased chip; record length to infer address width
                 auxSpiData[cpu] = 0xFF;
-                if (auxSpiCnt[cpu] & BIT(6)) auxWriteCount[cpu]++;
-                else auxWriteCount[cpu] = 0;
+                if (aux && aux->readCount < 0xFFFFu) aux->readCount++;
+                if (auxSpiCnt[cpu] & BIT(6)) {
+                    auxWriteCount[cpu]++;
+                } else {
+                    if (aux) {
+                        noteReadLength(aux, aux->readCount);
+                        aux->readCount = 0;
+                    }
+                    auxWriteCount[cpu] = 0;
+                }
                 return;
 
             case 0x05: // Read status register: ready, not busy
@@ -609,64 +686,47 @@ void CartridgeNds::writeAuxSpiData(bool cpu, uint8_t value) {
 
             case 0x0B: // EEPROM 0.5KB: Read from upper memory (unique to 0.5KB EEPROM)
                 LOG_INFO("Detected EEPROM 0.5KB save type\n");
-                resizeSave(0x200, false);
-                if (aux) aux->autoDetected = true;
+                if (!resizeSave(0x200, false)) {
+                    if (!(auxSpiCnt[cpu] & BIT(6))) auxWriteCount[cpu] = 0;
+                    return;
+                }
                 break;
 
-            case 0x02: // EEPROM/FRAM write
-            case 0x0A: // EEPROM 0.5KB upper write or FLASH page write
-                if (aux && aux->detectLen < sizeof(aux->detectBuf))
+            case 0x0A: { // FLASH page write (3-byte addr) or EEPROM 0.5KB upper write (1-byte addr)
+                if (aux && aux->detectLen < kDetectBufCap)
                     aux->detectBuf[aux->detectLen++] = value;
                 auxSpiData[cpu] = 0;
-                if (auxSpiCnt[cpu] & BIT(6)) {
+                int readHint = inferredReadAddrBytes(aux);
+                bool hold = (auxSpiCnt[cpu] & BIT(6)) != 0;
+                size_t n = aux ? aux->detectLen : 0;
+                const uint8_t *dbuf = aux ? aux->detectBuf : nullptr;
+                // Commit FLASH early once past any possible 1-byte-addr length so long writes never overflow detectBuf.
+                size_t flashEarly = (readHint == 1) ? 18 : 4;
+                if (hold && n < flashEarly) {
                     auxWriteCount[cpu]++;
                     return;
                 }
-                {
-                    size_t n = aux ? aux->detectLen : 0;
-                    const uint8_t *dbuf = aux ? aux->detectBuf : nullptr;
-                    int detected = 0x2000;
-                    int addrBytes = 2;
-                    uint32_t addr = 0;
-                    if (auxCommand[cpu] == 0x0A) {
-                        if (n >= 2 && n <= 17) {
-                            detected = 0x200;
-                            addrBytes = 1;
-                            addr = 0x100u + dbuf[0];
-                        } else if (n >= 4) {
-                            addrBytes = 3;
-                            addr = ((uint32_t)dbuf[0] << 16) | ((uint32_t)dbuf[1] << 8) | dbuf[2];
-                            uint32_t end = addr + (uint32_t)(n - 3);
-                            if (end <= 0x40000) detected = 0x40000;
-                            else if (end <= 0x80000) detected = 0x80000;
-                            else if (end <= 0x100000) detected = 0x100000;
-                            else detected = 0x800000;
-                        } else {
-                            detected = 0x80000;
-                            addrBytes = 3;
-                        }
-                    } else { // 0x02
-                        if (n == 2 || n == 17) {
-                            detected = 0x200;
-                            addrBytes = 1;
-                            addr = dbuf[0];
-                        } else if (n > 130 && n <= 259) {
-                            detected = 0x20000;
-                            addrBytes = 3;
-                            addr = ((uint32_t)dbuf[0] << 16) | ((uint32_t)dbuf[1] << 8) | dbuf[2];
-                        } else if (n >= 3) {
-                            addrBytes = 2;
-                            addr = ((uint32_t)dbuf[0] << 8) | dbuf[1];
-                            uint32_t end = addr + (uint32_t)(n - 2);
-                            if (end <= 0x2000) detected = 0x2000;
-                            else if (end <= 0x8000) detected = 0x8000;
-                            else detected = 0x10000;
-                        }
-                    }
-                    LOG_INFO("Auto-detected %d-byte save type (cmd 0x%02X, %u bytes)\n",
-                             detected, auxCommand[cpu], (unsigned)n);
-                    resizeSave(detected, false);
-                    if (aux) aux->autoDetected = true;
+                if (!hold && n <= 1) {
+                    if (aux) aux->detectLen = 0;
+                    auxWriteCount[cpu] = 0;
+                    return;
+                }
+                int detected = 0x40000;
+                int addrBytes = 3;
+                uint32_t addr = 0;
+                if (!hold && (n == 2 || n == 3 || (readHint == 1 && n <= 17))) {
+                    detected = 0x200;
+                    addrBytes = 1;
+                    addr = 0x100u + dbuf[0];
+                } else {
+                    addrBytes = 3;
+                    addr = ((uint32_t)dbuf[0] << 16) | ((uint32_t)dbuf[1] << 8) | dbuf[2];
+                    uint32_t end = addr + (uint32_t)(n - 3);
+                    detected = (end <= 0x40000u) ? 0x40000 : kMaxAutoFlash;
+                }
+                LOG_INFO("Auto-detected %d-byte save type (cmd 0x0A, %u bytes%s)\n",
+                         detected, (unsigned)n, hold ? ", streaming" : "");
+                if (resizeSave(detected, false)) {
                     mutex.lock();
                     for (size_t i = (size_t)addrBytes; i < n; i++) {
                         if (addr < (uint32_t)saveSize) {
@@ -676,10 +736,84 @@ void CartridgeNds::writeAuxSpiData(bool cpu, uint8_t value) {
                         addr++;
                     }
                     mutex.unlock();
-                    if (aux) aux->detectLen = 0;
+                    auxAddress[cpu] = addr;
                 }
-                auxWriteCount[cpu] = 0;
+                if (aux) aux->detectLen = 0;
+                if (hold) auxWriteCount[cpu]++;
+                else auxWriteCount[cpu] = 0;
                 return;
+            }
+
+            case 0x02: { // EEPROM (0.5KB / 8KB / 64KB / 128KB) or FRAM (32KB) write
+                if (aux && aux->detectLen < kDetectBufCap)
+                    aux->detectBuf[aux->detectLen++] = value;
+                auxSpiData[cpu] = 0;
+                bool hold = (auxSpiCnt[cpu] & BIT(6)) != 0;
+                size_t n = aux ? aux->detectLen : 0;
+                const uint8_t *dbuf = aux ? aux->detectBuf : nullptr;
+                // Wait for CS deassert unless byte 260 arrives (> 256 data bytes -> only 32KB FRAM supports this).
+                if (hold && n < (size_t)kDetectBufCap) {
+                    auxWriteCount[cpu]++;
+                    return;
+                }
+                if (!hold && n <= 1) {
+                    if (aux) aux->detectLen = 0;
+                    auxWriteCount[cpu] = 0;
+                    return;
+                }
+                int readHint = inferredReadAddrBytes(aux);
+                int addrBytes = 2;
+                if (n == 2) {
+                    addrBytes = 1;
+                } else if (n >= (size_t)kDetectBufCap) {
+                    addrBytes = 2;
+                } else if (readHint == 1 && n <= 17) {
+                    addrBytes = 1;
+                } else if (readHint == 3 && n >= 4 && (!aux || !aux->readRuledOut3Byte)) {
+                    addrBytes = 3;
+                } else if (readHint == 2) {
+                    addrBytes = 2;
+                } else if (n == 17) {
+                    addrBytes = 1;
+                } else if (n == 259 || (n > 130 && (n & 3u) == 3u)) {
+                    addrBytes = 3;
+                } else {
+                    addrBytes = 2;
+                }
+                int detected = 0x2000;
+                uint32_t addr = 0;
+                if (addrBytes == 1) {
+                    detected = 0x200;
+                    addr = dbuf[0];
+                } else if (addrBytes == 3) {
+                    detected = 0x20000;
+                    addr = ((uint32_t)dbuf[0] << 16) | ((uint32_t)dbuf[1] << 8) | dbuf[2];
+                } else {
+                    addr = ((uint32_t)dbuf[0] << 8) | dbuf[1];
+                    uint32_t end = addr + (uint32_t)(n - 2);
+                    if (end > 0x8000u) detected = 0x10000;
+                    else if (n > 34 || end > 0x2000u) detected = 0x8000;
+                    else detected = 0x2000;
+                }
+                LOG_INFO("Auto-detected %d-byte save type (cmd 0x02, %u bytes%s)\n",
+                         detected, (unsigned)n, hold ? ", streaming" : "");
+                if (resizeSave(detected, false)) {
+                    mutex.lock();
+                    for (size_t i = (size_t)addrBytes; i < n; i++) {
+                        if (addr < (uint32_t)saveSize) {
+                            save[addr] = dbuf[i];
+                            saveDirty = true;
+                        }
+                        addr++;
+                    }
+                    mutex.unlock();
+                    auxAddress[cpu] = addr;
+                }
+                if (aux) aux->detectLen = 0;
+                if (hold) auxWriteCount[cpu]++;
+                else auxWriteCount[cpu] = 0;
+                return;
+            }
 
             default:
                 if (!(auxSpiCnt[cpu] & BIT(6))) auxWriteCount[cpu] = 0;
@@ -812,10 +946,9 @@ void CartridgeNds::writeAuxSpiData(bool cpu, uint8_t value) {
                     auxSpiData[cpu] = 0;
                 }
                 else {
-                    // On writes 4+, write data to the save (dynamically grow auto-detected 2-byte EEPROM/FRAM)
+                    // On writes 4+, write data to the save (dynamically grow 2-byte EEPROM/FRAM for unknown games)
                     if (saveSize < 0x10000 && auxAddress[cpu] >= (uint32_t)saveSize && auxAddress[cpu] < 0x10000) {
-                        CartSaveAux *aux = findSaveAux(this, false);
-                        if (aux && aux->autoDetected)
+                        if (canAutoGrow(this))
                             resizeSave(auxAddress[cpu] < 0x8000 ? 0x8000 : 0x10000, true);
                     }
                     if (auxAddress[cpu] < saveSize) {
@@ -859,13 +992,10 @@ void CartridgeNds::writeAuxSpiData(bool cpu, uint8_t value) {
                     auxSpiData[cpu] = 0;
                 }
                 else {
-                    // On writes 5+, write data to the save (dynamically grow auto-detected FLASH)
-                    if (saveSize < 0x800000 && auxAddress[cpu] >= (uint32_t)saveSize && auxAddress[cpu] < 0x800000) {
-                        CartSaveAux *aux = findSaveAux(this, false);
-                        if (aux && aux->autoDetected) {
-                            int next = auxAddress[cpu] < 0x80000 ? 0x80000 : auxAddress[cpu] < 0x100000 ? 0x100000 : 0x800000;
-                            resizeSave(next, true);
-                        }
+                    // On writes 5+, write data to the save (dynamically grow FLASH up to the 512 KB budget)
+                    if (saveSize < kMaxAutoFlash && auxAddress[cpu] >= (uint32_t)saveSize && auxAddress[cpu] < (uint32_t)kMaxAutoFlash) {
+                        if (canAutoGrow(this))
+                            resizeSave(kMaxAutoFlash, true);
                     }
                     if (auxAddress[cpu] < saveSize) {
                         mutex.lock();
@@ -1121,12 +1251,10 @@ void CartridgeGba::loadState(FILE *file) {
     fread(&bankSwap, sizeof(bankSwap), 1, file);
     fread(&flashErase, sizeof(flashErase), 1, file);
 
-    // Don't overwrite the save file right away; wait until it's modified
+    // Don't overwrite the save file right away; wait until it's modified.
+    // Keep dbSize intact so unknown games (dbSize == -1) can still grow after a state load.
     saveDirty = false;
-    if (CartSaveAux *aux = findSaveAux(this, false)) {
-        aux->autoDetected = false;
-        aux->detectLen = 0;
-    }
+    resetDetectState(findSaveAux(this, false));
 }
 
 bool CartridgeGba::findString(std::string string) {

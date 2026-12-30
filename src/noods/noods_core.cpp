@@ -499,15 +499,22 @@ extern "C" int nds_core_reset(void)
     else if ((g_opt_flags & NDS_OPT_AUDIO) && !g_core->spu.tapEnable()) { ret = -3; del_core(g_core); g_core = nullptr; }
     if (g_core) {
         if (save) {
-            g_core->cartridgeNds.loadSaveData(save, size);
-            if (dirty) g_core->cartridgeNds.setSaveDirty();
+            if (!g_core->cartridgeNds.loadSaveData(save, size)) {
+                ret = -3;
+                del_core(g_core);
+                g_core = nullptr;
+            } else if (dirty) {
+                g_core->cartridgeNds.setSaveDirty();
+            }
         }
-        g_frames = g_keys = g_touch_x = g_touch_y = 0;
-        g_touch_down = 0;
+        if (g_core) {
+            g_frames = g_keys = g_touch_x = g_touch_y = 0;
+            g_touch_down = 0;
 #ifdef NDS_CPU_BLOCK
-        /* the new machine needs the block interpreter attached again */
-        if (nds_cpu_block && blk_attach(g_core)) { ret = -3; del_core(g_core); g_core = nullptr; }
+            /* the new machine needs the block interpreter attached again */
+            if (nds_cpu_block && blk_attach(g_core)) { ret = -3; del_core(g_core); g_core = nullptr; }
 #endif
+        }
     }
 #ifdef NDS_CPU_BLOCK
     nds_jit_park = 0;
@@ -540,7 +547,7 @@ extern "C" int nds_core_backup_load(const char *path)
 {
     if (!g_core || !path) return -1;
     FILE *f = fopen(path, "rb");
-    if (!f) return -1;
+    if (!f) return -2;   /* temporary open / I/O failure (not an invalid save format) */
     int ret = nds_core_backup_load_fp(f);
     fclose(f);
     return ret;
@@ -763,12 +770,19 @@ extern "C" int nds_core_backup_flush_fp(FILE *f)
 }
 
 /* Issue #92 (B2): unified backup loader for calculator and USB drive saves.
+ * Return codes:
+ *   0: loaded;
+ *  -1: invalid / unreadable save format or size (empty/cut-off/garbage);
+ *  -2: temporary I/O failure (seek/read error);
+ *  -3: out of memory (temporary).
+ * Rules:
  * - Strips DeSmuME's 122-byte .dsv footer ("|-DESMUME SAVE-|" in the last 16 bytes).
  * - When the game database knows the chip size (dbSize > 0):
  *     * exact size: load as-is;
- *     * shorter (including empty 0 B): pad tail with 0xFF and keep dbSize;
+ *     * shorter (including empty 0 B or cut-off files): refuse (-1) so empty/damaged files never overwrite
+ *       a good copy or silently reset progress;
  *     * longer: if all trailing bytes past dbSize are 0x00 or 0xFF padding, trim to dbSize;
- *       else if the full payload is another valid DS chip size, silently accept it; else refuse.
+ *       else if the full payload is another valid DS chip size, silently accept it; else refuse (-1).
  * - When dbSize == 0 (no save chip): accept only empty payload, refuse non-empty files.
  * - When dbSize < 0 (game not in DB): accept any positive valid DS chip size, refuse others. */
 extern "C" int nds_core_backup_load_fp(FILE *f)
@@ -779,18 +793,19 @@ extern "C" int nds_core_backup_load_fp(FILE *f)
         '|', '-', 'D', 'E', 'S', 'M', 'U', 'M', 'E', ' ', 'S', 'A', 'V', 'E', '-', '|'
     };
     if (!g_core || !f) return -1;
-    if (fseek(f, 0, SEEK_END)) return -1;
+    if (fseek(f, 0, SEEK_END)) return -2;
     long fileSize = ftell(f);
-    if (fileSize < 0 || fileSize > kMaxSave + kDsvFooter) return -1;
-    if (fseek(f, 0, SEEK_SET)) return -1;
+    if (fileSize < 0) return -2;
+    if (fileSize > kMaxSave + kDsvFooter) return -1;
+    if (fseek(f, 0, SEEK_SET)) return -2;
 
     uint8_t *buf = nullptr;
     if (fileSize > 0) {
         buf = new (std::nothrow) uint8_t[(size_t) fileSize];
-        if (!buf) return -1;
+        if (!buf) return -3;
         if (fread(buf, 1, (size_t) fileSize, f) != (size_t) fileSize) {
             delete[] buf;
-            return -1;
+            return -2;
         }
     }
 
@@ -804,34 +819,21 @@ extern "C" int nds_core_backup_load_fp(FILE *f)
         if (payloadSize == 0) ret = 0;
     } else if (dbSize > 0) {
         if (payloadSize == dbSize) {
-            g_core->cartridgeNds.loadSaveData(buf, dbSize);
-            ret = 0;
-        } else if (payloadSize < dbSize) {
-            uint8_t *padded = new (std::nothrow) uint8_t[(size_t) dbSize];
-            if (padded) {
-                if (payloadSize > 0) memcpy(padded, buf, (size_t) payloadSize);
-                memset(padded + payloadSize, 0xFF, (size_t) (dbSize - payloadSize));
-                g_core->cartridgeNds.loadSaveData(padded, dbSize);
-                delete[] padded;
-                ret = 0;
-            }
-        } else {
+            ret = g_core->cartridgeNds.loadSaveData(buf, dbSize) ? 0 : -3;
+        } else if (payloadSize > dbSize) {
             bool isPadding = true;
             for (long i = dbSize; i < payloadSize; i++) {
                 if (buf[i] != 0x00 && buf[i] != 0xFF) { isPadding = false; break; }
             }
             if (isPadding) {
-                g_core->cartridgeNds.loadSaveData(buf, dbSize);
-                ret = 0;
+                ret = g_core->cartridgeNds.loadSaveData(buf, dbSize) ? 0 : -3;
             } else if (payloadSize <= kMaxSave && g_core->cartridgeNds.isValidSaveSize((int) payloadSize)) {
-                g_core->cartridgeNds.loadSaveData(buf, (int) payloadSize);
-                ret = 0;
+                ret = g_core->cartridgeNds.loadSaveData(buf, (int) payloadSize) ? 0 : -3;
             }
         }
     } else {
         if (payloadSize > 0 && payloadSize <= kMaxSave && g_core->cartridgeNds.isValidSaveSize((int) payloadSize)) {
-            g_core->cartridgeNds.loadSaveData(buf, (int) payloadSize);
-            ret = 0;
+            ret = g_core->cartridgeNds.loadSaveData(buf, (int) payloadSize) ? 0 : -3;
         }
     }
 

@@ -45,7 +45,7 @@ public:
     void writeSave();
 
     void trimRom();
-    void resizeSave(int newSize, bool dirty = true);
+    bool resizeSave(int newSize, bool dirty = true);
 
     int getRomSize() { return romSize; }
     int getSaveSize() { return saveSize; } int getSaveDbSize() const;
@@ -54,7 +54,7 @@ public:
     void clearSaveDirty() { saveDirty = false; }
     void setSaveDirty() { saveDirty = true; } // nds4nspire: nds_core_reset keeps the flag
     bool isValidSaveSize(int size) { for (size_t i = 0; i < saveSizes.size(); i++) if ((int)saveSizes[i] == size) return true; return false; }
-    void loadSaveData(const uint8_t *data, int size); // replace the save memory (size must be valid)
+    bool loadSaveData(const uint8_t *data, int size); // replace the save memory (size must be valid); false on OOM
 
 protected:
     Core *core;

@@ -538,11 +538,19 @@ static void open_calc_unreadable(const char *game_path)
         if (!(seen[k >> 5] & (1u << (k & 31)))) continue;
         snprintf(cand, sizeof cand, "%s/%s (other %d).sav.tns", dir, b, k);
         saves_recover(cand);
-        if (exists(cand) && nds_core_backup_load(cand) == 0) {
+        if (!exists(cand)) continue;
+        int cr = nds_core_backup_load(cand);
+        if (cr == 0) {
             snprintf(battery, sizeof battery, "%s", cand);
             snprintf(msg, sizeof msg, "Save unreadable: using (other %d)", k);
             platform_log("battery: primary unreadable; loaded latest valid %s", battery);
             app_osd(msg);
+            return;
+        }
+        if (cr < -1) {
+            dropped = 1;
+            platform_log("battery: temporary load failure (%d) on %s: saving off for this game", cr, cand);
+            app_osd("Can't read the save: saving off for this game");
             return;
         }
     }
@@ -592,19 +600,15 @@ void saves_open(const char *game_path)
     if (exists(battery)) {
         int r = nds_core_backup_load(battery);
         platform_log("battery load %s: %d", battery, r);
-        if (r) open_calc_unreadable(game_path);
+        if (r == -1) open_calc_unreadable(game_path);
+        else if (r < 0) {
+            /* Temporary load failure (I/O error or out of memory): do not treat the primary save as corrupt
+             * or divert progress into "(other N)", which a later launch would ignore once the primary loads. */
+            dropped = 1;
+            platform_log("battery: temporary load failure (%d): saving off for this game", r);
+            app_osd("Can't read the save: saving off for this game");
+        }
     }
-}
-
-int saves_hold_now(void)
-{
-    if (!have_game || !on_drive || dropped) return 0;
-    if (!nds_core_backup_dirty()) return exists(held) ? 1 : 0;
-    dev_quiet_wait(QW_BATTERY);
-    int r = write_held();
-    dev_quiet_done(QW_BATTERY);
-    if (!r) say_once("USB drive out: save kept on the calculator");
-    return r ? -1 : 1;
 }
 
 int saves_held(void) { return have_game && on_drive && exists(held); }
@@ -759,6 +763,22 @@ void saves_job_cut_test(void)
 }
 void saves_drop(void) { bj_finish(); bj.retry = 0; dropped = 1; }   /* (a job's copy was taken before: its save is whole) */
 
+int saves_hold_now(void)
+{
+    if (!have_game || !on_drive || dropped) return 0;
+    if (!nds_core_backup_dirty() && !bj.retry) return exists(held) ? 1 : 0;
+    dev_quiet_wait(QW_BATTERY);
+    int r = write_held();
+    dev_quiet_done(QW_BATTERY);
+    if (!r) {
+        bj.retry = 0;
+        full_said = 0;
+        retry_wait = RETRY_MIN;
+        say_once("USB drive out: save kept on the calculator");
+    }
+    return r ? -1 : 1;
+}
+
 int saves_unsaved(void)
 {
     return have_game && !dropped && (bj.retry || nds_core_backup_dirty() || bj.step != BJ_IDLE);
@@ -796,8 +816,9 @@ int saves_flush(void)
 {
     if (!have_game || dropped) return 0;
     int r = flush_core();
+    if (r != 0) return r;
     if (on_drive) (void) put_held();
-    return r;
+    return 0;
 }
 
 /* The core has one dirty flag and no write counter, so "quiet" is counted from when the flag was first seen set:
@@ -987,6 +1008,7 @@ int saves_state_load(const char *game_path, int slot, state_timing *timing)
     char path[512];
     uint32_t start = state_now(timing);
     state_reason = VFS_DRIVE_OK;
+    if (bj.step != BJ_IDLE) bj_finish();
     if (on_usb(game_path)) {
         int told = drive_told();
         if (told) saves_state_path(game_path, slot, path, sizeof path);
@@ -998,6 +1020,13 @@ int saves_state_load(const char *game_path, int slot, state_timing *timing)
         state_elapsed(timing, STATE_WAIT, start);
         int r = drive_state_load(path, slot, timing);
         dev_quiet_done(QW_STATE);
+        if (r == 0) {
+            bj.retry = 0;
+            was_dirty = 0;
+            quiet = 0;
+            retry_wait = RETRY_MIN;
+            full_said = 0;
+        }
         return r;
     }
     saves_state_path(game_path, slot, path, sizeof path);
@@ -1009,6 +1038,15 @@ int saves_state_load(const char *game_path, int slot, state_timing *timing)
     int r = nds_core_state_load(path);
     state_elapsed(timing, STATE_PAYLOAD, start);
     if (r == -1) state_reason = VFS_DRIVE_FAILED;
+    if (r == 0) {
+        /* A loaded state replaces backup RAM with the state's older save (saveDirty == 0). Clear any
+         * pending retry so the next tick/flush never overwrites the newer save file on disk. */
+        bj.retry = 0;
+        was_dirty = 0;
+        quiet = 0;
+        retry_wait = RETRY_MIN;
+        full_said = 0;
+    }
     platform_log("state load slot %d: %d", slot, r);
     return r;
 }

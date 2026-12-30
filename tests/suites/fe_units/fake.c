@@ -60,17 +60,21 @@ int nds_core_backup_flush(const char *path)
     if (ok) fake_dirty = 0;
     return ok ? 0 : -1;
 }
+int fake_load_error;
+int fake_state_resets_backup;
+uint8_t fake_state_backup[FAKE_BACKUP];
 int nds_core_backup_load(const char *path)
 {
+    if (fake_load_error) return fake_load_error;
     FILE *f = fopen(path, "rb");
-    if (!f) return -1;
+    if (!f) return -2;
     if (fseek(f, 0, SEEK_END) != 0 || ftell(f) != FAKE_BACKUP || fseek(f, 0, SEEK_SET) != 0) {
         fclose(f);
         return -1;
     }
     int ok = fread(fake_backup, 1, FAKE_BACKUP, f) == FAKE_BACKUP;
     fclose(f);
-    return ok ? 0 : -1;
+    return ok ? 0 : -2;
 }
 static uint32_t state_value;
 uint32_t fake_state_value;
@@ -88,7 +92,13 @@ int nds_core_state_load(const char *path)
     if (!f) return -1;
     int ok = fread(&state_value, 4, 1, f) == 1;
     fclose(f);
-    if (ok) fake_state_value = state_value;
+    if (ok) {
+        fake_state_value = state_value;
+        if (fake_state_resets_backup) {
+            memcpy(fake_backup, fake_state_backup, FAKE_BACKUP);
+            fake_dirty = 0;
+        }
+    }
     return ok ? 0 : -1;
 }
 

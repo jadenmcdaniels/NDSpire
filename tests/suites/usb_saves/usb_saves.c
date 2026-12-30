@@ -911,12 +911,57 @@ void suite_run(void)
         CHECK(saves_flush() == -1 && saves_unsaved() && said[0] == 0);
         /* Room returns: in-frame retry writes HELD, then replug + flush writes to the drive. */
         CHECK(setrlimit(RLIMIT_FSIZE, &old_limit) == 0);
-        CHECK(signal(SIGXFSZ, old_handler) != SIG_ERR);
         for (int i = 0; i < 400 && !held_there(); i++) saves_tick();
         CHECK(held_there() && !saves_unsaved());
+
+        /* Review #114 fix #7: with an older HELD already present and drive out, a failed HELD write must NOT
+         * show "save kept on the calculator" (put_held must not run after flush_core failed). */
+        fill(c3, 43); memcpy(save_mem, c3, SAVE_N); dirty = 1;
+        said[0] = 0;
+        CHECK(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+        CHECK(saves_flush() == -1 && saves_unsaved());
+        CHECK(strstr(said, "Calculator full: the save is not written") != NULL);
+        CHECK(strstr(said, "save kept on the calculator") == NULL);
+
+        CHECK(setrlimit(RLIMIT_FSIZE, &old_limit) == 0);
         plug();
-        CHECK(saves_flush() == 0 && !held_there() && drive_save_is(b) == 1);
+        CHECK(saves_flush() == 0 && !held_there() && drive_save_is(c3) == 1);
+
+        /* Review #114 fix #1 (USB): a successful USB state load clears bj.retry after a failed HELD write. */
+        state_frame = 77;
+        CHECK(saves_state_save(GAME, 1, NULL) == 0);
+        fill(a, 44); memcpy(save_mem, a, SAVE_N); dirty = 1;
+        CHECK(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+        CHECK(saves_flush() == -1 && saves_unsaved());
+        CHECK(setrlimit(RLIMIT_FSIZE, &old_limit) == 0);
+        CHECK(signal(SIGXFSZ, old_handler) != SIG_ERR);
+        fill(b, 45); memcpy(save_mem, b, SAVE_N); dirty = 0;   /* simulate state's older save loaded into RAM */
+        CHECK(saves_state_load(GAME, 1, NULL) == 0);
+        CHECK(!saves_unsaved());
+        CHECK(saves_flush() == 0 && !held_there() && drive_save_is(c3) == 1);
         saves_close();
+
+        /* Review #114 fix #4 (USB): an empty (0 B) or truncated USB save must not beat a good kept calculator copy. */
+        for (int bad_len = 0; bad_len <= 4096; bad_len += 4096) {
+            plug();
+            saves_open(GAME);
+            fill(a, 50 + bad_len / 4096); memcpy(save_mem, a, SAVE_N); dirty = 1;
+            CHECK(saves_flush() == 0 && drive_save_is(a) == 1);
+            fill(b, 60 + bad_len / 4096); memcpy(save_mem, b, SAVE_N); dirty = 1;
+            pull();
+            CHECK(saves_flush() == 0 && held_there());
+            saves_close();
+
+            plug();
+            uint8_t trunc[4096];
+            memset(trunc, 0xEE, sizeof trunc);
+            CHECK(vfs_put(SAV, trunc, (uint32_t) bad_len));
+            memset(loaded, 0, SAVE_N);
+            saves_open(GAME);
+            CHECK(!memcmp(loaded, b, SAVE_N));
+            CHECK(drive_save_is(b) == 1 && !held_there());
+            saves_close();
+        }
     }
 
     /* the driver's stop: no drive callback left, nothing of the drive held */

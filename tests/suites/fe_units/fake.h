@@ -8,6 +8,9 @@ extern uint32_t fake_geom_skipped, fake_geom_replays;   /* geom2: noods_geom_sta
 extern uint8_t fake_backup[FAKE_BACKUP];
 extern int fake_dirty;
 extern int fake_flush_fp_fails;
+extern int fake_load_error;
+extern int fake_state_resets_backup;
+extern uint8_t fake_state_backup[FAKE_BACKUP];
 extern char fake_osd_last[128];
 extern int fake_osd_count;
 extern uint32_t fake_audio_left, fake_audio_pos, fake_state_value;

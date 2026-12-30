@@ -10,6 +10,7 @@ extern "C" {
 }
 
 static int32_t db_unknown(const uint8_t *, uint32_t) { return -1; }
+static int32_t db_8k(const uint8_t *, uint32_t) { return 0x2000; }
 
 static void spi_tx(CartridgeNds &c, uint8_t cmd, const uint8_t *bytes, size_t n, uint8_t *out)
 {
@@ -57,7 +58,7 @@ extern "C" int fe_api5_test_spi_autodetect(void)
         if (c.getSaveSize() != 0x10000 || c.getSave()[0x20] != 0xA0 || c.getSave()[0x2013] != 0x44 || c.getSave()[0x9001] != 0x66) errs++;
     }
 
-    /* 2. 0x0A 256-byte page write -> 256 KB FLASH, growing dynamically to 512 KB */
+    /* 2. 0x0A 256-byte page write -> 256 KB FLASH, growing dynamically to 512 KB, capped at 512 KB budget */
     {
         std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
         CartridgeNds &c = core->cartridgeNds;
@@ -71,9 +72,29 @@ extern "C" int fe_api5_test_spi_autodetect(void)
         uint8_t wgrow[3 + 4] = { 0x04, 0x02, 0x00, 0xDE, 0xAD, 0xBE, 0xEF };
         spi_tx(c, 0x0A, wgrow, sizeof wgrow, nullptr);
         if (c.getSaveSize() != 0x80000 || c.getSave()[0x100] != 0x5A || c.getSave()[0x40203] != 0xEF) errs++;
+
+        /* Writes past the 512 KB unknown-game budget must not jump to 1 MB / 8 MB */
+        uint8_t whigh[3 + 4] = { 0x20, 0x00, 0x00, 0x12, 0x34, 0x56, 0x78 };
+        spi_tx(c, 0x0A, whigh, sizeof whigh, nullptr);
+        if (c.getSaveSize() != 0x80000 || c.getSave()[0x40203] != 0xEF) errs++;
     }
 
-    /* 3. 0x02 16-byte page write (1-byte addr, 17 bytes after cmd) -> 0.5 KB EEPROM */
+    /* 3. Short 0x0A FLASH writes (1, 4, 14 data bytes) -> 256 KB FLASH, NEVER 0.5 KB EEPROM */
+    {
+        static const size_t lens[3] = { 1, 4, 14 };
+        for (size_t li = 0; li < 3; li++) {
+            std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+            CartridgeNds &c = core->cartridgeNds;
+            uint8_t w[3 + 14];
+            w[0] = 0x00; w[1] = 0x02; w[2] = 0x10;   /* 3-byte addr 0x000210 */
+            for (size_t i = 0; i < lens[li]; i++) w[3 + i] = (uint8_t) (0x40 + i);
+            spi_tx(c, 0x0A, w, 3 + lens[li], nullptr);
+            if (c.getSaveSize() != 0x40000 || !c.isSaveDirty()) errs++;
+            if (c.getSave()[0x210] != 0x40 || c.getSave()[0x210 + lens[li] - 1] != (uint8_t)(0x40 + lens[li] - 1)) errs++;
+        }
+    }
+
+    /* 4. 0x02 16-byte page write (1-byte addr, 17 bytes after cmd) -> 0.5 KB EEPROM */
     {
         std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
         CartridgeNds &c = core->cartridgeNds;
@@ -84,7 +105,7 @@ extern "C" int fe_api5_test_spi_autodetect(void)
         if (c.getSaveSize() != 0x200 || c.getSave()[0x10] != 0x30 || c.getSave()[0x1F] != 0x3F) errs++;
     }
 
-    /* 4. 0x02 256-byte page write (3-byte addr, 259 bytes after cmd) -> 128 KB EEPROM */
+    /* 5. 0x02 256-byte page write (3-byte addr, 259 bytes after cmd) -> 128 KB EEPROM */
     {
         std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
         CartridgeNds &c = core->cartridgeNds;
@@ -93,6 +114,117 @@ extern "C" int fe_api5_test_spi_autodetect(void)
         for (int i = 0; i < 256; i++) w256[3 + i] = (uint8_t) (i + 7);
         spi_tx(c, 0x02, w256, sizeof w256, nullptr);
         if (c.getSaveSize() != 0x20000 || c.getSave()[0x10000] != 7 || c.getSave()[0x100FF] != (uint8_t)(255 + 7)) errs++;
+    }
+
+    /* 6. Long FRAM write (> 512 bytes in one 0x02 transaction) streams completely without dropping bytes */
+    {
+        std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+        CartridgeNds &c = core->cartridgeNds;
+        uint8_t w1k[2 + 1024];
+        w1k[0] = 0x01; w1k[1] = 0x00;   /* addr 0x0100 */
+        for (int i = 0; i < 1024; i++) w1k[2 + i] = (uint8_t) ((i * 13 + 5) & 0xFF);
+        spi_tx(c, 0x02, w1k, sizeof w1k, nullptr);
+        if (c.getSaveSize() != 0x8000 || !c.isSaveDirty()) errs++;
+        for (int i = 0; i < 1024; i++) {
+            if (c.getSave()[0x100 + i] != w1k[2 + i]) { errs++; break; }
+        }
+    }
+
+    /* 7. 256-byte FRAM write (2 + 256 = 258 bytes) -> 32 KB FRAM (2-byte addr), NOT 128 KB EEPROM */
+    {
+        std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+        CartridgeNds &c = core->cartridgeNds;
+        uint8_t wfram[2 + 256];
+        wfram[0] = 0x02; wfram[1] = 0x00;
+        for (int i = 0; i < 256; i++) wfram[2 + i] = (uint8_t) (0x90 ^ i);
+        spi_tx(c, 0x02, wfram, sizeof wfram, nullptr);
+        if (c.getSaveSize() != 0x8000 || c.getSave()[0x200] != 0x90 || c.getSave()[0x2FF] != (uint8_t)(0x90 ^ 0xFF)) errs++;
+    }
+
+    /* 8. Prior 0x03 reads disambiguate 1-, 2-, and 3-byte address widths for non-standard write lengths */
+    {
+        /* 8a: 2-byte-addr 0x03 read (n = 18) followed by 15-byte 0x02 write (n = 17) -> 8 KB EEPROM, NOT 0.5 KB */
+        std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+        CartridgeNds &c = core->cartridgeNds;
+        uint8_t r16[2 + 16] = {};
+        spi_tx(c, 0x03, r16, sizeof r16, nullptr);
+        uint8_t w15[2 + 15];
+        w15[0] = 0x00; w15[1] = 0x40;
+        for (int i = 0; i < 15; i++) w15[2 + i] = (uint8_t) (0xC0 + i);
+        spi_tx(c, 0x02, w15, sizeof w15, nullptr);
+        if (c.getSaveSize() != 0x2000 || c.getSave()[0x40] != 0xC0 || c.getSave()[0x4E] != 0xCE) errs++;
+    }
+    {
+        /* 8b: 1-byte-addr 0x03 read (n = 2) followed by 4-byte 0x02 write (n = 5) -> 0.5 KB EEPROM */
+        std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+        CartridgeNds &c = core->cartridgeNds;
+        uint8_t r1[1 + 1] = {};
+        spi_tx(c, 0x03, r1, sizeof r1, nullptr);
+        uint8_t w4[1 + 4] = { 0x20, 0x11, 0x22, 0x33, 0x44 };
+        spi_tx(c, 0x02, w4, sizeof w4, nullptr);
+        if (c.getSaveSize() != 0x200 || c.getSave()[0x20] != 0x11 || c.getSave()[0x23] != 0x44) errs++;
+    }
+    {
+        /* 8c: 3-byte-addr 0x03 read (n = 19) followed by 4-byte 0x02 write (n = 7) -> 128 KB EEPROM */
+        std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+        CartridgeNds &c = core->cartridgeNds;
+        uint8_t r16[3 + 16] = {};
+        spi_tx(c, 0x03, r16, sizeof r16, nullptr);
+        uint8_t w4[3 + 4] = { 0x01, 0x20, 0x00, 0xAA, 0xBB, 0xCC, 0xDD };
+        spi_tx(c, 0x02, w4, sizeof w4, nullptr);
+        if (c.getSaveSize() != 0x20000 || c.getSave()[0x12000] != 0xAA || c.getSave()[0x12003] != 0xDD) errs++;
+    }
+
+    /* 9. Unknown-game saves keep growing after loadSaveData() and loadState(); known DB games stay fixed */
+    {
+        std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+        CartridgeNds &c = core->cartridgeNds;
+        uint8_t init8k[0x2000];
+        memset(init8k, 0x55, sizeof init8k);
+        if (!c.loadSaveData(init8k, sizeof init8k) || c.getSaveSize() != 0x2000) errs++;
+
+        /* Save state while at 8 KB, then reload state -> growth must still work */
+        FILE *sf = tmpfile();
+        if (!sf) { errs++; }
+        else {
+            c.saveState(sf);
+            rewind(sf);
+            c.loadState(sf);
+            fclose(sf);
+        }
+        uint8_t wgrow1[2 + 4] = { 0x20, 0x10, 0x11, 0x22, 0x33, 0x44 };
+        spi_tx(c, 0x02, wgrow1, sizeof wgrow1, nullptr);
+        if (c.getSaveSize() != 0x8000 || c.getSave()[0] != 0x55 || c.getSave()[0x2013] != 0x44) errs++;
+
+        /* Simulated nds_core_reset(): carry over 8 KB save to a fresh Core -> growth must still work */
+        core.reset();
+        core.reset(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+        CartridgeNds &c2 = core->cartridgeNds;
+        if (!c2.loadSaveData(init8k, sizeof init8k) || c2.getSaveSize() != 0x2000) errs++;
+        spi_tx(c2, 0x02, wgrow1, sizeof wgrow1, nullptr);
+        if (c2.getSaveSize() != 0x8000 || c2.getSave()[0] != 0x55 || c2.getSave()[0x2013] != 0x44) errs++;
+        uint8_t wgrow2[2 + 2] = { 0x90, 0x00, 0x77, 0x88 };
+        spi_tx(c2, 0x02, wgrow2, sizeof wgrow2, nullptr);
+        if (c2.getSaveSize() != 0x10000 || c2.getSave()[0x9001] != 0x88) errs++;
+
+        /* FLASH 256 KB loaded from disk for unknown game still grows to 512 KB */
+        uint8_t *init256k = new uint8_t[0x40000];
+        memset(init256k, 0x77, 0x40000);
+        if (!c2.loadSaveData(init256k, 0x40000) || c2.getSaveSize() != 0x40000) errs++;
+        delete[] init256k;
+        uint8_t wfgrow[3 + 4] = { 0x04, 0x01, 0x00, 0xAB, 0xCD, 0xEF, 0x01 };
+        spi_tx(c2, 0x0A, wfgrow, sizeof wfgrow, nullptr);
+        if (c2.getSaveSize() != 0x80000 || c2.getSave()[0] != 0x77 || c2.getSave()[0x40103] != 0x01) errs++;
+    }
+    {
+        /* Known DB game (8 KB): must NOT auto-grow past DB size */
+        noods_set_save_db(db_8k);
+        std::unique_ptr<Core> core(new Core("test.nds", "", 0, -1, -1, -1, -1, -1));
+        CartridgeNds &c = core->cartridgeNds;
+        if (c.getSaveSize() != 0x2000 || c.getSaveDbSize() != 0x2000) errs++;
+        uint8_t wover[2 + 4] = { 0x20, 0x10, 0x11, 0x22, 0x33, 0x44 };
+        spi_tx(c, 0x02, wover, sizeof wover, nullptr);
+        if (c.getSaveSize() != 0x2000) errs++;
     }
 
     noods_set_save_db(NULL);

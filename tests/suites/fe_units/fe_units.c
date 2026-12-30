@@ -1467,6 +1467,93 @@ static void test_saves(void)
 
         remove(sav0); remove(oth1); remove(oth2); remove(oth3);
     }
+
+    /* Review #114 fix #1: loading a state after a failed battery write clears bj.retry so the state's older
+     * backup RAM is never flushed over the newer save file on disk. */
+    {
+        struct rlimit orig_fsize, small_fsize;
+        CHECK(getrlimit(RLIMIT_FSIZE, &orig_fsize) == 0);
+        void (*old_xfsz)(int) = signal(SIGXFSZ, SIG_IGN);
+        small_fsize = orig_fsize;
+        small_fsize.rlim_cur = 100;
+
+        const char *gst = "somewhere/RetryLoad.nds.tns";
+        char sav[512], st1[512];
+        saves_battery_path(gst, sav, sizeof sav);
+        saves_state_path(gst, 1, st1, sizeof st1);
+        remove(sav); remove(st1);
+
+        uint8_t older[FAKE_BACKUP], good[FAKE_BACKUP], unsaved[FAKE_BACKUP];
+        for (int i = 0; i < FAKE_BACKUP; i++) {
+            older[i] = (uint8_t) (i ^ 0x10);
+            good[i] = (uint8_t) (i ^ 0x50);
+            unsaved[i] = (uint8_t) (i ^ 0x90);
+        }
+        memcpy(fake_backup, good, FAKE_BACKUP);
+        CHECK(nds_core_backup_flush(sav) == 0);
+
+        saves_open(gst);
+        fake_state_value = 0x12345678u;
+        CHECK(saves_state_save(gst, 1, NULL) == 0);
+
+        /* Trigger a failed battery write so bj.retry is set */
+        memcpy(fake_backup, unsaved, FAKE_BACKUP);
+        fake_dirty = 1;
+        CHECK(setrlimit(RLIMIT_FSIZE, &small_fsize) == 0);
+        CHECK(saves_flush() == -1 && saves_unsaved());
+        CHECK(setrlimit(RLIMIT_FSIZE, &orig_fsize) == 0);
+
+        /* Load state (replaces backup RAM with older save and clears dirty) -> bj.retry must be cleared */
+        memcpy(fake_state_backup, older, FAKE_BACKUP);
+        fake_state_resets_backup = 1;
+        CHECK(saves_state_load(gst, 1, NULL) == 0);
+        fake_state_resets_backup = 0;
+        CHECK(!saves_unsaved());
+
+        /* Even after many ticks, flush, and close, the good save on disk must stay untouched */
+        for (int i = 0; i < 2000; i++) saves_tick();
+        CHECK(saves_flush() == 0);
+        saves_close();
+        memset(fake_backup, 0, FAKE_BACKUP);
+        CHECK(nds_core_backup_load(sav) == 0);
+        CHECK_MEM(fake_backup, good, FAKE_BACKUP);
+
+        signal(SIGXFSZ, old_xfsz);
+        remove(sav); remove(st1);
+    }
+
+    /* Review #114 fix #6: temporary load failures (-2 I/O, -3 OOM) do NOT divert progress into "(other N)" */
+    {
+        const char *gtmp = "somewhere/TempFail.nds.tns";
+        char sav[512], oth1[600];
+        saves_battery_path(gtmp, sav, sizeof sav);
+        snprintf(oth1, sizeof oth1, "%s/TempFail.nds (other 1).sav.tns", DIR "/files");
+        remove(sav); remove(oth1);
+
+        uint8_t good[FAKE_BACKUP], newer[FAKE_BACKUP];
+        for (int i = 0; i < FAKE_BACKUP; i++) { good[i] = (uint8_t) (i ^ 0x3A); newer[i] = (uint8_t) (i ^ 0xC5); }
+        memcpy(fake_backup, good, FAKE_BACKUP);
+        CHECK(nds_core_backup_flush(sav) == 0);
+
+        static const int temp_errs[2] = { -2, -3 };
+        for (int ei = 0; ei < 2; ei++) {
+            fake_osd_count = 0; fake_osd_last[0] = 0;
+            fake_load_error = temp_errs[ei];
+            saves_open(gtmp);
+            fake_load_error = 0;
+            CHECK(fake_osd_count == 1 && strstr(fake_osd_last, "saving off") != NULL);
+            memcpy(fake_backup, newer, FAKE_BACKUP);
+            fake_dirty = 1;
+            CHECK(saves_flush() == 0);
+            saves_close();
+            CHECK(!exists(oth1));
+            memset(fake_backup, 0, FAKE_BACKUP);
+            CHECK(nds_core_backup_load(sav) == 0);
+            CHECK_MEM(fake_backup, good, FAKE_BACKUP);
+        }
+
+        remove(sav); remove(oth1);
+    }
 }
 
 /* ---------------------------------------------------------------- game list ---- */
