@@ -512,7 +512,7 @@ For comparison, NooDS's Core is 49.5 MB and DraStic's `nds_t` is 59.2 MiB (core/
   - pacing: nspire_frameskip.c, nspire_tickrate.c;
   - files and saves: nspire_paths.c, nspire_save_manager.c, nspire_selfstore.c, nspire_loading.c;
   - system: nspire_clock.c, nspire_brightness.c, nspire_os.c (TCC_Sleep yield, which nspire-usbms needs; OS tasks starve otherwise), nspire_turn.c;
-  - nspire/nspire.c:341-620 (flip, LCD, cache ops; cache ops are the sole upstream gpSP sequence left until #117).
+  - nspire/nspire.c:341-620 (flip, LCD; cache ops rewritten clean-room from ARM DDI 0198E in `src/core/jit/jit_cache.c`).
 - **These modules are tied to the gpSP core** and are decoupled first (WI-7, "F0", at M1): nspire_input.c includes gba_memory.h and serial.h (lines 5-14), nspire_frameskip.c includes cpu.h and main.h (9-15), nspire_states.c and nspire_config.c include common.h, and most include nspire.h. WI-7 builds them against a stub DS frontend header and lists every GBA-specific 240×160 and input assumption it removes.
 - **From PocketSNES (the author's own frontend files, relabeled under CC0 1.0 here):** rotate strips (rotate.cpp:79-154), scale_arm.S, DMA output (platform_nspire.cpp:177-333), SRAM mover (1302-1576), clock switch (872-1046), diagnostics probes (1595-2120); the Spleen bitmap fonts were later replaced by clean-room generated fonts (`tools/gen_fonts.py`).
 - **PC host:** a C port of the platform_host.cpp idea, with an SDL window or headless scripted runs in virtual time, and the mouse as the touchpad.

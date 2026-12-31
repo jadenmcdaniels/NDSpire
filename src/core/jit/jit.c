@@ -1,4 +1,4 @@
-/* M4 JIT: arenas, jit_write_code, the block table, the dispatcher, the slice loops, the C paths the stubs call,
+/* M4 JIT: arenas, the block table, the dispatcher, the slice loops, the C paths the stubs call,
  * invalidation, lockstep, counters and the start-up self-test. See jit.h for the shape and DEVNOTES "CPU track:
  * M4 JIT" for the decisions. The oracle is the slice-mode interpreter (interp.c IPD_SNDS / IPD_SSINGLE*): the loops
  * below are copies of its loops, and everything a slice does to the machine must match it bit for bit. */
@@ -3399,6 +3399,18 @@ uint32_t jit_selftest_mask(void)
             f[0] = JST_GUARD; f[1] = JST_BXLR; f[2] = JST_GUARD; f[3] = JST_BXLR;
             if (round) { jit_flush_caches(); JST_PLUGIN(f, 16); } else jit_write_code((void *) (uintptr_t) f, 16);
         }
+    }
+    /* multi-line (>2 cache lines) jit_write_code-only check and unaligned len==0 no-op check */
+    jit_write_code((void *) ((uintptr_t) w + 4), 0);
+    {
+        for (uint32_t i = 0; i < 24; i++) sink += w[i];
+        for (uint32_t i = 0; i < 23; i++) w[i] = 0xE2800001u;   /* add r0, r0, #1 (across 3 cache lines) */
+        w[23] = JST_BXLR;
+        jit_write_code((void *) (uintptr_t) w, 96);
+        uint32_t r = ((fn_t) (uintptr_t) w)(7);
+        if (r == JST_GV) mask |= JST_LINE_STALE; else if (r != 30) mask |= JST_LINE;
+        jst_fill(w, 24, JST_BXLR);
+        jit_write_code((void *) (uintptr_t) w, 96);
     }
     /* review-jit2-hw finding 1: part 3 runs code whose freshness only working cache maintenance makes sure of */
     if (mask) { free(raw); return mask; }
