@@ -20,6 +20,7 @@ $(shell mkdir -p $(BUILD)/gen; \
 include $(ARMP_MK)
 $(ARMP_OBJ)/src/video/r3d/r3df_raster.o: ARM_CFLAGS += -DNDS_TNS_PARITY
 $(ARMP_OBJ)/src/core/cpu/interp_glue.o: ARM_CXXFLAGS += -DNDS_TNS_PARITY
+$(ARMP_OBJ)/src/core/jit/jit_tpl.o: ARM_CFLAGS += -DNDS_TNS_PARITY
 $(ARMP_PGO_OBJS): $(ARMP_MK)   # (as mk/pgo.mk: a flag changed in profile.mk compiles them again)
 $(ARMP_PGO_OBJS): private PGO_CC = tools/pgo_cc.sh lenient $(if $(filter %.cpp,$<),-w) --
 $(ARMP_OBJ)/%.o: %.c
