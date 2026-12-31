@@ -19,7 +19,7 @@ Licence texts: `LICENSE` (GPL-3.0), `LICENSES/CC0-1.0.txt`, `LICENSES/GPL-2.0.tx
 | Part | Where | Author | Licence | Origin |
 |---|---|---|---|---|
 | NooDS emulation core | `src/noods/core/`: 26 files unchanged and 35 modified from upstream, each keeping its notice "Copyright 2019-2026 Hydr8gon"; `src/noods/LICENSE` | Hydr8gon (Sean Maas) and NooDS contributors | GPL-3.0-or-later | https://github.com/Hydr8gon/NooDS at 4cb1439, with build patches (`src/noods/PROVENANCE.md`). Its `hle/hle_bios.cpp` carries upstream's tables "taken from the open-source DraStic BIOS" and "the open-source Cult of GBA BIOS"; `src/noods/core/hle/snd_drv.cpp` repeats two of those tables. |
-| NooDS passages inside NDSpire files (GPL-only until replaced; #115 part 2) | `src/video/geom/geom_kernels.h`, `src/video/geom/geom_v35_fast.cpp`; `src/video/r3d/r3d_raster.c`, `r3d_kernels.h`, `r3d_finish.c`, `r3df_tex.c`, `r3dx_setup.c`, `r3df_span.c`; `src/video/g2d_bg.c`; `src/core/cpu/interp_glue.cpp`, `noods_tables.h`; `tests/suites/divsqrt/`, `tests/suites/banner/`, `tests/suites/spu_mix/` | Hydr8gon (Sean Maas) and NooDS contributors; NDSpire's author | GPL-3.0-or-later | NooDS (`src/core/`): test references, generated decode tables, run loops, and renderer/geometry passages kept inside NDSpire files. Not covered by the CC0 dedication until replaced. |
+| NooDS passages inside NDSpire files (GPL-only until replaced; #115 part 2) | `src/video/geom/geom_kernels.h`, `src/video/geom/geom_v35_fast.cpp`; `src/video/r3d/r3d_raster.c`, `r3d_kernels.h`, `r3d_finish.c`, `r3df_tex.c`, `r3dx_setup.c`, `r3df_span.c`; `src/video/g2d_bg.c`; `src/core/cpu/interp_glue.cpp`, `noods_tables.h`; `tests/suites/spu_mix/` | Hydr8gon (Sean Maas) and NooDS contributors; NDSpire's author | GPL-3.0-or-later | NooDS (`src/core/`): test reference (`spu_mix`), generated decode tables, run loops, and renderer/geometry passages kept inside NDSpire files. Not covered by the CC0 dedication until replaced. |
 | Game database | `data/gamedb.bin` (built by `tools/gamedb.py`, embedded in the program; also inside `tests/suites/ndz/small.ndz`) | melonDS team; SeedlessDS's additions | GPL-3.0-or-later | SeedlessDS's `game_database.xml`, generated from melonDS's game list (ROMList); only game codes, save types and sizes, and flash chip IDs are kept |
 | gpSP, TI-Nspire port (upstream parts only) | The cache-maintenance sequence in `src/core/jit/jit.c` (`jit_write_code`, `jit_flush_caches`) | gpSP by Exophase; the libretro gpSP and lr-gpsp-nspire contributors (andymcca) | GPL-2.0-or-later | the Nspire port of gpSP (revision "r19"); details in `src/app/PROVENANCE.md` |
 | Build fix from PR #18 | `tools/pgo_cc.sh`, `mk/pgo.mk`, `tools/calib/test_pgo.py` | yongha-h; NDSpire's author | GPL-3.0-or-later | PR #18 stale-PGO fallback; excluded from CC0 pending written confirmation on #18. |
@@ -57,9 +57,9 @@ offered under both licences (GPL-3.0-or-later as part of NDSpire, and CC0 1.0 Un
   repeats), `core/hle/snd_hle.cpp/.h`, `core/hle/snd_shadow.cpp`, `core/io/spu_arm.S`. They extend NooDS's classes; as
   part of the program they are GPL-3.0-or-later like the rest. NDSpire's changes inside NooDS's own files are offered
   under NooDS's licence (GPL-3.0-or-later) only;
-- `tests/` (except the NooDS reference passages in `tests/suites/divsqrt/`, `tests/suites/banner/`, and
-  `tests/suites/spu_mix/`), `tools/` (including `tools/calc_speed/arm926.c` and `tools/calc_nn.c`, except
-  `tools/pgo_cc.sh` and `tools/calib/test_pgo.py` pending #18), `mk/` (except `mk/pgo.mk` pending #18), `Makefile`;
+- `tests/` (except the NooDS reference in `tests/suites/spu_mix/`), `tools/` (including `tools/calc_speed/arm926.c` and
+  `tools/calc_nn.c`, except `tools/pgo_cc.sh` and `tools/calib/test_pgo.py` pending #18), `mk/` (except `mk/pgo.mk`
+  pending #18), `Makefile`;
 - `docs/`, `README.md`, this file.
 
 Note on `tools/calc_nn.c`: the source file is NDSpire's author's own work (CC0 1.0), but building the optional host

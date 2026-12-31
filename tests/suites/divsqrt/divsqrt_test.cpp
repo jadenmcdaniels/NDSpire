@@ -38,15 +38,10 @@ static uint32_t isqrt64(uint64_t n) {
 }
 
 struct RefDivSqrt {
-    uint16_t divCnt = 0;
-    int64_t divNumer = 0;
-    int64_t divDenom = 0;
-    int64_t divResult = 0;
-    int64_t divRemResult = 0;
-
-    uint16_t sqrtCnt = 0;
+    uint16_t divCnt = 0, sqrtCnt = 0;
     uint32_t sqrtResult = 0;
     uint64_t sqrtParam = 0;
+    int64_t divNumer = 0, divDenom = 0, divResult = 0, divRemResult = 0;
 
     void divide() {
         // GBATEK: DIVCNT bit 14 checks the full 64-bit denominator even in 32-bit modes.

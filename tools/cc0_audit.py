@@ -59,9 +59,7 @@ ORIGIN_RULES = [
     ("LICENSE", "license_text", "GPL-3.0 licence text"),
     ("LICENSES/*", "license_text", "Licence texts"),
     ("src/noods/LICENSE", "license_text", "NooDS licence text"),
-    ("tests/oracle/melonds_arm/LICENSE", "license_text", "melonDS licence text"),
     ("third_party/nspire-usbms/fatfs/LICENSE.txt", "license_text", "FatFs licence text"),
-    ("docs/fonts/IBMPlexMono-OFL.txt", "fonts", "IBM Plex Mono OFL licence text"),
 
     # NDSpire-authored files inside src/noods/ (sound driver / own additions)
     ("src/noods/noods_core.cpp", "ours", "NDSpire NooDS wrapper"),
@@ -89,7 +87,6 @@ ORIGIN_RULES = [
     ("src/noods/core/*", "noods_core", "NooDS emulation core"),
 
     # NDSpire files containing NooDS passages (#115 part 2)
-    ("src/video/geom/geom_ref.*", "noods_in_ours", "NooDS geometry reference"),
     ("src/video/geom/geom_kernels.h", "noods_in_ours", "NooDS cross-product passage"),
     ("src/video/geom/geom_v35_fast.cpp", "noods_in_ours", "NooDS vertex-unpack passage"),
     ("src/video/r3d/r3d_raster.c", "noods_in_ours", "NooDS polygon setup/texel passages"),
@@ -101,8 +98,6 @@ ORIGIN_RULES = [
     ("src/video/g2d_bg.c", "noods_in_ours", "NooDS affine BG setup passage"),
     ("src/core/cpu/interp_glue.cpp", "noods_in_ours", "NooDS run loops"),
     ("src/core/cpu/noods_tables.h", "noods_in_ours", "Generated from NooDS decode tables"),
-    ("tests/suites/divsqrt/*", "noods_in_ours", "NooDS div/sqrt reference in test"),
-    ("tests/suites/banner/*", "noods_in_ours", "NooDS banner reference in test"),
     ("tests/suites/spu_mix/*", "noods_in_ours", "NooDS SPU reference in test"),
 
     # Other third-party parts (#115 part 3)
@@ -111,15 +106,7 @@ ORIGIN_RULES = [
     ("tests/suites/ndz/small.ndz", "gamedb", "Contains gamedb metadata"),
     ("src/core/cpu/thumb2arm.*", "seedlessds", "Ported from SeedlessDS-Core"),
     ("src/core/cpu/analyze.*", "seedlessds", "Ported from SeedlessDS-Core"),
-    ("src/core/jit/jit_tpl_arm.S", "sdk_words", "Holds NitroSDK instruction words"),
-    ("tests/oracle/melonds_arm/*", "melonds_oracle", "melonDS ARM interpreter test oracle"),
-    ("src/app/ui_font.h", "fonts", "IBM Plex Mono bitmaps (OFL)"),
-    ("src/app/fonts.h", "fonts", "Spleen bitmaps (BSD-2)"),
     ("src/core/jit/jit.c", "gpsp_upstream", "Contains gpSP cache-maintenance routine"),
-    ("src/app/keymap.c", "gpsp_upstream", "Contains gpSP key-name table"),
-    ("src/app/platform.h", "gpsp_upstream", "Contains gpSP key table"),
-    ("src/app/platform_nspire.c", "ndless_osids", "Contains Ndless OS version ID list"),
-    ("src/app/dev/nspire_os.c", "ndless_osids", "Contains Ndless OS version ID list"),
     ("tools/pgo_cc.sh", "pr18_pending", "PR #18 contributor build fix"),
     ("mk/pgo.mk", "pr18_pending", "PR #18 contributor build fix"),
     ("tools/calib/test_pgo.py", "pr18_pending", "PR #18 contributor build fix"),
