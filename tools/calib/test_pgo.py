@@ -267,10 +267,52 @@ class Partial(unittest.TestCase):
             self.assertEqual(pgo.merge_counters(data, data), (data, 0))
 
     def test_scenes_for(self):
-        self.assertEqual([s[0] for s in pgo.scenes_for({'spu'})],
-                         ['platinum-t1', 'plat-walk-t0', 'nsmb-t0', 'mkds-t1'])
-        self.assertEqual(len(pgo.scenes_for({'r3df_span'})), 5)
-        self.assertEqual(len(pgo.scenes_for(set())), 5)
+        games = ['platinum-t1', 'plat-walk-t0', 'nsmb-t0', 'mkds-t1']
+        self.assertEqual([s[0] for s in pgo.scenes_for({'spu'})], games)
+        for only in ({'r3df_span'}, {'spu', 'r3df_span'}, set()):
+            self.assertEqual([s[0] for s in pgo.scenes_for(only)], games + ['jamclown-t0'])
+        for name in pgo.MODULES:
+            self.assertEqual([s[0] for s in pgo.scenes_of(name)],
+                             games + ['jamclown-t0'] * (name in pgo.RASTER_MODULES))
+
+    def _train(self, only, modules, scenes=None, lose=None):
+        """train() with a program that only counts: each module's file holds the scenes that ran. -> {module: scenes}"""
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+
+            def fake_check_call(cmd, stdout=None, **_kw):
+                if cmd[0] != 'tools/speed/qemu_guest.sh':
+                    return   # (tools/ndz.py)
+                label = Path(cmd[-1].removeprefix('args=')).stem
+                for name in modules:
+                    if (name, label) != lose:
+                        with (out / f'{name}.gcda').open('a') as f:
+                            f.write(label + '\n')
+                stdout.write(f'done frames={cmd[-2]} \n')
+
+            def fake_dump(cmd, **_kw):
+                return ''.join(f'OBJECT_SUMMARY runs={len(Path(f).read_text().split())}\n' for f in cmd[1:])
+
+            with (patch.object(pgo, 'scene_rom', return_value='x.ndz'),
+                  patch.object(pgo.sp, 'check_call', side_effect=fake_check_call),
+                  patch.object(pgo.sp, 'check_output', side_effect=fake_dump), patch('builtins.print')):
+                pgo.train(out, out / 'train.elf', modules, scenes or pgo.scenes_for(only))
+            return {name: (out / f'{name}.gcda').read_text().split() for name in modules}
+
+    def test_every_export_trains_a_module_on_its_own_scenes(self):
+        """A full or a mixed export must not count jamclown in the modules that a partial one keeps it out of."""
+        want = {name: [s[0] for s in pgo.scenes_of(name)] for name in pgo.MODULES}
+        for only in (set(), {'spu', 'r3df_span'}, {'r3df_raster', 'r3df_span', 'r3df_tex'}):
+            with self.subTest(only=only):
+                self.assertEqual(self._train(only, pgo.MODULES), want)
+        # Without a rasteriser module its scene does not run; theirs are then short of it, and not exported
+        self.assertEqual(self._train({'spu'}, pgo.MODULES), {name: want['spu'] for name in pgo.MODULES})
+        # A run that a module's counters missed is still noticed, before the rasteriser's scene and in it
+        for lose in (('spu', 'nsmb-t0'), ('r3df_span', 'jamclown-t0')):
+            with self.subTest(lose=lose), self.assertRaisesRegex(SystemExit, 'Incomplete gcov training runs'):
+                self._train(set(), pgo.MODULES, lose=lose)
+        with self.assertRaisesRegex(SystemExit, 'must run last'):
+            self._train(set(), pgo.MODULES, scenes=pgo.SCENES[::-1])
 
     def test_changed_fails_fast_on_run_count_mismatch(self):
         with tempfile.TemporaryDirectory() as td:
@@ -281,14 +323,16 @@ class Partial(unittest.TestCase):
             old_cwd = Path.cwd()
             os.chdir(root)
             try:
-                pgo.check_changed_compat({'interp'}, pgo.scenes_for({'interp'}))
-                pgo.check_changed_compat({'r3df_span'}, pgo.scenes_for({'r3df_span'}))
-                # Mixing a 4-run module with a 5-run rasteriser module uses 5 scenes and fails before training.
+                # Each module is asked for its own training's count, also when a rasteriser module is named with another.
+                for only in ({'interp'}, {'r3df_span'}, {'interp', 'r3df_span'}):
+                    pgo.check_changed_compat(only)
+                # A profile of an older training (jamclown counted in every module) fails before training.
+                (root / 'pgo/interp.gcda').write_bytes(self._gcda(1, 900, [(10, 5, 77, [1])], runs=5))
                 with (patch.object(sys, 'argv', ['pgo.py', '--export', '--changed', 'interp', 'r3df_span']),
                       patch.dict(os.environ, {'CAPMEM_IN': '1'}),
                       patch.object(pgo.sp, 'check_call') as mock_call,
                       patch.object(pgo, 'train') as mock_train):
-                    with self.assertRaisesRegex(SystemExit, 'run plain --export interp r3df_span'):
+                    with self.assertRaisesRegex(SystemExit, r'interp \(5, not 4\); run plain --export interp r3df_span'):
                         pgo.main()
                     mock_call.assert_not_called()
                     mock_train.assert_not_called()

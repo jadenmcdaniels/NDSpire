@@ -99,6 +99,10 @@ jobs:
       - name: make docs-check
         run: make docs-check
 
+      # Which scenes train which module, and what a retrain may touch (the classes that need no build and no games)
+      - name: the profile tool's tests
+        run: PYTHONPATH=tools/calib python3 -m unittest test_pgo.Export test_pgo.Partial
+
       - name: make tns
         shell: bash
         run: |
