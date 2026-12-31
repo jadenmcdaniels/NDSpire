@@ -216,9 +216,10 @@ static_assert(sizeof(void *) != 4 || (offsetof(Core, globalCycles) < offsetof(Co
               offsetof(Core, events) < offsetof(Core, spu) && offsetof(Core, spu) + 0xb68u - offsetof(Core, events) <= 4096u),
               "32-bit builds (the mover's): from the scheduler's members to Spu's first 0xb68 bytes in one 4 KB page "
               "(core.h, perf/core-stack)");
-/* (issue #115: core.h's CORE_PAD_*. Memory, and so main RAM, begins a cache line, at 0x8c0 in its page) */
-static_assert(sizeof(void *) != 4 || (offsetof(Core, events) - offsetof(Core, memory)) % 4096u == 4096u - 0x8c0u,
-              "32-bit builds: Memory's place in its 4 KB page");
+/* Memory::ram (and VRAM/WRAM/BIOS) are at 4 KB offsets inside Memory, and new_core aligns `events` to 4 KB: keep
+ * Memory aligned to a 32-byte ARM926 cache line relative to `events` (also satisfies the TLB's 8-byte alignment). */
+static_assert(sizeof(void *) != 4 || (offsetof(Core, events) - offsetof(Core, memory)) % 32u == 0u,
+              "32-bit builds: Memory must start on a 32-byte cache line relative to page-aligned events");
 /* EXP-0116: what level 3 adds to the dynamic mapping (sram.c core_regions, after level 2's): the rows block's second page
  * (interp_glue.cpp sram_regions2 has the first), in the megabyte of the scheduler's page, which has its table already. Only
  * the open machine's (its tail). */

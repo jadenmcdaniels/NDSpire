@@ -58,13 +58,6 @@ enum CoreError {
     ERROR_ROM
 };
 
-// Issue #115: what stands in Core for the DSi's parts of NooDS: AES before cartridgeGba, I2C behind hleBios, NDMA and
-// SD/MMC behind Memory, and five tasks. On the 32-bit builds every member keeps its offset, main RAM and what lies behind
-// it less the 64 KB that the BIOS arrays gave back (Memory::padBios makes the 80 KB 64): the data cache's sets, the
-// on-chip pages (`events` begins one, noods_core.cpp new_core), main RAM at the start of a cache line, and the offsets
-// that the code adds as one or two immediates were all measured with them (noods_core.cpp checks the offsets)
-enum { CORE_PAD_AES = 3104, CORE_PAD_I2C = 12, CORE_PAD_NDMA = 536, CORE_PAD_TASKS = 60 };
-
 // (A state file holds these numbers, Core::saveState: a task that goes must not give its number to another. The DSi's
 // were the last five, 32 to 36)
 
@@ -111,7 +104,6 @@ struct SchedEvent {
     SchedTask task;
     uint32_t cycles;
 
-#line 116 // (issue #115: the line pgo/ knows what follows by)
     SchedEvent(SchedTask task, uint32_t cycles): task(task), cycles(cycles) {}
     SchedEvent(): task(MAX_TASKS), cycles(0) {}
     bool operator<(const SchedEvent &event) const { return cycles < event.cycles; }
@@ -205,11 +197,9 @@ public:
     bool gbaMode = false;
 
     ActionReplay actionReplay;
-    // A block that a card read brings, 512 bytes as the DS's SDK reads them (Cartridge::loadRomSection), in a part of the
-    // pad: it lies beside the card's registers, which the loop that reads it goes through as well. Each read allocated
-    // one before, wherever the heap had a hole
-    uint8_t padAes[CORE_PAD_AES - 0x200], cardBlock[0x200];
-#line 210 // (issue #115: the line pgo/ knows what follows by)
+    // A block that a card read brings, 512 bytes as the DS's SDK reads them (Cartridge::loadRomSection), placed right
+    // beside the card's registers so card reads do not allocate from the heap on every 512-byte transfer.
+    alignas(8) uint8_t cardBlock[0x200];
     CartridgeGba cartridgeGba;
     CartridgeNds cartridgeNds;
     Cp15 cp15;
@@ -222,17 +212,17 @@ public:
     Gpu3DRenderer gpu3DRenderer;
     HleArm7 hleArm7;
     HleBios hleBios[3];
-    // (issue #115: the pads, see CORE_PAD_AES above)
-    uint8_t padI2c[CORE_PAD_I2C];
     Input input;
     Interpreter interpreter[2];
     Ipc ipc;
     Memory memory;
-    uint8_t padNdma[CORE_PAD_NDMA];
     Rtc rtc;
     SaveStates saveStates;
     Spi spi;
     Wifi wifi;
+    // Keep Memory (and its 4 KB-aligned ram/vram/wram arrays) aligned to a 32-byte ARM926 cache line relative to
+    // page-aligned `events` (checked in noods_core.cpp).
+    uint8_t cacheLinePad[24];
 
     // perf/core-stack (after perf/sram-rank a67b2a9): the scheduler's members, then the CPU-side flags, the ARM timers
     // and the sound unit, in one run that starts at a 4 KB page boundary (noods_core.cpp new_core places g_core so that
@@ -242,7 +232,6 @@ public:
     // compile time. Before: spu, timers, wifi, then blk, the flags, events, tasks, globalCycles.
     EventQueue events;
     SchedTaskFn tasks[MAX_TASKS];
-    uint8_t padTasks[CORE_PAD_TASKS];
     uint32_t globalCycles = 0;
 
 #ifdef NDS_CPU_BLOCK

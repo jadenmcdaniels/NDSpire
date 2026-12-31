@@ -91,8 +91,8 @@
  *                       constant for a Thumb BL prefix whose suffix follows; jit-dense2, off by default: 16 no kind
  *                       word after an indirect branch's `bl stub_ind_*`
  *     jitio7=MASK       with jit=1: the ARM7's I/O register families served without the C path (dec05 arm7-io; cpu_select.h
- *                       JIO7_*, default 127 = all: 1 the sound registers' reads, 2 their writes, 4 the timers' writes,
- *                       8 SPI, 16 RCNT / EXTKEYIN / RTC, 32 DISPSTAT writes, 64 IPCFIFORECV); a clear bit: the C path
+ *                       JIO7_*, default 255 = all: 1 the sound registers' reads, 2 their writes, 4 the timers' writes,
+ *                       8 SPI, 16 RCNT / EXTKEYIN / RTC, 32 DISPSTAT writes, 64 IPCFIFORECV, 128 AUXSPI); a clear bit: the C path
  *     jitio7skip=A[,B,C,D]  only in the bisect build (make pc|arm-qemu IO7BISECT=1): ARM7 accesses touching these
  *                       addresses keep the C path, and a family holding one gets no family thunk (TESTING "Bisecting")
  *     spuev=N           with slices=1: one SPU event every N samples, the samples due mixed at it and before every SPU

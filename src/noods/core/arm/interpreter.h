@@ -50,7 +50,6 @@ public:
     uint32_t getOpcode32();
 
     void halt(int bit);
-#line 54 // (issue #115: the line pgo/ knows what follows by)
     // nds4nspire M4 JIT stage 5: unhalt of a CPU that is not halted does nothing (halted stays 0): in line; the geometry
     // engine calls unhalt(1) after its batches whether the FIFO-full halt was on or not
     void unhalt(int bit) { if (halted) unhaltAct(bit); }
@@ -115,7 +114,6 @@ private:
     uint8_t ime = 0;
     uint32_t ie = 0, irf = 0; // (side by side: src/core/jit reads both through jit_iep)
     uint8_t postFlg = 0;
-    uint8_t padIe2[12]; // (issue #115: the second CPU and what follows keep their offsets, core.h CORE_PAD_AES)
 
     static int (Interpreter::*armInstrs[0x1000])(uint32_t);
     static int (Interpreter::*thumbInstrs[0x400])(uint16_t);

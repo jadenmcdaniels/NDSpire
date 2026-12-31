@@ -641,7 +641,6 @@ struct BlkGlue {
             tlb_unmap_host(s7, 0x6000000, 0x7000000, h0, h1);
         }
     }
-#line 646 // (issue #115: the line pgo/ knows what follows by)
     /* the DTCM window: CP15's DTCM where the maps agree with it (ITCM not over it, readable / writable, no code) */
     static void dtcm_window(interp_cpu_t *st)
     {
@@ -1578,7 +1577,6 @@ JIO7 static int jit_io7_read(Core &core, uint32_t a, int size, uint32_t *out)
     if ((nds_jit_io7 & JIO7_FIFO_R) && r == 0x100000 && size == 4) { *out = core.ipc.readIpcFifoRecv(1); return 1; }
     return 0;
 }
-#line 1578 // (issue #115: the line pgo/ knows what follows by)
 /* arm7-io stage 2: a store of `size` bytes (v cut to them) at an aligned address a of the sound channels' registers
  * [0x400, 0x500) (a channel's 16 bytes: CNT 32, SAD 32, TMR 16, PNT 16, LEN 32 bits), done as Memory::ioWrite7's loop
  * does it: each register the store touches in address order, mask = the store's bytes from there on and data = the
@@ -1670,7 +1668,6 @@ JIO7 static int jit_io7_write(Core &core, uint32_t a, int size, uint32_t v)
     }
     return 0;
 }
-#line 1665 // (issue #115: the line pgo/ knows what follows by)
 static inline int jit_io_direct(interp_cpu_t *st, Core &core, int arm7, uint32_t a)
 {
     if (!st->jit_iod) return 0;
@@ -2002,7 +1999,6 @@ JTK7 jit_io7_r_auxcnt(interp_cpu_t *st, uint32_t) { return JC(st).cartridgeNds.r
 JTK7 jit_io7_r_auxdata(interp_cpu_t *st, uint32_t) { return JC(st).cartridgeNds.readAuxSpiData(1); }
 JTK7 jit_io7_w_auxcnt(interp_cpu_t *st, uint32_t v) { JC(st).cartridgeNds.writeAuxSpiCnt(1, 0xFFFF, (uint16_t) v); return 0; }
 JTK7 jit_io7_w_auxdata(interp_cpu_t *st, uint32_t v) { JC(st).cartridgeNds.writeAuxSpiData(1, (uint8_t) v); return 0; }
-#line 1989 // (issue #115: the line pgo/ knows what follows by)
 /* stage 5, class 0 (single registers). RCNT: no register (loads 0, stores nothing; EXTKEYIN's stores too).
  * Input::readExtKeyIn is a field. Rtc::readRtc reads fields; Rtc::writeRtc sets the register and steps the bit-bang
  * (updateRtc: the command's bits, readRegister / writeRegister on the RTC's fields, updateDateTime from the host's
@@ -2073,7 +2069,6 @@ static __attribute__((noinline)) uint32_t jit_io7_thunk(interp_cpu_t *st, uint32
     }
     return 0;
 }
-#line 2055 // (issue #115: the line pgo/ knows what follows by)
 /* jit_io_family's ARM7 part: the 16 sound channels' SOUNDxCNT reads at the site's width, [0x400, 0x500) with the
  * thunk's `tst r0, #amask` taking only the CNT word's bytes of each channel (bits 3:2 clear) at the width's alignment;
  * any other address of the range (SAD, TMR, PNT, LEN: write-only) takes the miss path, the site's memory stub.

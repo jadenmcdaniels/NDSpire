@@ -223,7 +223,7 @@ jit_tpl_gxsend_arm:
     bge   .Lgx_top
     b     .Lgx_ret
 .Lgx_gstate_off:
-    .word 0x000F21A8
+    .word 0x000F1788
 .Lgx_prof:
     .word prof_clock
 .Lgx_pcounts:

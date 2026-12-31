@@ -235,13 +235,13 @@ class Partial(unittest.TestCase):
             self.assertEqual(os.readlink(root / 'build/paired'), out.name)
 
     @staticmethod
-    def _gcda(stamp, sum_max, functions):
+    def _gcda(stamp, sum_max, functions, version=0x42342a42, runs=5, counter_tag=0x01a10000):
         """functions: (ident, line, control flow, [arc counters])"""
-        out = [struct.pack('<4I', 0x67636461, 0x42342a42, stamp, 0), struct.pack('<IiII', 0xa1000000, 8, 5, sum_max)]
+        out = [struct.pack('<4I', 0x67636461, version, stamp, 0), struct.pack('<IiII', 0xa1000000, 8, runs, sum_max)]
         for ident, line, cfg, arcs in functions:
             out.append(struct.pack('<Ii3I', 0x01000000, 12, ident, line, cfg))
-            out.append(struct.pack(f'<Ii{len(arcs)}q', 0x01a10000, 8 * len(arcs), *arcs) if any(arcs) else
-                       struct.pack('<Ii', 0x01a10000, -8 * len(arcs)))
+            out.append(struct.pack(f'<Ii{len(arcs)}q', counter_tag, 8 * len(arcs), *arcs) if any(arcs) else
+                       struct.pack('<Ii', counter_tag, -8 * len(arcs)))
         return b''.join(out) + bytes(4)
 
     def test_changed_functions_only(self):
@@ -251,6 +251,16 @@ class Partial(unittest.TestCase):
         want = self._gcda(2, 900, [(10, 4, 77, [1, 2, 3]), (11, 6, 78, [0, 0]), (12, 7, 99, [40]), (14, 9, 81, [50])])
         self.assertEqual(pgo.merge_counters(old, new), (want, 2))
         self.assertEqual(pgo.merge_counters(new, new), (new, 0))
+        # Reject gcov version mismatch, run-count mismatch, counter tag-set mismatch, and counter-before-function records
+        with self.assertRaisesRegex(SystemExit, 'different gcov versions'):
+            pgo.merge_counters(self._gcda(1, 900, [(10, 5, 77, [1])], version=0x42332a42), new)
+        with self.assertRaisesRegex(SystemExit, 'different run counts'):
+            pgo.merge_counters(self._gcda(1, 900, [(10, 5, 77, [1])], runs=4), new)
+        with self.assertRaisesRegex(SystemExit, 'Counter tag-set mismatch'):
+            pgo.merge_counters(self._gcda(1, 900, [(10, 5, 77, [1, 2, 3])], counter_tag=0x01a30000), new)
+        bad_order = struct.pack('<4I', 0x67636461, 0x42342a42, 1, 0) + struct.pack('<Ii', 0x01a10000, -8) + bytes(4)
+        with self.assertRaisesRegex(SystemExit, 'before first function'):
+            pgo.read_gcda(bad_order)
         for name in ('spu', 'memory'):   # (the committed ones are read whole)
             data = (Path('pgo') / f'{name}.gcda').read_bytes()
             self.assertEqual(pgo.merge_counters(data, data), (data, 0))

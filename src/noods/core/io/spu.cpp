@@ -1530,7 +1530,6 @@ bool Spu::startWindow() {
     return true;
 }
 
-#line 1540 // (issue #115: the line pgo/ knows what follows by)
 // One sample's event inside a window: the other channels now (NooDS's order), the capture, the output, the ends
 // ev1: the per-sample path of a window (one call a sample, the code cold every time: the event runs between other
 // work) kept to a few cache lines; the parts the games rarely need are out of line (windowOthers / windowSelect /

@@ -69,7 +69,7 @@ class Memory {
     // the members changes nothing else.)
     alignas(8) uint8_t bios9[0x8000] = {}; // 32KB ARM9 BIOS
     uint8_t bios7[0x4000] = {}; // 16KB ARM7 BIOS
-    uint8_t gbaBios[0x4000] = {}; uint8_t padBios[0x4000]; // 16KB GBA BIOS (the pad: core.h CORE_PAD_AES)
+    uint8_t gbaBios[0x4000] = {}; // 16KB GBA BIOS
 
     uint8_t ram[0x400000] = {}; // 4MB main RAM
     uint8_t wram[0x8000] = {}; // 32KB shared WRAM
@@ -210,7 +210,6 @@ private:
     template <typename T> void ioWriteGba(uint32_t address, T value);
 };
 
-#line 234 // (issue #115: the line pgo/ knows what follows by)
 template uint8_t Memory::read(bool arm7, uint32_t address, bool tcm);
 template uint16_t Memory::read(bool arm7, uint32_t address, bool tcm);
 template uint32_t Memory::read(bool arm7, uint32_t address, bool tcm);

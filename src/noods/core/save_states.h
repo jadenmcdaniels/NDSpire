@@ -51,7 +51,7 @@ private:
     Core *core;
     std::string ndsPath, gbaPath;
     int ndsFd = -1, gbaFd = -1;
-    uint32_t fileVersion = 0; // of the state checkHeader saw last
+    uint32_t fileVersion = stateVersion; // of the state checkHeader saw last (defaults to current)
 
     static const char *stateTag;
     static const uint32_t stateVersion;
@@ -73,7 +73,7 @@ template <typename T> void SaveStates::readFifo(std::deque<T> &fifo, FILE *file)
     uint32_t count = 0; T value; // (0: a file cut short before the count)
     fread(&count, sizeof(count), 1, file);
     for (uint32_t i = 0; i < count; i++) {
-        fread(&value, sizeof(value), 1, file);
+        if (fread(&value, sizeof(value), 1, file) != 1) break;
         fifo.push_back(value);
     }
 }

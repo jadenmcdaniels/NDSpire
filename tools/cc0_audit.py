@@ -81,6 +81,8 @@ ORIGIN_RULES = [
     ("src/noods/core/gpu/exact_div.cpp", "ours", "NDSpire exact divider"),
     ("src/noods/core/gpu/exact_div.h", "ours", "NDSpire exact divider"),
     ("src/noods/core/gpu/gpu_2d_g2d.cpp", "ours", "NDSpire 2D bridge"),
+    ("src/noods/core/gpu/gpu_emit.cpp", "ours", "NDSpire geometry replay emitter"),
+    ("src/noods/core/gpu/v35_*.inc", "ours", "NDSpire 3D view-cache helpers"),
     ("src/noods/core/io/spu_arm.S", "ours", "NDSpire ARM SPU mixer"),
     ("src/noods/core/hle/snd_drv.cpp", "sound_drv", "Sound driver model (#115 part 3) + BIOS tables"),
     ("src/noods/core/hle/snd_drv.h", "sound_drv", "Sound driver model (#115 part 3)"),

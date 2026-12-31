@@ -130,7 +130,6 @@ private:
 
 class CartridgeGba: public Cartridge {
 public:
-#line 134 // (issue #115: the line pgo/ knows what follows by)
     CartridgeGba(Core *core): Cartridge(core) {}
     void saveState(FILE *file);
     void loadState(FILE *file);

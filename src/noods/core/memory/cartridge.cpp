@@ -520,7 +520,6 @@ void CartridgeNds::loadNdsCode(bool arm7) {
     }
 }
 
-#line 545 // (issue #115: the line pgo/ knows what follows by)
 void CartridgeNds::directBoot() {
     // Load the ROM header and copy it into memory
     if (romFile) loadRomSection(0, 0x170);
@@ -532,7 +531,6 @@ void CartridgeNds::directBoot() {
     loadNdsCode(true);
 }
 
-#line 584 // (issue #115: the line pgo/ knows what follows by)
 uint64_t CartridgeNds::encrypt64(uint64_t value) {
     // Encrypt a 64-bit value using the Blowfish algorithm
     // This is a translation of the pseudocode from GBATEK to C++

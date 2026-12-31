@@ -114,7 +114,6 @@ void Memory::saveState(FILE *file) {
     fwrite(&haltCnt, sizeof(haltCnt), 1, file);
 }
 
-#line 127 // (issue #115: the line pgo/ knows what follows by)
 void Memory::loadState(FILE *file) {
     if (g2dDue) g2dFlushAll(core, G2D_FL_STATE); // v2d3: due 2D lines read the old maps / memory
     // Read DS state data from the file
@@ -151,7 +150,6 @@ void Memory::loadState(FILE *file) {
     updateVram();
 }
 
-#line 173 // (issue #115: the line pgo/ knows what follows by)
 bool Memory::loadBios9() {
     // Load the ARM9 BIOS if the file is found
     std::string &path = Settings::ndsBios9Path;
@@ -284,7 +282,6 @@ void Memory::updateMap9(uint32_t start, uint32_t end, bool tcm) {
     }
 }
 
-#line 311 // (issue #115: the line pgo/ knows what follows by)
 void Memory::updateMap7(uint32_t start, uint32_t end) {
     // Update the ARM7 read and write memory maps in the given range
 #ifdef NDS_CPU_BLOCK
@@ -373,7 +370,6 @@ void Memory::updateMap7(uint32_t start, uint32_t end) {
 #endif
 }
 
-#line 405 // (issue #115: the line pgo/ knows what follows by)
 void Memory::updateVram() {
     if (g2dDue) g2dFlushAll(core, G2D_FL_MAP); // v2d3: due 2D lines read the old maps / memory
     // Clear the previous VRAM mappings
@@ -1150,7 +1146,6 @@ template <typename T> T Memory::ioRead9(uint32_t address) {
     return value;
 }
 
-#line 1236 // (issue #115: the line pgo/ knows what follows by)
 template <typename T> T Memory::ioRead7(uint32_t address) {
     // Mirror the WiFi regions
     if (address >= 0x4808000 && address < 0x4810000)
@@ -1317,7 +1312,6 @@ template <typename T> T Memory::ioRead7(uint32_t address) {
     return value;
 }
 
-#line 1482 // (issue #115: the line pgo/ knows what follows by)
 template <typename T> T Memory::ioReadGba(uint32_t address) {
     // Read a value from one or more GBA I/O registers
     T value = 0;
@@ -1694,7 +1688,6 @@ template <typename T> void Memory::ioWrite9(uint32_t address, T value) {
     }
 }
 
-#line 1911 // (issue #115: the line pgo/ knows what follows by)
 template <typename T> void Memory::ioWrite7(uint32_t address, T value) {
     // Mirror the WiFi regions
     if (address >= 0x4808000 && address < 0x4810000)
@@ -1920,7 +1913,6 @@ template <typename T> void Memory::ioWrite7(uint32_t address, T value) {
     }
 }
 
-#line 2244 // (issue #115: the line pgo/ knows what follows by)
 template <typename T> void Memory::ioWriteGba(uint32_t address, T value) {
     // Write a value to one or more GBA I/O registers
     for (uint32_t i = 0; i < sizeof(T);) {
@@ -2115,7 +2107,6 @@ void Memory::writeGbaHaltCnt(uint8_t value) {
         LOG_CRIT("Unhandled request for stop mode\n");
 }
 
-#line 2480 // (issue #115: the line pgo/ knows what follows by)
 // ARM9 accesses at 0x10000000 and above, which the shrunk maps don't cover. This is what the original maps held
 // there: the BIOS at 0xFFFF0000 (read only, 32KB mirrored as 64KB), with ITCM and DTCM mapped on top when tcm is set
 template <typename T> T Memory::readHigh9(uint32_t address, bool tcm) {

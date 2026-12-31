@@ -55,7 +55,8 @@ offered under both licences (GPL-3.0-or-later as part of NDSpire, and CC0 1.0 Un
   NDSpire's author's own TI-Nspire USB libraries (also published separately under the Unlicense; dedicated here under
   CC0 1.0 as well; see `third_party/README.md`);
 - `src/noods/`: `noods_core.cpp`, `rtc_fixed.cpp`, `devices.h`, `nothreads.h`, and the new core files
-  `core/gpu/exact_div.cpp/.h`, `core/gpu/gpu_2d_g2d.cpp`, `core/io/spu_arm.S`. They extend NooDS's classes; as part of
+  `core/gpu/exact_div.cpp/.h`, `core/gpu/gpu_2d_g2d.cpp`, `core/gpu/gpu_emit.cpp`, `core/gpu/v35_*.inc`,
+  `core/io/spu_arm.S`. They extend NooDS's classes; as part of
   the program they are GPL-3.0-or-later like the rest. NDSpire's changes inside NooDS's own files are offered
   under NooDS's licence (GPL-3.0-or-later) only;
 - `tests/` (except `tests/suites/snd_drv/`), `tools/` (including

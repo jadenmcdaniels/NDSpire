@@ -87,7 +87,6 @@ Core::Core(std::string ndsRom, std::string gbaRom, int id, int ndsRomFd, int gba
     if (!spi.loadFirmware() && req) { error = ERROR_NDS_FIRM; return; }
     realGbaBios = memory.loadGbaBios();
 
-#line 92 // (issue #115: the line pgo/ knows what follows by)
     // Define the tasks that can be scheduled
     // (gx1: plain function, object and argument per task; same functions and arguments as NooDS's std::bind table)
     setTask(UPDATE_RUN, [](void *o, int) { ((Core*)o)->updateRun(); }, this);
@@ -192,7 +191,6 @@ Core::Core(std::string ndsRom, std::string gbaRom, int id, int ndsRomFd, int gba
     running.store(true);
 }
 
-#line 351 // (issue #115: the line pgo/ knows what follows by)
 void Core::saveState(FILE *file) {
     // Ensure ARM7 timers and scheduler events are saved in canonical unscaled form
     hleArm7.fastBeforeSave();
@@ -212,7 +210,6 @@ void Core::saveState(FILE *file) {
     }
 }
 
-#line 371 // (issue #115: the line pgo/ knows what follows by)
 void Core::loadState(FILE *file) {
     hleArm7.fastDisable();
 
@@ -242,7 +239,6 @@ void Core::loadState(FILE *file) {
     updateRun();
 }
 
-#line 398 // (issue #115: the line pgo/ knows what follows by)
 void Core::updateRun() {
     // Set the run function based on active CPUs and core mode
     if (interpreter[0].halted && interpreter[1].halted) {
@@ -268,7 +264,6 @@ void Core::updateRun() {
     running.store(false);
 }
 
-#line 427 // (issue #115: the line pgo/ knows what follows by)
 void Core::resetCycles() {
     // Reset the global cycle count periodically to prevent overflow
     for (size_t i = 0; i < events.size(); i++)

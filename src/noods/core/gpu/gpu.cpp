@@ -53,7 +53,6 @@ Gpu::~Gpu() {
     }
 }
 
-#line 63 // (issue #115: the line pgo/ knows what follows by)
 void Gpu::saveState(FILE *file) {
     // Write state data to the file
     fwrite(dispStat, 2, sizeof(dispStat) / 2, file);
