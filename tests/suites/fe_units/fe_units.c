@@ -794,6 +794,61 @@ static void test_config(void)
     fake_program[0] = 0;
 }
 
+/* the keys of the settings lines (#96, #115): every key that can be bound is read back from what is written, in either
+ * slot, and from what the builds before the new key names wrote (up to December 2026: the names below, its comma key a
+ * bare ",") */
+static void test_config_keys(void)
+{
+    static const struct { uint8_t key; const char *old; } was[] = {
+        { KEY_RETURN, "return" }, { KEY_ENTER, "enter" }, { KEY_NEG, "(-)" }, { KEY_SPACE, "space" }, { KEY_Z, "Z" },
+        { KEY_Y, "Y" }, { KEY_0, "0" }, { KEY_QUESTION, "?!" }, { KEY_X, "X" }, { KEY_W, "W" }, { KEY_V, "V" },
+        { KEY_3, "3" }, { KEY_U, "U" }, { KEY_T, "T" }, { KEY_S, "S" }, { KEY_1, "1" }, { KEY_PI, "pi" },
+        { KEY_TRIG, "trig" }, { KEY_10X, "10^x" }, { KEY_R, "R" }, { KEY_Q, "Q" }, { KEY_P, "P" }, { KEY_6, "6" },
+        { KEY_O, "O" }, { KEY_N, "N" }, { KEY_M, "M" }, { KEY_4, "4" }, { KEY_EE, "EE" }, { KEY_SQUARED, "x^2" },
+        { KEY_L, "L" }, { KEY_K, "K" }, { KEY_J, "J" }, { KEY_9, "9" }, { KEY_I, "I" }, { KEY_H, "H" }, { KEY_G, "G" },
+        { KEY_7, "7" }, { KEY_DIV, "/" }, { KEY_EXP, "e^x" }, { KEY_F, "F" }, { KEY_E, "E" }, { KEY_D, "D" },
+        { KEY_C, "C" }, { KEY_B, "B" }, { KEY_A, "A" }, { KEY_EQUALS, "=" }, { KEY_MUL, "*" }, { KEY_CARET, "^" },
+        { KEY_VAR, "var" }, { KEY_MINUS, "-" }, { KEY_RPAREN, ")" }, { KEY_DOT, "." }, { KEY_LPAREN, "(" },
+        { KEY_5, "5" }, { KEY_CAT, "cat" }, { KEY_FRAC, "frac" }, { KEY_DEL, "del" }, { KEY_SCRATCHPAD, "scratch" },
+        { KEY_FLAG, "flag" }, { KEY_PLUS, "+" }, { KEY_DOC, "doc" }, { KEY_2, "2" }, { KEY_MENU, "menu" }, { KEY_8, "8" },
+        { KEY_TAB, "tab" }, { KEY_SHIFT, "shift" }, { KEY_CTRL, "ctrl" }, { KEY_COMMA, "," },
+    };
+    enum { N = sizeof was / sizeof *was };
+    int bindable = 0, listed = 0;
+    char text[4096], line[64];
+    for (int k = 1; k <= NUM_KEYS; k++) bindable += keymap_bindable(k);
+    for (int i = 0; i < N; i++) listed += keymap_bindable(was[i].key);
+    CHECK_EQ_U32(listed, N);
+    CHECK_EQ_U32(bindable, N);   /* (the list is complete) */
+    for (int i = 0; i < N; i++) {
+        uint8_t a = was[i].key, b = was[(i + 1) % N].key;
+        config_defaults();
+        keymap[ACT_X][0] = a;
+        keymap[ACT_X][1] = 0;
+        keymap[ACT_Y][0] = b;
+        keymap[ACT_Y][1] = a;
+        CHECK(config_format(text, sizeof text) < sizeof text);
+        config_defaults();
+        config_parse(text);
+        CHECK(keymap[ACT_X][0] == a && keymap[ACT_X][1] == 0 && keymap[ACT_Y][0] == b && keymap[ACT_Y][1] == a);
+        /* the older builds' lines */
+        config_defaults();
+        snprintf(line, sizeof line, "key.%d=%s\nkey.%d=%s,%s\n", ACT_X, was[i].old, ACT_Y, was[(i + 1) % N].old, was[i].old);
+        config_parse(line);
+        CHECK(keymap[ACT_X][0] == a && keymap[ACT_X][1] == 0 && keymap[ACT_Y][0] == b && keymap[ACT_Y][1] == a);
+    }
+    static const struct { const char *text; uint8_t a, b; } odd[] = {
+        { "", 0, 0 }, { ",tab", KEY_TAB, 0 }, { "tab,", KEY_TAB, 0 }, { "nokey,tab", KEY_TAB, 0 }, { ",,,", KEY_COMMA, KEY_COMMA },
+        { "tab,del,esc", KEY_TAB, KEY_DEL }, { "a name longer than any key has,del", KEY_DEL, 0 },
+    };
+    for (size_t i = 0; i < sizeof odd / sizeof *odd; i++) {
+        uint8_t k[KEY_SLOTS] = { 0xEE, 0xEE };
+        keymap_parse_keys(odd[i].text, k);
+        CHECK(k[0] == odd[i].a && k[1] == odd[i].b);
+    }
+    config_defaults();
+}
+
 /* ---------------------------------------------------------------- the fast CPU (jitmode.c) ---- */
 /* the settings text in the program file now */
 static int prog_says(const char *line)
@@ -3422,6 +3477,7 @@ void suite_run(void)
     test_pacer_debt();
     test_rects_cover();
     test_config();
+    test_config_keys();
     test_saves();
     test_gamelist();
     test_sound();

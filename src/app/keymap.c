@@ -95,12 +95,42 @@ const char *keymap_action_name(int act) { return act >= 0 && act < ACT_COUNT ? a
 
 const char *keymap_key_name(int key) { return key > 0 && key <= NUM_KEYS ? key_names[key] : NULL; }
 
+/* What builds up to December 2026 called the keys that have another name above. Settings they saved hold these names, so
+ * they are read for good; nothing writes them. */
+static const struct { const char *name; uint8_t key; } old_names[] = {
+    { "return", KEY_RETURN }, { "(-)", KEY_NEG }, { "?!", KEY_QUESTION }, { ",", KEY_COMMA }, { "home", KEY_HOME },
+    { "up+right", KEY_UPRIGHT }, { "right+down", KEY_RIGHTDOWN }, { "down+left", KEY_DOWNLEFT }, { "left+up", KEY_LEFTUP },
+};
+
 int keymap_key_by_name(const char *name)
 {
     if (!name || !name[0]) return 0;
     for (int k = 1; k <= NUM_KEYS; k++)
         if (key_names[k] && !strcmp(key_names[k], name)) return k;
+    for (size_t i = 0; i < sizeof old_names / sizeof *old_names; i++)
+        if (!strcmp(old_names[i].name, name)) return old_names[i].key;
     return 0;
+}
+
+void keymap_parse_keys(const char *text, uint8_t keys[KEY_SLOTS])
+{
+    int n = 0;
+    memset(keys, 0, KEY_SLOTS);
+    while (*text && n < KEY_SLOTS) {
+        size_t len = strcspn(text, ",");
+        char name[16];
+        /* a comma where a name should be is the comma key's old name, when a separator or the end follows it (",", "tab,,",
+         * ",,tab"); else it only separates (",tab": the first slot was empty) */
+        if (len == 0 && (text[1] == ',' || !text[1])) len = 1;
+        if (len && len < sizeof name) {
+            memcpy(name, text, len);
+            name[len] = 0;
+            int key = keymap_key_by_name(name);
+            if (key) keys[n++] = (uint8_t) key;
+        }
+        text += len;
+        if (*text == ',') text++;
+    }
 }
 
 int keymap_held(int act, int (*down)(int key))
