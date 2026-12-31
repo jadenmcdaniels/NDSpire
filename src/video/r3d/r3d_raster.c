@@ -154,11 +154,11 @@ uint32_t r3d_rgba5_to_rgba6(uint32_t color) { return rgba5to6(color); }
 
 /* ---- texture reads: Gpu3DRenderer::readTexture (gpu_3d_renderer.cpp:433-630), exact ---------------------------- */
 R3D_INLINE uint8_t *get_tex(const r3d_ctx *c, uint32_t address) {
-    uint8_t *slot = c->tex3D[address >> 17];
+    uint8_t *slot = R3D_SLOT(c->tex3D, address >> 17, 4);
     return slot ? &slot[address & 0x1FFFF] : 0;
 }
 R3D_INLINE uint8_t *get_pal(const r3d_ctx *c, uint32_t address) {
-    uint8_t *slot = c->pal3D[address >> 14];
+    uint8_t *slot = R3D_SLOT(c->pal3D, address >> 14, 6);
     return slot ? &slot[address & 0x3FFF] : 0;
 }
 
@@ -181,9 +181,9 @@ static uint32_t r3d_tex_read(const r3d_ctx *c, const r3d_poly *p, int s, int t) 
         uint8_t *data = get_tex(c, p->textureAddr + (t * p->sizeS + s));
         if (!data) return 0;
         uint8_t index = *data;
-        uint8_t *pal = get_pal(c, p->paletteAddr);
+        uint8_t *pal = get_pal(c, p->paletteAddr + (index & 0x1F) * 2);
         if (!pal) return 0;
-        uint16_t color = U16AT(pal, (index & 0x1F) * 2) & ~BIT(15);
+        uint16_t color = U16AT(pal, 0) & ~BIT(15);
         uint8_t alpha = (index >> 5) * 4 + (index >> 5) / 2;
         return rgba5to6((alpha << 15) | color);
     }
@@ -192,27 +192,27 @@ static uint32_t r3d_tex_read(const r3d_ctx *c, const r3d_poly *p, int s, int t) 
         if (!data) return 0;
         uint8_t index = (*data >> ((s % 4) * 2)) & 0x03;
         if (p->transparent0 && index == 0) return 0;
-        uint8_t *pal = get_pal(c, p->paletteAddr);
+        uint8_t *pal = get_pal(c, p->paletteAddr + index * 2);
         if (!pal) return 0;
-        return rgba5to6((0x1F << 15) | U16AT(pal, index * 2));
+        return rgba5to6((0x1F << 15) | U16AT(pal, 0));
     }
     case 3: {
         uint8_t *data = get_tex(c, p->textureAddr + (t * p->sizeS + s) / 2);
         if (!data) return 0;
         uint8_t index = (*data >> ((s % 2) * 4)) & 0x0F;
         if (p->transparent0 && index == 0) return 0;
-        uint8_t *pal = get_pal(c, p->paletteAddr);
+        uint8_t *pal = get_pal(c, p->paletteAddr + index * 2);
         if (!pal) return 0;
-        return rgba5to6((0x1F << 15) | U16AT(pal, index * 2));
+        return rgba5to6((0x1F << 15) | U16AT(pal, 0));
     }
     case 4: {
         uint8_t *data = get_tex(c, p->textureAddr + (t * p->sizeS + s));
         if (!data) return 0;
         uint8_t index = *data;
         if (p->transparent0 && index == 0) return 0;
-        uint8_t *pal = get_pal(c, p->paletteAddr);
+        uint8_t *pal = get_pal(c, p->paletteAddr + index * 2);
         if (!pal) return 0;
-        return rgba5to6((0x1F << 15) | U16AT(pal, index * 2));
+        return rgba5to6((0x1F << 15) | U16AT(pal, 0));
     }
     case 5: {
         int tile = (t / 4) * (p->sizeS / 4) + (s / 4);
@@ -220,15 +220,15 @@ static uint32_t r3d_tex_read(const r3d_ctx *c, const r3d_poly *p, int s, int t) 
         if (!data) return 0;
         uint8_t index = (*data >> ((s % 4) * 2)) & 0x03;
         uint32_t address = 0x20000 + (p->textureAddr % 0x20000) / 2 + ((p->textureAddr / 0x20000 == 2) ? 0x10000 : 0);
-        if (!(data = get_tex(c, address))) return 0;
-        uint16_t palBase = U16AT(data, tile * 2);
-        uint8_t *pal = get_pal(c, p->paletteAddr + (palBase & 0x3FFF) * 4);
+        if (!(data = get_tex(c, address + tile * 2))) return 0;
+        uint16_t palBase = U16AT(data, 0);
+        uint8_t *pal = get_pal(c, p->paletteAddr + (palBase & 0x3FFF) * 4 + (((~palBase >> 14) & 1) * (index * 2)));
         if (!pal) return 0;
         uint32_t c1, c2;
         switch ((palBase & 0xC000) >> 14) {
         case 0:
             if (index == 3) return 0;
-            return rgba5to6((0x1F << 15) | U16AT(pal, index * 2));
+            return rgba5to6((0x1F << 15) | U16AT(pal, 0));
         case 1:
             switch (index) {
             case 2:
@@ -241,7 +241,7 @@ static uint32_t r3d_tex_read(const r3d_ctx *c, const r3d_poly *p, int s, int t) 
                 return rgba5to6((0x1F << 15) | U16AT(pal, index * 2));
             }
         case 2:
-            return rgba5to6((0x1F << 15) | U16AT(pal, index * 2));
+            return rgba5to6((0x1F << 15) | U16AT(pal, 0));
         default:
             switch (index) {
             case 2:
@@ -261,16 +261,16 @@ static uint32_t r3d_tex_read(const r3d_ctx *c, const r3d_poly *p, int s, int t) 
         uint8_t *data = get_tex(c, p->textureAddr + (t * p->sizeS + s));
         if (!data) return 0;
         uint8_t index = *data;
-        uint8_t *pal = get_pal(c, p->paletteAddr);
+        uint8_t *pal = get_pal(c, p->paletteAddr + (index & 0x07) * 2);
         if (!pal) return 0;
-        uint16_t color = U16AT(pal, (index & 0x07) * 2) & ~BIT(15);
+        uint16_t color = U16AT(pal, 0) & ~BIT(15);
         uint8_t alpha = index >> 3;
         return rgba5to6((alpha << 15) | color);
     }
     default: {
-        uint8_t *data = get_tex(c, p->textureAddr);
+        uint8_t *data = get_tex(c, p->textureAddr + (t * p->sizeS + s) * 2);
         if (!data) return 0;
-        uint16_t color = U16AT(data, (t * p->sizeS + s) * 2);
+        uint16_t color = U16AT(data, 0);
         uint8_t alpha = (color & BIT(15)) ? 0x1F : 0;
         return rgba5to6((alpha << 15) | color);
     }
@@ -308,7 +308,7 @@ typedef struct span {
 /* drawPolygon's edge walk (gpu_3d_renderer.cpp:632-957), exact */
 void r3d_draw_polygon(r3d_ctx *c, int line, int idx) {
     const r3d_poly *polygon = &c->polys[idx];
-    const r3d_vertex *vertices[10];
+    const r3d_vertex *vertices[R3D_CORNERS];
     int size = polygon->size;
     for (int i = 0; i < size; i++) vertices[i] = &c->verts[polygon->vertices + i];
     if (polygon->crossed) R3D_SWAP(vertices[2], vertices[3]);
@@ -352,15 +352,15 @@ void r3d_draw_polygon(r3d_ctx *c, int line, int idx) {
         }
         else if (abs(b->x - a->x) > b->y - a->y) {
             rcp r = rcp_span(a->y, b->y);
-            x1 = ilin_r(a->x << 1, b->x << 1, a->y, line, b->y, r) + 1;
-            x2 = ilin_r(a->x << 1, b->x << 1, a->y, line + 1, b->y, r) + 1;
+            x1 = ilin_r(a->x * 2, b->x * 2, a->y, line, b->y, r) + 1;
+            x2 = ilin_r(a->x * 2, b->x * 2, a->y, line + 1, b->y, r) + 1;
             int negative = (a->x > b->x);
             if (negative) { R3D_SWAP(v[0], v[1]); R3D_SWAP(x1, x2); }
             if (aa) {
                 const r3d_vertex *a2 = vertices[v[0]], *b2 = vertices[v[1]];
-                rcp r2 = rcp_span(a2->x << 1, b2->x << 1);
-                x1a = ilin_r(a2->y << 6, b2->y << 6, a2->x << 1, x1, b2->x << 1, r2) & 0x3F;
-                x2a = ilin_r(a2->y << 6, b2->y << 6, a2->x << 1, x2 - 2, b2->x << 1, r2) & 0x3F;
+                rcp r2 = rcp_span(a2->x * 2, b2->x * 2);
+                x1a = ilin_r(a2->y * 64, b2->y * 64, a2->x * 2, x1, b2->x * 2, r2) & 0x3F;
+                x2a = ilin_r(a2->y * 64, b2->y * 64, a2->x * 2, x2 - 2, b2->x * 2, r2) & 0x3F;
                 if (negative) { x1a = 0x3F - x1a; x2a = 0x3F - x2a; }
             }
             x1 >>= 1;
@@ -368,9 +368,9 @@ void r3d_draw_polygon(r3d_ctx *c, int line, int idx) {
         }
         else {
             if (a->x > b->x)
-                x1 = ilinrev(a->x << 6, b->x << 6, a->y, line, b->y) - 1;
+                x1 = ilinrev(a->x * 64, b->x * 64, a->y, line, b->y) - 1;
             else
-                x1 = ilin(a->x << 6, b->x << 6, a->y, line, b->y);
+                x1 = ilin(a->x * 64, b->x * 64, a->y, line, b->y);
             if (aa) {
                 if (abs(b->x - a->x) == b->y - a->y) x2a = x1a = 0x20;
                 else x2a = x1a = 0x3F - (x1 & 0x3F);
@@ -393,15 +393,15 @@ void r3d_draw_polygon(r3d_ctx *c, int line, int idx) {
         }
         else if (abs(b->x - a->x) > b->y - a->y) {
             rcp r = rcp_span(a->y, b->y);
-            x3 = ilin_r(a->x << 1, b->x << 1, a->y, line, b->y, r) + 1;
-            x4 = ilin_r(a->x << 1, b->x << 1, a->y, line + 1, b->y, r) + 1;
+            x3 = ilin_r(a->x * 2, b->x * 2, a->y, line, b->y, r) + 1;
+            x4 = ilin_r(a->x * 2, b->x * 2, a->y, line + 1, b->y, r) + 1;
             int negative = (a->x > b->x);
             if (negative) { R3D_SWAP(v[2], v[3]); R3D_SWAP(x3, x4); }
             if (aa) {
                 const r3d_vertex *a2 = vertices[v[2]], *b2 = vertices[v[3]];
-                rcp r2 = rcp_span(a2->x << 1, b2->x << 1);
-                x3a = ilin_r(a2->y << 6, b2->y << 6, a2->x << 1, x3, b2->x << 1, r2) & 0x3F;
-                x4a = ilin_r(a2->y << 6, b2->y << 6, a2->x << 1, x4 - 2, b2->x << 1, r2) & 0x3F;
+                rcp r2 = rcp_span(a2->x * 2, b2->x * 2);
+                x3a = ilin_r(a2->y * 64, b2->y * 64, a2->x * 2, x3, b2->x * 2, r2) & 0x3F;
+                x4a = ilin_r(a2->y * 64, b2->y * 64, a2->x * 2, x4 - 2, b2->x * 2, r2) & 0x3F;
                 if (!negative) { x3a = 0x3F - x3a; x4a = 0x3F - x4a; }
             }
             x3 >>= 1;
@@ -409,9 +409,9 @@ void r3d_draw_polygon(r3d_ctx *c, int line, int idx) {
         }
         else {
             if (a->x > b->x)
-                x3 = ilinrev(a->x << 6, b->x << 6, a->y, line, b->y) - 1;
+                x3 = ilinrev(a->x * 64, b->x * 64, a->y, line, b->y) - 1;
             else
-                x3 = ilin(a->x << 6, b->x << 6, a->y, line, b->y);
+                x3 = ilin(a->x * 64, b->x * 64, a->y, line, b->y);
             if (aa) {
                 if (abs(b->x - a->x) == b->y - a->y) x4a = x3a = 0x20;
                 else x4a = x3a = x3 & 0x3F;

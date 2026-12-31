@@ -502,4 +502,6 @@ void suite_run(void) {
     test_defer(c, d); // (after test_card: it leaves the SPU in windows of 33 and channels playing)
     test_defer_hle(c, d);
     test_loose_build();
+    delete c;
+    delete d;
 }

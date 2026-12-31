@@ -913,30 +913,6 @@ int nspire_os_task_stack(uint32_t task, uint32_t words[3])
 #define WDOG_LOCK      0x90060C00u
 #define WDOG_KEY       0x1ACCE551u
 
-/* Ndless's OS ids (resources/utils.c: the word at 0x10000020) of the CX
- * models' OSes. */
-static const struct
-{
-  u32 id;
-  const char *name;
-} os_ids[] =
-{
-  { 0x102f0a10u, "3.1.0 CX" }, { 0x102f11a0u, "3.1.0 CAS CX" }, { 0x10375620u, "3.6.0 CX" },
-  { 0x10376090u, "3.6.0 CAS CX" }, { 0x1037c760u, "3.9.0 CX" }, { 0x1037ccc0u, "3.9.0 CAS CX" },
-  { 0x1037d160u, "3.9.1 CX" }, { 0x1037d6c0u, "3.9.1 CAS CX" }, { 0x10386e70u, "4.0.0.235 CX" },
-  { 0x103873b0u, "4.0.0.235 CAS CX" }, { 0x1038c290u, "4.0.3.93 CX" }, { 0x1038c7d0u, "4.0.3.93 CAS CX" },
-  { 0x1039c7a0u, "4.2.0.532 CX" }, { 0x1039cd20u, "4.2.0.532 CAS CX" }, { 0x103a3100u, "4.3.0.702 CX" },
-  { 0x103a3690u, "4.3.0.702 CAS CX" }, { 0x103a9f50u, "4.4.0.532 CX" }, { 0x103aa4e0u, "4.4.0.532 CAS CX" },
-  { 0x103b1860u, "4.5.0.1180 CX" }, { 0x103b1e60u, "4.5.0.1180 CAS CX" }, { 0x103b27d0u, "4.5.1.12 CX" },
-  { 0x103b2ef0u, "4.5.1.12 CAS CX" }, { 0x103b3020u, "4.5.3.14 CX" }, { 0x103b3740u, "4.5.3.14 CAS CX" },
-  { 0x103b3a10u, "4.5.4.48 CX" }, { 0x103b4130u, "4.5.4.48 CAS CX" }, { 0x103b18e0u, "4.5.5 CX" },
-  { 0x103b1f80u, "4.5.5 CAS CX" }, { 0x1040e4d0u, "5.2.0.771 CX II" }, { 0x1040eae0u, "5.2.0.771 CX II-T" },
-  { 0x1040f3b0u, "5.2.0.771 CAS CX II" }, { 0x10416cc0u, "5.3.0.564 CX II" },
-  { 0x10417460u, "5.3.0.564 CX II-T" }, { 0x10417da0u, "5.3.0.564 CAS CX II" },
-  { 0x10429e10u, "6.2.0.333 CX II" }, { 0x1042a580u, "6.2.0.333 CX II-T" }, { 0x1042ae10u, "6.2.0.333 CAS CX II" },
-  { 0x10429ec0u, "6.4.0.74 CX II" }, { 0x1042a600u, "6.4.0.74 CX II-T" }, { 0x1042aee0u, "6.4.0.74 CAS CX II" },
-};
-
 /* R4: the CX II power controller's words (Firebird's model), read only. */
 static const u32 pmu_offsets[] = { 0x00, 0x04, 0x08, 0x0C, 0x20, 0x24, 0x30, 0x50, 0x60,
                                    0x800, 0x804, 0x808, 0x80C, 0x810, 0x814, 0x818, 0x81C };
@@ -959,13 +935,9 @@ void nspire_os_note_start(void)
 
 void nspire_os_diag_system(char *text, unsigned size)
 {
-  u32 id = word(OS_ID_WORD), i;
-  const char *name = "not one Ndless lists for a CX";
+  u32 id = word(OS_ID_WORD);
 
-  for (i = 0; i < sizeof(os_ids) / sizeof(os_ids[0]); i++)
-    if (os_ids[i].id == id)
-      name = os_ids[i].name;
-  snprintf(text, size, "calculator: OS %s (id %08lx), Ndless r%u, %s (model word %08lx)", name,
+  snprintf(text, size, "calculator: OS id %08lx, Ndless r%u, %s (model word %08lx)",
            (unsigned long)id, (unsigned)nl_ndless_rev(), is_cx2 ? "CX II" : "CX", (unsigned long)word(MODEL_WORD));
   /* R3: a CX II's power controller (0x90140000 in Firebird's model, its
    * wake/reset reason among the first words), read only, so the run after a

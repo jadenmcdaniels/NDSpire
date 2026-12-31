@@ -1,5 +1,5 @@
-/* banner: icon RGB565 CRC-32 of src/rom/banner.c vs a C port of NooDS ui/nds_icon.cpp's decode
- * (ds-ref/NooDS-upstream, tile shuffle and 5->8 bit expansion copied) reduced to RGB565 the same way.
+/* Reference oracle written from GBATEK ("DS Cartridge Icons/Titles"). */
+/* banner: icon RGB565 CRC-32 of src/rom/banner.c against an independent GBATEK icon decode oracle.
  * Host: the 8 homebrew ROMs, read flat and through .ndz. Both targets: the synthetic vector ROM. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,35 +9,52 @@
 #include "ndz.h"
 #include "vec.h"
 
-/* ---- oracle: nds_icon.cpp NdsIcon::NdsIcon(), file reads replaced by memory, uint32_t ABGR out ---- */
-static void oracle_icon(const uint8_t *rom, uint32_t len, uint32_t icon[32 * 32])
+static void oracle_icon(const uint8_t *rom_buf, uint32_t len, uint16_t out[32 * 32])
 {
-    uint32_t off = rom[0x68] | rom[0x69] << 8 | rom[0x6A] << 16 | (uint32_t)rom[0x6B] << 24, tiles[32 * 32];
-    const uint8_t *data, *palette;
-    int i, j, k;
-    if (off + 0x240 > len) { memset(icon, 0, 32 * 32 * 4); return; }
-    data = rom + off + 0x20; palette = rom + off + 0x220;
-    for (i = 0; i < 32 * 32; i++) {
-        uint8_t index = (i & 1) ? ((data[i / 2] & 0xF0) >> 4) : (data[i / 2] & 0x0F);
-        uint16_t color = index ? (uint16_t)(palette[index * 2] | palette[index * 2 + 1] << 8) : 0xFFFF;
-        uint8_t r = ((color >> 0) & 0x1F) * 255 / 31, g = ((color >> 5) & 0x1F) * 255 / 31, b = ((color >> 10) & 0x1F) * 255 / 31;
-        tiles[i] = (0xFFu << 24) | (b << 16) | (g << 8) | r;
+    uint32_t off, x, y;
+    uint16_t pal[16];
+    int i;
+
+    if (len < 0x6Cu) {
+        for (i = 0; i < 32 * 32; i++) out[i] = 0xFFFFu;
+        return;
     }
-    for (i = 0; i < 4; i++)
-        for (j = 0; j < 8; j++)
-            for (k = 0; k < 4; k++)
-                memcpy(&icon[256 * i + 32 * j + 8 * k], &tiles[256 * i + 8 * j + 64 * k], 8 * sizeof(uint32_t));
+    off = (uint32_t)rom_buf[0x68]
+        | ((uint32_t)rom_buf[0x69] << 8)
+        | ((uint32_t)rom_buf[0x6A] << 16)
+        | ((uint32_t)rom_buf[0x6B] << 24);
+    if (off == 0 || len < 0x240u || off > len - 0x240u) {
+        for (i = 0; i < 32 * 32; i++) out[i] = 0xFFFFu;
+        return;
+    }
+
+    /* Palette at banner + 0x220: 16 little-endian BGR555 entries; index 0 is transparent (white). */
+    pal[0] = 0xFFFFu;
+    for (i = 1; i < 16; i++) {
+        const uint8_t *p = rom_buf + off + 0x220u + (uint32_t)i * 2u;
+        uint32_t bgr = (uint32_t)p[0] | ((uint32_t)p[1] << 8);
+        uint32_t r8 = ((bgr >>  0) & 31u) * 255u / 31u;
+        uint32_t g8 = ((bgr >>  5) & 31u) * 255u / 31u;
+        uint32_t b8 = ((bgr >> 10) & 31u) * 255u / 31u;
+        pal[i] = (uint16_t)(((r8 >> 3) << 11) | ((g8 >> 2) << 5) | (b8 >> 3));
+    }
+
+    /* Bitmap at banner + 0x020: 4x4 grid of 8x8 4bpp tiles (low nibble = even x, high = odd x). */
+    for (y = 0; y < 32; y++) {
+        for (x = 0; x < 32; x++) {
+            uint32_t tile = (y >> 3) * 4u + (x >> 3);
+            uint32_t byte_off = tile * 32u + (y & 7u) * 4u + ((x & 7u) >> 1);
+            uint8_t b = rom_buf[off + 0x020u + byte_off];
+            uint32_t idx = (x & 1u) ? (uint32_t)(b >> 4) : (uint32_t)(b & 0x0Fu);
+            out[y * 32u + x] = pal[idx];
+        }
+    }
 }
 
-static uint32_t oracle_crc565(const uint8_t *rom, uint32_t len)
+static uint32_t oracle_crc565(const uint8_t *rom_buf, uint32_t len)
 {
-    uint32_t icon[1024], i;
-    uint16_t px[1024];
-    oracle_icon(rom, len, icon);
-    for (i = 0; i < 1024; i++) {
-        uint32_t r = icon[i] & 255, g = icon[i] >> 8 & 255, b = icon[i] >> 16 & 255;
-        px[i] = (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3));
-    }
+    uint16_t px[32 * 32];
+    oracle_icon(rom_buf, len, px);
     return rom_crc32(px, sizeof px);
 }
 

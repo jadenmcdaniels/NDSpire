@@ -13,7 +13,7 @@ static const struct { const char *name; unsigned frames; } games[] = {
 static int run(const char *g, unsigned frames, int audio, char *pic, char *aud, unsigned *nframes, int *swing)
 {
     char cmd[512], line[256];
-    snprintf(cmd, sizeof cmd, "build/pc/nds4nspire-headless " NDSPIRE_GAMES_DIR "%s.nds %u "
+    snprintf(cmd, sizeof cmd, NDSPIRE_BUILD_DIR "/pc/nds4nspire-headless " NDSPIRE_GAMES_DIR "%s.nds %u "
              "args=tests/suites/noods_games/%s.keys quiet=1 %s 2>/dev/null", g, frames, g,
              audio ? "wav=build/tests/noods_audio_games.wav" : "");
     FILE *p = popen(cmd, "r");

@@ -8,7 +8,7 @@
 #include "check.h"
 #include "g2d_int.h"
 
-int v2d_open(const char *rom);
+int v2d_open(void);
 int v2d_ncases(void);
 const char *v2d_case(int id, long *diff, long *lines, long *fallback);
 void v2d_random(unsigned seed, int nlines, long *diff, long *lines, long *fallback);
@@ -16,12 +16,34 @@ int v2d_defer_nkinds(void);
 int v2d_defer(int kind, unsigned seed, const char **name);
 int v2d_palette(int mode);
 void v2d_batch565_check(long *diff, long *batches, long *lines);
+void v2d_batch565_fuzz(int nseeds, long *diff, long *batches, long *lines, long *eng_b_batches, long lay_batches[6]);
 
-#define ROM NDSPIRE_TESTROMS_DIR "nmap.nds"   /* only to construct the Core */
+/* The ROM is only there to construct the Core, which runs no instruction of it: an empty program, so that this suite needs
+ * no test ROM and CI runs it, the strip path's fuzzer with it (issue #101) */
+static uint8_t rom[0x8000];
+uint32_t rom_size(void) { return sizeof rom; }
+int32_t rom_read(uint32_t off, void *dst, uint32_t len)
+{
+    if (off >= sizeof rom) return 0;
+    if (len > sizeof rom - off) len = (uint32_t) sizeof rom - off;
+    memcpy(dst, rom + off, len);
+    return (int32_t) len;
+}
+static void w32(uint32_t at, uint32_t v) { for (int i = 0; i < 4; i++) rom[at + i] = (uint8_t) (v >> (8 * i)); }
+static void make_rom(void)
+{
+    memcpy(rom, "V2D", 3); memcpy(rom + 0x0C, "ZZZZ", 4);
+    w32(0x20, 0x4000); w32(0x24, 0x02000000); w32(0x28, 0x02000000); w32(0x2C, 4);   /* the ARM9: b . */
+    w32(0x30, 0x6000); w32(0x34, 0x02380000); w32(0x38, 0x02380000); w32(0x3C, 4);   /* the ARM7: b . */
+    w32(0x80, sizeof rom); w32(0x84, 0x4000);
+    w32(0x4000, 0xEAFFFFFEu); w32(0x6000, 0xEAFFFFFEu);
+}
 #ifdef __arm__
 #define RANDOM_LINES 24
+#define BATCH_FUZZ_SEEDS 250
 #else
 #define RANDOM_LINES 96   /* every other line compared, the others check g2d_skip_line */
+#define BATCH_FUZZ_SEEDS 1500
 #endif
 
 /* the ARM kernels against their C references on random input (g2d_int.h; host: C against itself) */
@@ -37,7 +59,7 @@ static void kernels_agree(void)
 {
     static const uint8_t *pg[256];
     static uint16_t map[64];
-    static uint32_t a[264 + 8], b[264 + 8], src[256];
+    static uint32_t a[264 + 8], b[264 + 8], src[264];
     int bad = 0;
     for (int p = 0; p < 16; p++)
         for (int i = 0; i < 4096; i++) kpages[p][i] = (krnd() & 3) ? (uint8_t) krnd() : 0;
@@ -65,7 +87,7 @@ static void kernels_agree(void)
         if (k8) { g2d_run8f_c(a, map, n, &c); g2d_run8f(b, map, n, &c); }
         else { g2d_run4f_c(a, map, n, &c); g2d_run4f(b, map, n, &c); }
         bad += memcmp(a, b, sizeof a) != 0;
-        for (int i = 0; i < 256; i++) {
+        for (int i = 0; i < 264; i++) {
             uint32_t al = (krnd() % 3) ? 0 : (krnd() & 1) ? 63 : krnd() % 64;
             src[i] = (1u << 26) | (al << 18) | (krnd() & 0x3FFFF);
         }
@@ -290,7 +312,8 @@ void suite_run(void)
     kernels_agree();
     flat8_runs_agree();
     fast565_kernels_agree();
-    CHECK_EQ_U32(v2d_open(ROM), 0);
+    make_rom();
+    CHECK_EQ_U32(v2d_open(), 0);
     {
         long bdiff = 0, bbatches = 0, blines = 0;
         uint32_t t8 = g2d_turn8_calls;
@@ -300,6 +323,21 @@ void suite_run(void)
         CHECK(g2d_turn8_calls - t8 >= 20);   /* raster-census: the 8-line turn was taken (and matched, bdiff) */
         fprintf(stderr, "v2d: batch565: %ld batches (%ld lines): %ld differing pixels; %u 8-line turns\n", bbatches,
                 blines, bdiff, (unsigned) (g2d_turn8_calls - t8));
+    }
+    {
+        long fdiff = 0, fbatches = 0, flines = 0, fb_b = 0, flay[6] = { 0 };
+        v2d_batch565_fuzz(BATCH_FUZZ_SEEDS, &fdiff, &fbatches, &flines, &fb_b, flay);
+        CHECK_EQ_U32(fdiff, 0);
+#ifdef __arm__
+        CHECK(fbatches >= 40 && flines >= 2000 && fb_b >= 10);
+        for (int k = 0; k < 5; k++) CHECK(flay[k] >= 5);
+#else
+        CHECK(fbatches >= 250 && flines >= 15000 && fb_b >= 80);
+        for (int k = 0; k < 5; k++) CHECK(flay[k] >= 30);
+#endif
+        CHECK_EQ_U32(flay[5], 0);
+        fprintf(stderr, "v2d: batch565 fuzz (%d seeds): %ld batches (%ld engine B, %ld lines, lay=%ld/%ld/%ld/%ld/%ld/%ld): %ld errors\n",
+                BATCH_FUZZ_SEEDS, fbatches, fb_b, flines, flay[0], flay[1], flay[2], flay[3], flay[4], flay[5], fdiff);
     }
     for (int mode = 0; mode < 9; mode++) CHECK(v2d_palette(mode));   /* 5..8: EXP-0113 */
     long tot = 0, fb = 0;

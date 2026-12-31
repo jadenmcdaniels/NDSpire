@@ -1118,7 +1118,7 @@ int Interpreter::msrIc(uint32_t opcode) { // MSR CPSR,#i
     // Rotate the immediate value
     uint32_t value = opcode & 0xFF;
     uint8_t shift = (opcode >> 7) & 0x1E;
-    uint32_t op1 = (value << (32 - shift)) | (value >> shift);
+    uint32_t op1 = shift ? ((value << (32 - shift)) | (value >> shift)) : value;
 
     // Write the first 8 bits of the status flags, only changing the CPU mode when not in user mode
     if (opcode & BIT(16)) {
@@ -1139,7 +1139,7 @@ int Interpreter::msrIs(uint32_t opcode) { // MSR SPSR,#i
     if (!spsr) return 1;
     uint32_t value = opcode & 0xFF;
     uint8_t shift = (opcode >> 7) & 0x1E;
-    uint32_t op1 = (value << (32 - shift)) | (value >> shift);
+    uint32_t op1 = shift ? ((value << (32 - shift)) | (value >> shift)) : value;
 
     // Write the saved status flags in 8-bit blocks
     for (int i = 0; i < 4; i++) {

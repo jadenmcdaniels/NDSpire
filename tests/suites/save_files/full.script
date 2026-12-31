@@ -1,0 +1,20 @@
+# the game saves at frame 30 and the file can not be written: the menu asks before it is lost
+screen game
+waitframe 240
+press menu
+screen saves
+nav QUIT
+press enter
+screen dialog
+expect dialog Go back
+shot full_ask
+press enter
+screen saves
+nav QUIT
+press enter
+screen dialog
+expect dialog Go back
+press right
+wait 5
+expect dialog Leave
+press enter

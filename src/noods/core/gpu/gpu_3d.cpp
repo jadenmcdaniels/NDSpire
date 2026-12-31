@@ -28,7 +28,7 @@
 #include "../../../prof/prof.h" // fe/prof1: the geometry bucket
 #include "../../../video/geom/geom_kernels.h"
 #ifdef GEOM_CHECK
-#include "../../../video/geom/geom_ref.h"
+#include "geom_ref.h"
 #include "../../../video/geom/geom_check.h"
 #endif
 #include "../../../video/geom/geom_arm.h" // W1.2: the kernels that replace whole handlers
@@ -242,32 +242,32 @@ Matrix Matrix::operator*(Matrix &mtx) {
     Matrix result;
     for (int y = 0; y < 4; y++)
         for (int x = 0; x < 4; x++)
-            result.data[y * 4 + x] = ((int64_t)data[y * 4 + 0] * mtx.data[0 + x] + (int64_t)data[y * 4 + 1] * mtx.data[4 + x] +
-                (int64_t)data[y * 4 + 2] * mtx.data[8 + x] + (int64_t)data[y * 4 + 3] * mtx.data[12 + x]) >> 12;
+            result.data[y * 4 + x] = WRAP_Q12(WRAP_PROD(data[y * 4 + 0], mtx.data[0 + x]) + WRAP_PROD(data[y * 4 + 1], mtx.data[4 + x]) +
+                WRAP_PROD(data[y * 4 + 2], mtx.data[8 + x]) + WRAP_PROD(data[y * 4 + 3], mtx.data[12 + x]));
     return result;
 }
 
 int32_t Vector::operator*(Vector &vtr) {
     // Multiply 2 vectors
-    return ((int64_t)x * vtr.x + (int64_t)y * vtr.y + (int64_t)z * vtr.z) >> 12;
+    return WRAP_Q12(WRAP_PROD(x, vtr.x) + WRAP_PROD(y, vtr.y) + WRAP_PROD(z, vtr.z));
 }
 
 Vector Vector::operator*(Matrix &mtx) {
     // Multiply a vector with a matrix
     Vector result;
-    result.x = ((int64_t)x * mtx.data[0] + (int64_t)y * mtx.data[4] + (int64_t)z * mtx.data[8]) >> 12;
-    result.y = ((int64_t)x * mtx.data[1] + (int64_t)y * mtx.data[5] + (int64_t)z * mtx.data[9]) >> 12;
-    result.z = ((int64_t)x * mtx.data[2] + (int64_t)y * mtx.data[6] + (int64_t)z * mtx.data[10]) >> 12;
+    result.x = WRAP_Q12(WRAP_PROD(x, mtx.data[0]) + WRAP_PROD(y, mtx.data[4]) + WRAP_PROD(z, mtx.data[8]));
+    result.y = WRAP_Q12(WRAP_PROD(x, mtx.data[1]) + WRAP_PROD(y, mtx.data[5]) + WRAP_PROD(z, mtx.data[9]));
+    result.z = WRAP_Q12(WRAP_PROD(x, mtx.data[2]) + WRAP_PROD(y, mtx.data[6]) + WRAP_PROD(z, mtx.data[10]));
     return result;
 }
 
 Vertex Vertex::operator*(Matrix &mtx) {
     // Multiply a vertex with a matrix
     Vertex result = *this;
-    result.x = ((int64_t)x * mtx.data[0] + (int64_t)y * mtx.data[4] + (int64_t)z * mtx.data[8] + (int64_t)w * mtx.data[12]) >> 12;
-    result.y = ((int64_t)x * mtx.data[1] + (int64_t)y * mtx.data[5] + (int64_t)z * mtx.data[9] + (int64_t)w * mtx.data[13]) >> 12;
-    result.z = ((int64_t)x * mtx.data[2] + (int64_t)y * mtx.data[6] + (int64_t)z * mtx.data[10] + (int64_t)w * mtx.data[14]) >> 12;
-    result.w = ((int64_t)x * mtx.data[3] + (int64_t)y * mtx.data[7] + (int64_t)z * mtx.data[11] + (int64_t)w * mtx.data[15]) >> 12;
+    result.x = WRAP_Q12(WRAP_PROD(x, mtx.data[0]) + WRAP_PROD(y, mtx.data[4]) + WRAP_PROD(z, mtx.data[8]) + WRAP_PROD(w, mtx.data[12]));
+    result.y = WRAP_Q12(WRAP_PROD(x, mtx.data[1]) + WRAP_PROD(y, mtx.data[5]) + WRAP_PROD(z, mtx.data[9]) + WRAP_PROD(w, mtx.data[13]));
+    result.z = WRAP_Q12(WRAP_PROD(x, mtx.data[2]) + WRAP_PROD(y, mtx.data[6]) + WRAP_PROD(z, mtx.data[10]) + WRAP_PROD(w, mtx.data[14]));
+    result.w = WRAP_Q12(WRAP_PROD(x, mtx.data[3]) + WRAP_PROD(y, mtx.data[7]) + WRAP_PROD(z, mtx.data[11]) + WRAP_PROD(w, mtx.data[15]));
     return result;
 }
 
@@ -499,8 +499,8 @@ static inline Vertex intersectPlane(const R &rd, int64_t d1, int64_t d2, const V
 
 static __attribute__((noinline)) Vertex intersectionPlane(const Vertex *vtx1, const Vertex *vtx2, int32_t val1, int32_t val2, int plane) {
     // Calculate the interpolation coefficients (preserving NooDS's 32-bit signed val + w semantics)
-    int64_t d1 = val1 + vtx1->w;
-    int64_t d2 = val2 + vtx2->w;
+    int64_t d1 = WRAP_ADD(val1, vtx1->w);
+    int64_t d2 = WRAP_ADD(val2, vtx2->w);
     if (d2 == d1) return *vtx1;
     // Exact clip-plane identity holds whenever |coord|, |w| < 0x3FFFFFFF (no 32-bit negation or addition overflow)
     bool useId = false;
@@ -527,14 +527,14 @@ Vertex Gpu3D::intersection(Vertex *vtx1, Vertex *vtx2, int32_t val1, int32_t val
 }
 
 static inline uint32_t clipOutcode(const Vertex *v, uint32_t *rejOut) {
-    int32_t vx = v->x, vy = v->y, vz = v->z, vw = v->w, nw = -vw;
+    int32_t vx = v->x, vy = v->y, vz = v->z, vw = v->w, nw = WRAP_NEG(vw);
     uint32_t oc = 0;
     if (vx < nw) oc |= 1u;
-    if (-vx < nw) oc |= 2u;
+    if (WRAP_NEG(vx) < nw) oc |= 2u;
     if (vy < nw) oc |= 4u;
-    if (-vy < nw) oc |= 8u;
+    if (WRAP_NEG(vy) < nw) oc |= 8u;
     if (vz < nw) oc |= 16u;
-    if (-vz < nw) oc |= 32u;
+    if (WRAP_NEG(vz) < nw) oc |= 32u;
     // Conservative sound trivial reject: plane 0 is exact (no prior clip passes); planes 1..5 require ALL four
     // coordinates of every vertex to have |c| < 0x3FFFFFFF (so no prior clip pass can overflow 32-bit val + w
     // and turn interpolation into extrapolation) plus margin -12 for integer truncation across prior passes.
@@ -556,23 +556,23 @@ template <int Axis, int Sign>
 static inline int clipPlane(const Vertex *src, int oldSize, Vertex *dst, bool *clip, bool knownOut) {
     auto getVal = [](const Vertex *v) -> int32_t {
         int32_t c = (Axis == 0) ? v->x : (Axis == 1) ? v->y : v->z;
-        return (Sign > 0) ? c : -c;
+        return (Sign > 0) ? c : WRAP_NEG(c);
     };
     if (!knownOut) {
         bool all = true;
         for (int j = 0; j < oldSize; j++) {
-            if (getVal(&src[j]) < -src[j].w) { all = false; break; }
+            if (getVal(&src[j]) < WRAP_NEG(src[j].w)) { all = false; break; }
         }
         if (all) return -1; // unchanged
     }
     int n = 0;
     const Vertex *previous = &src[oldSize - 1];
     int32_t previousVal = getVal(previous);
-    bool prevIn = previousVal >= -previous->w;
+    bool prevIn = previousVal >= WRAP_NEG(previous->w);
     for (int j = 0; j < oldSize; j++) {
         const Vertex *current = &src[j];
         int32_t currentVal = getVal(current);
-        bool curIn = currentVal >= -current->w;
+        bool curIn = currentVal >= WRAP_NEG(current->w);
         if (curIn) {
             if (!prevIn) {
                 dst[n++] = intersectionPlane(current, previous, currentVal, previousVal, Axis * 2 + (Sign < 0));
@@ -1790,7 +1790,7 @@ static __attribute__((noinline)) void processVertexSlow(Vertex *v, uint16_t x, u
     r.set((int64_t)vw * 2);
     v->x = (r.div(( (int64_t)v->x + vw) * w) + x) & xMask;
     v->y = (r.div((-(int64_t)v->y + vw) * h) + y) & yMask;
-    v->z = (((r.div(((int64_t)v->z << 14) * 2)) + 0x3FFF) << 9);
+    v->z = (int32_t)((uint32_t)((r.div((int64_t)v->z * (1 << 14) * 2)) + 0x3FFF) << 9);
 }
 
 GEOM_REPLACED_WEAK void Gpu3D::processVertices() {
@@ -1854,7 +1854,7 @@ GEOM_REPLACED_WEAK void Gpu3D::processVertices() {
                 if (vz < 0) qz = -qz;
                 v->x = (qx + x) & xMask;
                 v->y = (qy + y) & yMask;
-                v->z = (qz + 0x3FFF) << 9;
+                v->z = (int32_t)((uint32_t)(qz + 0x3FFF) << 9);
                 continue;
             }
         }
@@ -2202,8 +2202,8 @@ GEOM_REPLACED_WEAK __attribute__((noinline)) void Gpu3D::addVertex() {
     if (__builtin_expect(textureCoordMode == 3, 0)) {
         const int32_t *m = texture.data;
         int32_t x = savedVertex.x, y = savedVertex.y, z = savedVertex.z;
-        v->s = mulRow(x, y, z, m[0], m[4], m[8], (int32_t)s << 12) >> 12;
-        v->t = mulRow(x, y, z, m[1], m[5], m[9], (int32_t)t << 12) >> 12;
+        v->s = mulRow(x, y, z, m[0], m[4], m[8], (int32_t)((uint32_t)s << 12)) >> 12;
+        v->t = mulRow(x, y, z, m[1], m[5], m[9], (int32_t)((uint32_t)t << 12)) >> 12;
     }
 
     // Move to the next vertex
@@ -2741,8 +2741,8 @@ __attribute__((always_inline)) inline uint32_t Gpu3D::lightOf(int32_t tx, int32_
 
 void Gpu3D::normalTexCoord(int32_t nx, int32_t ny, int32_t nz) {
     const int32_t *m = texture.data;
-    savedVertex.s = mulRow(nx, ny, nz, m[0], m[4], m[8], s << 12) >> 12;
-    savedVertex.t = mulRow(nx, ny, nz, m[1], m[5], m[9], t << 12) >> 12;
+    savedVertex.s = mulRow(nx, ny, nz, m[0], m[4], m[8], (int32_t)((uint32_t)s << 12)) >> 12;
+    savedVertex.t = mulRow(nx, ny, nz, m[1], m[5], m[9], (int32_t)((uint32_t)t << 12)) >> 12;
 }
 
 // Headless comparison against eager lighting, generic matrix delivery
@@ -2785,7 +2785,7 @@ void Gpu3D::texCoordCmd(uint32_t param) {
     if (textureCoordMode == 1) {
         // The vertex (S << 8, T << 8, 1 << 8, 1 << 8) times the texture matrix (Vertex::operator*, M6 inline)
         const int32_t *m = texture.data;
-        int32_t vx = s << 8, vy = t << 8;
+        int32_t vx = s * 256, vy = t * 256;
         int32_t rx = (int32_t)(((int64_t)vx * m[0] + (int64_t)vy * m[4] + (int64_t)256 * m[8] + (int64_t)256 * m[12]) >> 12);
         int32_t ry = (int32_t)(((int64_t)vx * m[1] + (int64_t)vy * m[5] + (int64_t)256 * m[9] + (int64_t)256 * m[13]) >> 12);
 
@@ -3103,9 +3103,9 @@ void Gpu3D::vecTestCmd(uint32_t param) {
     // Multiply the vector with the directional matrix and set the result
     // The result has 4-bit signs and 12-bit fractions
     vector = vector * direction;
-    vecResult[0] = ((int16_t)(vector.x << 3)) >> 3;
-    vecResult[1] = ((int16_t)(vector.y << 3)) >> 3;
-    vecResult[2] = ((int16_t)(vector.z << 3)) >> 3;
+    vecResult[0] = ((int16_t)((uint32_t)vector.x << 3)) >> 3;
+    vecResult[1] = ((int16_t)((uint32_t)vector.y << 3)) >> 3;
+    vecResult[2] = ((int16_t)((uint32_t)vector.z << 3)) >> 3;
 
     // Clear the busy bit if no more test commands are queued
     if (--testQueue == 0)
@@ -6699,12 +6699,12 @@ void Gpu3D::dlBuildFrustum(DlFrustum &f) const {
     if (big & 0xFC000000u) { f.valid = false; return; }
     f.valid = true;
     // Left (x + w), Right (w - x), Bottom (y + w), Top (w - y), Near (z + w), Far (w - z)
-    f.A[0] = m[0] + m[3]; f.B[0] = m[4] + m[7]; f.C[0] = m[8]  + m[11]; f.D[0] = ((int64_t)m[12] + m[15]) << 12;
-    f.A[1] = m[3] - m[0]; f.B[1] = m[7] - m[4]; f.C[1] = m[11] - m[8];  f.D[1] = ((int64_t)m[15] - m[12]) << 12;
-    f.A[2] = m[1] + m[3]; f.B[2] = m[5] + m[7]; f.C[2] = m[9]  + m[11]; f.D[2] = ((int64_t)m[13] + m[15]) << 12;
-    f.A[3] = m[3] - m[1]; f.B[3] = m[7] - m[5]; f.C[3] = m[11] - m[9];  f.D[3] = ((int64_t)m[15] - m[13]) << 12;
-    f.A[4] = m[2] + m[3]; f.B[4] = m[6] + m[7]; f.C[4] = m[10] + m[11]; f.D[4] = ((int64_t)m[14] + m[15]) << 12;
-    f.A[5] = m[3] - m[2]; f.B[5] = m[7] - m[6]; f.C[5] = m[11] - m[10]; f.D[5] = ((int64_t)m[15] - m[14]) << 12;
+    f.A[0] = m[0] + m[3]; f.B[0] = m[4] + m[7]; f.C[0] = m[8]  + m[11]; f.D[0] = ((int64_t)m[12] + m[15]) * 4096;
+    f.A[1] = m[3] - m[0]; f.B[1] = m[7] - m[4]; f.C[1] = m[11] - m[8];  f.D[1] = ((int64_t)m[15] - m[12]) * 4096;
+    f.A[2] = m[1] + m[3]; f.B[2] = m[5] + m[7]; f.C[2] = m[9]  + m[11]; f.D[2] = ((int64_t)m[13] + m[15]) * 4096;
+    f.A[3] = m[3] - m[1]; f.B[3] = m[7] - m[5]; f.C[3] = m[11] - m[9];  f.D[3] = ((int64_t)m[15] - m[13]) * 4096;
+    f.A[4] = m[2] + m[3]; f.B[4] = m[6] + m[7]; f.C[4] = m[10] + m[11]; f.D[4] = ((int64_t)m[14] + m[15]) * 4096;
+    f.A[5] = m[3] - m[2]; f.B[5] = m[7] - m[6]; f.C[5] = m[11] - m[10]; f.D[5] = ((int64_t)m[15] - m[14]) * 4096;
 }
 
 // A positive result proves the entire box is outside one plane. Intersecting

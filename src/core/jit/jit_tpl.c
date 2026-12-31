@@ -1,6 +1,6 @@
-/* The NitroSDK templates (jit_tpl_arm.S, EXP-0117): which block starts one, and the copy into it. The code is all in .coldend:
- * it runs once for a block, and nothing whose place in the link is fixed lies after it */
-#include <string.h>
+/* The NitroSDK templates (jit_tpl_arm.S, EXP-0117): which block starts one (matched by 128-bit hash), and the copy
+ * into it. The code is all in .coldend: it runs once for a block, and nothing whose place in the link is fixed lies
+ * after it */
 #include "jit_int.h"
 #include "jit_tpl.h"
 #include "../cpu/cpu_select.h"
@@ -8,7 +8,8 @@
 
 #if JIT_NATIVE
 #define TPL_FN __attribute__((noinline, cold, section(".coldend")))
-typedef struct { uint16_t nguest, nwatch, nhost, bit, flags, pad; uint32_t w[]; } jit_tpl_t;
+#define CODE_HASH_FN TPL_FN
+#include "../../common/code_hash.h"
 extern const uint32_t jit_tpl_index[];
 extern const uint32_t jit_tplw_cpsr_dis[];
 uint32_t jit_tpl_addr(interp_cpu_t *st, uint32_t k);
@@ -21,11 +22,21 @@ static inline uint32_t tpl_dest(uint32_t pc, uint32_t w) { return pc + 8 + (uint
 static TPL_FN int tpl_callee(interp_cpu_t *st, uint32_t pc, int watch)
 {
     const jit_tpl_t *t = (const jit_tpl_t *) (const void *) jit_tplw_cpsr_dis;
+#if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)
+    if (jit_tpl_test_callee) {
+        const jit_tpl_t *ov = jit_tpl_test_callee();
+        if (ov) t = ov;
+    }
+#endif
     const uint8_t *h = interp_host(st, pc);
     uint32_t n = 4u * t->nguest, at = 0;
-    if ((pc & 3u) || !h || memcmp(h, t->w, n)) return 0;
+    if ((pc & 3u) || !h) return 0;
     uint32_t off = (uint32_t) (h - st->membase), page = off >> 12;
     if ((off & 0xFFFu) + n > 0x1000u) return 0;
+    uint32_t dig[4];
+    uint64_t any = ((uint64_t) t->any_hi << 32) | t->any_lo;
+    code_hash128((const uint32_t *) (const void *) h, t->nguest, any, t->dis_pos, dig);
+    if (dig[0] != t->h0 || dig[1] != t->h1 || dig[2] != t->h2 || dig[3] != t->h3) return 0;
     while (watch && at < n) {
         uint32_t end = at;
         for (uint32_t bi = st->page_head[page]; bi; ) {
@@ -51,27 +62,52 @@ TPL_FN int jit_tpl_guard(interp_cpu_t *st, uint32_t *v)
     v[0] = nds_memo_gen + st->jit_eseen;
     return 1;
 }
+static TPL_FN int tpl_match_entry(interp_cpu_t *st, const interp_blk_t *b, const uint32_t *g, uint32_t room, const jit_tpl_t *t)
+{
+    if (!(nds_jit_sdk & t->bit) || t->nguest > t->nwatch || 4u * t->nwatch > room ||
+        b->lit_off + b->lit_len > 4u * t->nwatch)
+        return 0;
+    if (t->nwatch > 1 && (interp_g_rhost(st, b->pc + 4u) != b->host + 4u ||
+                          interp_g_rhost(st, b->pc + 4u * t->nwatch - 4u) != b->host + 4u * t->nwatch - 4u))
+        return 0;
+    uint32_t dig[4];
+    uint64_t any = ((uint64_t) t->any_hi << 32) | t->any_lo;
+    code_hash128(g, t->nguest, any, t->dis_pos, dig);
+    if (dig[0] != t->h0 || dig[1] != t->h1 || dig[2] != t->h2 || dig[3] != t->h3) return 0;
+    if (t->dis_pos != TPL_DIS_NONE) {
+        uint32_t dp = t->dis_pos;
+        if (dp >= t->nguest || (g[dp] >> 24) != 0xEBu || !tpl_callee(st, tpl_dest(b->pc + 4u * dp, g[dp]), 0))
+            return 0;
+    }
+    return 1;
+}
 /* the entry whose routine starts at block b, or 0 */
-static TPL_FN const jit_tpl_t *tpl_find(interp_cpu_t *st, const interp_blk_t *b, uint32_t count)
+static TPL_FN const jit_tpl_t *tpl_find(interp_cpu_t *st, const interp_blk_t *b, uint32_t count, int *idx_out)
 {
     uint32_t off = (uint32_t) (b->host - st->membase), room = 0x1000u - (off & 0xFFFu), page = off >> 12;
     if (count != b->count || page - st->ctx->cpu[1].jit_cwp0 < 16u) return 0;   /* (not in the WRAM the ARM7 can have) */
     const uint32_t *g = (const uint32_t *) (const void *) b->host;
+    uint32_t fh = code_hash_first(g[0]);
     for (const uint32_t *x = jit_tpl_index; x[0]; x += 2) {
-        if (x[0] != g[0]) continue;
+        if (x[0] != fh) continue;
         const jit_tpl_t *t = (const jit_tpl_t *) (const void *) (jit_tpl_index + (int32_t) x[1] / 4);
-        uint32_t i = 1;
-        if (!(nds_jit_sdk & t->bit) || 4u * t->nwatch > room || b->lit_off + b->lit_len > 4u * t->nwatch) continue;
-        if (t->nwatch > 1 && (interp_g_rhost(st, b->pc + 4u) != b->host + 4u ||
-                              interp_g_rhost(st, b->pc + 4u * t->nwatch - 4u) != b->host + 4u * t->nwatch - 4u))
-            continue;
-        for (; i < t->nguest; i++) {
-            uint32_t w = t->w[i];
-            if (w == TG_ANY) continue;
-            if (w != TG_DIS ? g[i] != w : g[i] >> 24 != 0xEBu || !tpl_callee(st, tpl_dest(b->pc + 4 * i, g[i]), 0)) break;
+        if (tpl_match_entry(st, b, g, room, t)) {
+            if (idx_out) *idx_out = (int) ((x - jit_tpl_index) / 2);
+            return t;
         }
-        if (i == t->nguest) return t;
     }
+#if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)
+    if (jit_tpl_test_extra) {
+        const jit_tpl_extra_t *ex = jit_tpl_test_extra();
+        for (int k = 0; ex && ex[k].first_hash; k++) {
+            if (ex[k].first_hash != fh) continue;
+            if (tpl_match_entry(st, b, g, room, ex[k].tpl)) {
+                if (idx_out) *idx_out = 100 + k;
+                return ex[k].tpl;
+            }
+        }
+    }
+#endif
     return 0;
 }
 
@@ -81,11 +117,16 @@ static TPL_FN const jit_tpl_t *tpl_find(interp_cpu_t *st, const interp_blk_t *b,
  * block's own 4 KB page, which maps as one with its first word */
 TPL_FN int jit_tpl_emit(interp_cpu_t *st, interp_blk_t *b, uint32_t count, jit_out_t *o)
 {
-    const jit_tpl_t *t = tpl_find(st, b, count);
+#if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)
+    int idx = -1;
+    const jit_tpl_t *t = tpl_find(st, b, count, &idx);
+#else
+    const jit_tpl_t *t = tpl_find(st, b, count, 0);
+#endif
     if (!t) return 0;
     uint32_t dev = t->flags & TF_DEV;
     if (dev && (jit_sdk_slot(st->jit, (uint32_t) (b - st->blocks)) < 0 || !jit_tpl_io_ok(st, 0x04000208u))) return 0;
-    const uint32_t *g = (const uint32_t *) (const void *) b->host, *h = t->w + t->nguest;
+    const uint32_t *g = (const uint32_t *) (const void *) b->host, *h = t->host;
     uint32_t at = (uint32_t) (b->host - st->membase) & 0xFFFu, page = (uint32_t) (b->host - st->membase) >> 12;
     b->lit_off = 4;
     b->lit_len = (uint16_t) (4 * t->nwatch - 4);
@@ -122,22 +163,39 @@ TPL_FN int jit_tpl_emit(interp_cpu_t *st, interp_blk_t *b, uint32_t count, jit_o
     }
     o->native++;
     if (dev) o->sdk = 1;
+#if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)
+    if (!o->fail && jit_tpl_test_on_emit) jit_tpl_test_on_emit(idx);
+#endif
     return t->flags & TF_ALL ? 2 : 1;
 }
 
 /* the direct I/O path may still serve what the listed blocks reach: the registers' page and OAM (jit_epoch) */
 TPL_FN int jit_tpl_io_ok(interp_cpu_t *st, uint32_t a) { return jit_io_thunk_ok(st, a) && jit_io_thunk_ok(st, 0x07000000u); }
 
-/* tests: the index of the template that the live block at pc starts with (its body's first words), -1 = none of them */
+/* tests: hash helpers and the index of the template that the live block at pc starts with (its body's first words), -1 = none */
 #if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)
+uint32_t jit_tpl_hash_first(uint32_t w0) { return code_hash_first(w0); }
+void jit_tpl_hash128(const uint32_t *g, uint32_t nguest, uint64_t any_mask, uint32_t dis_pos, uint32_t out[4])
+{
+    code_hash128(g, nguest, any_mask, dis_pos, out);
+}
+static int tpl_body_match(const jit_tpl_t *t, const uint32_t *body, uint32_t n)
+{
+    const uint32_t *h = t->host;
+    uint32_t i = 0;
+    while (i < n && i < t->nhost && (h[i] >> 28 == 0xFu || h[i] == body[i])) i += h[i] == TH_IND ? 2 : 1;
+    return i == t->nhost;
+}
 int jit_tpl_test(const uint32_t *body, uint32_t n)
 {
     for (const uint32_t *x = jit_tpl_index; x[0]; x += 2) {
         const jit_tpl_t *t = (const jit_tpl_t *) (const void *) (jit_tpl_index + (int32_t) x[1] / 4);
-        const uint32_t *h = t->w + t->nguest;
-        uint32_t i = 0;
-        while (i < n && i < t->nhost && (h[i] >> 28 == 0xFu || h[i] == body[i])) i += h[i] == TH_IND ? 2 : 1;
-        if (i == t->nhost) return (int) ((x - jit_tpl_index) / 2);
+        if (tpl_body_match(t, body, n)) return (int) ((x - jit_tpl_index) / 2);
+    }
+    if (jit_tpl_test_extra) {
+        const jit_tpl_extra_t *ex = jit_tpl_test_extra();
+        for (int k = 0; ex && ex[k].first_hash; k++)
+            if (tpl_body_match(ex[k].tpl, body, n)) return 100 + k;
     }
     return -1;
 }
@@ -146,4 +204,12 @@ int jit_tpl_test(const uint32_t *body, uint32_t n)
 int jit_tpl_emit(interp_cpu_t *st, interp_blk_t *b, uint32_t count, jit_out_t *o) { (void) st; (void) b; (void) count; (void) o; return 0; }
 int jit_tpl_io_ok(interp_cpu_t *st, uint32_t a) { return jit_io_thunk_ok(st, a); }
 int jit_tpl_test(const uint32_t *body, uint32_t n) { (void) body; (void) n; return -1; }
+#if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)
+uint32_t jit_tpl_hash_first(uint32_t w0) { (void) w0; return 0; }
+void jit_tpl_hash128(const uint32_t *g, uint32_t nguest, uint64_t any_mask, uint32_t dis_pos, uint32_t out[4])
+{
+    (void) g; (void) nguest; (void) any_mask; (void) dis_pos;
+    out[0] = out[1] = out[2] = out[3] = 0;
+}
+#endif
 #endif

@@ -40,7 +40,7 @@ static int fe(const char *name, unsigned free_kb)
 {
     char cmd[1024];
     program_jit_on();
-    snprintf(cmd, sizeof cmd, "mkdir -p " D "/%s && rm -f " D "/%s/* && : > " D "/%s.log && build/pc/nds4nspire --games " D
+    snprintf(cmd, sizeof cmd, "mkdir -p " D "/%s && rm -f " D "/%s/* && : > " D "/%s.log && " NDSPIRE_BUILD_DIR "/pc/nds4nspire --games " D
              "/games --files " D "/%s --program " D "/prog.tns --log " D "/%s.log --seen-help --game " D
              "/games/spirits_ds.nds.tns --no-savedb --frameskip 1 %s%u --script tests/suites/fe_mem/open.script 2>/dev/null",
              name, name, name, name, name, free_kb ? "--free-kb " : "--cache ", free_kb ? free_kb : 4096);
@@ -139,7 +139,7 @@ void suite_run(void)
      * with it on and off (--no-ahead) the same; on, it read ahead */
     char cmd[1024];
     for (int on = 0; on < 2; on++) {
-        snprintf(cmd, sizeof cmd, "mkdir -p " D "/ra%d && rm -f " D "/ra%d/* && : > " D "/ra%d.log && build/pc/nds4nspire --exact-cpu --games " D
+        snprintf(cmd, sizeof cmd, "mkdir -p " D "/ra%d && rm -f " D "/ra%d/* && : > " D "/ra%d.log && " NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " D
                  "/games --files " D "/ra%d --log " D "/ra%d.log --seen-help --game " D "/games/spirits_ds.nds.tns --no-savedb "
                  "--frameskip 1 --cache 64 --hashes %s --script tests/suites/fe_mem/frames.script 2>/dev/null",
                  on, on, on, on, on, on ? "" : "--no-ahead");
@@ -157,7 +157,7 @@ void suite_run(void)
     CHECK(has_in(D "/plenty.log", "file list kept (no name it shows went)"));
     CHECK(has_in(D "/plenty.log", "last steps 0 virtual ms"));
     CHECK(run("mkdir -p " D "/stale && rm -f " D "/stale/* && : > " D "/stale/usbdrive.st.tns && : > " D "/stale.log && "
-              "build/pc/nds4nspire --exact-cpu --games " D "/games --files " D "/stale --log " D "/stale.log --seen-help --game " D
+              NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " D "/games --files " D "/stale --log " D "/stale.log --seen-help --game " D
               "/games/spirits_ds.nds.tns --no-savedb --frameskip 1 --script tests/suites/fe_mem/open.script 2>/dev/null") == 0);
     CHECK(has_in(D "/stale.log", "file list read again (usbdrive.st.tns went): 10300 ms"));
     CHECK(has_in(D "/stale.log", "last steps 10299 virtual ms"));
@@ -172,7 +172,7 @@ void suite_run(void)
         snprintf(cmd2, sizeof cmd2, "cp " D "/prog.tns %s", prog);
         CHECK(run(cmd2) == 0);
         for (int pass = 0; pass < 2; pass++) {
-            snprintf(cmd2, sizeof cmd2, "mkdir -p " D "/nm && : > " D "/nm%d.log && build/pc/nds4nspire --games " D "/games --files "
+            snprintf(cmd2, sizeof cmd2, "mkdir -p " D "/nm && : > " D "/nm%d.log && " NDSPIRE_BUILD_DIR "/pc/nds4nspire --games " D "/games --files "
                      D "/nm --program %s --log " D "/nm%d.log --seen-help --game " D "/games/spirits_ds.nds.tns --no-savedb "
                      "--script tests/suites/fe_mem/%s.script 2>/dev/null", pass, prog, pass, pass ? "open" : "layout");
             CHECK(run(cmd2) == 0);

@@ -56,15 +56,15 @@
     .equ W3_BYTES, 668
     @ the rest of the frame
     .equ BF_LR, 668
-    .equ BF_VT, 672                 @ the vertices in polygon order (10 pointers)
-    .equ BF_WALK, 712               @ offsets into it: forward from and to, backward from and to
-    .equ BF_SIZE4, 728              @ 4 * the number of vertices
-    .equ BF_ENDS, 732               @ the sides' ends: left a b, right a b
-    .equ BF_P, 748
-    .equ BF_D3, 752
-    .equ BF_PF, 756                 @ the polygon's W3P_*, | PF_CW
-    .equ BF_WSHIFT, 760             @ W << low byte >> second byte
-    .equ BF_SIZE, 764
+    .equ BF_WALK, 672               @ offsets into BF_VT: forward from and to, backward from and to
+    .equ BF_SIZE4, 688              @ 4 * the number of vertices
+    .equ BF_ENDS, 692               @ the sides' ends: left a b, right a b
+    .equ BF_P, 708
+    .equ BF_D3, 712
+    .equ BF_PF, 716                 @ the polygon's W3P_*, | PF_CW
+    .equ BF_WSHIFT, 720             @ W << low byte >> second byte
+    .equ BF_VT, 724                 @ the vertices in polygon order (R3D_CORNERS pointers: issue #93). Last: few are used
+    .equ BF_SIZE, 980
 
     .equ PF_TEX, 1
     .equ PF_GOUR, 2

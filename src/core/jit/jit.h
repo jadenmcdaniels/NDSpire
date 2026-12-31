@@ -89,7 +89,6 @@ extern int nds_jit_fmt;                 /* dec06 jitfmt (jitfmt=MASK, default JF
 extern int nds_jit_sdk;                 /* sdk-leaf (sdkleaf=MASK, default JSDK_ALL): known NitroSDK leaf routines done whole
                                          * when their every word matches (jit_tpl.c, jit_emit.c jit_send) */
 #define JSDK_IRQ  1u                    /* the interrupt-mask leaves (OS_EnableIrqMask & co.); this and the rest but SEND and JOIN: jit_tpl_arm.S */
-#define JSDK_SEND_HEAD 0xE150000Cu      /* its first instruction: cmp r0, ip */
 #define JSDK_SEND 2u                    /* a word-send loop to the GXFIFO moves runs into the stage (jit_emit.c jit_send_emit) */
 #define JSDK_JOIN 4u                    /* blocks go on through a branch around one instruction (cpu/scan_join.h); every block, not
                                          * only that loop: joining it alone cost plat-door 0.1 ms */

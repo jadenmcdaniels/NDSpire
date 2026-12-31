@@ -1,8 +1,10 @@
 /* fe_units: the frontend's modules (src/app) on a fake platform and core (fake.c). */
 #include <math.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -792,6 +794,61 @@ static void test_config(void)
     fake_program[0] = 0;
 }
 
+/* the keys of the settings lines (#96, #115): every key that can be bound is read back from what is written, in either
+ * slot, and from what the builds before the new key names wrote (up to December 2026: the names below, its comma key a
+ * bare ",") */
+static void test_config_keys(void)
+{
+    static const struct { uint8_t key; const char *old; } was[] = {
+        { KEY_RETURN, "return" }, { KEY_ENTER, "enter" }, { KEY_NEG, "(-)" }, { KEY_SPACE, "space" }, { KEY_Z, "Z" },
+        { KEY_Y, "Y" }, { KEY_0, "0" }, { KEY_QUESTION, "?!" }, { KEY_X, "X" }, { KEY_W, "W" }, { KEY_V, "V" },
+        { KEY_3, "3" }, { KEY_U, "U" }, { KEY_T, "T" }, { KEY_S, "S" }, { KEY_1, "1" }, { KEY_PI, "pi" },
+        { KEY_TRIG, "trig" }, { KEY_10X, "10^x" }, { KEY_R, "R" }, { KEY_Q, "Q" }, { KEY_P, "P" }, { KEY_6, "6" },
+        { KEY_O, "O" }, { KEY_N, "N" }, { KEY_M, "M" }, { KEY_4, "4" }, { KEY_EE, "EE" }, { KEY_SQUARED, "x^2" },
+        { KEY_L, "L" }, { KEY_K, "K" }, { KEY_J, "J" }, { KEY_9, "9" }, { KEY_I, "I" }, { KEY_H, "H" }, { KEY_G, "G" },
+        { KEY_7, "7" }, { KEY_DIV, "/" }, { KEY_EXP, "e^x" }, { KEY_F, "F" }, { KEY_E, "E" }, { KEY_D, "D" },
+        { KEY_C, "C" }, { KEY_B, "B" }, { KEY_A, "A" }, { KEY_EQUALS, "=" }, { KEY_MUL, "*" }, { KEY_CARET, "^" },
+        { KEY_VAR, "var" }, { KEY_MINUS, "-" }, { KEY_RPAREN, ")" }, { KEY_DOT, "." }, { KEY_LPAREN, "(" },
+        { KEY_5, "5" }, { KEY_CAT, "cat" }, { KEY_FRAC, "frac" }, { KEY_DEL, "del" }, { KEY_SCRATCHPAD, "scratch" },
+        { KEY_FLAG, "flag" }, { KEY_PLUS, "+" }, { KEY_DOC, "doc" }, { KEY_2, "2" }, { KEY_MENU, "menu" }, { KEY_8, "8" },
+        { KEY_TAB, "tab" }, { KEY_SHIFT, "shift" }, { KEY_CTRL, "ctrl" }, { KEY_COMMA, "," },
+    };
+    enum { N = sizeof was / sizeof *was };
+    int bindable = 0, listed = 0;
+    char text[4096], line[64];
+    for (int k = 1; k <= NUM_KEYS; k++) bindable += keymap_bindable(k);
+    for (int i = 0; i < N; i++) listed += keymap_bindable(was[i].key);
+    CHECK_EQ_U32(listed, N);
+    CHECK_EQ_U32(bindable, N);   /* (the list is complete) */
+    for (int i = 0; i < N; i++) {
+        uint8_t a = was[i].key, b = was[(i + 1) % N].key;
+        config_defaults();
+        keymap[ACT_X][0] = a;
+        keymap[ACT_X][1] = 0;
+        keymap[ACT_Y][0] = b;
+        keymap[ACT_Y][1] = a;
+        CHECK(config_format(text, sizeof text) < sizeof text);
+        config_defaults();
+        config_parse(text);
+        CHECK(keymap[ACT_X][0] == a && keymap[ACT_X][1] == 0 && keymap[ACT_Y][0] == b && keymap[ACT_Y][1] == a);
+        /* the older builds' lines */
+        config_defaults();
+        snprintf(line, sizeof line, "key.%d=%s\nkey.%d=%s,%s\n", ACT_X, was[i].old, ACT_Y, was[(i + 1) % N].old, was[i].old);
+        config_parse(line);
+        CHECK(keymap[ACT_X][0] == a && keymap[ACT_X][1] == 0 && keymap[ACT_Y][0] == b && keymap[ACT_Y][1] == a);
+    }
+    static const struct { const char *text; uint8_t a, b; } odd[] = {
+        { "", 0, 0 }, { ",tab", KEY_TAB, 0 }, { "tab,", KEY_TAB, 0 }, { "nokey,tab", KEY_TAB, 0 }, { ",,,", KEY_COMMA, KEY_COMMA },
+        { "tab,del,esc", KEY_TAB, KEY_DEL }, { "a name longer than any key has,del", KEY_DEL, 0 },
+    };
+    for (size_t i = 0; i < sizeof odd / sizeof *odd; i++) {
+        uint8_t k[KEY_SLOTS] = { 0xEE, 0xEE };
+        keymap_parse_keys(odd[i].text, k);
+        CHECK(k[0] == odd[i].a && k[1] == odd[i].b);
+    }
+    config_defaults();
+}
+
 /* ---------------------------------------------------------------- the fast CPU (jitmode.c) ---- */
 /* the settings text in the program file now */
 static int prog_says(const char *line)
@@ -1273,6 +1330,326 @@ static void test_saves(void)
         CHECK(!exists(tmp) && !exists(rb) && !exists(part));
         saves_close();
     }
+
+    /* Issue #91 (B1): battery save lost when calculator is full, rename fails, backoff, and cross-game isolation */
+    {
+        struct rlimit orig_fsize, small_fsize;
+        CHECK(getrlimit(RLIMIT_FSIZE, &orig_fsize) == 0);
+        void (*old_xfsz)(int) = signal(SIGXFSZ, SIG_IGN);
+        small_fsize = orig_fsize;
+        small_fsize.rlim_cur = 100;   /* < FAKE_BACKUP (512): causes write/fclose to fail with EFBIG */
+
+        const char *game_a = "somewhere/FullA.nds.tns";
+        const char *game_b = "somewhere/FullB.nds.tns";
+        char sav_a[512], sav_b[512], tmp_a[600], blocker[640];
+        saves_battery_path(game_a, sav_a, sizeof sav_a);
+        saves_battery_path(game_b, sav_b, sizeof sav_b);
+        snprintf(tmp_a, sizeof tmp_a, "%s.tmp", sav_a);
+        snprintf(blocker, sizeof blocker, "%s/block", tmp_a);
+        remove(sav_a); remove(sav_b); remove(blocker); rmdir(tmp_a);
+
+        uint8_t old_a[FAKE_BACKUP], new_a[FAKE_BACKUP], v2_a[FAKE_BACKUP], orig_b[FAKE_BACKUP];
+        for (int i = 0; i < FAKE_BACKUP; i++) {
+            old_a[i] = (uint8_t) (i ^ 0x11);
+            new_a[i] = (uint8_t) (i ^ 0x22);
+            v2_a[i]  = (uint8_t) (i ^ 0x33);
+            orig_b[i] = (uint8_t) (i ^ 0x77);
+        }
+        memcpy(fake_backup, old_a, FAKE_BACKUP);
+        CHECK(nds_core_backup_flush(sav_a) == 0);
+        memcpy(fake_backup, orig_b, FAKE_BACKUP);
+        CHECK(nds_core_backup_flush(sav_b) == 0);
+
+        /* 1. Step job fails AND whole write fails under full disk; notice once; backoff grows; room returns -> succeeds */
+        fake_osd_count = 0; fake_osd_last[0] = 0;
+        saves_open(game_a);
+        CHECK_MEM(fake_backup, old_a, FAKE_BACKUP);
+        memcpy(fake_backup, new_a, FAKE_BACKUP);
+        fake_dirty = 1;
+        CHECK(setrlimit(RLIMIT_FSIZE, &small_fsize) == 0);
+        for (int i = 0; i < 61; i++) saves_tick();   /* bj_take clears fake_dirty */
+        CHECK(!fake_dirty);
+        for (int i = 0; i < 10 && saves_job_step_test(); i++) saves_tick();   /* step job fails -> bj.retry = 1 */
+        CHECK(!saves_job_step_test() && saves_unsaved());
+        for (int i = 0; i < 61; i++) saves_tick();   /* first whole-write retry -> fails, backoff 60 -> 120, OSD once */
+        CHECK(saves_unsaved());
+        CHECK_EQ_U32(fake_osd_count, 1);
+        CHECK(strstr(fake_osd_last, "Calculator full") != NULL);
+        /* Restore disk space immediately: 65 frames must NOT retry yet (proving backoff doubled to 120) */
+        CHECK(setrlimit(RLIMIT_FSIZE, &orig_fsize) == 0);
+        for (int i = 0; i < 65; i++) saves_tick();
+        CHECK(saves_unsaved() && fake_osd_count == 1);
+        /* 65 more frames (total 130 >= 121): retry fires at 120 and writes new_a */
+        for (int i = 0; i < 65; i++) saves_tick();
+        CHECK(!saves_unsaved());
+        CHECK(saves_flush_wait() == 0);
+        memset(fake_backup, 0, FAKE_BACKUP);
+        CHECK(nds_core_backup_load(sav_a) == 0);
+        CHECK_MEM(fake_backup, new_a, FAKE_BACKUP);
+
+        /* Second consecutive failure doubles backoff again (60 -> 120 -> 240) */
+        fake_osd_count = 0; fake_osd_last[0] = 0;
+        memcpy(fake_backup, v2_a, FAKE_BACKUP);
+        fake_dirty = 1;
+        CHECK(setrlimit(RLIMIT_FSIZE, &small_fsize) == 0);
+        CHECK(saves_flush_wait() != 0);              /* 1st fail: backoff 60 -> 120, OSD once */
+        CHECK(saves_unsaved() && fake_osd_count == 1);
+        CHECK(saves_flush_wait() != 0);              /* 2nd fail: backoff 120 -> 240, OSD still once */
+        CHECK(saves_unsaved() && fake_osd_count == 1);
+        CHECK(setrlimit(RLIMIT_FSIZE, &orig_fsize) == 0);
+        for (int i = 0; i < 130; i++) saves_tick();  /* past 120, before 240 -> must NOT have retried yet */
+        CHECK(saves_unsaved());
+        for (int i = 0; i < 120; i++) saves_tick();  /* total 250 >= 241 -> retries and writes v2_a */
+        CHECK(!saves_unsaved());
+        memset(fake_backup, 0, FAKE_BACKUP);
+        CHECK(nds_core_backup_load(sav_a) == 0);
+        CHECK_MEM(fake_backup, v2_a, FAKE_BACKUP);
+        /* Restore new_a on disk for test 2 below */
+        memcpy(fake_backup, new_a, FAKE_BACKUP);
+        fake_dirty = 1;
+        CHECK(saves_flush_wait() == 0);
+
+        /* 2. Whole write to .part succeeds (clears fake_dirty) and rename fails -> retry stays set -> succeeds once unblocked */
+        CHECK(mkdir(tmp_a, 0777) == 0);
+        { FILE *bf = fopen(blocker, "wb"); CHECK(bf != NULL); if (bf) { fputc('x', bf); fclose(bf); } }
+        memcpy(fake_backup, v2_a, FAKE_BACKUP);
+        fake_dirty = 1;
+        fake_osd_count = 0;
+        CHECK(saves_flush() != 0);
+        CHECK(!fake_dirty && saves_unsaved());
+        CHECK_EQ_U32(fake_osd_count, 1);
+        memset(fake_backup, 0, FAKE_BACKUP);
+        CHECK(nds_core_backup_load(sav_a) == 0);
+        CHECK_MEM(fake_backup, new_a, FAKE_BACKUP);   /* old file still intact */
+        memcpy(fake_backup, v2_a, FAKE_BACKUP);
+        remove(blocker);
+        CHECK(rmdir(tmp_a) == 0);
+        CHECK(saves_flush_wait() == 0);
+        CHECK(!saves_unsaved());
+        memset(fake_backup, 0, FAKE_BACKUP);
+        CHECK(nds_core_backup_load(sav_a) == 0);
+        CHECK_MEM(fake_backup, v2_a, FAKE_BACKUP);
+        saves_close();
+
+        /* 3. Game closed while still full: next game opened must NOT overwrite its own save file */
+        saves_open(game_a);
+        fake_backup[0] ^= 0xFF;
+        fake_dirty = 1;
+        CHECK(setrlimit(RLIMIT_FSIZE, &small_fsize) == 0);
+        CHECK(saves_flush_wait() != 0);
+        CHECK(saves_unsaved());
+        saves_close();   /* closes while full */
+        CHECK(setrlimit(RLIMIT_FSIZE, &orig_fsize) == 0);
+        saves_open(game_b);
+        CHECK_MEM(fake_backup, orig_b, FAKE_BACKUP);
+        fake_backup[0] ^= 0xAA;   /* dirty is 0: never saved in game B */
+        fake_dirty = 0;
+        for (int i = 0; i < 200; i++) saves_tick();
+        CHECK(saves_flush_wait() == 0);
+        saves_close();
+        memset(fake_backup, 0, FAKE_BACKUP);
+        CHECK(nds_core_backup_load(sav_b) == 0);
+        CHECK_MEM(fake_backup, orig_b, FAKE_BACKUP);
+
+        /* 4. Game dropped after a failed step job (saves_drop): next game's file stays unchanged */
+        saves_open(game_a);
+        fake_backup[1] ^= 0xFF;
+        fake_dirty = 1;
+        for (int i = 0; i < 61; i++) saves_tick();   /* bj_take started step job */
+        CHECK(saves_job_step_test());
+        CHECK(setrlimit(RLIMIT_FSIZE, &small_fsize) == 0);
+        saves_drop();   /* bj_finish fails inside saves_drop */
+        CHECK(setrlimit(RLIMIT_FSIZE, &orig_fsize) == 0);
+        saves_close();
+        saves_open(game_b);
+        fake_backup[1] ^= 0x55;
+        fake_dirty = 0;
+        for (int i = 0; i < 200; i++) saves_tick();
+        saves_close();
+        memset(fake_backup, 0, FAKE_BACKUP);
+        CHECK(nds_core_backup_load(sav_b) == 0);
+        CHECK_MEM(fake_backup, orig_b, FAKE_BACKUP);
+
+        signal(SIGXFSZ, old_xfsz);
+        remove(sav_a); remove(sav_b);
+    }
+
+    /* Issue #92 (B2): unreadable calculator save stays untouched & visible; latest valid (other N) is loaded */
+    {
+        const char *gbad = "somewhere/BadSave.nds.tns";
+        char sav0[512], oth1[600], oth2[600];
+        saves_battery_path(gbad, sav0, sizeof sav0);
+        snprintf(oth1, sizeof oth1, "%s/BadSave.nds (other 1).sav.tns", DIR "/files");
+        snprintf(oth2, sizeof oth2, "%s/BadSave.nds (other 2).sav.tns", DIR "/files");
+        remove(sav0); remove(oth1); remove(oth2);
+
+        const char bad_bytes[] = "CORRUPT_SAVE_DATA";
+        { FILE *bf = fopen(sav0, "wb"); CHECK(bf != NULL); if (bf) { fwrite(bad_bytes, 1, sizeof bad_bytes, bf); fclose(bf); } }
+
+        /* Launch 1: primary unreadable -> untouched, new saves go to (other 1) */
+        fake_osd_count = 0; fake_osd_last[0] = 0;
+        saves_open(gbad);
+        CHECK(fake_osd_count == 1 && strstr(fake_osd_last, "(other 1)") != NULL);
+        uint8_t s1[FAKE_BACKUP], s2[FAKE_BACKUP], s3[FAKE_BACKUP];
+        for (int i = 0; i < FAKE_BACKUP; i++) { s1[i] = (uint8_t) (i + 1); s2[i] = (uint8_t) (i + 2); s3[i] = (uint8_t) (i + 3); }
+        memcpy(fake_backup, s1, FAKE_BACKUP);
+        fake_dirty = 1;
+        CHECK(saves_flush() == 0);
+        saves_close();
+        CHECK(exists(sav0) && fsize(sav0) == (long) sizeof bad_bytes);
+        CHECK(exists(oth1));
+
+        /* Launch 2: primary still bad & untouched -> automatically loads valid (other 1) and saves back to it */
+        memset(fake_backup, 0, FAKE_BACKUP);
+        fake_osd_count = 0; fake_osd_last[0] = 0;
+        saves_open(gbad);
+        CHECK_MEM(fake_backup, s1, FAKE_BACKUP);
+        CHECK(fake_osd_count == 1 && strstr(fake_osd_last, "using (other 1)") != NULL);
+        memcpy(fake_backup, s2, FAKE_BACKUP);
+        fake_dirty = 1;
+        CHECK(saves_flush() == 0);
+        saves_close();
+        CHECK(exists(sav0) && fsize(sav0) == (long) sizeof bad_bytes);
+
+        /* Launch 3: (other 2) is also unreadable while (other 1) is valid -> loads latest non-bad (other 1) */
+        { FILE *bf = fopen(oth2, "wb"); CHECK(bf != NULL); if (bf) { fwrite(bad_bytes, 1, sizeof bad_bytes, bf); fclose(bf); } }
+        memset(fake_backup, 0, FAKE_BACKUP);
+        fake_osd_count = 0; fake_osd_last[0] = 0;
+        saves_open(gbad);
+        CHECK_MEM(fake_backup, s2, FAKE_BACKUP);
+        CHECK(fake_osd_count == 1 && strstr(fake_osd_last, "using (other 1)") != NULL);
+        saves_close();
+        CHECK(exists(oth2) && fsize(oth2) == (long) sizeof bad_bytes);
+
+        /* Launch 4: now corrupt (other 1) too -> both bad files stay untouched, new saves go to free (other 3) */
+        char oth3[600];
+        snprintf(oth3, sizeof oth3, "%s/BadSave.nds (other 3).sav.tns", DIR "/files");
+        remove(oth3);
+        { FILE *bf = fopen(oth1, "wb"); CHECK(bf != NULL); if (bf) { fwrite(bad_bytes, 1, sizeof bad_bytes, bf); fclose(bf); } }
+        fake_osd_count = 0; fake_osd_last[0] = 0;
+        saves_open(gbad);
+        CHECK(fake_osd_count == 1 && strstr(fake_osd_last, "(other 3)") != NULL);
+        memcpy(fake_backup, s3, FAKE_BACKUP);
+        fake_dirty = 1;
+        CHECK(saves_flush() == 0);
+        saves_close();
+        CHECK(exists(sav0) && fsize(sav0) == (long) sizeof bad_bytes);
+        CHECK(exists(oth1) && fsize(oth1) == (long) sizeof bad_bytes);
+        CHECK(exists(oth2) && fsize(oth2) == (long) sizeof bad_bytes);
+        memset(fake_backup, 0, FAKE_BACKUP);
+        CHECK(nds_core_backup_load(oth3) == 0);
+        CHECK_MEM(fake_backup, s3, FAKE_BACKUP);
+
+        remove(sav0); remove(oth1); remove(oth2); remove(oth3);
+    }
+
+    /* loading a state after a failed battery write clears bj.retry so the state's older
+     * backup RAM is never flushed over the newer save file on disk. */
+    {
+        struct rlimit orig_fsize, small_fsize;
+        CHECK(getrlimit(RLIMIT_FSIZE, &orig_fsize) == 0);
+        void (*old_xfsz)(int) = signal(SIGXFSZ, SIG_IGN);
+        small_fsize = orig_fsize;
+        small_fsize.rlim_cur = 100;
+
+        const char *gst = "somewhere/RetryLoad.nds.tns";
+        char sav[512], st1[512];
+        saves_battery_path(gst, sav, sizeof sav);
+        saves_state_path(gst, 1, st1, sizeof st1);
+        remove(sav); remove(st1);
+
+        uint8_t older[FAKE_BACKUP], good[FAKE_BACKUP], unsaved[FAKE_BACKUP];
+        for (int i = 0; i < FAKE_BACKUP; i++) {
+            older[i] = (uint8_t) (i ^ 0x10);
+            good[i] = (uint8_t) (i ^ 0x50);
+            unsaved[i] = (uint8_t) (i ^ 0x90);
+        }
+        memcpy(fake_backup, good, FAKE_BACKUP);
+        CHECK(nds_core_backup_flush(sav) == 0);
+
+        saves_open(gst);
+        fake_state_value = 0x12345678u;
+        CHECK(saves_state_save(gst, 1, NULL) == 0);
+
+        /* Trigger a failed battery write so bj.retry is set */
+        memcpy(fake_backup, unsaved, FAKE_BACKUP);
+        fake_dirty = 1;
+        CHECK(setrlimit(RLIMIT_FSIZE, &small_fsize) == 0);
+        CHECK(saves_flush() == -1 && saves_unsaved());
+        CHECK(setrlimit(RLIMIT_FSIZE, &orig_fsize) == 0);
+
+        /* Load state (replaces backup RAM with older save and clears dirty) -> bj.retry must be cleared */
+        memcpy(fake_state_backup, older, FAKE_BACKUP);
+        fake_state_resets_backup = 1;
+        CHECK(saves_state_load(gst, 1, NULL) == 0);
+        fake_state_resets_backup = 0;
+        CHECK(!saves_unsaved());
+
+        /* Even after many ticks, flush, and close, the good save on disk must stay untouched */
+        for (int i = 0; i < 2000; i++) saves_tick();
+        CHECK(saves_flush() == 0);
+        saves_close();
+        memset(fake_backup, 0, FAKE_BACKUP);
+        CHECK(nds_core_backup_load(sav) == 0);
+        CHECK_MEM(fake_backup, good, FAKE_BACKUP);
+
+        signal(SIGXFSZ, old_xfsz);
+        remove(sav); remove(st1);
+    }
+
+    /* temporary load failures (-2 I/O, -3 OOM) do NOT divert progress into "(other N)" */
+    {
+        const char *gtmp = "somewhere/TempFail.nds.tns";
+        char sav[512], oth1[600];
+        saves_battery_path(gtmp, sav, sizeof sav);
+        snprintf(oth1, sizeof oth1, "%s/TempFail.nds (other 1).sav.tns", DIR "/files");
+        remove(sav); remove(oth1);
+
+        uint8_t good[FAKE_BACKUP], newer[FAKE_BACKUP];
+        for (int i = 0; i < FAKE_BACKUP; i++) { good[i] = (uint8_t) (i ^ 0x3A); newer[i] = (uint8_t) (i ^ 0xC5); }
+        memcpy(fake_backup, good, FAKE_BACKUP);
+        CHECK(nds_core_backup_flush(sav) == 0);
+
+        static const int temp_errs[2] = { -2, -3 };
+        for (int ei = 0; ei < 2; ei++) {
+            fake_osd_count = 0; fake_osd_last[0] = 0;
+            fake_load_error = temp_errs[ei];
+            saves_open(gtmp);
+            fake_load_error = 0;
+            CHECK(fake_osd_count == 1 && strstr(fake_osd_last, "saving off") != NULL);
+            memcpy(fake_backup, newer, FAKE_BACKUP);
+            fake_dirty = 1;
+            CHECK(saves_flush() == 0);
+            saves_close();
+            CHECK(!exists(oth1));
+            memset(fake_backup, 0, FAKE_BACKUP);
+            CHECK(nds_core_backup_load(sav) == 0);
+            CHECK_MEM(fake_backup, good, FAKE_BACKUP);
+        }
+
+        remove(sav); remove(oth1);
+    }
+
+    /* GAMEDB_NONE (no save chip) with a stray non-empty .sav.tns: untouched, no misleading "(other 1)" OSD */
+    {
+        const char *gnone = "somewhere/NoSave.nds.tns";
+        char sav[512], oth1[600];
+        saves_battery_path(gnone, sav, sizeof sav);
+        snprintf(oth1, sizeof oth1, "%s/NoSave.nds (other 1).sav.tns", DIR "/files");
+        remove(sav); remove(oth1);
+
+        const char stray[] = "STRAY_FILE_BYTES!";
+        { FILE *bf = fopen(sav, "wb"); CHECK(bf != NULL); if (bf) { fwrite(stray, 1, sizeof stray, bf); fclose(bf); } }
+        fake_osd_count = 0; fake_osd_last[0] = 0;
+        saves_set_no_save(1);
+        saves_open(gnone);
+        CHECK_EQ_U32(fake_osd_count, 0);
+        CHECK(strstr(fake_osd_last, "(other") == NULL);
+        saves_close();
+        CHECK(exists(sav) && fsize(sav) == (long) sizeof stray);
+        CHECK(!exists(oth1));
+        remove(sav);
+    }
 }
 
 /* ---------------------------------------------------------------- game list ---- */
@@ -1529,9 +1906,11 @@ static void test_high_rates(void)
 }
 
 /* ---------------------------------------------------------------- review F3: the harvest key ---- */
-/* the core's switches (gpu_3d.cpp, irq_memo_glue.h), here: fake.c has none (harvest.c reaches them weakly) */
-int nds_dlcache = 1, nds_dlcull = 1, nds_gx32 = 1, nds_dlcoal = 1, nds_dlwatch = 1, nds_memo_x = 1;
-int nds_snd_hle = 0;
+/* the core's switches (fe_api.h), here: what the frontend asked for last */
+static int fake_speedups = -1, fake_sound_driver;
+void nds_core_set_speedups(int on) { fake_speedups = on; }
+void nds_core_set_sound_driver(int mode) { fake_sound_driver = mode; }
+int nds_core_sound_driver(void) { return fake_sound_driver; }
 /* perf/snd-hle: the hidden key "sndhle". integ/r3 (decision): on by default, mode 3 (any recognised
  * NitroSDK driver, every implemented path), also in a block without the line (an older saved block has none); a
  * block with sndhle=0 keeps it off; 0..3 kept in range, each written back and read again, applied at a game's start */
@@ -1544,12 +1923,12 @@ static void test_sndhle_key(void)
     config_parse("nds4nspire settings 1\nlayout=2\n");   /* a block without the key: the default, on */
     CHECK_EQ_U32(cfg.sndhle, 3);
     sndhle_apply(cfg.sndhle);
-    CHECK_EQ_U32(nds_snd_hle, 3);
+    CHECK_EQ_U32(fake_sound_driver, 3);
     config_defaults();
     config_parse("nds4nspire settings 1\nlayout=2\nsndhle=0\n");   /* a block that says off: off */
     CHECK_EQ_U32(cfg.sndhle, 0);
     sndhle_apply(cfg.sndhle);
-    CHECK_EQ_U32(nds_snd_hle, 0);
+    CHECK_EQ_U32(fake_sound_driver, 0);
     for (int v = 0; v <= 3; v++) {   /* each value: parsed, written back, read again by a fresh start */
         char line[16];
         snprintf(line, sizeof line, "sndhle=%d\n", v);
@@ -1563,7 +1942,7 @@ static void test_sndhle_key(void)
         config_parse(buf);
         CHECK_EQ_U32(cfg.sndhle, (uint32_t) v);
         sndhle_apply(cfg.sndhle);
-        CHECK_EQ_U32(nds_snd_hle, (uint32_t) v);
+        CHECK_EQ_U32(fake_sound_driver, (uint32_t) v);
     }
     config_parse("sndhle=2\n");
     config_parse("sndhle=4\n");    /* out of range: kept */
@@ -1571,7 +1950,7 @@ static void test_sndhle_key(void)
     config_parse("sndhle=-1\n");
     CHECK_EQ_U32(cfg.sndhle, 2);
     sndhle_apply(0);
-    CHECK_EQ_U32(nds_snd_hle, 0);
+    CHECK_EQ_U32(fake_sound_driver, 0);
     config_defaults();
     config_format(buf, sizeof buf);
     CHECK(strstr(buf, "\nsndhle=3\n") != NULL);   /* (a fresh block writes the default) */
@@ -1579,12 +1958,7 @@ static void test_sndhle_key(void)
 static void check_harvest(int enabled)
 {
     harvest_apply(cfg.harvest);
-    CHECK_EQ_U32(nds_dlcache, enabled);
-    CHECK_EQ_U32(nds_dlcull, enabled);
-    CHECK_EQ_U32(nds_gx32, enabled);
-    CHECK_EQ_U32(nds_dlcoal, enabled);
-    CHECK_EQ_U32(nds_dlwatch, enabled);
-    CHECK_EQ_U32(nds_memo_x, enabled ? 7 : 0);
+    CHECK_EQ_U32(fake_speedups, enabled);   /* (what the core does with it: suite fe_api5) */
 }
 
 static void test_harvest(void)
@@ -1761,6 +2135,15 @@ static void test_keys_f3(void)
     CHECK(keymap_bindable(KEY_7) && keymap_bindable(KEY_DEL) && keymap_bindable(KEY_ENTER));
     CHECK(!keymap_bindable(KEY_UP) && !keymap_bindable(KEY_LEFTUP) && !keymap_bindable(KEY_CLICK) &&
           !keymap_bindable(KEY_HOME) && !keymap_bindable(KEY_ESC) && !keymap_bindable(0) && !keymap_bindable(3));
+    /* every named key round-trips uniquely and has no comma or space (config_format / script separator) */
+    for (int k = 1; k <= NUM_KEYS; k++) {
+        const char *nm = keymap_key_name(k);
+        if (!nm) continue;
+        CHECK(nm[0] && !strchr(nm, ',') && !strchr(nm, ' '));
+        CHECK_EQ_U32(keymap_key_by_name(nm), (uint32_t) k);
+    }
+    CHECK(keymap_key_name(0) == NULL && keymap_key_name(NUM_KEYS + 1) == NULL);
+    CHECK_EQ_U32(keymap_key_by_name(""), 0);
 }
 
 static void put_rgb(uint8_t *ban, int i, int r, int g, int b)
@@ -2943,9 +3326,9 @@ static void test_proflog_off(void)
 }
 
 /* sound/resume: the "D sound" line after the interval line of each change of the core's note (the fake core's
- * nds_snd_hle_why here: snd_hle.h SND_WHY_*), with the logger off too */
+ * nds_core_sound_driver_why here: NDS_SOUND_WHY_*), with the logger off too */
 static uint32_t fake_why_seq, fake_why[4];
-uint32_t nds_snd_hle_why(uint32_t out[4])
+uint32_t nds_core_sound_driver_why(uint32_t out[4])
 {
     if (out) memcpy(out, fake_why, sizeof fake_why);
     return fake_why_seq;
@@ -2959,17 +3342,17 @@ static void test_proflog_sound(void)
     pl_now = 5;
     proflog_platform(pl_clock, 1000, 396, "fake machine");
     proflog_game_open("dir/game.nds", "Sound", &o, 0);
-    nds_snd_hle = 3;
+    fake_sound_driver = 3;
     unsigned n0 = proflog_lines();
     /* a load's wait (inside the load: no frame), then an interval with no change, then the engage at frame 7 */
     fake_why_seq++;
-    fake_why[0] = 4, fake_why[1] = ~0u, fake_why[2] = fake_why[3] = 0;
+    fake_why[0] = NDS_SOUND_WHY_WAIT, fake_why[1] = ~0u, fake_why[2] = fake_why[3] = 0;
     for (uint32_t i = 0; i < 12; i++) {
         pl_now += 1000;
         f.frame_no = i;
         if (i == 7) {
             fake_why_seq++;
-            fake_why[0] = 2, fake_why[1] = 7, fake_why[2] = 0xA48B281Cu;
+            fake_why[0] = NDS_SOUND_WHY_RESUMED, fake_why[1] = 7, fake_why[2] = 0xA48B281Cu;
         }
         proflog_frame(&f, 1, 1, 0, 0, 0);   /* (each second frame closes an interval) */
     }
@@ -2993,7 +3376,7 @@ static void test_proflog_sound(void)
                           "a48b281c, key sndhle 3)"));
     CHECK(last_line_of('H', "H profiling: buckets off") != NULL);   /* (the logger off) */
     proflog_game_close(12);
-    nds_snd_hle = 0;
+    fake_sound_driver = 0;
     proflog_reset();
 }
 
@@ -3091,6 +3474,7 @@ void suite_run(void)
     test_pacer_debt();
     test_rects_cover();
     test_config();
+    test_config_keys();
     test_saves();
     test_gamelist();
     test_sound();

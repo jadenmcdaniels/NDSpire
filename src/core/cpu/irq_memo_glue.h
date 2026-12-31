@@ -134,7 +134,7 @@ static uint32_t g_memo_nfull;
         if (k < 15) st->r[k] = v;
         else if (k == 15) { st->cpsr = v; *st->noods_cpsr = v; }
         else if (k == 16) st->next_pc = v;
-        else if (k < 53) st->usr[k - 17] = v;   /* (usr .. spsr_und: one run of words, memo_cpu's assert) */
+        else if (k < 53) { uint32_t *b = st->usr; b[k - 17] = v; }   /* (usr .. spsr_und: one run of words, memo_cpu's assert) */
         else st->bank = (uint8_t) v;
     }
     /* the I/O registers a recorded response may touch, as they read */

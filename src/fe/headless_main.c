@@ -320,6 +320,7 @@ extern int r3df_walk2 __attribute__((weak));    /* the fast rasteriser's steppin
 extern int r3df_direct __attribute__((weak));   /* the fast rasteriser's direct colour (r3df.h): r3ddirect=0 turns it off */
 extern int r3df_scan_palette __attribute__((weak));
 #include "../video/r3d/r3df_lcd.h"
+extern r3df_lcd_t r3df_lcd __attribute__((weak));
 extern int nds_r3d_emit __attribute__((weak));   /* r3demit=0|1 (src/video/r3d/r3df_lcd.h) */
 extern int r3df_scan_stream __attribute__((weak));
 extern int r3df_scan_cuts __attribute__((weak));
@@ -338,8 +339,6 @@ extern uint32_t nds_sram_avoid __attribute__((weak));   /* sramavoid=MASK (src/c
 extern uint32_t nds_sram_plan __attribute__((weak));   /* M7: sramplan=MASK, what the mover may take (measurements) */   /* M7 sram1 (interp_glue.cpp): the objects' addresses at open */
 extern void noods_draw_stats(uint32_t *out) __attribute__((weak)); /* draw5 (noods_core.cpp): 2 counters */
 extern int nds_out565 __attribute__((weak));     /* draw5 (gpu.cpp): out565=1, the shown screens as RGB565 */
-extern int nds_core_set_turn(int screen, uint16_t *dst, uint32_t pitch) __attribute__((weak)); /* dec05 twod (devices.h) */
-extern int nds_core_turned(int screen) __attribute__((weak));
 static int turn_on = -1;   /* -1: not given */
 extern int nds_g2d_again __attribute__((weak));   /* dec05 twod (gpu_2d_g2d.cpp): d3again=0 */
 extern int nds_g2d_fast __attribute__((weak));    /* dec09-2dcache (g2d_fast.c): g2dfast=0|1 (default 1) */
@@ -355,6 +354,12 @@ extern int nds_geom_ws __attribute__((weak)); /* dec05-gasm (gpu_3d.cpp wsSide):
 extern int nds_geomarm __attribute__((weak)); /* W1.2 (geom_arm.cpp): geomarm=0|1 */
 extern int nds_geom_skim_pays __attribute__((weak)); /* dec06-geomcuts (gpu_3d.cpp skimStream): geomskimpays=N */
 extern int nds_geom_skim_diff __attribute__((weak)); /* dec06-geomcuts (gpu_3d.cpp skimStream): geomskimdiff=0|1 */
+extern int nds_geomfold __attribute__((weak)), nds_geomlogs __attribute__((weak)),
+           nds_dlreclaim __attribute__((weak)), nds_dlquads __attribute__((weak)),
+           nds_dlretry __attribute__((weak)), nds_dlcache __attribute__((weak)),
+           nds_dlcull __attribute__((weak)), nds_gx32 __attribute__((weak)),
+           nds_dlcoal __attribute__((weak)), nds_dlwatch __attribute__((weak));
+extern uint32_t nds_dl_nomem __attribute__((weak));
 extern void nds_geom_skim_stats(uint32_t *out) __attribute__((weak));
 static int geom_skim_report;
 extern int nds_memo __attribute__((weak)); /* dec05 memo (src/core/cpu/irq_memo.h): memo=0|1|2 */
@@ -381,8 +386,7 @@ extern int nds_r3d_watch __attribute__((weak));
 extern void r3df_stats_print(void) __attribute__((weak));
 extern const uint32_t *noods_3d_layer(void) __attribute__((weak));
 static int r3d_stats_on, layer3d_on;
-/* geom2 (src/noods/devices.h): geomskip=1 */
-extern void nds_core_set_render_ahead(uint32_t mask) __attribute__((weak));
+/* geom2 (fe_api.h): geomskip=1 */
 typedef struct { uint32_t swaps, skipped_swaps, replays_in, replays_out, replay_cmds, ramcount_reads, ramcount_replays,
                  record_full, snapshots, record_fail, record_max, replays;
                  uint32_t skip_tests, skip_mtx_reads, catch_ups, catch_up_ops, compactions, compact_run, compact_full,
@@ -648,7 +652,7 @@ static void write_ppm(uint32_t frame, const nds_frame_t *f)
     fclose(o);
 }
 
-extern int g2d_turn8_on;   /* (src/video/g2d.h) */
+extern int g2d_turn8_on __attribute__((weak));   /* (src/video/g2d.h) */
 
 #ifdef NDS_AUTOTEST
 /* ---- a timed job (profclock=0|1|2 with measure=N; autotest.h, docs/CALC-AUTOTEST.md "Timed jobs") ----
@@ -922,8 +926,6 @@ void headless_free(void)
 }
 uint32_t headless_switches(uint8_t *store, int save)
 {
-    extern int nds_geomfold, nds_geomlogs, nds_dlreclaim, nds_dlquads, nds_dlretry, nds_dlcache, nds_dlcull, nds_gx32,
-               nds_dlcoal, nds_dlwatch;
     extern int nds_viewmatch __attribute__((weak));
     extern int nds_snd_hle __attribute__((weak)), nds_snd_hle_forget __attribute__((weak));
     extern uint32_t nds_snd_hle_failat __attribute__((weak));
@@ -956,12 +958,11 @@ uint32_t headless_switches(uint8_t *store, int save)
 
 /* The core goes on without its display-list cache (443 KB) or the geometry skip's recordings when the heap has no room for
  * them, slower and with the same pictures: a timed job says so (cache=N gives room). The first counts over all runs. */
-extern uint32_t nds_dl_nomem;
 static const char *memory_missing(uint32_t nomem0)
 {
     geom_stats_t g = { 0 };
     if (noods_geom_stats) noods_geom_stats(&g);
-    if (nds_dl_nomem != nomem0) return "no_memory_dlcache";
+    if (&nds_dl_nomem && nds_dl_nomem != nomem0) return "no_memory_dlcache";
     return g.record_fail ? "no_memory_geomskip" : NULL;
 }
 
@@ -989,6 +990,15 @@ int main(int argc, char **argv)
         timing_frame_mark(0);   /* (the model counts from the first mark) */
         return autotest_probe();
     }
+    /* "jitselftest N": the program's start-up self-test of the JIT's cache maintenance (jit.c jit_selftest_mask), N times.
+     * The core must not be open: a job of its own */
+    if (argc > 2 && !strcmp(strrchr(argv[1], '/') ? strrchr(argv[1], '/') + 1 : argv[1], "jitselftest")) {
+        uint32_t mask = 0;
+        int n = atoi(argv[2]);
+        for (int i = 0; i < n; i++) mask |= nds_jit_selftest_mask();
+        printf("jitselftest runs=%d mask=%08x\n", n, (unsigned) mask);
+        return mask || n < 1 ? 5 : 0;
+    }
 #endif
     if (argc < 3) {
         fprintf(stderr, "usage: %s ROM FRAMES [args=FILE] [keys=SPEC] [dump=N+N] [out=PREFIX] [quiet=1] [hash=all] "
@@ -1011,7 +1021,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "hash=565")) hash_all = hash_565 = 1;
         else if (!strncmp(a, "strips=", 7)) strips_on = atoi(a + 7);
         else if (!strncmp(a, "turn=", 5)) turn_on = atoi(a + 5);
-        else if (!strncmp(a, "turn8=", 6)) g2d_turn8_on = atoi(a + 6);   /* raster-census: 1 = the 8-line turn (src/video/g2d.h) */
+        else if (!strncmp(a, "turn8=", 6)) { if (&g2d_turn8_on) g2d_turn8_on = atoi(a + 6); }   /* raster-census: 1 = the 8-line turn (src/video/g2d.h) */
         else if (!strncmp(a, "d3again=", 8)) { if (&nds_g2d_again) nds_g2d_again = atoi(a + 8); }
         else if (!strncmp(a, "g2dfast=", 8)) { if (&nds_g2d_fast) nds_g2d_fast = atoi(a + 8); }
 #ifdef NDS_PRESENT_MODEL
@@ -1134,7 +1144,7 @@ int main(int argc, char **argv)
         else if (!strncmp(a, "memox=", 6) && &nds_memo_x) nds_memo_x = atoi(a + 6);
         else if (!strncmp(a, "memofull=", 9) && &nds_memo_full) nds_memo_full = (uint32_t) atoi(a + 9);
         else if (!strncmp(a, "memocut=", 8) && &nds_memo_cut) nds_memo_cut = (uint32_t) atoi(a + 8);
-        else if (!strncmp(a, "geomskip=", 9) && nds_core_set_render_ahead) geom_skip = atoi(a + 9);
+        else if (!strncmp(a, "geomskip=", 9)) geom_skip = atoi(a + 9);
         else if (!strncmp(a, "vramfast=", 9) && &nds_vram_fast) nds_vram_fast = atoi(a + 9) != 0;
         else if (!strncmp(a, "spubatch=", 9) && &nds_spu_batch) nds_spu_batch = (uint32_t) atoi(a + 9);
         else if (!strncmp(a, "spubatchhle=", 12) && &nds_spu_batch_hle) nds_spu_batch_hle = (uint32_t) atoi(a + 12);
@@ -1150,16 +1160,16 @@ int main(int argc, char **argv)
         else if (!strncmp(a, "spumix=", 7)) spu_mix_at = (uint32_t) atoi(a + 7);
         else if (!strncmp(a, "spumute=", 8)) spu_mute_at = (uint32_t) atoi(a + 8);
         else if (!strncmp(a, "dmanow=", 7) && &nds_dma_now) nds_dma_now = atoi(a + 7);
-        else if (!strncmp(a, "geomfold=", 9)) { extern int nds_geomfold; nds_geomfold = atoi(a + 9); }
-        else if (!strncmp(a, "geomlogs=", 9)) { extern int nds_geomlogs; nds_geomlogs = atoi(a + 9); }
-        else if (!strncmp(a, "dlreclaim=", 10)) { extern int nds_dlreclaim; nds_dlreclaim = atoi(a + 10); }
-        else if (!strncmp(a, "dlquads=", 8)) { extern int nds_dlquads; nds_dlquads = atoi(a + 8); }
-        else if (!strncmp(a, "dlretry=", 8)) { extern int nds_dlretry; nds_dlretry = atoi(a + 8); }
-        else if (!strncmp(a, "dlcache=", 8)) { extern int nds_dlcache; nds_dlcache = atoi(a + 8); }
-        else if (!strncmp(a, "dlcull=", 7)) { extern int nds_dlcull; nds_dlcull = atoi(a + 7); }
-        else if (!strncmp(a, "gx32=", 5)) { extern int nds_gx32; nds_gx32 = atoi(a + 5); }
-        else if (!strncmp(a, "dlcoal=", 7)) { extern int nds_dlcoal; nds_dlcoal = atoi(a + 7); }
-        else if (!strncmp(a, "dlwatch=", 8)) { extern int nds_dlwatch; nds_dlwatch = atoi(a + 8); }
+        else if (!strncmp(a, "geomfold=", 9)) { if (&nds_geomfold) nds_geomfold = atoi(a + 9); }
+        else if (!strncmp(a, "geomlogs=", 9)) { if (&nds_geomlogs) nds_geomlogs = atoi(a + 9); }
+        else if (!strncmp(a, "dlreclaim=", 10)) { if (&nds_dlreclaim) nds_dlreclaim = atoi(a + 10); }
+        else if (!strncmp(a, "dlquads=", 8)) { if (&nds_dlquads) nds_dlquads = atoi(a + 8); }
+        else if (!strncmp(a, "dlretry=", 8)) { if (&nds_dlretry) nds_dlretry = atoi(a + 8); }
+        else if (!strncmp(a, "dlcache=", 8)) { if (&nds_dlcache) nds_dlcache = atoi(a + 8); }
+        else if (!strncmp(a, "dlcull=", 7)) { if (&nds_dlcull) nds_dlcull = atoi(a + 7); }
+        else if (!strncmp(a, "gx32=", 5)) { if (&nds_gx32) nds_gx32 = atoi(a + 5); }
+        else if (!strncmp(a, "dlcoal=", 7)) { if (&nds_dlcoal) nds_dlcoal = atoi(a + 7); }
+        else if (!strncmp(a, "dlwatch=", 8)) { if (&nds_dlwatch) nds_dlwatch = atoi(a + 8); }
         else if (!strncmp(a, "r3demit=", 8)) { if (&nds_r3d_emit) nds_r3d_emit = atoi(a + 8); }   /* EXP-0113 (W1.3): the raster writes the 3D picture into the turn target */
         else if (!strncmp(a, "viewmatch=", 10)) { extern int nds_viewmatch __attribute__((weak)); if (&nds_viewmatch) nds_viewmatch = atoi(a + 10); }   /* EXP-0112: a view found by its finished polygons */
         else if (!strncmp(a, "loose=", 6) && &nds_loose) nds_loose = atoi(a + 6);
@@ -1267,7 +1277,7 @@ int main(int argc, char **argv)
     }
 #endif
     if (turn_on < 0) turn_on = 0;
-    if (turn_on && (!&nds_out565 || nds_out565 != 1 || !nds_core_set_turn || strips_on)) {
+    if (turn_on && (!&nds_out565 || nds_out565 != 1 || strips_on)) {
         fprintf(stderr, "turn=1 needs out565=1 and no strips\n");
         return 2;
     }
@@ -1291,7 +1301,7 @@ int main(int argc, char **argv)
 #endif
 #ifdef NDS_AUTOTEST
     bad = sram_missing();
-    uint32_t nomem0 = nds_dl_nomem;
+    uint32_t nomem0 = &nds_dl_nomem ? nds_dl_nomem : 0;
 #endif
     uint32_t done = nds_core_run(frames);
 #ifdef NDS_AUTOTEST
@@ -1356,12 +1366,17 @@ int main(int argc, char **argv)
         if (turn_on) printf("turn turned=%u same=%u rgb565=%u\n", (unsigned) turn_count[2], (unsigned) turn_count[1],
                             (unsigned) turn_count[0]);
         if (nds_core_d3_again) printf("d3again lines=%u\n", (unsigned) nds_core_d3_again());
-        if (&nds_r3d_emit && nds_r3d_emit) printf("r3demit pictures=%u strips=%u\n", (unsigned) r3df_lcd.frames, (unsigned) r3df_lcd.strips);
+        if (&nds_r3d_emit && nds_r3d_emit && &r3df_lcd) printf("r3demit pictures=%u strips=%u\n", (unsigned) r3df_lcd.frames, (unsigned) r3df_lcd.strips);
     }
     if (geom_skip && noods_geom_stats) {
         geom_stats_t g;
         noods_geom_stats(&g);
-        { extern uint32_t nds_dl_opens, nds_dl_extends, nds_dl_culled, nds_dl_cchunks; printf("dl opens=%u extends=%u culled=%u chunks=%u\n", nds_dl_opens, nds_dl_extends, nds_dl_culled, nds_dl_cchunks); }
+        {
+            extern uint32_t nds_dl_opens __attribute__((weak)), nds_dl_extends __attribute__((weak)),
+                            nds_dl_culled __attribute__((weak)), nds_dl_cchunks __attribute__((weak));
+            if (&nds_dl_opens && &nds_dl_extends && &nds_dl_culled && &nds_dl_cchunks)
+                printf("dl opens=%u extends=%u culled=%u chunks=%u\n", nds_dl_opens, nds_dl_extends, nds_dl_culled, nds_dl_cchunks);
+        }
         printf("geom swaps=%u skipped=%u replays=%u/%u replay_cmds=%u ramcount=%u/%u record_full=%u snapshots=%u record_fail=%u record_max=%u replayed=%u\n",
                (unsigned) g.swaps, (unsigned) g.skipped_swaps, (unsigned) g.replays_in, (unsigned) g.replays_out,
                (unsigned) g.replay_cmds, (unsigned) g.ramcount_reads, (unsigned) g.ramcount_replays,

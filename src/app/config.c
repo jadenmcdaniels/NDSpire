@@ -112,15 +112,7 @@ void config_parse(const char *text)
         if (!strncmp(line, "key.", 4)) {
             int a = atoi(line + 4);
             if (a < 0 || a >= ACT_COUNT) continue;
-            char tmp[64];
-            snprintf(tmp, sizeof tmp, "%s", val);
-            uint8_t k[KEY_SLOTS] = { 0 };
-            int s = 0;
-            for (char *t = strtok(tmp, ","); t && s < KEY_SLOTS; t = strtok(NULL, ",")) {
-                int key = keymap_key_by_name(t);
-                if (key) k[s++] = (uint8_t) key;
-            }
-            memcpy(keymap[a], k, sizeof k);
+            keymap_parse_keys(val, keymap[a]);
             seen[a] = 1;
             any_key = 1;
         }

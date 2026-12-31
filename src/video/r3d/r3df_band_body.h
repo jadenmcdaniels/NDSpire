@@ -122,7 +122,7 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                 ewalk wr;
                 r3df_walk_init(P, &wr);
                 vis = r3df_walk_line(P, &wr, l, &e, d3);
-                WK(vis ? 5 : 6, vis ? (e.x4 < 256 ? e.x4 : 256) - e.x1 : 0);
+                WK(vis ? 5 : 6, vis ? (int)((uint32_t)(e.x4 < 256 ? e.x4 : 256) - (uint32_t)e.x1) : 0);
             }
             else {
                 if (stencilGroup) { if (!stClear[l]) { memset(stR[RSLOT(l)], 0, 256); stClear[l] = 1; } }
@@ -179,7 +179,7 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                         uint32_t D, dD;
                         if (wbuf) { D = we0 << 8; dD = we1 - we0; }
                         else {
-                            const int32_t dzv = sv[1].z[i] - sv[0].z[i];
+                            const int32_t dzv = WRAP_SUB(sv[1].z[i], sv[0].z[i]);
                             if (!dzv) { D = (uint32_t)sv[0].z[i] << 8; dD = 0; }
                             else {
                                 const int32_t dZ = ceil_step(dzv, rcp_make(W), 8);
@@ -200,7 +200,7 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
 #if BP_TEST || defined(__arm__)
                             if ((canDirectWhite8 || canDirectTrans8) && !dD && sv[0].t[i] == sv[1].t[i] && e0 <= e1) {
                                 const int32_t s0 = sv[0].s[i], s1 = sv[1].s[i];
-                                k->S = s0 << 12; k->dS = (s1 - s0) << 4; k->T = sv[0].t[i] << 12;
+                                k->S = WRAP_SHL(s0, 12); k->dS = WRAP_SHL(s1 - s0, 4); k->T = WRAP_SHL(sv[0].t[i], 12);
                                 k->e0 = e0; k->e1 = e1; k->n = kn;
                                 k->dp = RINGL(slot).dep + va; k->co = coLine[l];
                                 k->D = D;
@@ -235,12 +235,12 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                         const int32_t m = W < 2 ? 0 : (int32_t)((W <= 512 ? rcp32[W] : r3df_udiv(0xFFFFFFFFu, W)) >> 24);
                         if (tex) {
                             const int32_t s0 = sv[0].s[i], s1 = sv[1].s[i], t0 = sv[0].t[i], t1 = sv[1].t[i];
-                            k->S = s0 << 12; k->dS = (s1 - s0) << 4; k->T = t0 << 12; k->dT = (t1 - t0) << 4;
+                            k->S = WRAP_SHL(s0, 12); k->dS = WRAP_SHL(s1 - s0, 4); k->T = WRAP_SHL(t0, 12); k->dT = WRAP_SHL(t1 - t0, 4);
                         }
                         if (gour) {
-                            k->R = sv[0].r[i] << 12; k->dR = (sv[1].r[i] - sv[0].r[i]) << 4;
-                            k->G = sv[0].g[i] << 12; k->dG = (sv[1].g[i] - sv[0].g[i]) << 4;
-                            k->B = sv[0].b[i] << 12; k->dB = (sv[1].b[i] - sv[0].b[i]) << 4;
+                            k->R = WRAP_SHL(sv[0].r[i], 12); k->dR = WRAP_SHL(sv[1].r[i] - sv[0].r[i], 4);
+                            k->G = WRAP_SHL(sv[0].g[i], 12); k->dG = WRAP_SHL(sv[1].g[i] - sv[0].g[i], 4);
+                            k->B = WRAP_SHL(sv[0].b[i], 12); k->dB = WRAP_SHL(sv[1].b[i] - sv[0].b[i], 4);
                         }
                         k->e0 = e0; k->e1 = e1; k->n = kn;
                         k->dp = RINGL(slot).dep + va; k->st = stR[slot] + va; k->co = coLine[l];
@@ -285,7 +285,7 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                         r3df_kspan *k = ks;
                         if (wbuf) { k->D = we0 << 8; k->dD = 0; }
                         else {
-                            const int32_t dzv = sv[1].z[i] - sv[0].z[i];
+                            const int32_t dzv = WRAP_SUB(sv[1].z[i], sv[0].z[i]);
                             if (!dzv) { k->D = (uint32_t)sv[0].z[i] << 8; k->dD = 0; }
                             else {
                                 const int32_t dZ = ceil_step(dzv, rw, 8);
@@ -294,14 +294,14 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                         }
                         if (tex) {
                             const int32_t dS = ceil_step(sv[1].s[i] - sv[0].s[i], rw, 12), dT = ceil_step(sv[1].t[i] - sv[0].t[i], rw, 12);
-                            k->S = (sv[0].s[i] << 12) + dS * k0; k->dS = dS; k->T = (sv[0].t[i] << 12) + dT * k0; k->dT = dT;
+                            k->S = WRAP_MLA(WRAP_SHL(sv[0].s[i], 12), dS, k0); k->dS = dS; k->T = WRAP_MLA(WRAP_SHL(sv[0].t[i], 12), dT, k0); k->dT = dT;
                         }
                         else { k->S = k->T = 0; k->dS = k->dT = 0; }
                         if (gour) {
                             const int32_t dR = ceil_step(sv[1].r[i] - sv[0].r[i], rw, 12), dG = ceil_step(sv[1].g[i] - sv[0].g[i], rw, 12);
                             const int32_t dB = ceil_step(sv[1].b[i] - sv[0].b[i], rw, 12);
-                            k->R = (sv[0].r[i] << 12) + dR * k0; k->dR = dR; k->G = (sv[0].g[i] << 12) + dG * k0; k->dG = dG;
-                            k->B = (sv[0].b[i] << 12) + dB * k0; k->dB = dB;
+                            k->R = WRAP_MLA(WRAP_SHL(sv[0].r[i], 12), dR, k0); k->dR = dR; k->G = WRAP_MLA(WRAP_SHL(sv[0].g[i], 12), dG, k0); k->dG = dG;
+                            k->B = WRAP_MLA(WRAP_SHL(sv[0].b[i], 12), dB, k0); k->dB = dB;
                         }
                         else { k->R = k->G = k->B = 0; k->dR = k->dG = k->dB = 0; }
                         k->e0 = e0; k->e1 = e1; k->n = kn;
@@ -314,7 +314,7 @@ static __attribute__((noinline)) void BP_NAME(const r3df_poly *P, int la, int lb
                 }
                 WK(vis ? 4 : 6, vis ? (int)(x4 + 1 < 256 ? x4 + 1 : 256) - (int)x1 : 0);
                 if (vis) {
-                    e.x1 = (int)x1; e.x2 = (int)x2; e.x3 = (int)x3; e.x4 = (int)x4 + 1;
+                    e.x1 = (int)x1; e.x2 = (int)x2; e.x3 = (int)x3; e.x4 = (int)(x4 + 1);
                     e.x1e = (int)x1e; e.x4e = (int)x4e;
                     e.horizontal = (l == P->top || l == P->bot - 1);
                     for (int s = 0; s < 2; s++) {

@@ -593,7 +593,7 @@ __attribute__((noinline)) void SndDrv::exChannelEnvelope(SndDrvChannel &ch) { //
         if (ch.envAtten == 0) ch.envStatus = 1;
         break;
     case 1: {
-        int32_t sustain = dbsq(ch.envSustain) << 7;
+        int32_t sustain = dbsq(ch.envSustain) * 128;
         ch.envAtten -= ch.envDecay;
         if (ch.envAtten <= sustain) { ch.envAtten = sustain; ch.envStatus = 2; }
         break;
@@ -613,7 +613,7 @@ __attribute__((noinline)) int32_t SndDrv::exChannelLfo(const SndDrvChannel &ch) 
     int64_t v = (int64_t)(sinIdx(ch.lfoCounter >> 8) * (int32_t)ch.lfo.depth * (int32_t)ch.lfo.range);
     if (v != 0) {
         if (ch.lfo.target == 1) v *= 60;
-        else if (ch.lfo.target == 0 || ch.lfo.target == 2) v <<= 6;
+        else if (ch.lfo.target == 0 || ch.lfo.target == 2) v *= 64;
         v >>= 14;
     }
     return (int32_t)v;

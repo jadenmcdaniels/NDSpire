@@ -1,6 +1,6 @@
 # v2d: g2d vs NooDS Gpu2D on synthetic engine states (TESTING.md "g2d"). The C++ half is built here with the
 # NooDS flags and linked with the NooDS objects (which include g2d).
-SUITE_v2d_SRCS    := tests/suites/v2d/v2d.c src/fe/rom_flat.c
+SUITE_v2d_SRCS    := tests/suites/v2d/v2d.c
 SUITE_v2d_TARGET  := host arm
 V2D_ORACLE_PC     := $(BUILD)/tests/obj/v2d/host/v2d_oracle.o
 V2D_ORACLE_ARM    := $(BUILD)/tests/obj/v2d/arm/v2d_oracle.o
@@ -19,4 +19,3 @@ $(V2D_ORACLE_PC): tests/suites/v2d/v2d_oracle.cpp $(V2D_CORE_HDRS) $(BUILD)/pc/c
 $(V2D_ORACLE_ARM): tests/suites/v2d/v2d_oracle.cpp $(V2D_CORE_HDRS) $(BUILD)/arm-qemu/cpu.txt
 	@mkdir -p $(dir $@)
 	$(ARM_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -c $< -o $@
-SUITE_v2d_ROMS := testroms

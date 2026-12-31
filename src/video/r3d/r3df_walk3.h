@@ -449,7 +449,7 @@ R3DF_INLINE void w3_line(const w3ctx *c, w3side *S, int l, const int how) {
         uint32_t D, dD;
         if (wbuf) { D = we0 << 8; dD = we1 - we0; }
         else {
-            const int32_t dzv = vr[6] - vl[6];
+            const int32_t dzv = WRAP_SUB(vr[6], vl[6]);
             if (!dzv) { D = (uint32_t)vl[6] << 8; dD = 0; }
             else {
                 const int32_t dZ = ceil_step(dzv, rcp_make(W), 8);
@@ -467,7 +467,7 @@ R3DF_INLINE void w3_line(const w3ctx *c, w3side *S, int l, const int how) {
             }
             if (!(how & W3H_ASM) && c->bc.direct && !dD && vl[2] == vr[2] && e0 <= e1) {
                 const int32_t s0 = vl[1], s1 = vr[1];
-                k->S = s0 << 12; k->dS = (s1 - s0) << 4; k->T = vl[2] << 12;
+                k->S = WRAP_SHL(s0, 12); k->dS = WRAP_SHL(s1 - s0, 4); k->T = WRAP_SHL(vl[2], 12);
                 k->e0 = e0; k->e1 = e1; k->n = kn;
                 k->dp = RINGL(slot).dep + va; k->co = coLine[l];
                 k->D = D;
@@ -494,11 +494,11 @@ R3DF_INLINE void w3_line(const w3ctx *c, w3side *S, int l, const int how) {
             cc = (w0s << 8) - q * dden;
         }
         const int32_t m = W < 2 ? 0 : (int32_t)((W <= 512 ? rcp32[W] : r3df_udiv(0xFFFFFFFFu, W)) >> 24);
-        if (tex) { k->S = vl[1] << 12; k->dS = (vr[1] - vl[1]) << 4; k->T = vl[2] << 12; k->dT = (vr[2] - vl[2]) << 4; }
+        if (tex) { k->S = WRAP_SHL(vl[1], 12); k->dS = WRAP_SHL(vr[1] - vl[1], 4); k->T = WRAP_SHL(vl[2], 12); k->dT = WRAP_SHL(vr[2] - vl[2], 4); }
         if (gour) {
-            k->R = vl[3] << 12; k->dR = (vr[3] - vl[3]) << 4;
-            k->G = vl[4] << 12; k->dG = (vr[4] - vl[4]) << 4;
-            k->B = vl[5] << 12; k->dB = (vr[5] - vl[5]) << 4;
+            k->R = WRAP_SHL(vl[3], 12); k->dR = WRAP_SHL(vr[3] - vl[3], 4);
+            k->G = WRAP_SHL(vl[4], 12); k->dG = WRAP_SHL(vr[4] - vl[4], 4);
+            k->B = WRAP_SHL(vl[5], 12); k->dB = WRAP_SHL(vr[5] - vl[5], 4);
         }
         k->e0 = e0; k->e1 = e1; k->n = kn;
         k->dp = RINGL(slot).dep + va; k->st = stR[slot] + va; k->co = coLine[l];
@@ -513,7 +513,7 @@ R3DF_INLINE void w3_line(const w3ctx *c, w3side *S, int l, const int how) {
         const rcp rw = rcp_make(W);
         if (wbuf) { k->D = we0 << 8; k->dD = 0; }
         else {
-            const int32_t dzv = vr[6] - vl[6];
+            const int32_t dzv = WRAP_SUB(vr[6], vl[6]);
             if (!dzv) { k->D = (uint32_t)vl[6] << 8; k->dD = 0; }
             else {
                 const int32_t dZ = ceil_step(dzv, rw, 8);
@@ -522,7 +522,7 @@ R3DF_INLINE void w3_line(const w3ctx *c, w3side *S, int l, const int how) {
         }
         /* (S, T, R, G, B: the steps by one ceil_step in a loop; 0 where the polygon has none) */
         int32_t d[6] = { 0, 0, 0, 0, 0, 0 }, v0[6] = { 0, 0, 0, 0, 0, 0 };
-        for (int i = tex ? 1 : 3, e = gour ? 6 : 3; i < e; i++) { d[i] = ceil_step(vr[i] - vl[i], rw, 12); v0[i] = (vl[i] << 12) + d[i] * k0; }
+        for (int i = tex ? 1 : 3, e = gour ? 6 : 3; i < e; i++) { d[i] = ceil_step(vr[i] - vl[i], rw, 12); v0[i] = WRAP_MLA(WRAP_SHL(vl[i], 12), d[i], k0); }
         k->S = v0[1]; k->dS = d[1]; k->T = v0[2]; k->dT = d[2];
         k->R = v0[3]; k->dR = d[3]; k->G = v0[4]; k->dG = d[4]; k->B = v0[5]; k->dB = d[5];
         k->e0 = e0; k->e1 = e1; k->n = kn;

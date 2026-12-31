@@ -8,6 +8,7 @@
 #include "core/core.h"
 #include "fe_api.h"
 #include "devices.h"
+#include "core/hle/snd_hle.h"
 #include "../prof/prof.h"
 #include "../core/sram/core_stack.h"   /* perf/core-stack: the core's own stack */
 
@@ -31,6 +32,7 @@ extern "C" void nds_mem_map_log(void *core);
 int blk_jit_info(Core *core, nds_jit_info_t *out);
 int blk_jit_zone(Core *core, uint32_t *used, uint32_t *size);
 #include "../core/jit/jit.h"
+#include "../core/jit/jit_config.h"
 #include "../core/sram/sram.h"
 static Core *g_shadow;
 static int g_lockstep_failed;
@@ -56,7 +58,8 @@ static int g_jit_saved, g_jit_was, g_slices_was;
 
 extern "C" size_t arena_used_bytes(void) __attribute__((weak));
 
-extern "C" void noods_set_save_db(noods_save_db_fn fn) { g_save_db = fn; }
+extern "C" void nds_core_set_save_db(nds_save_db_fn fn) { g_save_db = fn; }
+extern "C" void noods_set_save_db(noods_save_db_fn fn) { nds_core_set_save_db(fn); }
 extern "C" int32_t noods_save_db_lookup(const uint8_t *header, uint32_t rom_size)
 {
     /* (perf/core-stack: a frontend callback, on the OS's stack when the core's runs; the open calls it, from there) */
@@ -70,6 +73,74 @@ static constexpr size_t kCoreTail = (4096u - (sizeof(Core) - offsetof(Core, even
                                     NOODS_STACK_BYTES;
 static_assert(kCoreTail <= NOODS_CORE_TAIL && kCoreTail >= NOODS_ROWS_BYTES + NOODS_STACK_BYTES, "g_core's tail");
 extern "C" uint32_t noods_sizeof_core(void) { return (uint32_t) (sizeof(Core) + kCoreTail + NOODS_CORE_ALIGN); }
+extern "C" uint32_t nds_core_sizeof(void) { return noods_sizeof_core(); }
+extern "C" uint32_t nds_core_blk_heap_bytes_for(int jit)
+{
+#ifdef NDS_CPU_BLOCK
+    return nds_cpu_block ? blk_heap_bytes_for(jit) : 0;
+#else
+    (void) jit;
+    return 0;
+#endif
+}
+extern "C" uint32_t nds_core_jit_heap_bytes(void)
+{
+#ifdef NDS_CPU_BLOCK
+    return nds_cpu_block ? nds_jit_heap_bytes() : 0;
+#else
+    return 0;
+#endif
+}
+extern "C" void nds_core_jit_arena_sizes(uint32_t *arm9, uint32_t *arm7, uint32_t *extra)
+{
+#ifdef NDS_CPU_BLOCK
+    if (arm9) *arm9 = JIT_ARENA9_KB * 1024u;
+    if (arm7) *arm7 = JIT_ARENA7_KB * 1024u;
+    if (extra) *extra = JIT_ARENA_EXTRA;
+#else
+    if (arm9) *arm9 = 0;
+    if (arm7) *arm7 = 0;
+    if (extra) *extra = 0;
+#endif
+}
+extern "C" uint32_t nds_core_r3d_arena_bytes(void) { return R3DF_ARENA_DEFAULT; }
+extern "C" const char *nds_core_r3d_mode_text(void)
+{
+    if (nds_r3d_mode == R3D_MODE_FAST) return r3df_ready() ? "FAST" : "FAST (NO ARENA: EXACT)";
+    return nds_r3d_mode == R3D_MODE_EXACT ? "EXACT" : "ORACLE";
+}
+extern "C" int nds_geom_lazy __attribute__((weak));
+extern "C" void nds_core_set_geom_lazy(int on)
+{
+    if (&nds_geom_lazy) nds_geom_lazy = on ? 1 : 0;
+}
+/* dec12-harvest: the display-list cache with its culling, joining and write watch (gpu_3d.cpp), the JIT's one-call GXFIFO
+ * store (nds_gx32), and the idle and running H-blank replay (irq_memo_glue.h: a build without the block interpreter has
+ * none) */
+extern "C" { extern int nds_dlcache, nds_dlcull, nds_gx32, nds_dlcoal, nds_dlwatch, nds_memo_x __attribute__((weak)); }
+extern "C" void nds_core_set_speedups(int on)
+{
+    nds_dlcache = nds_dlcull = nds_gx32 = nds_dlcoal = nds_dlwatch = on ? 1 : 0;
+    if (&nds_memo_x) nds_memo_x = on ? 7 : 0;
+}
+extern "C" void nds_core_set_sound_driver(int mode) { nds_snd_hle = mode; }
+extern "C" int nds_core_sound_driver(void) { return nds_snd_hle; }
+static_assert((int) NDS_SOUND_WHY_NO_FAST == (int) SND_WHY_NO_FAST && (int) NDS_SOUND_WHY_WAIT == (int) SND_WHY_WAIT,
+              "the kinds of nds_core_sound_driver_why are snd_hle.h's, in its order");
+extern "C" uint32_t nds_core_sound_driver_why(uint32_t out[4]) { return nds_snd_hle_why(out); }
+extern "C" int nds_spu_ring_fail;
+extern "C" void *(*interp_calloc_hook)(size_t n, size_t size) __attribute__((weak));
+extern "C" int nds_core_test_no_memory(void *(*alloc)(size_t n, size_t size), int ring_fails)
+{
+    if (&interp_calloc_hook) interp_calloc_hook = alloc;
+    nds_spu_ring_fail = ring_fails;
+    return 0;
+}
+extern "C" uint64_t nds_spu_mixed_samples __attribute__((weak));
+extern "C" uint64_t nds_core_spu_mixed_samples(void)
+{
+    return &nds_spu_mixed_samples ? nds_spu_mixed_samples : 0;
+}
 #ifndef NDS_CPU_BLOCK
 extern "C" uint32_t blk_heap_bytes(void) { return 0; }   /* no block interpreter in CPU=noods builds */
 extern "C" uint32_t blk_heap_bytes_for(int jit) { (void) jit; return 0; }
@@ -82,6 +153,7 @@ extern "C" int nds_jit_zone(uint32_t *used, uint32_t *size) { used[0] = used[1] 
 extern "C" const char *nds_jit_fatal_text(void) { return ""; }
 #endif
 extern "C" uint32_t noods_heap_highwater(void) { return arena_used_bytes ? (uint32_t) arena_used_bytes() : 0; }
+extern "C" uint32_t nds_core_heap_highwater(void) { return noods_heap_highwater(); }
 
 extern "C" uint32_t noods_dbg_read(int arm7, uint32_t address, int size, int tcm)
 {
@@ -466,6 +538,10 @@ extern "C" int nds_core_turned(int screen)
 }
 /* dec05 twod (headless): the lines decided again as the 3D line (Gpu2D::flushDue, DEVNOTES "A 3D line again") */
 extern "C" uint32_t nds_core_d3_again(void) { return g_core ? g_core->gpuTurn.d3Again : 0; }
+/* core/memory/cartridge.cpp: the save file of a game that is not in gamedb.bin */
+bool cartLoadUnlisted(Cartridge &c, const uint8_t *data, int size, int addrBytes);
+bool cartSaveUndecided(Cartridge &c);
+
 extern "C" int nds_core_reset(void)
 {
     /* Power-on again with the same ROM and options; the battery save (bytes and dirty flag) is carried over. The
@@ -474,7 +550,7 @@ extern "C" int nds_core_reset(void)
     g_damaged = 0;   /* (power-on again: whatever a failed load left is gone) */
     g_turn[0] = g_turn[1] = nullptr;   /* dec05 twod */
     int size = g_core->cartridgeNds.getSaveSize();
-    bool dirty = g_core->cartridgeNds.isSaveDirty();
+    bool dirty = g_core->cartridgeNds.isSaveDirty(), undecided = cartSaveUndecided(g_core->cartridgeNds);
     uint8_t *save = nullptr;
     if (size > 0) {
         save = new (std::nothrow) uint8_t[size];
@@ -499,15 +575,22 @@ extern "C" int nds_core_reset(void)
     else if ((g_opt_flags & NDS_OPT_AUDIO) && !g_core->spu.tapEnable()) { ret = -3; del_core(g_core); g_core = nullptr; }
     if (g_core) {
         if (save) {
-            g_core->cartridgeNds.loadSaveData(save, size);
-            if (dirty) g_core->cartridgeNds.setSaveDirty();
+            if (!(undecided ? cartLoadUnlisted(g_core->cartridgeNds, save, size, 0) : g_core->cartridgeNds.loadSaveData(save, size))) {
+                ret = -3;
+                del_core(g_core);
+                g_core = nullptr;
+            } else if (dirty) {
+                g_core->cartridgeNds.setSaveDirty();
+            }
         }
-        g_frames = g_keys = g_touch_x = g_touch_y = 0;
-        g_touch_down = 0;
+        if (g_core) {
+            g_frames = g_keys = g_touch_x = g_touch_y = 0;
+            g_touch_down = 0;
 #ifdef NDS_CPU_BLOCK
-        /* the new machine needs the block interpreter attached again */
-        if (nds_cpu_block && blk_attach(g_core)) { ret = -3; del_core(g_core); g_core = nullptr; }
+            /* the new machine needs the block interpreter attached again */
+            if (nds_cpu_block && blk_attach(g_core)) { ret = -3; del_core(g_core); g_core = nullptr; }
 #endif
+        }
     }
 #ifdef NDS_CPU_BLOCK
     nds_jit_park = 0;
@@ -538,21 +621,10 @@ extern "C" int nds_core_backup_flush(const char *path)
 
 extern "C" int nds_core_backup_load(const char *path)
 {
-    if (!g_core) return -1;
+    if (!g_core || !path) return -1;
     FILE *f = fopen(path, "rb");
-    if (!f) return -1;
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    int ret = -1;
-    if (size > 0 && g_core->cartridgeNds.isValidSaveSize((int) size)) {
-        uint8_t *buf = new (std::nothrow) uint8_t[size];
-        if (buf && fread(buf, 1, (size_t) size, f) == (size_t) size) {
-            g_core->cartridgeNds.loadSaveData(buf, (int) size);
-            ret = 0;
-        }
-        delete[] buf;
-    }
+    if (!f) return -2;   /* temporary open / I/O failure (not an invalid save format) */
+    int ret = nds_core_backup_load_fp(f);
     fclose(f);
     return ret;
 }
@@ -773,21 +845,67 @@ extern "C" int nds_core_backup_flush_fp(FILE *f)
     return 0;
 }
 
+/* Issue #92 (B2): a battery save from the calculator or the USB drive, made by this program or by another. 0: loaded; -1:
+ * not a save this game can use; -2: not read (an I/O error); -3: no memory. After -2 and -3 the file may be a good one:
+ * the caller must not treat it as a bad save.
+ *   - DeSmuME's footer (.dsv: 122 bytes, "|-DESMUME SAVE-|" at the end) is taken off.
+ *   - The game's chip is known (gamedb.bin): a longer file is cut to it when all behind is 0x00 or 0xFF (flash cards pad to
+ *     512 KB), a shorter or empty one is filled up with 0xFF. Real data behind the chip's end and the size of another chip:
+ *     the file is right and the database wrong (some hacks have a larger chip), so the game gets that chip.
+ *   - The game is not in gamedb.bin: cartLoadUnlisted finds the chip. An empty file is no save: the chip is found when the
+ *     game first writes. A file cut short to 64 KB or less may be any chip's: it is filled up to 512 KB, as a flash card
+ *     pads it, and the game's own accesses tell the chip. Above 512 KB, only an exact chip size is accepted (refusing
+ *     unrecognised wrapped formats or large non-save files instead of rounding them up to 1 MB / 8 MB).
+ *   - The game has no save chip: only an empty file is right. */
 extern "C" int nds_core_backup_load_fp(FILE *f)
 {
+    static const long kMaxSave = 0x800000L, kFooter = 122L;
+    static const char kMagic[] = "|-DESMUME SAVE-|";
     if (!g_core || !f) return -1;
-    if (fseek(f, 0, SEEK_END)) return -1;
+    if (fseek(f, 0, SEEK_END)) return -2;
     long size = ftell(f);
-    if (fseek(f, 0, SEEK_SET)) return -1;
-    int ret = -1;
-    if (size > 0 && g_core->cartridgeNds.isValidSaveSize((int) size)) {
-        uint8_t *buf = new (std::nothrow) uint8_t[size];
-        if (buf && fread(buf, 1, (size_t) size, f) == (size_t) size) {
-            g_core->cartridgeNds.loadSaveData(buf, (int) size);
-            ret = 0;
-        }
-        delete[] buf;
+    if (size < 0) return -2;
+    if (size > kMaxSave + kFooter) return -1;
+    if (fseek(f, 0, SEEK_SET)) return -2;
+
+    CartridgeNds &cart = g_core->cartridgeNds;
+    const long chip = cart.getSaveDbSize();
+    const long pad_room = (chip < 0 && size > 0 && size <= 0x10000L + kFooter && !cart.isValidSaveSize((int) size)) ? 0x80000L : 0L;
+    const long room = std::max(std::max(size, std::max(chip, pad_room)), 1L);
+    uint8_t *buf = new (std::nothrow) uint8_t[(size_t) room];
+    if (!buf) return -3;
+    if (fread(buf, 1, (size_t) size, f) != (size_t) size) { delete[] buf; return -2; }
+
+    int addr_bytes = 0;
+    if (size >= kFooter && !memcmp(buf + size - 16, kMagic, 16)) {
+        /* (its numbers, 32 bits each, begin 40 bytes before the end: bytes written, padded to, type, address bytes, ...) */
+        const uint8_t *p = buf + size - 40 + 12;
+        uint32_t ab = (uint32_t) p[0] | ((uint32_t) p[1] << 8) | ((uint32_t) p[2] << 16) | ((uint32_t) p[3] << 24);
+        if (ab >= 1 && ab <= 3) addr_bytes = (int) ab;
+        size -= kFooter;
     }
+
+    int ret = -1;
+    if (size > kMaxSave) {
+        ret = -1;
+    } else if (chip == 0) {
+        if (size == 0) ret = 0;
+    } else if (chip > 0) {
+        long end = size;
+        while (end > chip && (buf[end - 1] == 0x00 || buf[end - 1] == 0xFF)) end--;
+        if (size < chip) memset(buf + size, 0xFF, (size_t) (chip - size));
+        if (end <= chip) ret = cart.loadSaveData(buf, (int) chip) ? 0 : -3;
+        else if (cart.isValidSaveSize((int) size)) ret = cart.loadSaveData(buf, (int) size) ? 0 : -3;
+    } else if (size == 0) {
+        ret = 0;
+    } else if (cart.isValidSaveSize((int) size) || (size > 0x10000L && size <= 0x80000L)) {
+        ret = cartLoadUnlisted(cart, buf, (int) size, addr_bytes) ? 0 : -3;
+    } else if (size <= 0x10000L) {
+        memset(buf + size, 0xFF, (size_t) (0x80000L - size));
+        ret = cartLoadUnlisted(cart, buf, 0x80000, addr_bytes) ? 0 : -3;
+    }
+
+    delete[] buf;
     return ret;
 }
 
@@ -814,9 +932,11 @@ extern "C" void noods_draw_stats(uint32_t *out)
     if (!g_core) return;
     out[0] = g_core->gpu.strips565; out[1] = g_core->gpu.swapped565;
 }
-extern "C" uint32_t nds_geom_skip_heap_bytes(void) { return GEOM_REC_BYTES; }
-extern "C" uint32_t nds_dl_cache_heap_bytes(void) { return (uint32_t) Gpu3D::dlHeapBytes(); }
-extern "C" void noods_geom_stats(noods_geom_stats_t *out)
+extern "C" uint32_t nds_core_geom_skip_heap_bytes(void) { return GEOM_REC_BYTES; }
+extern "C" uint32_t nds_geom_skip_heap_bytes(void) { return nds_core_geom_skip_heap_bytes(); }
+extern "C" uint32_t nds_core_dl_cache_heap_bytes(void) { return (uint32_t) Gpu3D::dlHeapBytes(); }
+extern "C" uint32_t nds_dl_cache_heap_bytes(void) { return nds_core_dl_cache_heap_bytes(); }
+extern "C" void nds_core_geom_stats(nds_geom_stats_t *out)
 {
     memset(out, 0, sizeof *out);
     if (!g_core) return;
@@ -842,16 +962,18 @@ extern "C" void noods_geom_stats(noods_geom_stats_t *out)
     out->compact_full = k.compactFull;
     out->stat_clears = k.statClrs;
 }
+extern "C" void noods_geom_stats(noods_geom_stats_t *out) { nds_core_geom_stats(out); }
 /* the 3D layer as the 2D engine reads it (Gpu3DRenderer::framebuffer[0]); headless layer3d=1 */
 extern "C" const uint32_t *noods_3d_layer(void) { return g_core ? g_core->gpu3DRenderer.colorLayer() : nullptr; }
-extern "C" int noods_prof_tasks(int on)   /* logger-off (devices.h) */
+extern "C" int nds_core_prof_tasks(int on)
 {
     if (!g_core) return -1;
     if (on) prof_tasks_wrap(g_core);
     else prof_tasks_unwrap(g_core);
     return prof_tasks_wrapped(g_core);
 }
-extern "C" void noods_video_stats(noods_video_stats_t *out)
+extern "C" int noods_prof_tasks(int on) { return nds_core_prof_tasks(on); }
+extern "C" void nds_core_video_stats(nds_video_stats_t *out)
 {
     memset(out, 0, sizeof *out);
     if (!g_core) return;
@@ -865,3 +987,4 @@ extern "C" void noods_video_stats(noods_video_stats_t *out)
     out->lines_3d = v.lines3D;
     out->partial = v.partial;
 }
+extern "C" void noods_video_stats(noods_video_stats_t *out) { nds_core_video_stats(out); }

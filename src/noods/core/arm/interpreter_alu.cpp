@@ -133,15 +133,15 @@ FORCE_INLINE uint32_t Interpreter::rrr(uint32_t opcode) { // Rm,ROR Rs
     // Rotate right by register
     // When used as Rm, the program counter is read with +4
     uint32_t value = *registers[opcode & 0xF] + (((opcode & 0xF) == 0xF) << 2);
-    uint8_t shift = *registers[(opcode >> 8) & 0xF];
-    return (value << (32 - (shift & 0x1F))) | (value >> ((shift & 0x1F)));
+    uint8_t shift = *registers[(opcode >> 8) & 0xF] & 0x1F;
+    return shift ? ((value << (32 - shift)) | (value >> shift)) : value;
 }
 
 FORCE_INLINE uint32_t Interpreter::imm(uint32_t opcode) { // #i
     // Rotate 8-bit immediate right by a multiple of 2
     uint32_t value = opcode & 0xFF;
     uint8_t shift = (opcode >> 7) & 0x1E;
-    return (value << (32 - shift)) | (value >> shift);
+    return shift ? ((value << (32 - shift)) | (value >> shift)) : value;
 }
 
 FORCE_INLINE uint32_t Interpreter::lliS(uint32_t opcode) { // Rm,LSL #i (S)
@@ -213,7 +213,8 @@ FORCE_INLINE uint32_t Interpreter::rrrS(uint32_t opcode) { // Rm,ROR Rs (S)
     uint32_t value = *registers[opcode & 0xF] + (((opcode & 0xF) == 0xF) << 2);
     uint8_t shift = *registers[(opcode >> 8) & 0xF];
     if (shift > 0) cpsr = (cpsr & ~BIT(29)) | ((bool)(value & BIT((shift - 1) & 0x1F)) << 29);
-    return (value << (32 - (shift & 0x1F))) | (value >> ((shift & 0x1F)));
+    uint8_t r = shift & 0x1F;
+    return r ? ((value << (32 - r)) | (value >> r)) : value;
 }
 
 FORCE_INLINE uint32_t Interpreter::immS(uint32_t opcode) { // #i (S)
@@ -221,7 +222,7 @@ FORCE_INLINE uint32_t Interpreter::immS(uint32_t opcode) { // #i (S)
     uint32_t value = opcode & 0xFF;
     uint8_t shift = (opcode >> 7) & 0x1E;
     if (shift > 0) cpsr = (cpsr & ~BIT(29)) | ((bool)(value & BIT(shift - 1)) << 29);
-    return (value << (32 - shift)) | (value >> shift);
+    return shift ? ((value << (32 - shift)) | (value >> shift)) : value;
 }
 
 FORCE_INLINE int Interpreter::_and(uint32_t opcode, uint32_t op2) { // AND Rd,Rn,op2
@@ -605,7 +606,7 @@ int Interpreter::mul(uint32_t opcode) { // MUL Rd,Rm,Rs
 
     // Calculate timing
     if (!arm7) return 2;
-    int m; for (m = 1; (op2 < (-1 << (m << 3)) || op2 >= (1 << (m << 3))) && m < 4; m++);
+    int m; for (m = 1; m < 4 && (op2 < -(1 << (m << 3)) || op2 >= (1 << (m << 3))); m++);
     return m + 1;
 }
 
@@ -619,7 +620,7 @@ int Interpreter::mla(uint32_t opcode) { // MLA Rd,Rm,Rs,Rn
 
     // Calculate timing
     if (!arm7) return 2;
-    int m; for (m = 1; (op2 < (-1 << (m << 3)) || op2 >= (1 << (m << 3))) && m < 4; m++);
+    int m; for (m = 1; m < 4 && (op2 < -(1 << (m << 3)) || op2 >= (1 << (m << 3))); m++);
     return m + 2;
 }
 
@@ -634,7 +635,7 @@ int Interpreter::umull(uint32_t opcode) { // UMULL RdLo,RdHi,Rm,Rs
 
     // Calculate timing
     if (!arm7) return 3;
-    int m; for (m = 1; (op3 < (-1 << (m << 3)) || op3 >= (1 << (m << 3))) && m < 4; m++);
+    int m; for (m = 1; m < 4 && (op3 < -(1 << (m << 3)) || op3 >= (1 << (m << 3))); m++);
     return m + 2;
 }
 
@@ -650,7 +651,7 @@ int Interpreter::umlal(uint32_t opcode) { // UMLAL RdLo,RdHi,Rm,Rs
 
     // Calculate timing
     if (!arm7) return 3;
-    int m; for (m = 1; (op3 < (-1 << (m << 3)) || op3 >= (1 << (m << 3))) && m < 4; m++);
+    int m; for (m = 1; m < 4 && (op3 < -(1 << (m << 3)) || op3 >= (1 << (m << 3))); m++);
     return m + 3;
 }
 
@@ -665,7 +666,7 @@ int Interpreter::smull(uint32_t opcode) { // SMULL RdLo,RdHi,Rm,Rs
 
     // Calculate timing
     if (!arm7) return 3;
-    int m; for (m = 1; (op3 < (-1 << (m << 3)) || op3 >= (1 << (m << 3))) && m < 4; m++);
+    int m; for (m = 1; m < 4 && (op3 < -(1 << (m << 3)) || op3 >= (1 << (m << 3))); m++);
     return m + 2;
 }
 
@@ -675,13 +676,12 @@ int Interpreter::smlal(uint32_t opcode) { // SMLAL RdLo,RdHi,Rm,Rs
     uint32_t *op1 = registers[(opcode >> 16) & 0xF];
     int32_t op2 = *registers[opcode & 0xF];
     int32_t op3 = *registers[(opcode >> 8) & 0xF];
-    int64_t res = int64_t(op2) * op3;
-    res += (int64_t(*op1) << 32) | *op0;
+    uint64_t res = (uint64_t)(int64_t(op2) * op3) + ((uint64_t(*op1) << 32) | *op0);
     *op0 = res, *op1 = res >> 32;
 
     // Calculate timing
     if (!arm7) return 3;
-    int m; for (m = 1; (op3 < (-1 << (m << 3)) || op3 >= (1 << (m << 3))) && m < 4; m++);
+    int m; for (m = 1; m < 4 && (op3 < -(1 << (m << 3)) || op3 >= (1 << (m << 3))); m++);
     return m + 3;
 }
 
@@ -695,7 +695,7 @@ int Interpreter::muls(uint32_t opcode) { // MULS Rd,Rm,Rs
 
     // Calculate timing
     if (!arm7) return 4;
-    int m; for (m = 1; (op2 < (-1 << (m << 3)) || op2 >= (1 << (m << 3))) && m < 4; m++);
+    int m; for (m = 1; m < 4 && (op2 < -(1 << (m << 3)) || op2 >= (1 << (m << 3))); m++);
     return m + 1;
 }
 
@@ -710,7 +710,7 @@ int Interpreter::mlas(uint32_t opcode) { // MLAS Rd,Rm,Rs,Rn
 
     // Calculate timing
     if (!arm7) return 4;
-    int m; for (m = 1; (op2 < (-1 << (m << 3)) || op2 >= (1 << (m << 3))) && m < 4; m++);
+    int m; for (m = 1; m < 4 && (op2 < -(1 << (m << 3)) || op2 >= (1 << (m << 3))); m++);
     return m + 2;
 }
 
@@ -726,7 +726,7 @@ int Interpreter::umulls(uint32_t opcode) { // UMULLS RdLo,RdHi,Rm,Rs
 
     // Calculate timing
     if (!arm7) return 5;
-    int m; for (m = 1; (op3 < (-1 << (m << 3)) || op3 >= (1 << (m << 3))) && m < 4; m++);
+    int m; for (m = 1; m < 4 && (op3 < -(1 << (m << 3)) || op3 >= (1 << (m << 3))); m++);
     return m + 2;
 }
 
@@ -743,7 +743,7 @@ int Interpreter::umlals(uint32_t opcode) { // UMLALS RdLo,RdHi,Rm,Rs
 
     // Calculate timing
     if (!arm7) return 5;
-    int m; for (m = 1; (op3 < (-1 << (m << 3)) || op3 >= (1 << (m << 3))) && m < 4; m++);
+    int m; for (m = 1; m < 4 && (op3 < -(1 << (m << 3)) || op3 >= (1 << (m << 3))); m++);
     return m + 3;
 }
 
@@ -759,7 +759,7 @@ int Interpreter::smulls(uint32_t opcode) { // SMULLS RdLo,RdHi,Rm,Rs
 
     // Calculate timing
     if (!arm7) return 5;
-    int m; for (m = 1; (op3 < (-1 << (m << 3)) || op3 >= (1 << (m << 3))) && m < 4; m++);
+    int m; for (m = 1; m < 4 && (op3 < -(1 << (m << 3)) || op3 >= (1 << (m << 3))); m++);
     return m + 2;
 }
 
@@ -769,14 +769,13 @@ int Interpreter::smlals(uint32_t opcode) { // SMLALS RdLo,RdHi,Rm,Rs
     uint32_t *op1 = registers[(opcode >> 16) & 0xF];
     int32_t op2 = *registers[opcode & 0xF];
     int32_t op3 = *registers[(opcode >> 8) & 0xF];
-    int64_t res = int64_t(op2) * op3;
-    res += (int64_t(*op1) << 32) | *op0;
+    uint64_t res = (uint64_t)(int64_t(op2) * op3) + ((uint64_t(*op1) << 32) | *op0);
     *op0 = res, *op1 = res >> 32;
     cpsr = (cpsr & ~0xC0000000) | (*op1 & BIT(31)) | ((res == 0) << 30);
 
     // Calculate timing
     if (!arm7) return 5;
-    int m; for (m = 1; (op3 < (-1 << (m << 3)) || op3 >= (1 << (m << 3))) && m < 4; m++);
+    int m; for (m = 1; m < 4 && (op3 < -(1 << (m << 3)) || op3 >= (1 << (m << 3))); m++);
     return m + 3;
 }
 
@@ -1090,7 +1089,7 @@ int Interpreter::addSpT(uint16_t opcode) { // ADD Rd,SP,#i
 int Interpreter::addSpImmT(uint16_t opcode) { // ADD SP,#i
     // Stack pointer addition (THUMB)
     uint32_t *op0 = registers[13];
-    uint32_t op2 = ((opcode & BIT(7)) ? (0 - (opcode & 0x7F)) : (opcode & 0x7F)) << 2;
+    uint32_t op2 = (uint32_t)((opcode & BIT(7)) ? (0 - (opcode & 0x7F)) : (opcode & 0x7F)) << 2;
     *op0 += op2;
     return 1;
 }
@@ -1231,7 +1230,8 @@ int Interpreter::rorDpT(uint16_t opcode) { // ROR Rd,Rs
     uint32_t *op0 = registers[opcode & 0x7];
     uint32_t op1 = *registers[opcode & 0x7];
     uint8_t op2 = *registers[(opcode >> 3) & 0x7];
-    *op0 = (*op0 << (32 - (op2 & 0x1F))) | (*op0 >> (op2 & 0x1F));
+    uint8_t r = op2 & 0x1F;
+    *op0 = r ? ((*op0 << (32 - r)) | (*op0 >> r)) : *op0;
     cpsr = (cpsr & ~0xC0000000) | (*op0 & BIT(31)) | ((*op0 == 0) << 30);
     if (op2 > 0) cpsr = (cpsr & ~BIT(29)) | ((bool)(op1 & BIT((op2 - 1) & 0x1F)) << 29);
     return 1;
@@ -1352,6 +1352,6 @@ int Interpreter::mulDpT(uint16_t opcode) { // MUL Rd,Rs
 
     // Calculate timing
     if (!arm7) return 4;
-    int m; for (m = 1; (op2 < (-1 << (m << 3)) || op2 >= (1 << (m << 3))) && m < 4; m++);
+    int m; for (m = 1; m < 4 && (op2 < -(1 << (m << 3)) || op2 >= (1 << (m << 3))); m++);
     return m + 1;
 }

@@ -1,5 +1,5 @@
 /* The menus' drawing kit, after gpSP r19's nspire_ui.c / nspire_ui_screens.c (its look, docs/ui/r19.txt in
- * the gpSP tree): a white page, black type in one monospaced face (IBM Plex Mono) at one size in two weights, every
+ * the gpSP tree): a white page, black type in one monospaced face (ui_font.h) at one size in two weights, every
  * letter a capital, things shown as a shop shows them (a picture with one name under it), the picked thing a block
  * with its type in white. Names are uk_* (src/app/dev has ui_* names of its own for the exit panel). Everything
  * draws into platform_screen() (320x240 RGB565) and is clipped to it. Integer only. PROVENANCE.md has what came

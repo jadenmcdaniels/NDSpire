@@ -1421,7 +1421,7 @@ int sram_start(void)
 
 void sram_quit(void) { sram_stop(); }
 
-extern void jit_sram_regions(void *jit_ctx, sram_region_t *out, int *n, int max);   /* src/core/jit/jit.c */
+extern void jit_sram_regions(void *jit_ctx, sram_region_t *out, int *n, int max) __attribute__((weak));   /* src/core/jit/jit.c */
 /* (src/core/cpu/interp_glue.cpp; absent from the probe's and the tests' builds) */
 extern int blk_sram_regions2(void *jit_ctx, sram_region_t *out, int max) __attribute__((weak));
 /* (src/noods/noods_core.cpp: level 3's) */
@@ -1433,7 +1433,8 @@ extern int noods_sram_regions3(sram_region_t *out, int max) __attribute__((weak)
 static int core_regions(void *jit_ctx, sram_region_t *rg, int level)
 {
     int n = 0;
-    jit_sram_regions(jit_ctx, rg, &n, level >= 2 ? 2 : 1);
+    if (jit_sram_regions)
+        jit_sram_regions(jit_ctx, rg, &n, level >= 2 ? 2 : 1);
     if (level >= 2 && blk_sram_regions2)
         n += blk_sram_regions2(jit_ctx, rg + n, SRAM_REGIONS - n);
     if (IS_L3(level) && noods_sram_regions3)

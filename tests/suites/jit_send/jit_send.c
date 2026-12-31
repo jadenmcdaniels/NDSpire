@@ -124,8 +124,16 @@ static void join(void)
 }
 
 /* ---- runs ---- */
-static const uint32_t plat[9] = { 0xE150000Cu, 0xBA000000u, 0xEA000000u, 0xE8B00004u, 0xBA000000u, 0xEA000000u, 0xE5812000u, 0xBAFFFFF7u, BXLR };
-static const uint32_t cnd[5] = { 0xE150000Cu, 0xB8B00004u, 0xB5812000u, 0xBAFFFFFBu, BXLR };
+/* A loop that sends words, put together from the ARM manual's fields: while r0 < r12, a word from r0 (stepped) to where r1
+ * points. In the two shapes compilers give it (the SDK's MIi_CpuSend32 is one such loop): cnd with the load and the store under
+ * LT, plat with each behind a branch around it (joined triples) */
+enum { LT = 11, AW = 14 };
+#define B_(cond, words) ((uint32_t) (cond) << 28 | 5u << 25 | ((uint32_t) (words) & 0xFFFFFFu))   /* target: 2 + words on */
+#define CMP_(n, m)      ((uint32_t) AW << 28 | 10u << 21 | 1u << 20 | (uint32_t) (n) << 16 | (uint32_t) (m))
+#define LDMIA1_(cond, n, t) ((uint32_t) (cond) << 28 | 4u << 25 | 11u << 20 | (uint32_t) (n) << 16 | 1u << (t))
+#define STR0_(cond, t, n)   ((uint32_t) (cond) << 28 | 2u << 25 | 24u << 20 | (uint32_t) (n) << 16 | (uint32_t) (t) << 12)
+static const uint32_t plat[9] = { CMP_(0, 12), B_(LT, 0), B_(AW, 0), LDMIA1_(AW, 0, 2), B_(LT, 0), B_(AW, 0), STR0_(AW, 2, 1), B_(LT, -9), BXLR };
+static const uint32_t cnd[5] = { CMP_(0, 12), LDMIA1_(LT, 0, 2), STR0_(LT, 2, 1), B_(LT, -5), BXLR };
 typedef struct { uint32_t src, bytes, dst, fill, budget, ie, irf; int closed; } send_t;
 typedef struct { blk_test_cpu_t cpu; uint32_t cycles, entries, at, gc, w[63]; } sent_t;   /* gc: every step's Core::globalCycles */
 static void wr_ef(uint32_t a, uint32_t v) { blk_test_write(E, 0, a, 4, v); blk_test_write(F, 0, a, 4, v); }

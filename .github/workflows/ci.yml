@@ -84,6 +84,18 @@ jobs:
           qemu-arm --version | head -1
           ccache -z >/dev/null
 
+      # Issue #115, rule 3: the NooDS and melonDS test references are not in the tree. Fetched from this repository's
+      # history beside it, so that geom and thumb2arm compare against them here as well
+      - name: Test references
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          tools/oracles.sh "$RUNNER_TEMP/oracles" | sed 's/^export //' >> "$GITHUB_ENV"
+
+      # The experiment index, the origin of every file (#115: tools/cc0_audit.py check) and the generated fonts
+      - name: make docs-check
+        run: make docs-check
+
       - name: make tns
         shell: bash
         run: |
@@ -95,8 +107,16 @@ jobs:
       - name: make pc
         run: make -j"$(nproc)" pc
 
+      # Issue #115, stage 2: src/app reaches the core through src/fe/fe_api.h alone
+      - name: fe_api.h is the only way into the core
+        run: tests/check_fe_api.sh
+
       - name: make test
         run: make -j"$(nproc)" test
+
+      # Issue #102: after the builds, so that it only asks make questions about them (and builds make arm-pgo's few objects)
+      - name: make notices changed flags and file lists
+        run: JOBS="$(nproc)" tests/check_stamps.sh
 
       - name: tools/calc_run.sh against a fake calculator
         run: tests/calc_run_test.sh
@@ -113,3 +133,34 @@ jobs:
             build/tns/nds4nspire.elf
           if-no-files-found: error
           retention-days: 14
+
+  # Issue #101: the host suites once more with AddressSanitizer and UndefinedBehaviorSanitizer, which stop at the first
+  # read or write behind an array and the first undefined operation. A job of its own, beside build-test: another build
+  # folder, and minutes of its own (tests/suites/r3df alone takes four).
+  sanitizers:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: ${{ needs.image.outputs.ref }}
+    env:
+      CAPMEM: "off"
+      CCACHE_DIR: ${{ github.workspace }}/../ccache
+      CCACHE_MAXSIZE: 1G
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/../ccache
+          key: ccache-san-1-${{ github.sha }}
+          restore-keys: ccache-san-1-
+
+      - name: Test references
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          tools/oracles.sh "$RUNNER_TEMP/oracles" | sed 's/^export //' >> "$GITHUB_ENV"
+
+      - name: make test with the sanitizers
+        run: make -j"$(nproc)" BUILD=build/san SAN=1 TARGETS=host test

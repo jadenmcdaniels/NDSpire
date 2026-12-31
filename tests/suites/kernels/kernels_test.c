@@ -25,7 +25,7 @@ void suite_run(void)
     }
 
     /* ARM run under the plugin: tools/bench/bench.sh prints "name instructions cycles hash" */
-    FILE *p = popen("tools/bench/bench.sh 2>&1", "r");
+    FILE *p = popen("BUILD='" NDSPIRE_BUILD_DIR "' tools/bench/bench.sh 2>&1", "r");
     FILE *c = fopen("tools/bench/counts.txt", "r");
     char line[256], name[64], hash[32];
     long insns, cyc;

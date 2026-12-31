@@ -14,7 +14,7 @@
 
 #define D "build/tests/fe_ui"
 #define S "tests/suites/fe_ui/"
-#define FE "build/pc/nds4nspire --files " D "/files --shots build/shots/fe_ui "
+#define FE NDSPIRE_BUILD_DIR "/pc/nds4nspire --files " D "/files --shots build/shots/fe_ui "
 
 static int run(const char *cmd) { int r = system(cmd); return r == -1 ? -1 : WEXITSTATUS(r); }
 static int fe(const char *name, const char *games, const char *args);
@@ -172,7 +172,7 @@ static void make_games(const char *dir, int n, int long_title)
     }
 }
 
-static int sound_build(void) { return run("grep -q 'SOUND=1' build/pc/app/.sound") == 0; }
+static int sound_build(void) { return run("grep -q 'SOUND=1' " NDSPIRE_BUILD_DIR "/pc/app/.sound") == 0; }
 
 void suite_run(void)
 {
@@ -378,7 +378,7 @@ void suite_run(void)
     CHECK(has("help2", "open " D "/jam/jamclown.nds.tns"));
 
     /* ---- fe/polish2: the toasts at the bottom, timed in real time, every layout and the swap (build/shots/polish2) ---- */
-    CHECK(run("mkdir -p build/shots/polish2 && : > " D "/toast.log && build/pc/nds4nspire --exact-cpu --files " D "/files_toast --shots "
+    CHECK(run("mkdir -p build/shots/polish2 && : > " D "/toast.log && " NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --files " D "/files_toast --shots "
               "build/shots/polish2 --games " D "/jam --seen-help --log " D "/toast.log --script " S "toast.script >/dev/null 2>&1") == 0);
     CHECK(!has("toast", "script: FAILED") && !has("toast", "ui: text cut short"));
     CHECK(has("toast", "osd: SAVED TO SLOT 1 (1200 ms)") && has("toast", "osd: SLOT 2 (1200 ms)"));

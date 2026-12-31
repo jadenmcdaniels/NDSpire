@@ -1,7 +1,7 @@
 # src/core/sram provenance
 
 `sram.c` is the gpSP Nspire port's on-chip SRAM mover, its `nspire_sram.c` (r19, 70e9ce2; the file last changed in
-9f02b0b; md5 4fdb052181f90e55b3c404334321ce1d; GPL-2.0-or-later, the same author's code), itself the PocketSNES port's
+9f02b0b; md5 4fdb052181f90e55b3c404334321ce1d; the same author's own commits, relabeled under CC0 1.0 here), itself the PocketSNES port's
 `sram_code_*` (its frontend/platform_nspire.cpp:1302-1576). Copied as it is: the page list, the table page and
 its record, page_entry, lookup, tables_here, mapped_here, undo, put_back, at_exit, megabytes, the checks, the save, the
 copies, the tables, the switch, the verification, nspire_sram_stop's copy back, checksum and put-back, gpSP's start

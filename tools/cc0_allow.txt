@@ -1,0 +1,18 @@
+# tools/cc0_audit.py compare --fail-on-ours: files of ours with lines that also stand in another project, looked at one by
+# one and not copies of its work. PATH, the verbatim lines allowed, why. More lines than that are to be looked at again.
+
+src/app/dev/dev_compat.h 8 typedefs u8 to s64 over stdint.h: names, no choice of ours or theirs
+src/app/fonts.h 7 an identity table, 0 to 94 for ASCII 32 to 126, made by tools/gen_fonts.py
+src/core/cpu/interp.c 3 the ARM's 16 conditions as bit sets over NZCV: each value follows from the manual's table of conditions
+src/core/jit/jit.c 3 the same table of conditions as interp.c
+src/fe/autotest_rom.c 6 a printf to stderr through va_list, as in every C program
+src/video/g2d.c 6 a value held at 16 or 63, three colours in a row (the DS's blend limits)
+src/video/g2d_fast.c 5 the DS's sprite sizes by shape and size field (GBATEK "DS Video OBJs"): a table of the hardware
+src/video/g2d_obj.c 5 the same table of sprite sizes
+tests/suites/dl_cache/dl_cache.cpp 6 the number of parameters of each geometry command (GBATEK "DS 3D Geometry Commands"): a table of the hardware
+tests/suites/geom/geom_test.cpp 6 the same table of parameter counts
+tests/suites/geom_sa/geom_sa.cpp 6 the same table of parameter counts
+tests/suites/gx_direct/gx_direct.cpp 6 the same table of parameter counts
+tests/suites/gx_dma/gx_dma.cpp 6 the same table of parameter counts
+third_party/nspire-usbms/usbms.c 3 the head of disk_write, a function whose name and parameters FatFs asks for (diskio.h)
+tools/calib/rom_fixture.c 6 the same printf to stderr

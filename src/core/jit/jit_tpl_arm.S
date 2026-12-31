@@ -1,5 +1,5 @@
 @ Whole NitroSDK routines as templates (EXP-0117, sdkleaf). jit_tpl.c copies one into the block that starts at the
-@ routine's first word when every word of the routine is the one here; the block's own translation follows it.
+@ routine's first word when its words match the 128-bit hash here; the block's own translation follows it.
 @ A template first makes sure that everything it is going to do is the ordinary case (the pages it touches are fast, the
 @ registers are the ones it knows, no slice can end inside it) and changes nothing until then: anything else goes to
 @ label 9, the flags back, and on into the translation, which does the routine as it always did. So a template needs no
@@ -229,21 +229,14 @@ jit_tpl_gxsend_arm:
 .Lgx_pcounts:
     .word _ZN5Gpu3D11paramCountsE
 
-@ an entry: {guest words compared, words watched, host words, JSDK_* bit, TF_*, 0} as halfwords, the guest words, the host
-.macro TPL name, bit, flags, watch=0
+@ an entry: {nguest, nwatch, nhost, JSDK_* bit, TF_*, dis_pos} as halfwords, {any_lo, any_hi} wildcard mask,
+@           {h0, h1, h2, h3} 128-bit hash of non-wildcard guest words, then nhost host ARM words
+.macro TPL name, nguest, nwatch, bit, flags, dis_pos, any_lo, any_hi, h0, h1, h2, h3
     .global jit_tplw_\name
     .type jit_tplw_\name, %object
 jit_tplw_\name:
-    .hword (.L\name\()_h - .L\name\()_g) / 4
-  .if \watch
-    .hword \watch
-  .else
-    .hword (.L\name\()_h - .L\name\()_g) / 4
-  .endif
-    .hword (.L\name\()_e - .L\name\()_h) / 4, \bit, \flags, 0
-.L\name\()_g:
-.endm
-.macro HOST name
+    .hword \nguest, \nwatch, (.L\name\()_e - .L\name\()_h) / 4, \bit, \flags, \dis_pos
+    .word \any_lo, \any_hi, \h0, \h1, \h2, \h3
 .L\name\()_h:
 .endm
 .macro ENDT name
@@ -422,20 +415,14 @@ jit_tplw_\name:
 .endm
 
 @ layout A (Pokemon Platinum's SDK): IE at [IME, #8], IF at [IME, #12]
-    TPL   ie_or_a, 1, TF_DEV
-    .word 0xE59F3024, 0xE3A01000, 0xE1D320B0, 0xE1C310B0, 0xE5931008, 0xE1810000, 0xE5830008, 0xE1D300B0
-    .word 0xE1A00001, 0xE1C320B0, 0xE12FFF1E, 0x04000208
-    HOST  ie_or_a
+    TPL   ie_or_a, 12, 12, 1, TF_DEV, TPL_DIS_NONE, 0x00000000, 0x00000000, 0x893261BC, 0xA3414945, 0xDFFD4F5F, 0xF6E63594
     MASKIE or
     mov   r5, r4
     mov   r6, r1
     IMEA  r7
     MASKRET or, 0, 5, 8, 13
     ENDT  ie_or_a
-    TPL   ie_andn_a, 1, TF_DEV
-    .word 0xE59FC024, 0xE3A02000, 0xE1DC30B0, 0xE1E01000, 0xE1CC20B0, 0xE59C0008, 0xE0001001, 0xE58C1008
-    .word 0xE1DC10B0, 0xE1CC30B0, 0xE12FFF1E, 0x04000208
-    HOST  ie_andn_a
+    TPL   ie_andn_a, 12, 12, 1, TF_DEV, TPL_DIS_NONE, 0x00000000, 0x00000000, 0x8282FE79, 0x914DF8DA, 0xC43C41B3, 0xB423891D
     MASKIE andn
     mov   r7, r1
     mov   r5, #0                   @ (IME read back while it was 0)
@@ -444,20 +431,14 @@ jit_tplw_\name:
     str   r0, [r11, #48]
     MASKRET andn, 0, 6, 8, 13
     ENDT  ie_andn_a
-    TPL   ie_set_a, 1, TF_DEV
-    .word 0xE59F3020, 0xE3A01000, 0xE1D320B0, 0xE1C310B0, 0xE5931008, 0xE5830008, 0xE1D300B0, 0xE1A00001
-    .word 0xE1C320B0, 0xE12FFF1E, 0x04000208
-    HOST  ie_set_a
+    TPL   ie_set_a, 11, 11, 1, TF_DEV, TPL_DIS_NONE, 0x00000000, 0x00000000, 0x334C1758, 0x88CE3342, 0xAC2998EE, 0xEA292C51
     MASKIE set
     mov   r5, r4
     mov   r6, r1
     IMEA  r7
     MASKRET set, 0, 4, 7, 12
     ENDT  ie_set_a
-    TPL   if_ack_a, 1, TF_DEV
-    .word 0xE59F3020, 0xE3A01000, 0xE1D320B0, 0xE1C310B0, 0xE593100C, 0xE583000C, 0xE1D300B0, 0xE1A00001
-    .word 0xE1C320B0, 0xE12FFF1E, 0x04000208
-    HOST  if_ack_a
+    TPL   if_ack_a, 11, 11, 1, TF_DEV, TPL_DIS_NONE, 0x00000000, 0x00000000, 0xC2FDBBEF, 0x6C6140A9, 0xF031DDDD, 0xDF4D2B23
     MASKIF
     mov   r5, r4
     mov   r6, r1
@@ -465,10 +446,7 @@ jit_tplw_\name:
     MASKRET set, 8, 4, 7, 12
     ENDT  if_ack_a
 @ layout B (New Super Mario Bros., Mario Kart DS and four more): REG's address in a second literal
-    TPL   ie_or_b, 1, TF_DEV
-    .word 0xE59FC028, 0xE3A01000, 0xE1DC30B0, 0xE59F2020, 0xE1CC10B0, 0xE5921000, 0xE1810000, 0xE5820000
-    .word 0xE1DC00B0, 0xE1A00001, 0xE1CC30B0, 0xE12FFF1E, 0x04000208, 0x04000210
-    HOST  ie_or_b
+    TPL   ie_or_b, 14, 14, 1, TF_DEV, TPL_DIS_NONE, 0x00000000, 0x00000000, 0x295BF4CE, 0x1279EDD0, 0x20A0F6FA, 0x8FEFFEF3
     MASKIE or
     mov   r7, r1
     IMEA  r0
@@ -477,10 +455,7 @@ jit_tplw_\name:
     add   r6, r0, #8
     MASKRET or, 0, 6, 9, 14
     ENDT  ie_or_b
-    TPL   ie_set_b, 1, TF_DEV
-    .word 0xE59FC024, 0xE3A01000, 0xE1DC30B0, 0xE59F201C, 0xE1CC10B0, 0xE5921000, 0xE5820000, 0xE1DC00B0
-    .word 0xE1A00001, 0xE1CC30B0, 0xE12FFF1E, 0x04000208, 0x04000210
-    HOST  ie_set_b
+    TPL   ie_set_b, 13, 13, 1, TF_DEV, TPL_DIS_NONE, 0x00000000, 0x00000000, 0xB387E708, 0xB04CE1F1, 0x0DA4A62A, 0xAD4AAC4F
     MASKIE set
     mov   r7, r1
     IMEA  r0
@@ -489,10 +464,7 @@ jit_tplw_\name:
     add   r6, r0, #8
     MASKRET set, 0, 5, 8, 13
     ENDT  ie_set_b
-    TPL   if_ack_b, 1, TF_DEV
-    .word 0xE59FC024, 0xE3A01000, 0xE1DC30B0, 0xE59F201C, 0xE1CC10B0, 0xE5921000, 0xE5820000, 0xE1DC00B0
-    .word 0xE1A00001, 0xE1CC30B0, 0xE12FFF1E, 0x04000208, 0x04000214
-    HOST  if_ack_b
+    TPL   if_ack_b, 13, 13, 1, TF_DEV, TPL_DIS_NONE, 0x00000000, 0x00000000, 0x85E7C34F, 0xBF860A8A, 0xEF4A7440, 0x1B6AA537
     MASKIF
     mov   r7, r1
     IMEA  r0
@@ -502,11 +474,7 @@ jit_tplw_\name:
     MASKRET set, 8, 5, 8, 13
     ENDT  if_ack_b
 @ layout B's OS_DisableIrqMask saves lr, though it calls nothing: the word it pushes stays in memory below sp
-    TPL   ie_andn_b, 1, TF_DEV
-    .word 0xE92D4000, 0xE24DD004, 0xE59FE030, 0xE3A03000, 0xE1DEC0B0, 0xE59F2028, 0xE1E01000, 0xE1CE30B0
-    .word 0xE5920000, 0xE0001001, 0xE5821000, 0xE1DE10B0, 0xE1CEC0B0, 0xE28DD004, 0xE8BD4000, 0xE12FFF1E
-    .word 0x04000208, 0x04000210
-    HOST  ie_andn_b
+    TPL   ie_andn_b, 18, 18, 1, TF_DEV, TPL_DIS_NONE, 0x00000000, 0x00000000, 0x2435E668, 0x28168E22, 0x2465821C, 0xFCB321AC
     mrs   r3, cpsr
     STACK 4
     MASKIE andn, 1
@@ -528,13 +496,7 @@ jit_tplw_\name:
 @ ---- OS_DisableInterrupts, OS_RestoreInterrupts (JSDK_CPSR) ----
 @ An mrs and an msr each end a block, so either leaf runs as three blocks and a call of stub_msrcf without this. IME / IE /
 @ IF are read where stub_msrcf reads them, so neither the I/O map nor GBA mode matters (no TF_DEV).
-    TPL   cpsr_dis, 8, TF_ALL
-    .word 0xE10F0000               @ mrs r0, cpsr
-    .word 0xE3801080               @ orr r1, r0, #0x80
-    .word 0xE121F001               @ msr cpsr_c, r1
-    .word 0xE2000080               @ and r0, r0, #0x80
-    .word 0xE12FFF1E               @ bx lr
-    HOST  cpsr_dis
+    TPL   cpsr_dis, 5, 5, 8, TF_ALL, TPL_DIS_NONE, 0x00000000, 0x00000000, 0x8AA67F73, 0xBC48FEAD, 0xDCD3074D, 0x62B4E86F
     ldr   r0, [r11, #JO_LIM]
     ldr   r1, [r11, #JO_CPSR]
     ldr   r2, [r11, #JO_GCYCLES]
@@ -554,14 +516,7 @@ jit_tplw_\name:
     str   r1, [r2]
     RET   8
     ENDT  cpsr_dis
-    TPL   cpsr_res, 8, 0
-    .word 0xE10F1000               @ mrs r1, cpsr
-    .word 0xE3C12080               @ bic r2, r1, #0x80
-    .word 0xE1822000               @ orr r2, r2, r0
-    .word 0xE121F002               @ msr cpsr_c, r2
-    .word 0xE2010080               @ and r0, r1, #0x80
-    .word 0xE12FFF1E               @ bx lr
-    HOST  cpsr_res
+    TPL   cpsr_res, 6, 6, 8, 0, TPL_DIS_NONE, 0x00000000, 0x00000000, 0xAA19D1F8, 0x6ED8084F, 0xB083B562, 0x04B47DDC
     mrs   r3, cpsr
     bics  r0, r4, #0x80
     bne   9f                       @ another value would change more than I: the leaf's translation
@@ -641,10 +596,7 @@ jit_tplw_\name:
     .word TH_DEST | \word << 16
 83: .word TH_ADDR | TK_GUARD
 .endm
-    TPL   dma_a, 16, TF_DEV
-    .word 0xE92D40F8, 0xE1A07000, 0xE1A06001, 0xE1A05002, 0xE1A04003, TG_DIS, 0xE3A0100C, 0xE0020197
-    .word 0xE28210B0, 0xE2822301, 0xE58260B0, 0xE2811301, 0xE5815004, 0xE5814008, TG_ANY
-    HOST  dma_a
+    TPL   dma_a, 15, 15, 16, TF_DEV, 5, 0x00004000, 0x00000000, 0x5890B72C, 0x91E0EEC5, 0x01D2062F, 0xCCF12D72
     mrs   r3, cpsr
     GUARD
     cmp   r12, #21                 @ the check points before the stores: the bl (13) and its return (21)
@@ -717,10 +669,7 @@ jit_tplw_\name:
 @     for (i = 0; i < size; i += 2) *(u16 *) (dst + i) = *(u16 *) (src + i)
 @ with every instruction of the loop under a branch of its own (16 cycles a halfword). Platinum writes a sprite's four affine
 @ parameters with it, two halfwords a call. Each store is what jit_tk_w_oam16 does with no 2D line due.
-    TPL   copy16, 32, TF_DEV
-    .word 0xE3A0C000, 0xE15C0002, 0xBA000000, 0xEA000000, 0xE19030BC, 0xBA000000, 0xEA000000, 0xE18130BC
-    .word 0xBA000000, 0xEA000000, 0xE28CC002, 0xBAFFFFF4, 0xE12FFF1E
-    HOST  copy16
+    TPL   copy16, 13, 13, 32, TF_DEV, TPL_DIS_NONE, 0x00000000, 0x00000000, 0x5AB36DCA, 0xC6AC6240, 0x89F42384, 0x50906E9C
     mrs   r3, cpsr
     ldr   r0, 1f
     ldrb  r1, [r11, #JO_IOD]
@@ -807,13 +756,7 @@ jit_tplw_\name:
     bne   9f
     bic   \page, \page, #7
 .endm
-    TPL   setirq, 64, 0
-    .word 0xE92D43F8, 0xE3A08000, 0xE3A0200C, 0xE59F406C, 0xE59F606C, 0xE1A07008, 0xE1A0E008, 0xE3A0C001
-    .word 0xE1A03002, 0xE3100001, 0x0A00000F, 0xE1A09007, 0xE3580008, 0xBA000003, 0xE358000B, 0xD2485008
-    .word 0xD0296395, 0xDA000006, 0xE3580003, 0xBA000003, 0xE3580006, 0xD2885001, 0xD0296295, 0xDA000000
-    .word 0xE7841108, 0xE3590000, 0x18895002, 0xE2888001, 0xE3580016, 0xE1A000A0, 0xBAFFFFE9, 0xE8BD83F8
-    .word TG_ANY, TG_ANY
-    HOST  setirq
+    TPL   setirq, 34, 34, 64, 0, TPL_DIS_NONE, 0x00000000, 0x00000003, 0xC8134D68, 0xFC423D0C, 0xDA02B2C7, 0x681BBA8C
     mrs   r3, cpsr
     cmp   r4, #0x200000
     bne   9f
@@ -848,13 +791,7 @@ jit_tplw_\name:
 3:  .word TH_WORD | 32 << 16
     DECLINE
     ENDT  setirq
-    TPL   getirq, 64, 0
-    .word 0xE59F207C, 0xE3A01000, 0xE3100001, 0x0A000015, 0xE3510008, 0xBA000007, 0xE351000B, 0xCA000005
-    .word 0xE2411008, 0xE3A0000C, 0xE0020091, 0xE59F0054, 0xE7900002, 0xE12FFF1E, 0xE3510003, 0xBA000007
-    .word 0xE3510006, 0xCA000005, 0xE2811001, 0xE3A0000C, 0xE0020091, 0xE59F002C, 0xE7900002, 0xE12FFF1E
-    .word 0xE5920000, 0xE12FFF1E, 0xE2811001, 0xE3510016, 0xE1A000A0, 0xE2822004, 0xBAFFFFE2, 0xE3A00000
-    .word 0xE12FFF1E, TG_ANY, TG_ANY
-    HOST  getirq
+    TPL   getirq, 35, 35, 64, 0, TPL_DIS_NONE, 0x00000000, 0x00000006, 0xFD5AD208, 0x8E01D12F, 0xA7D93FEC, 0xAC3A3E0E
     mrs   r3, cpsr
     cmp   r4, #0x200000
     bne   9f
@@ -880,12 +817,7 @@ jit_tplw_\name:
 @ the last (18 cycles: the first pass's end, less a pass). I is set in the handler, so the acknowledge schedules nothing;
 @ GXFIFO's as in MASKIF. As Platinum has it: the layout of most other games was built too and gave nothing on Mario Kart DS
 @ and New Super Mario Bros., and cost 0.16 to 0.34 ms on two held-out games (EXP-0117). MI_DmaSetParams' likewise.
-    TPL   irq_a, 256, TF_DEV
-    .word 0xE92D4000, 0xE3A0C301, 0xE28CCE21, 0xE51C1008, 0xE3510000, 0x0A000000, 0xEA000000, 0xE8BD8000
-    .word 0xE89C0006, 0xE0111002, 0x0A000000, 0xEA000000, 0xE8BD8000, 0xE3A03102, 0xE16F0F11, 0xE1D11033
-    .word 0x1AFFFFFC, 0xE1A01033, 0xE58C1004, 0xE270001F, 0xE59F1008, 0xE7910100, 0xE59FE004, 0xE12FFF10
-    .word TG_ANY, TG_ANY
-    HOST  irq_a
+    TPL   irq_a, 26, 26, 256, TF_DEV, TPL_DIS_NONE, 0x03000000, 0x00000000, 0x2F6F0E44, 0x7706ED08, 0x1EA4565C, 0x9DE8AC08
     mrs   r3, cpsr
     ldrb  r0, [r11, #JO_IOD]
     str   r12, [r11, #JO_BUDGET]
@@ -981,11 +913,7 @@ jit_tplw_\name:
 @ its exit: no thread waits for the interrupt (the queue's word is 0) and none is to be switched to (the halfword is 0):
 @ back to the BIOS. The words between the two tests, the wake-up loop, do not run then and are only watched, up to the
 @ two literals behind the thread switch
-    TPL   irqend_a, 256, 0, 93
-    .word 0xE59FC164, 0xE3A03000, 0xE59CC000, 0xE3A02001, 0xE35C0000, 0x0A00000D
-    .word TG_ANY, TG_ANY, TG_ANY, TG_ANY, TG_ANY, TG_ANY, TG_ANY, TG_ANY, TG_ANY, TG_ANY, TG_ANY, TG_ANY, TG_ANY, TG_ANY
-    .word 0xE59FC118, 0xE1DC10B0, 0xE3510000, 0x0A000000, 0xEA000000, 0xE49DF004
-    HOST  irqend_a
+    TPL   irqend_a, 26, 93, 256, 0, TPL_DIS_NONE, 0x000FFFC0, 0x00000000, 0xB423BF07, 0x43625B59, 0x2CE8AD64, 0x9A6EDB48
     mrs   r3, cpsr
     ldr   lr, [r11, #JO_TLB]
     ldr   r0, 1f
@@ -1039,9 +967,7 @@ jit_tplw_\name:
 @ (Mario Kart DS, New Super Mario Bros.). jit_tpl_gxsend_arm handles common ring pushes and command words in a
 @ register-resident ARM loop and falls back to jit_tpl_gxsend_slow on slow/draining/skipping words. The block is the loop's head: with the budget used
 @ up the slice ends there, as at the loop's blt.
-    TPL   gxsend, 128, TF_DEV
-    .word 0xE150000C, 0xB8B00004, 0xB5812000, 0xBAFFFFFB, 0xE12FFF1E
-    HOST  gxsend
+    TPL   gxsend, 5, 5, 128, TF_DEV, TPL_DIS_NONE, 0x00000000, 0x00000000, 0x0AF94245, 0x2C197E32, 0x87BB4C98, 0x7109DA80
     mrs   r3, cpsr
     sub   r0, r5, #0x04000000
     ldrb  r1, [r11, #JO_IOD]
@@ -1087,30 +1013,30 @@ jit_tplw_\name:
     DECLINE
     ENDT  gxsend
 
-@ ---- the table: each routine's first word and its entry, in order of the first word ----
-.macro ROW name, word
-    .word \word, jit_tplw_\name - jit_tpl_index
+@ ---- the table: each routine's first-word hash (code_hash.h code_hash_first; tools/code_hash.py makes a TPL line's numbers) and its entry ----
+.macro ROW name, fhash
+    .word \fhash, jit_tplw_\name - jit_tpl_index
 .endm
     .global jit_tpl_index
     .type jit_tpl_index, %object
 jit_tpl_index:
-    ROW   cpsr_dis, 0xE10F0000
-    ROW   cpsr_res, 0xE10F1000
-    ROW   gxsend, 0xE150000C
-    ROW   copy16, 0xE3A0C000
-    ROW   getirq, 0xE59F207C
-    ROW   ie_set_a, 0xE59F3020
-    ROW   if_ack_a, 0xE59F3020
-    ROW   ie_or_a, 0xE59F3024
-    ROW   ie_andn_a, 0xE59FC024
-    ROW   ie_set_b, 0xE59FC024
-    ROW   if_ack_b, 0xE59FC024
-    ROW   ie_or_b, 0xE59FC028
-    ROW   irqend_a, 0xE59FC164
-    ROW   ie_andn_b, 0xE92D4000
-    ROW   irq_a, 0xE92D4000
-    ROW   dma_a, 0xE92D40F8
-    ROW   setirq, 0xE92D43F8
+    ROW   cpsr_dis, 0x2866793D
+    ROW   cpsr_res, 0x9BC501D0
+    ROW   gxsend, 0x15E7F6CA
+    ROW   copy16, 0xEEC5E21F
+    ROW   getirq, 0x31D08C7E
+    ROW   ie_set_a, 0xF0B8E0D8
+    ROW   if_ack_a, 0xF0B8E0D8
+    ROW   ie_or_a, 0x547476B9
+    ROW   ie_andn_a, 0xE7A021E5
+    ROW   ie_set_b, 0xE7A021E5
+    ROW   if_ack_b, 0xE7A021E5
+    ROW   ie_or_b, 0x0C15C0EE
+    ROW   irqend_a, 0xDA230087
+    ROW   ie_andn_b, 0x5935604F
+    ROW   irq_a, 0x5935604F
+    ROW   dma_a, 0xB2D5AB45
+    ROW   setirq, 0x7ED610EE
     .global jit_tpl_zero           @ (also what gxPending, gxqOpen and GXSTAT are to a template without the fast FIFO timing)
 jit_tpl_zero:
     .word 0, 0

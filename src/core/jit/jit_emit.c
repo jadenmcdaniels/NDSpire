@@ -968,16 +968,26 @@ static NDS_COLD_FN int jit_join_at(const interp_cpu_t *st, const interp_blk_t *b
  * about 0.5 KB in the calculator's link (past it, everything after the block moves by a page) */
 #define JIT_COLD_FN NDS_COLD_FN __attribute__((cold))
 /* ---- a word-send loop to the GXFIFO, in runs (JSDK_SEND) ----
- * The block is the whole loop of MIi_CpuSend32, from its head:
- *     cmp r0, ip;  ldmia r0!, {r2} LT;  str r2, [r1] LT;  blt head
- * with each LT instruction as it is or as a joined triple (jit_join_at: Platinum's SDK). Returns the cycles of an iteration
+ * The block is a whole loop that sends words to one address (the SDK's MIi_CpuSend32 is one): while the source r0 is below
+ * its end r12, a word is read from it, r0 stepped, and the word written where r1 points. That is, from its head: a compare of
+ * the two, a load and a store both under LT, and a branch back under LT; with each LT instruction as it is or as a joined
+ * triple (jit_join_at: Platinum's SDK). Returns the cycles of an iteration
  * that goes on to the next one, 0 = another block. (MIi_CpuCopy16 to OAM is not worth a run: Platinum copies 2 halfwords a
  * call, EXP-0102) */
+/* the loop's instructions by their fields (ARM DDI 0100: A3.4 data processing, A3.11 word load and store, A3.12 load and
+ * store multiple), the condition apart */
+#define SEND_R_SRC 0u
+#define SEND_R_DST 1u
+#define SEND_R_VAL 2u
+#define SEND_R_END 12u
+#define SEND_CMP   ((uint32_t) AL << 28 | 10u << 21 | 1u << 20 | SEND_R_SRC << 16 | SEND_R_END)            /* cmp src, end */
+#define SEND_LOAD  (4u << 25 | 1u << 23 | 1u << 21 | 1u << 20 | SEND_R_SRC << 16 | 1u << SEND_R_VAL)       /* ldmia src!, {val} */
+#define SEND_STORE (2u << 25 | 1u << 24 | 1u << 23 | SEND_R_DST << 16 | SEND_R_VAL << 12)                  /* str val, [dst] */
 static JIT_COLD_FN uint32_t jit_send_match(interp_cpu_t *st, const interp_blk_t *b, uint32_t count)
 {
     uint32_t i = 1, cy;
     if (!(nds_jit_sdk & JSDK_SEND) || st->arm7 || b->thumb || jit_log_stores || !st->jit || !st->ctx || !st->ctx->slices ||
-        count < 4 || b->rec[0].word != JSDK_SEND_HEAD || classify(st, b, 0) != JC_ALU) return 0;
+        count < 4 || b->rec[0].word != SEND_CMP || classify(st, b, 0) != JC_ALU) return 0;
     cy = jit_rec_cycles(st, &b->rec[0]);
     for (uint32_t k = 0; k < 2; k++, i++) {
         interp_rec_t xj;
@@ -985,7 +995,7 @@ static JIT_COLD_FN uint32_t jit_send_match(interp_cpu_t *st, const interp_blk_t 
         if (i >= count) return 0;
         x = &b->rec[i];
         if (jit_join_at(st, b, i, count, &xj)) { x = &xj; i += 2; cy += 3; }
-        if (x->cond != 11 || (x->word & 0x0FFFFFFFu) != (k ? 0x05812000u : 0x08B00004u) ||   /* str r2, [r1]; ldmia r0!, {r2} */
+        if (x->cond != 11 || (x->word & 0x0FFFFFFFu) != (k ? SEND_STORE : SEND_LOAD) ||   /* (11: LT) */
             classify(st, b, i) != (k ? JC_LDST : JC_LDM)) return 0;
         cy += jit_rec_cycles(st, x);
     }
@@ -1091,7 +1101,7 @@ static JIT_COLD_FN uint32_t jit_lead(E *e, uint32_t count)
 {
     interp_cpu_t *st = e->st;
     if (st->arm7 || e->b->thumb || jit_log_stores || !st->jit || !st->ctx || !st->ctx->slices) return 0;
-    if (e->b->rec[0].word == JSDK_SEND_HEAD) jit_send(e, count);
+    if (e->b->rec[0].word == SEND_CMP) jit_send(e, count);
     if (e->o->sdk || nds_jit_max_recs || nds_jit_native != -1 || !(nds_jit_fmt & JF_ICHK)) return 0;   /* (the shipped translation only) */
     if (jit_tpl_emit(st, &st->blocks[e->b - st->blocks], count, e->o) != 2) return 0;
     e->fallthrough = 0;

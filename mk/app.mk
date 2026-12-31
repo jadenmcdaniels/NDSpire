@@ -56,26 +56,20 @@ $(BUILD)/pc/app/src/app/dev/%.o $(BUILD)/pc/app/third_party/%.o: XFLAGS = $(DEV_
 # nspire_drive.c as on the calculator (PocketSNES Makefile:72-74: NSPIRE_HOST is gpSP's own PC harness's image switch)
 $(BUILD)/pc/app/src/app/dev/nspire_drive.o: XFLAGS = $(DEV_XFLAGS)
 $(BUILD)/pc/app/$(MS_DIR)/%.o: XFLAGS = $(DEV_XFLAGS) -Wno-unused-parameter -Wno-implicit-fallthrough
-$(BUILD)/pc/app/%.o: %.c $(BUILD)/pc/app/.sound
+$(BUILD)/pc/app/%.o: %.c $(BUILD)/pc/app/.sound $(BUILD)/pc/app/.cflags
 	@mkdir -p $(dir $@)
 	$(PC_CC) -std=gnu11 $(PC_CFLAGS) $(APP_INCLUDES) $(XFLAGS) -c $< -o $@
-# switching SOUND rebuilds the objects (make doesn't see changed flags; PocketSNES's DEV_STAMP idea: the stamp is
-# rewritten only when the switch changed)
+# switching SOUND rebuilds the objects (.sound: mk/stamps.mk)
 .PHONY: FORCE
-$(BUILD)/pc/app/.sound $(BUILD)/tns/.sound: FORCE
-	@mkdir -p $(dir $@)
-	@echo "SOUND=$(SOUND)" > $@.new
-	@cmp -s $@.new $@ || mv -f $@.new $@
 # fe/prof1: the build id in the logger's header (src/app/proflog.c, tools/build_id.sh): the commit, "+" with uncommitted
 # changes under src/mk/Makefile; rewritten only when it changed (as the .sound stamp), so only proflog.o rebuilds
 BUILD_ID_H := $(BUILD)/gen/build_id.h
 $(BUILD_ID_H): FORCE
 	@mkdir -p $(dir $@)
-	@sh tools/build_id.sh > $@.new
-	@cmp -s $@.new $@ || mv -f $@.new $@
+	@p="$@.tmp.$$$$"; sh tools/build_id.sh > "$$p" && if cmp -s "$$p" "$@" 2>/dev/null; then rm -f "$$p"; else mv -f "$$p" "$@"; fi
 $(BUILD)/pc/app/src/app/proflog.o: $(BUILD_ID_H)
 $(BUILD)/pc/app/src/app/proflog.o: XFLAGS = -I$(BUILD)/gen
-$(BUILD)/pc/app/$(BUILD)/gen/%.o: $(BUILD)/gen/%.c
+$(BUILD)/pc/app/$(BUILD)/gen/%.o: $(BUILD)/gen/%.c $(PC_OBJ)/.cflags
 	@mkdir -p $(dir $@)
 	$(PC_CC) -std=gnu11 $(PC_CFLAGS) -c $< -o $@
 -include $(APP_PC_OBJS:.o=.d)
@@ -84,8 +78,8 @@ $(BUILD)/pc/app/$(BUILD)/gen/%.o: $(BUILD)/gen/%.c
 # (the shim paths spelled out: TEST_SHIMS is defined in mk/arm-qemu.mk, included after this file)
 $(BUILD)/bench/fe_bench.elf: tools/fe_bench/fe_bench.c src/app/layout.c src/app/rotate.c src/app/uikit.c $(addprefix $(BUILD)/arm-qemu/shim/,newlib_shim.o atomic_shim.o arena_shim_test.o)
 	@mkdir -p $(dir $@)
-	$(ARM_CC) $(ARM_CFLAGS) -std=gnu11 -Wall -Wno-unused-parameter -Isrc/app -Isrc/fe $^ $(ARM_LDFLAGS) -o $@
+	$(ARM_CC) $(ARM_CFLAGS) -std=gnu11 -Wall -Wno-unused-parameter -Isrc/app -Isrc/fe $(filter %.c %.o,$^) $(ARM_LDFLAGS) -o $@
 # tools/fe_bench/snd_bench: the sound path's instruction counts per frame (audio.c's kernels, the driver's pcm.c)
 $(BUILD)/bench/snd_bench.elf: tools/fe_bench/snd_bench.c src/app/audio.c $(UA_DIR)/pcm.c $(addprefix $(BUILD)/arm-qemu/shim/,newlib_shim.o atomic_shim.o arena_shim_test.o)
 	@mkdir -p $(dir $@)
-	$(ARM_CC) $(ARM_CFLAGS) -std=gnu11 -Wall -Wno-unused-parameter -Isrc/app -Isrc/fe -I$(UA_DIR) -DRING_FRAMES=16384 $^ $(ARM_LDFLAGS) -o $@
+	$(ARM_CC) $(ARM_CFLAGS) -std=gnu11 -Wall -Wno-unused-parameter -Isrc/app -Isrc/fe -I$(UA_DIR) -DRING_FRAMES=16384 $(filter %.c %.o,$^) $(ARM_LDFLAGS) -o $@

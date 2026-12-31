@@ -8,6 +8,17 @@
 SHELL := /bin/bash
 # The shared compiler cache when ccache is installed (mk/ccache.mk; sets the compilers before mk/*.mk default them)
 include mk/ccache.mk
+# Dry-run (-n, -q, -t) or query/clean-only goals: never create or mutate files during parse (mk/stamps.mk).
+STAMP_DRY := $(findstring n,$(firstword -$(MAKEFLAGS)))$(findstring q,$(firstword -$(MAKEFLAGS)))$(findstring t,$(firstword -$(MAKEFLAGS)))
+STAMP_QUERY_GOALS := help suite-list suite-skip-list suite-info suite-run-plan docs-check clean
+STAMP_NO_WRITE := $(or $(STAMP_DRY),$(if $(strip $(MAKECMDGOALS)),$(if $(filter-out $(STAMP_QUERY_GOALS),$(MAKECMDGOALS)),,1)))
+STAMP_WRITE_SH = f=$$1; v=$$2; mkdir -p "$${f%/*}"; t="$$f.tmp.$$$$"; printf '%s\n' "$$v" > "$$t" && \
+    if cmp -s "$$t" "$$f" 2>/dev/null; then rm -f "$$t"; else mv -f "$$t" "$$f"; fi
+STAMP_GEN_STALE :=
+define _STAMP_NL
+
+
+endef
 # V2D=check: both 2D renderers on every line, differences reported (TESTING.md "g2d check build"), built under
 # build/v2dcheck; V2D=noods: NooDS's 2D renderer only (A/B), under build/v2dnoods; V2D=defer: lines drawn late checked
 # against their moment (build/v2ddefer)
@@ -54,13 +65,29 @@ R3D_DEFS := -DR3DF_WALK_CHECK=1
 else
 R3D_DEFS :=
 endif
-# GEOM=check: the geometry engine (Gpu3D) with NooDS's original beside it as the oracle (src/video/geom/geom_ref.cpp),
-# compared after every call (TESTING.md "geometry check build"), under build/geomcheck
+# External reference paths (not part of the tree; tools/oracles.sh DIR fetches both from this repository's history):
+#   NDSPIRE_GEOM_REF: folder holding NooDS's geometry oracle (geom_ref.cpp, geom_ref.h)
+#   NDSPIRE_MELONDS:  folder holding the melonDS ARM interpreter test oracle (ARMInterpreter*.cpp/.h,
+#                     ARM_InstrTable.h, shim/, mel_oracle.cpp/.h)
+NDSPIRE_GEOM_REF ?=
+NDSPIRE_MELONDS  ?=
+HAVE_geom_ref := $(if $(strip $(NDSPIRE_GEOM_REF)),$(if $(wildcard $(NDSPIRE_GEOM_REF)/geom_ref.cpp),$(if $(wildcard $(NDSPIRE_GEOM_REF)/geom_ref.h),1)))
+HAVE_melonds  := $(if $(strip $(NDSPIRE_MELONDS)),$(if $(wildcard $(NDSPIRE_MELONDS)/ARMInterpreter.cpp),$(if $(wildcard $(NDSPIRE_MELONDS)/mel_oracle.cpp),1)))
+GEOM_REF_DIR  := $(if $(HAVE_geom_ref),$(abspath $(NDSPIRE_GEOM_REF)))
+MELONDS_DIR   := $(if $(HAVE_melonds),$(abspath $(NDSPIRE_MELONDS)))
+# GEOM=check: the geometry engine (Gpu3D) with NooDS's original beside it as the oracle
+# (NDSPIRE_GEOM_REF/geom_ref.cpp), compared after every call (TESTING.md "geometry check build"),
+# under build/geomcheck
 ifeq ($(GEOM),check)
+ifeq ($(HAVE_geom_ref),)
+$(error GEOM=check needs NDSPIRE_GEOM_REF pointing to a folder with geom_ref.cpp and geom_ref.h)
+endif
 BUILD := build/geomcheck
-GEOM_DEFS := -DGEOM_CHECK=1
+GEOM_DEFS := -DGEOM_CHECK=1 -I$(GEOM_REF_DIR) -Isrc/video/geom
+GEOM_REF_SRC := $(GEOM_REF_DIR)/geom_ref.cpp
 else
 GEOM_DEFS :=
+GEOM_REF_SRC :=
 endif
 # JITPROF=1: the JIT's profiling counters (src/core/jit/jit_prof.h: per-frame slices, slice ends, dispatcher turns,
 # lookaside misses, I/O accesses by register, C cases, block entries and the per-frame working set), printed at exit
@@ -158,11 +185,21 @@ L3_DEF   := -DNDS_SRAM_LEVEL3=1
 endif
 HOT_LD_ARM := $(BUILD)/gen/hot_sections_arm.ld
 HOT_LD_TNS := $(BUILD)/gen/hot_sections_tns.ld
-# (made when make reads this file, as cpu.txt below: every ARM link names them; rewritten only when they change)
-$(shell mkdir -p $(BUILD)/gen; for t in arm tns; do o=$(BUILD)/gen/hot_sections_$$t.ld; \
-        { sed $(VIEW_ORDER) $(L3_ORDER) -e '$$d' $(HOT_LD); cat src/core/sram/cold_tail_$$t.ld; } > $$o.new; \
-        cmp -s $$o.new $$o || mv -f $$o.new $$o; done; \
-        l=$(BUILD)/gen/sram_l3.txt; echo '$(SRAM_L3)' | cmp -s - $$l || echo '$(SRAM_L3)' > $$l)
+HOT_LD_GEN = { sed $(VIEW_ORDER) $(L3_ORDER) -e '$$d' $(HOT_LD); cat src/core/sram/cold_tail_$(1).ld; }
+# (made when make reads this file, as stamps in mk/stamps.mk: every ARM link names them; rewritten only when they change)
+ifeq ($(STAMP_NO_WRITE),)
+$(shell mkdir -p $(BUILD)/gen; for t in arm tns; do o=$(BUILD)/gen/hot_sections_$$t.ld; p="$$o.tmp.$$$$"; \
+        { sed $(VIEW_ORDER) $(L3_ORDER) -e '$$d' $(HOT_LD); cat src/core/sram/cold_tail_$$t.ld; } > "$$p" && \
+        if cmp -s "$$p" "$$o" 2>/dev/null; then rm -f "$$p"; else mv -f "$$p" "$$o"; fi; done)
+else ifneq ($(STAMP_DRY),)
+STAMP_GEN_STALE += $(shell for t in arm tns; do o=$(BUILD)/gen/hot_sections_$$t.ld; \
+        { sed $(VIEW_ORDER) $(L3_ORDER) -e '$$d' $(HOT_LD); cat src/core/sram/cold_tail_$$t.ld; } | \
+        cmp -s - "$$o" 2>/dev/null || printf '%s ' "$$o"; done)
+endif
+$(BUILD)/gen/hot_sections_arm.ld:
+	@mkdir -p $(dir $@); p="$@.tmp.$$$$"; $(call HOT_LD_GEN,arm) > "$$p" && if cmp -s "$$p" "$@" 2>/dev/null; then rm -f "$$p"; else mv -f "$$p" "$@"; fi
+$(BUILD)/gen/hot_sections_tns.ld:
+	@mkdir -p $(dir $@); p="$@.tmp.$$$$"; $(call HOT_LD_GEN,tns) > "$$p" && if cmp -s "$$p" "$@" 2>/dev/null; then rm -f "$$p"; else mv -f "$$p" "$@"; fi
 # CPU=block (M3a) adds the block interpreter (src/core/cpu, -DNDS_CPU_BLOCK; NooDS's interpreter stays as the oracle,
 # selected at run time with cpu=noods); CPU=noods builds NooDS's interpreter only. Each variant has its own object
 # directory (build/pc/obj, build/pc/obj-block) and the program is relinked when CPU changes (build/<target>/cpu.txt).
@@ -198,7 +235,8 @@ R3D_SRCS += src/video/r3d/v35_codec.c
 VIEW_DEFS := -DV35_POOL -DV35_VIDEO_POOL -DV35_LIVE
 endif
 NOODS_SRCS += $(R3D_SRCS)
-# the geometry engine's helpers and oracle (src/video/geom, M6; the oracle and checker compile to nothing outside GEOM=check)
+# the geometry engine's helpers and checker (src/video/geom, M6; the checker compiles to nothing outside GEOM=check;
+# the oracle geom_ref.cpp lives outside the tree in NDSPIRE_GEOM_REF)
 GEOM_SRCS  := $(sort $(wildcard src/video/geom/geom_*.c src/video/geom/geom_*.cpp))
 NOODS_SRCS += $(GEOM_SRCS)
 # fe/prof1: the time buckets (src/prof; off unless the frontend sets a clock)
@@ -211,13 +249,11 @@ NOODS_SRCS += $(JIT_TPL_SRCS)
 R3DX_SRCS    := $(sort $(wildcard src/video/r3d/r3dx_*.c src/video/r3d/r3dx_*.cpp))
 R3DX_ARM_ASM := $(sort $(wildcard src/video/r3d/r3dx_*.S))
 NOODS_SRCS   += $(R3DX_SRCS)
-NOODS_PC_OBJS  := $(patsubst %,$(PC_OBJ)/%.o,$(basename $(NOODS_SRCS)))
-NOODS_ARM_OBJS := $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(patsubst %.S,$(ARM_OBJ)/%.o,$(G2D_ARM_ASM) $(JIT_ARM_ASM) $(R3DX_ARM_ASM))
-$(shell mkdir -p $(BUILD)/pc $(BUILD)/arm-qemu $(BUILD)/tns; echo $(PC_VARIANT) | cmp -s - $(BUILD)/pc/cpu.txt || echo $(PC_VARIANT) > $(BUILD)/pc/cpu.txt; \
-        echo $(CPU)$(if $(LOCKSTEP),-ls) | cmp -s - $(BUILD)/arm-qemu/cpu.txt || echo $(CPU)$(if $(LOCKSTEP),-ls) > $(BUILD)/arm-qemu/cpu.txt; \
-        echo $(CPU) | cmp -s - $(BUILD)/tns/cpu.txt || echo $(CPU) > $(BUILD)/tns/cpu.txt)
+NOODS_PC_OBJS  := $(patsubst %,$(PC_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(if $(GEOM_REF_SRC),$(PC_OBJ)/ext/geom_ref.o)
+NOODS_ARM_OBJS := $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(patsubst %.S,$(ARM_OBJ)/%.o,$(G2D_ARM_ASM) $(JIT_ARM_ASM) $(R3DX_ARM_ASM)) $(if $(GEOM_REF_SRC),$(ARM_OBJ)/ext/geom_ref.o)
 ifeq ($(CORE),stub)
-CORE_SRCS ?= src/core_stub/core_stub.c
+CORE_SRCS ?= src/core_stub/core_stub.c src/core/sram/sram.c src/core/sram/core_stack.c src/prof/prof.c
+PC_LDEXTRA := -Wl,--wrap=fwrite,--wrap=fread
 INCLUDES  := -Isrc/fe -Isrc/common
 else
 CORE_SRCS ?= $(NOODS_SRCS) $(G2D_ARM_ASM) $(JIT_ARM_ASM) $(R3DX_ARM_ASM)
@@ -267,6 +303,9 @@ LS_OBJ := $(BUILD)/arm-qemu/obj-block-ls
 ifneq ($(ARM_OBJ),$(LS_OBJ))
 $(addprefix $(LS_OBJ)/,$(SND_COLD_SRCS:.cpp=.o)): ARM_CXXFLAGS += $(SND_COLD_FLAGS)
 $(addprefix $(LS_OBJ)/,$(SND_OS_SRCS:.cpp=.o)): ARM_CXXFLAGS += -Os
+$(LS_OBJ)/$(V35_FAST_SRC:.cpp=.o): ARM_CXXFLAGS += $(SND_COLD_FLAGS) -Os -fno-jump-tables
+$(LS_OBJ)/$(TPL_CXX_OBJ): ARM_CXXFLAGS += $(SND_COLD_FLAGS) -Os -fno-jump-tables -fno-tree-switch-conversion
+$(LS_OBJ)/$(TPL_C_OBJ): ARM_CFLAGS += -Os -fno-jump-tables -fno-tree-switch-conversion
 endif
 
 # An existing C++ object with no depfile has lost its header dependencies.
@@ -282,7 +321,7 @@ $(ARM_OBJ)/src/video/r3d/r3df_scan_arm.o $(if $(ARMP_OBJ),$(ARMP_OBJ)/src/video/
 $(ARM_OBJ)/src/video/r3d/r3df_palette_arm.o $(if $(ARMP_OBJ),$(ARMP_OBJ)/src/video/r3d/r3df_palette_arm.o) $(TNS_OBJ)/src/video/r3d/r3df_palette_arm.o: src/video/r3d/r3df_scan_job.h
 
 # EXP-0116: level 3 of the SRAM mover, only in a build made with SRAM_L3 (the calculator's: mk/tns.mk)
-ARM_L3_OBJS := $(ARM_OBJ)/src/core/sram/sram.o $(if $(ARMP_OBJ),$(ARMP_OBJ)/src/core/sram/sram.o)
+ARM_L3_OBJS := $(ARM_OBJ)/src/core/sram/sram.o $(if $(ARMP_OBJ),$(ARMP_OBJ)/src/core/sram/sram.o) $(if $(filter-out $(ARM_OBJ),$(LS_OBJ)),$(LS_OBJ)/src/core/sram/sram.o)
 $(ARM_L3_OBJS): private ARM_CFLAGS += $(L3_DEF)
 $(ARM_L3_OBJS): $(BUILD)/gen/sram_l3.txt
 
@@ -326,7 +365,7 @@ $(BUILD)/sim/layout_sim: tools/speed/layout_sim.c
 #   SUITE_<name>_PROBES  optional, arm only: "arg:exit" pairs, extra runs of the binary that must exit so
 #   SUITE_<name>_GAMES   1 = needs your own game dumps (NDSPIRE_GAMES): run by make test-games, not make test
 #   SUITE_<name>_ROMS    what else it reads: testroms (NDSPIRE_TESTROMS), games (NDSPIRE_GAMES), ref (REF_REPO),
-#                        plugin (PT_QEMU and QEMU_INC);
+#                        plugin (PT_QEMU and QEMU_INC), melonds (NDSPIRE_MELONDS), geom_ref (NDSPIRE_GEOM_REF);
 #                        a suite whose folders are not set is skipped with a message (tests/run_all.sh)
 #   SUITE_<name>_HOSTOBJS / _ARMOBJS  prebuilt objects to link (WI-2: NOODS_PC_OBJS / NOODS_ARM_OBJS), _LIBS e.g. -lstdc++
 #   SUITE_<name>_RESOURCE  optional, shared writable fixture: suites with the same resource run one at a time
@@ -355,24 +394,24 @@ SEL_SET   = $(foreach s,$(MODE_SET),$(if $(call SUITE_MISSING,$(s)),,$(s)))
 SKIP_SET  = $(foreach s,$(MODE_SET),$(if $(call SUITE_MISSING,$(s)),$(s)))
 TEST_ROM_DEFS = -DNDSPIRE_TESTROMS_DIR='"$(if $(strip $(NDSPIRE_TESTROMS)),$(abspath $(NDSPIRE_TESTROMS))/)"' \
                 -DNDSPIRE_GAMES_DIR='"$(if $(strip $(NDSPIRE_GAMES)),$(abspath $(NDSPIRE_GAMES))/)"'
-# the folders are compiled into the suites: a change of either rebuilds them (as the .sound stamp in mk/app.mk)
-TEST_ROMS_STAMP := $(BUILD)/tests/.romdirs
-$(TEST_ROMS_STAMP): FORCE
-	@mkdir -p $(dir $@)
-	@echo '$(TEST_ROM_DEFS)' > $@.new
-	@cmp -s $@.new $@ || mv -f $@.new $@
+# (TEST_ROM_DEFS is tracked in each suite's .flags stamp in mk/stamps.mk)
 HARNESS_SRC := tests/harness/main.c
 TEST_INC := -Itests/harness -Isrc/common -Isrc/fe
-HOST_TEST_CFLAGS = -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter $(TEST_INC) $(TEST_ROM_DEFS)
-HOST_BINS = $(foreach s,$(SEL_SET),$(if $(filter host,$(SUITE_$(s)_TARGET)),$(BUILD)/tests/host/$(s)/$(s)))
-ARM_BINS  = $(foreach s,$(SEL_SET),$(if $(filter arm,$(SUITE_$(s)_TARGET)),$(BUILD)/tests/arm/$(s)/$(s).elf))
+HOST_TEST_CFLAGS = -std=gnu11 -O2 -g $(PC_SAN) -Wall -Wextra -Wno-unused-parameter $(TEST_INC) $(TEST_ROM_DEFS) -DNDSPIRE_BUILD_DIR='"$(BUILD)"'
+TEST_TARGETS := $(if $(strip $(TARGETS)),$(subst $(comma), ,$(TARGETS)),host arm)
+HOST_BINS = $(if $(filter host,$(TEST_TARGETS)),$(foreach s,$(SEL_SET),$(if $(filter host,$(SUITE_$(s)_TARGET)),$(BUILD)/tests/host/$(s)/$(s))))
+ARM_BINS  = $(if $(filter arm,$(TEST_TARGETS)),$(foreach s,$(SEL_SET),$(if $(filter arm,$(SUITE_$(s)_TARGET)),$(BUILD)/tests/arm/$(s)/$(s).elf)))
 
 define SUITE_RULES
-$$(BUILD)/tests/host/$(1)/$(1): $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) tests/harness/check.h $$(SUITE_$(1)_HOSTOBJS) $$(TEST_ROMS_STAMP)
+$$(BUILD)/tests/host/$(1)/.flags:
+	$$(call STAMP_RECIPE,$$(call SUITE_HOST_FLAGS,$(1)))
+$$(BUILD)/tests/host/$(1)/$(1): $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) tests/harness/check.h $$(SUITE_$(1)_HOSTOBJS) $$(BUILD)/tests/host/$(1)/.flags
 	@mkdir -p $$(dir $$@)
 	gcc $$(HOST_TEST_CFLAGS) $$(SUITE_$(1)_CFLAGS) $$(addprefix -I,$$(SUITE_$(1)_INC)) -DSUITE_NAME='"$(1)"' \
 	    $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) $$(SUITE_$(1)_HOSTOBJS) $$(SUITE_$(1)_LIBS) -o $$@
-$$(BUILD)/tests/arm/$(1)/$(1).elf: $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) tests/harness/check.h $$(TEST_SHIMS) $$(SHIMS) $$(SUITE_$(1)_ARMOBJS) $$(TEST_ROMS_STAMP)
+$$(BUILD)/tests/arm/$(1)/.flags:
+	$$(call STAMP_RECIPE,$$(call SUITE_ARM_FLAGS,$(1)))
+$$(BUILD)/tests/arm/$(1)/$(1).elf: $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) tests/harness/check.h $$(TEST_SHIMS) $$(SHIMS) $$(SUITE_$(1)_ARMOBJS) $$(HOT_LD_ARM) $$(BUILD)/tests/arm/$(1)/.flags
 	@mkdir -p $$(dir $$@)
 	$$(ARM_CC) $$(ARM_CFLAGS) -std=gnu11 -Wall -Wextra -Wno-unused-parameter $$(TEST_INC) $$(TEST_ROM_DEFS) $$(SUITE_$(1)_CFLAGS) \
 	    $$(addprefix -I,$$(SUITE_$(1)_INC)) -DSUITE_NAME='"$(1)"' $$(SUITE_$(1)_SRCS) $$(HARNESS_SRC) \
@@ -388,18 +427,24 @@ suite-skip-list:
 suite-info:
 	@echo '$(SUITE_$(S)_TARGET)|$(SUITE_$(S)_PROBES)'
 
-.PHONY: suite-run-plan
+.PHONY: suite-run-plan print-build
 suite-run-plan:
 	@$(foreach s,$(SEL_SET),$(if $(SUITE_$(s)_TARGET),,$(error No targets for suite $(s)))echo '$(s)|$(SUITE_$(s)_TARGET)|$(SUITE_$(s)_PROBES)|$(SUITE_$(s)_RESOURCE)$(if $(strip $(SUITE_$(s)_SPLIT)),|split)';)
+print-build:
+	@echo $(BUILD)
 
 test:
-	@tests/run_all.sh
+	@BUILD=$(BUILD) SAN=$(SAN) TARGETS="$(TARGETS)" tests/run_all.sh
 test-games:
-	@tests/run_all.sh --games
+	@BUILD=$(BUILD) SAN=$(SAN) TARGETS="$(TARGETS)" tests/run_all.sh --games
 
 .PHONY: docs-check
 docs-check:
 	@python3 tools/exp_index.py --check
+	@python3 -I tools/test_cc0_audit.py
+	@python3 -I tools/cc0_audit.py check
+	@python3 -I tools/gen_fonts.py --check
+	@python3 -I tools/code_hash.py --check
 
 clean:
 	$(RM) -r -- $(BUILD) _NDSpire.tns ndspire.tns nds4nspire.tns   # (fe/trim: the two older names, should one be left)
@@ -416,14 +461,15 @@ build/ref/.stamp:
 build/ref/probe: build/ref/.stamp tests/suites/noods_memmap/ref_probe.cpp tests/suites/noods_memmap/probe_common.h src/noods/rtc_fixed.cpp
 	@mkdir -p build/ref/obj
 	$(MAKE) -s -f mk/refprobe.mk
-test-build: $(if $(filter noods_memmap,$(SEL_SET)),build/ref/probe)
-test-build: $(if $(filter noods_games noods_audio_games,$(SEL_SET)),$(BUILD)/pc/nds4nspire-headless)
+test-build: $(if $(filter host,$(TEST_TARGETS)),$(if $(filter noods_memmap,$(SEL_SET)),build/ref/probe))
+test-build: $(if $(filter host,$(TEST_TARGETS)),$(if $(filter noods_games noods_audio_games arm7_fast_input arm7_fast_games slice_games spu_pcm_games snd_games_new snd_shadow_games r3df_homebrew,$(SEL_SET)),$(BUILD)/pc/nds4nspire-headless))
 
 # ---- WI-3: plugin test programs and bench kernels (tools/calc_speed, tools/bench) ------------------------
 $(BUILD)/plugin_tests/progs.elf: tools/calc_speed/plugin_progs.S
 	@mkdir -p $(dir $@)
 	$(ARM_CC) -marm -march=armv5te -nostdlib -static -Wl,-Ttext=0x10000 $< -o $@
 -include tools/bench/bench.mk
+include mk/stamps.mk
 
 # ---- WI-4: calculator probes (tools/calc_probe, tools/sram_probe); the .tns files run on a calculator ---
 .PHONY: probe probe-host probe-tns
@@ -436,10 +482,8 @@ probe-tns:
 	$(MAKE) -C tools/sram_probe tns
 
 # ---- Frontend F1: the suites that run the PC frontend program (src/app) ----
-test-build: $(if $(filter fe_e2e fe_games,$(SEL_SET)),$(BUILD)/pc/nds4nspire $(BUILD)/pc/nds4nspire-headless)
+test-build: $(if $(filter host,$(TEST_TARGETS)),$(if $(filter fe_e2e fe_games fe_sound,$(SEL_SET)),$(BUILD)/pc/nds4nspire $(BUILD)/pc/nds4nspire-headless))
+test-build: $(if $(filter host,$(TEST_TARGETS)),$(if $(filter fe_usb fe_ui fe_mem fe_usb_games,$(SEL_SET)),$(BUILD)/pc/nds4nspire))
 
 # ---- Frontend F2: the calculator link's checks read the elf ----
-test-build: $(if $(filter tns_link,$(SEL_SET)),$(TNS_OUT))
-test-build: $(if $(filter fe_sound,$(SEL_SET)),$(BUILD)/pc/nds4nspire $(BUILD)/pc/nds4nspire-headless)
-# ---- the USB drive (branch fe/usbdrive) ----
-test-build: $(if $(filter fe_usb,$(SEL_SET)),$(BUILD)/pc/nds4nspire)
+test-build: $(if $(filter host,$(TEST_TARGETS)),$(if $(filter tns_link,$(SEL_SET)),$(TNS_OUT)))

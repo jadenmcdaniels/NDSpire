@@ -56,17 +56,25 @@ int nds_core_backup_flush(const char *path)
     FILE *f = fopen(path, "wb");
     if (!f) return -1;
     int ok = fwrite(fake_backup, 1, FAKE_BACKUP, f) == FAKE_BACKUP;
-    fclose(f);
+    ok = (fclose(f) == 0) && ok;
     if (ok) fake_dirty = 0;
     return ok ? 0 : -1;
 }
+int fake_load_error;
+int fake_state_resets_backup;
+uint8_t fake_state_backup[FAKE_BACKUP];
 int nds_core_backup_load(const char *path)
 {
+    if (fake_load_error) return fake_load_error;
     FILE *f = fopen(path, "rb");
-    if (!f) return -1;
+    if (!f) return -2;
+    if (fseek(f, 0, SEEK_END) != 0 || ftell(f) != FAKE_BACKUP || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return -1;
+    }
     int ok = fread(fake_backup, 1, FAKE_BACKUP, f) == FAKE_BACKUP;
     fclose(f);
-    return ok ? 0 : -1;
+    return ok ? 0 : -2;
 }
 static uint32_t state_value;
 uint32_t fake_state_value;
@@ -84,7 +92,13 @@ int nds_core_state_load(const char *path)
     if (!f) return -1;
     int ok = fread(&state_value, 4, 1, f) == 1;
     fclose(f);
-    if (ok) fake_state_value = state_value;
+    if (ok) {
+        fake_state_value = state_value;
+        if (fake_state_resets_backup) {
+            memcpy(fake_backup, fake_state_backup, FAKE_BACKUP);
+            fake_dirty = 0;
+        }
+    }
     return ok ? 0 : -1;
 }
 
@@ -110,8 +124,9 @@ uint32_t nds_jit_selftest_mask(void)
 }
 void nds_core_set_log(nds_log_fn fn) { fake_log_hook = fn; }
 uint32_t fake_jit_heap = 2625536;   /* 0: a build without the JIT (CPU=noods), review-fejit2 N4 */
-uint32_t nds_jit_heap_bytes(void) { return fake_jit_heap; }
+uint32_t nds_core_jit_heap_bytes(void) { return fake_jit_heap; }
 int nds_jit_info(nds_jit_info_t *out) { *out = fake_jit_info; return fake_jit_info.on ? 0 : -1; }
+int nds_jit_zone(uint32_t *used, uint32_t *size) { used[0] = used[1] = size[0] = size[1] = 0; return -1; }
 const char *nds_jit_fatal_text(void) { return fake_jit_fatal; }
 int config_save(void);
 int fake_settings_busy;       /* app_settings_try: the USB tree stays busy (nothing written) */
@@ -148,7 +163,13 @@ uint32_t sram_pages_arena(void) { return fake_sram_on && nds_sram == 1 ? 2 : fak
 int sram_level(void) { return fake_sram_on ? (nds_sram == 5 && !fake_sram_l3_refuse && !fake_sram_l2_refuse ? 3 : (nds_sram == 2 || nds_sram == 5 || nds_sram == 4) && !fake_sram_l2_refuse ? 2 : 1) : 0; }
 int sram_was_changed(void) { return fake_sram_changed; }
 const char *sram_state(void) { return fake_sram_on ? "sram: fake on" : "sram: fake off"; }
-void app_osd(const char *text) { (void) text; }   /* saves.c: a drive game's save kept on the calculator (said) */
+char fake_osd_last[128];
+int fake_osd_count;
+void app_osd(const char *text)
+{
+    snprintf(fake_osd_last, sizeof fake_osd_last, "%s", text ? text : "");
+    fake_osd_count++;
+}
 /* FE_API 5's stream forms (a drive game's saves: none in these tests) */
 int nds_core_state_save_fp(FILE *f) { (void) f; return -1; }
 int nds_core_state_load_fp(FILE *f) { (void) f; return -1; }
@@ -162,17 +183,18 @@ int nds_core_backup_flush_fp(FILE *f)
 int nds_core_backup_load_fp(FILE *f) { (void) f; return -1; }
 void nds_core_request_stop(void) {}
 /* fe/prof1: what proflog.c reads of the core and app.c */
-void noods_video_stats(noods_video_stats_t *out) { memset(out, 0, sizeof *out); }
+void nds_core_video_stats(nds_video_stats_t *out) { memset(out, 0, sizeof *out); }
 /* geom2: the geometry skip's counters (the logger's gskip / grepl columns) */
 uint32_t fake_geom_skipped, fake_geom_replays;
-void noods_geom_stats(noods_geom_stats_t *out)
+void nds_core_geom_stats(nds_geom_stats_t *out)
 {
     memset(out, 0, sizeof *out);
     out->skipped_swaps = fake_geom_skipped;
     out->replays = fake_geom_replays;
 }
-uint32_t noods_heap_highwater(void) { return 0; }
+uint32_t nds_core_heap_highwater(void) { return 0; }
+int nds_core_prof_tasks(int on) { (void) on; return -1; }
 uint32_t nds_core_frame_count(void) { return 0; }
-const char *app_r3d_text(void) { return "FAST"; }
+const char *nds_core_r3d_mode_text(void) { return "FAST"; }
 uint32_t app_core_flags(void) { return 0; }
 void nds_core_set_shown(uint32_t mask) { (void) mask; }

@@ -1,0 +1,7 @@
+# the game saves at frame 30; then the menu, QUIT
+screen game
+waitframe 240
+press menu
+screen saves
+nav QUIT
+press enter
