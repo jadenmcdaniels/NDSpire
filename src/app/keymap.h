@@ -20,7 +20,8 @@ enum {
 extern uint8_t keymap[ACT_COUNT][KEY_SLOTS];
 void keymap_defaults(void);
 const char *keymap_action_name(int act);
-const char *keymap_key_name(int key);   /* NULL for a key without a name */
+const char *keymap_key_name(int key);    /* settings name; NULL for a key without a name */
+const char *keymap_key_display(int key); /* display label ("," for KEY_COMMA, else keymap_key_name) */
 int keymap_key_by_name(const char *name); /* 0 when unknown; the names of older builds' settings are known too */
 /* The keys of a settings line, "name" or "name,name", an older build's too (its comma key is a bare ","). Unknown names are
  * left out. */

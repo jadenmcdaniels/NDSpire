@@ -1,4 +1,5 @@
 #!/bin/bash
+# Written for NDSpire (#115, rule 3) from git(1) and tar(1).
 # tools/oracles.sh DIR: fetches the two test references that are not NDSpire's own code and so are not in the tree
 # (issue #115, rule 3) into DIR, and prints the two settings that point make at them:
 #

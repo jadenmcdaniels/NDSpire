@@ -58,7 +58,7 @@ $(BUILD)/pc/app/src/app/dev/nspire_drive.o: XFLAGS = $(DEV_XFLAGS)
 $(BUILD)/pc/app/$(MS_DIR)/%.o: XFLAGS = $(DEV_XFLAGS) -Wno-unused-parameter -Wno-implicit-fallthrough
 $(BUILD)/pc/app/%.o: %.c $(BUILD)/pc/app/.sound $(BUILD)/pc/app/.cflags
 	@mkdir -p $(dir $@)
-	$(PC_CC) -std=gnu11 $(PC_CFLAGS) $(APP_INCLUDES) $(XFLAGS) -c $< -o $@
+	$(PC_CC) -std=gnu11 $(PC_APP_CFLAGS) $(APP_INCLUDES) $(XFLAGS) -c $< -o $@
 # switching SOUND rebuilds the objects (.sound: mk/stamps.mk)
 .PHONY: FORCE
 # fe/prof1: the build id in the logger's header (src/app/proflog.c, tools/build_id.sh): the commit, "+" with uncommitted
@@ -69,9 +69,9 @@ $(BUILD_ID_H): FORCE
 	@p="$@.tmp.$$$$"; sh tools/build_id.sh > "$$p" && if cmp -s "$$p" "$@" 2>/dev/null; then rm -f "$$p"; else mv -f "$$p" "$@"; fi
 $(BUILD)/pc/app/src/app/proflog.o: $(BUILD_ID_H)
 $(BUILD)/pc/app/src/app/proflog.o: XFLAGS = -I$(BUILD)/gen
-$(BUILD)/pc/app/$(BUILD)/gen/%.o: $(BUILD)/gen/%.c $(PC_OBJ)/.cflags
+$(BUILD)/pc/app/$(BUILD)/gen/%.o: $(BUILD)/gen/%.c $(BUILD)/pc/app/.cflags
 	@mkdir -p $(dir $@)
-	$(PC_CC) -std=gnu11 $(PC_CFLAGS) -c $< -o $@
+	$(PC_CC) -std=gnu11 $(PC_APP_CFLAGS) -c $< -o $@
 -include $(APP_PC_OBJS:.o=.d)
 
 # tools/fe_bench: the picture kernels' instruction counts under the ARM926 plugin

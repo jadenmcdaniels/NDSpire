@@ -1,4 +1,5 @@
-/* jit_tpl_games (make test-games): verifies hashed NitroSDK templates (src/core/jit/jit_tpl_arm.S, jit_tpl.c) on
+/* Written for NDSpire (#115) from src/core/jit/jit_tpl.h and src/fe/fe_api.h.
+ * jit_tpl_games (make test-games): verifies hashed NitroSDK templates (src/core/jit/jit_tpl_arm.S, jit_tpl.c) on
  * real commercial games (mkds, nsmb, platinum) under arm-qemu JIT:
  *   1. sdkleaf=JSDK_ALL vs sdkleaf=0 produces bit-for-bit identical frame hashes across all frames;
  *   2. Hashed templates actually match and emit in live ARM9 RAM (tracked via jit_tpl_test_on_emit);

@@ -90,7 +90,8 @@ jobs:
         shell: bash
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          tools/oracles.sh "$RUNNER_TEMP/oracles" | sed 's/^export //' >> "$GITHUB_ENV"
+          eval "$(tools/oracles.sh "$RUNNER_TEMP/oracles")"
+          printf 'NDSPIRE_GEOM_REF=%s\nNDSPIRE_MELONDS=%s\n' "$NDSPIRE_GEOM_REF" "$NDSPIRE_MELONDS" >> "$GITHUB_ENV"
 
       # The experiment index, the origin of every file (#115: tools/cc0_audit.py check) and the generated fonts
       - name: make docs-check
@@ -160,7 +161,8 @@ jobs:
         shell: bash
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          tools/oracles.sh "$RUNNER_TEMP/oracles" | sed 's/^export //' >> "$GITHUB_ENV"
+          eval "$(tools/oracles.sh "$RUNNER_TEMP/oracles")"
+          printf 'NDSPIRE_GEOM_REF=%s\nNDSPIRE_MELONDS=%s\n' "$NDSPIRE_GEOM_REF" "$NDSPIRE_MELONDS" >> "$GITHUB_ENV"
 
       - name: make test with the sanitizers
         run: make -j"$(nproc)" BUILD=build/san SAN=1 TARGETS=host test

@@ -1,4 +1,5 @@
-/* jit_tpl_sdk (EXP-0117; make test-games). Every NitroSDK routine that the JIT does whole (the templates of
+/* Written for NDSpire (#115) from src/core/jit/jit_tpl.h, src/common/code_hash.h, and NDSpire's jit_tpl suite.
+ * jit_tpl_sdk (EXP-0117; make test-games). Every NitroSDK routine that the JIT does whole (the templates of
  * src/core/jit/jit_tpl_arm.S), on three cores: NooDS's interpreter (A, an instruction a step), the JIT with the templates (B)
  * and the JIT without them (C, sdkleaf=0).
  *   The routines' words are not in this repository (#115). They are looked for by the templates' own hashes in the memory of

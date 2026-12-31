@@ -1,3 +1,4 @@
+@ Written for NDSpire (#115) from the ARMv5TE manual (ARM DDI 0100) and src/core/jit/jit_tpl.h.
 @ Clean-room synthetic guest routines and host templates for tests/suites/jit_tpl (unit layer, no commercial ROMs,
 @ zero NitroSDK instruction words). Exercises every jit_tpl.c feature: 128-bit hashing, any_lo/any_hi wildcards,
 @ nwatch > nguest, dis_pos + tpl_callee + jit_tpl_guard, TF_ALL, TF_DEV, TH_IOX, TH_IND, TH_SELF, TH_ADDR, TH_CALL,
