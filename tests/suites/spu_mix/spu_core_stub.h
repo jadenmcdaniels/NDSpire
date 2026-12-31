@@ -1,6 +1,6 @@
 /* spu_mix: the stand-in Core that src/noods/core/io/spu.cpp includes when built with -DSPU_UNIT_CORE (instead of
  * ../core.h): a flat RAM mirrored over the whole address space (so the ARM7 address of any channel or capture unit
- * lands in it), the Settings and SaveStates names spu.cpp uses, a counting schedule(). Each Spu under test gets its
+ * lands in it), the Settings and SaveStates names spu.cpp uses, a counting schedule(). Spu and SpuRef each get their
  * own StubCore, so the oracle's and the fast path's channel reads and capture stores never meet. */
 #pragma once
 #include <algorithm>

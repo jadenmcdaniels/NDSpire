@@ -26,12 +26,12 @@ $(PGO_DUMPDIR)%.gcda: pgo/%.gcda
 	@mkdir -p $(@D)
 	cp $< $@
 $(PGO_OBJS): pgo/profile.mk
-# What profile.mk adds to a module's flags besides -dumpdir (pgo.py USE, SMALL and GROWTH; test_pgo.py Export checks the two
+# What profile.mk adds to a module's flags besides -dumpdir (pgo.py USE and SMALL; test_pgo.py Export checks the two
 # agree), taken off again for the compile without the profile; the C++ modules get back the core's -w (mk/arm-qemu.mk)
 # for profile.mk's -Wno-invalid-offsetof.
 export PGO_USE_FLAGS := -fprofile-use -fprofile-partial-training -fno-reorder-functions -fno-unroll-loops -fno-peel-loops \
                  -fno-ipa-cp-clone -fno-reorder-blocks-and-partition -Werror=missing-profile -Werror=coverage-mismatch \
-                 -fno-tracer --param=inline-unit-growth=8 --param=inline-unit-growth=9 --param=large-unit-insns=0 --param=inline-min-speedup=65 \
+                 -fno-tracer --param=inline-unit-growth=8 --param=large-unit-insns=0 --param=inline-min-speedup=65 \
                  -fno-inline-functions-called-once
 $(PGO_OBJS): private PGO_CC = tools/pgo_cc.sh $(if $(filter 1,$(RELEASE)),strict,lenient $(if $(filter %.cpp,$<),-w)) --
 ifeq ($(RELEASE),1)
