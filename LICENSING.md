@@ -12,8 +12,7 @@ files written for NDSpire itself are **in addition** dedicated to the public dom
 dedication covers only what NDSpire's author wrote; it never extends to a third-party part, even where such a part
 sits inside an NDSpire file (each such case is named below).
 
-Licence texts: `LICENSE` (GPL-3.0), `LICENSES/CC0-1.0.txt`, `LICENSES/GPL-2.0.txt`, `LICENSES/FatFs.txt`,
-`LICENSES/BSD-2-Clause-Spleen.txt`, `LICENSES/OFL-1.1-IBM-Plex-Mono.txt`.
+Licence texts: `LICENSE` (GPL-3.0), `LICENSES/CC0-1.0.txt`, `LICENSES/GPL-2.0.txt`, `LICENSES/FatFs.txt`.
 
 ## Third-party parts
 
@@ -28,8 +27,6 @@ Licence texts: `LICENSE` (GPL-3.0), `LICENSES/CC0-1.0.txt`, `LICENSES/GPL-2.0.tx
 | NitroSDK routine patterns | `src/core/jit/jit_tpl_arm.S` (guest instruction words used to match SDK routines) | Nintendo (routine instruction words) / NDSpire's author (host templates) | GPL-3.0-or-later | Not covered by the CC0 dedication until instruction words are replaced with hashes (#115). |
 | Build fix from PR #18 | `tools/pgo_cc.sh`, `mk/pgo.mk`, `tools/calib/test_pgo.py` | yongha-h; NDSpire's author | GPL-3.0-or-later | PR #18 stale-PGO fallback; excluded from CC0 pending written confirmation on #18. |
 | FatFs | `third_party/nspire-usbms/fatfs/` | ChaN | FatFs licence, BSD-style 1-clause (`fatfs/LICENSE.txt`, `LICENSES/FatFs.txt`) | http://elm-chan.org/fsw/ff/ |
-| Spleen font (bitmaps) | `src/app/fonts.h` | Frederic Cambus | BSD-2-Clause (in the file; `LICENSES/BSD-2-Clause-Spleen.txt`) | https://github.com/fcambus/spleen |
-| IBM Plex Mono (bitmaps) | `src/app/ui_font.h`; `docs/fonts/` | IBM Corp. | SIL Open Font License 1.1 (`docs/fonts/IBMPlexMono-OFL.txt`, `LICENSES/OFL-1.1-IBM-Plex-Mono.txt`); "Plex" is a Reserved Font Name: the bitmaps are the program's glyphs, not a font offered under that name | IBM Plex Mono 12 px Regular and Medium, as rendered for the gpSP Nspire port's menus |
 | SeedlessDS-Core (a reconstruction of DraStic r2.6.0.4a) | `src/core/cpu/thumb2arm.c/.h` (a port of its `cpu/arm.c:485-800`, rewritten), `src/core/cpu/analyze.c/.h` (a rewrite from the rules of its `cpu/jit-arm64/analyze.c`) | SapphireRhodonite and the respective authors; DraStic-derived code retains the attribution to its original authors, including Exophase | GPL-3.0-or-later per SeedlessDS-Core's LICENSING.md, for its "original or authorized project code" | SeedlessDS-Core `src/`. Not covered by the CC0 dedication. |
 
 Speed-model and test material that is not code: the bench input scripts (`tests/suites/noods_games/*.keys`,
@@ -52,9 +49,9 @@ offered under both licences (GPL-3.0-or-later as part of NDSpire, and CC0 1.0 Un
   `r3dx_setup.c`, `r3df_span.c`, `g2d_bg.c`);
 - `src/rom/` (`.ndz`, inflate, ROM cache, banner, game database reader), `src/fe/`, `src/prof/`, `src/common/`,
   `src/core_stub/`, `src/platform/` (including `src/platform/arm_qemu/newlib_shim.c`, written by NDSpire's author);
-- `src/app/` (including the author's own frontend, UI kit, USB device layer, and clock-switch commits originally
-  developed in the author's gpSP r19 and PocketSNES ports; see `src/app/PROVENANCE.md`), except `fonts.h` (Spleen),
-  `ui_font.h` (IBM Plex Mono), the gpSP key table/names in `platform.h` and `keymap.c`, and the Ndless OS version ID
+- `src/app/` (including the author's own frontend, UI kit, clean-room generated fonts `fonts.h` and `ui_font.h`,
+  USB device layer, and clock-switch commits originally developed in the author's gpSP r19 and PocketSNES ports; see
+  `src/app/PROVENANCE.md`), except the gpSP key table/names in `platform.h` and `keymap.c`, and the Ndless OS version ID
   tables in `platform_nspire.c` and `dev/nspire_os.c`;
 - `third_party/nspire-usbaudio/`, `third_party/nspire-usbshim/`, `third_party/nspire-usbms/` (excluding `fatfs/`):
   NDSpire's author's own TI-Nspire USB libraries (also published separately under the Unlicense; dedicated here under
@@ -68,7 +65,7 @@ offered under both licences (GPL-3.0-or-later as part of NDSpire, and CC0 1.0 Un
   `tests/suites/banner/`, and `tests/suites/spu_mix/`), `tools/` (including `tools/calc_speed/arm926.c` and
   `tools/calc_nn.c`, except `tools/pgo_cc.sh` and `tools/calib/test_pgo.py` pending #18), `mk/` (except `mk/pgo.mk`
   pending #18), `Makefile`;
-- `docs/` (except `docs/fonts/IBMPlexMono-OFL.txt`), `README.md`, this file.
+- `docs/`, `README.md`, this file.
 
 Note on `tools/calc_nn.c`: the source file is NDSpire's author's own work (CC0 1.0), but building the optional host
 utility (`make calc-nn LIBNSPIRE=DIR`) links against external `libnspire` (GPL-3.0). Compiled `calc_nn` binaries are
