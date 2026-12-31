@@ -51,15 +51,21 @@ SCENES = [
     ('jamclown-t0', 'jamclown', None, 400, 300, None, 0),
 ]
 # jamclown-t0 is for the C 3D band walker (EXP-0118): its polygon-heavy, silent workload raises gcov's sum_max by ~48%
-# (6.0M -> 8.9M), skewing GCC's hotness threshold in sound/CPU/GPU modules. Include it only when training those
-# rasteriser modules (or a full export).
-RASTER_SCENES = {'r3df_raster', 'r3df_span', 'r3df_tex'}
+# (6.0M -> 8.9M), skewing GCC's hotness threshold in sound/CPU/GPU modules. Only the rasteriser modules count it, whichever
+# modules are trained together: the scenes in RASTER_SCENES run last, and train() gives the others back the counters they
+# had before those.
+RASTER_SCENES = {'jamclown-t0'}
+RASTER_MODULES = {'r3df_raster', 'r3df_span', 'r3df_tex'}
+
+
+def scenes_of(name):
+    """The scenes that a module's counters are from"""
+    return [s for s in SCENES if name in RASTER_MODULES or s[0] not in RASTER_SCENES]
 
 
 def scenes_for(only):
-    if only and only.isdisjoint(RASTER_SCENES):
-        return [s for s in SCENES if s[0] != 'jamclown-t0']
-    return list(SCENES)
+    """The scenes to run to train these modules (none named: all of them)"""
+    return [s for s in SCENES if s[0] not in RASTER_SCENES or not only or only & RASTER_MODULES]
 
 
 def require(ok, message):
@@ -198,7 +204,12 @@ def scene_words(game):
 def train(out, elf, modules=MODULES, scenes=SCENES):
     qemu = Path.home() / 'nspire/build/tools/qemu-plugins/qemu-10.2.1/build/qemu-arm'
     # Serial runs accumulate in the same counters. No concurrent writers or profile filtering.
+    labels = [s[0] for s in scenes]
+    require(labels == sorted(labels, key=RASTER_SCENES.__contains__), 'The rasteriser\'s scenes must run last')
+    before = None   # (the other modules' counters without the rasteriser's scenes)
     for label, game, key, start, count, keys, turn in scenes:
+        if label in RASTER_SCENES and before is None:
+            before = {name: (out / f'{name}.gcda').read_bytes() for name in sorted(set(modules) - RASTER_MODULES)}
         args = out / f'{label}.args'
         rom = scene_rom(game, key)
         if not key:
@@ -219,10 +230,14 @@ def train(out, elf, modules=MODULES, scenes=SCENES):
         require(f'done frames={start + count} ' in data and 'profiling error' not in data,
                 f'Incomplete profile, see {log}')
 
+    for name, data in (before or {}).items():
+        (out / f'{name}.gcda').write_bytes(data)
     profiles = [out / f'{name}.gcda' for name in sorted(modules)]
     dump = sp.check_output(['arm-none-eabi-gcov-dump', *profiles], text=True)
     runs = re.findall(r'OBJECT_SUMMARY runs=(\d+)', dump)
-    require(runs == [str(len(scenes))] * len(profiles), 'Incomplete gcov training runs')
+    # (a module that is not exported, a rasteriser's among them, may have run in fewer scenes than its own)
+    want = [str(sum(s in scenes_of(name) for s in scenes)) for name in sorted(modules)]
+    require(runs == want, 'Incomplete gcov training runs')
 
 
 def check(elf, link, tns=False):
