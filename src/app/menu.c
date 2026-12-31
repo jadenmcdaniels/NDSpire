@@ -196,7 +196,7 @@ int menu_drive_lost(int (*reopen)(void), const char *title)
 
 /* The calculator's keypad drawn in type at the right (r19 kp_keys / kp_letters, nspire_ui_screens.c:1040-1181): a key
  * that does nothing is its own name in grey, a bound key says what it does in black, the picked line's key is the
- * block. Keys are platform.h's numbers (the same as gpSP's). The touchpad in its middle is the DS's touchscreen. */
+ * block. Keys are platform.h's KEY_* constants. The touchpad in its middle is the DS's touchscreen. */
 #define KP_W 168
 #define KP_X (X1 - KP_W)
 #define KP_Y UK_TOP
@@ -204,25 +204,26 @@ int menu_drive_lost(int (*reopen)(void), const char *title)
 
 struct kp_key { uint8_t key, x, y, w, h; const char *cap; };
 static const struct kp_key kp_keys[] = {
-    { 104, 0, 0, 24, 13, "esc" }, { 91, 0, 15, 24, 13, "pad" }, { 106, 0, 30, 24, 13, "tab" },
-    { 10, 144, 0, 24, 13, "on" }, { 100, 144, 15, 24, 13, "doc" }, { 102, 144, 30, 24, 13, "menu" },
-    { 122, 0, 46, 24, 13, "ctrl" }, { 121, 30, 46, 32, 13, "shift" }, { 82, 106, 46, 32, 13, "var" },
-    { 90, 144, 46, 24, 13, "del" },
-    { 72, 0, 62, 11, 13, "=" }, { 26, 13, 62, 11, 13, NULL }, { 74, 0, 77, 11, 13, "^" }, { 42, 13, 77, 11, 13, NULL },
-    { 58, 0, 92, 11, 13, NULL }, { 27, 13, 92, 11, 13, NULL }, { 86, 0, 107, 11, 13, "(" }, { 84, 13, 107, 11, 13, ")" },
-    { 89, 144, 62, 11, 13, NULL }, { 88, 157, 62, 11, 13, NULL }, { 73, 144, 77, 11, 13, "*" },
-    { 57, 157, 77, 11, 13, "/" }, { 99, 144, 92, 11, 13, "+" }, { 83, 157, 92, 11, 13, "-" },
-    { 2, 144, 107, 24, 13, "ent" },
-    { 56, 30, 62, 32, 13, "7" }, { 103, 68, 62, 32, 13, "8" }, { 52, 106, 62, 32, 13, "9" },
-    { 40, 30, 77, 32, 13, "4" }, { 87, 68, 77, 32, 13, "5" }, { 36, 106, 77, 32, 13, "6" },
-    { 24, 30, 92, 32, 13, "1" }, { 101, 68, 92, 32, 13, "2" }, { 20, 106, 92, 32, 13, "3" },
-    { 8, 30, 107, 32, 13, "0" }, { 85, 68, 107, 32, 13, "." }, { 4, 106, 107, 32, 13, "-" },
+    { KEY_ESC, 0, 0, 24, 13, "esc" }, { KEY_SCRATCHPAD, 0, 15, 24, 13, "pad" }, { KEY_TAB, 0, 30, 24, 13, "tab" },
+    { KEY_HOME, 144, 0, 24, 13, "on" }, { KEY_DOC, 144, 15, 24, 13, "doc" }, { KEY_MENU, 144, 30, 24, 13, "menu" },
+    { KEY_CTRL, 0, 46, 24, 13, "ctrl" }, { KEY_SHIFT, 30, 46, 32, 13, "shift" }, { KEY_VAR, 106, 46, 32, 13, "var" },
+    { KEY_DEL, 144, 46, 24, 13, "del" },
+    { KEY_EQUALS, 0, 62, 11, 13, "=" }, { KEY_TRIG, 13, 62, 11, 13, NULL }, { KEY_CARET, 0, 77, 11, 13, "^" },
+    { KEY_SQUARED, 13, 77, 11, 13, NULL }, { KEY_EXP, 0, 92, 11, 13, NULL }, { KEY_10X, 13, 92, 11, 13, NULL },
+    { KEY_LPAREN, 0, 107, 11, 13, "(" }, { KEY_RPAREN, 13, 107, 11, 13, ")" },
+    { KEY_FRAC, 144, 62, 11, 13, NULL }, { KEY_CAT, 157, 62, 11, 13, NULL }, { KEY_MUL, 144, 77, 11, 13, "*" },
+    { KEY_DIV, 157, 77, 11, 13, "/" }, { KEY_PLUS, 144, 92, 11, 13, "+" }, { KEY_MINUS, 157, 92, 11, 13, "-" },
+    { KEY_ENTER, 144, 107, 24, 13, "ent" },
+    { KEY_7, 30, 62, 32, 13, "7" }, { KEY_8, 68, 62, 32, 13, "8" }, { KEY_9, 106, 62, 32, 13, "9" },
+    { KEY_4, 30, 77, 32, 13, "4" }, { KEY_5, 68, 77, 32, 13, "5" }, { KEY_6, 106, 77, 32, 13, "6" },
+    { KEY_1, 30, 92, 32, 13, "1" }, { KEY_2, 68, 92, 32, 13, "2" }, { KEY_3, 106, 92, 32, 13, "3" },
+    { KEY_0, 30, 107, 32, 13, "0" }, { KEY_DOT, 68, 107, 32, 13, "." }, { KEY_NEG, 106, 107, 32, 13, "-" },
 };
 static const uint8_t kp_letters[4][9] = {
-    { 41, 71, 70, 69, 67, 66, 65, 55, 9 },
-    { 25, 54, 53, 51, 50, 49, 39, 38, 97 },
-    { 123, 37, 35, 34, 33, 23, 22, 21, 1 },
-    { 0, 19, 18, 17, 7, 6, 5, 5, 0 },
+    { KEY_EE, KEY_A, KEY_B, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, KEY_QUESTION },
+    { KEY_PI, KEY_H, KEY_I, KEY_J, KEY_K, KEY_L, KEY_M, KEY_N, KEY_FLAG },
+    { KEY_COMMA, KEY_O, KEY_P, KEY_Q, KEY_R, KEY_S, KEY_T, KEY_U, KEY_RETURN },
+    { KEY_NONE, KEY_V, KEY_W, KEY_X, KEY_Y, KEY_Z, KEY_SPACE, KEY_SPACE, KEY_NONE },
 };
 static const char *const kp_letter_caps[4][9] = {
     { "EE", "A", "B", "C", "D", "E", "F", "G", "?" },

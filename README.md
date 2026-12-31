@@ -16,8 +16,7 @@ NDSpire ships no games, BIOS or firmware. Play only games you own and dumped you
   checks for a CX II (`is_cx2`) and a CPU clock of at least 250 MHz, and says so and quits otherwise
   (`src/fe/tns_main.c`). On USB power the calculator runs at 288 MHz at most; play on battery.
 - **Ndless** installed for your OS version. The program is built with `--ndless-min 31 --ndless-rev-min 2001`
-  (`mk/tns.mk`); the OS versions it recognises in its log are 5.2.0.771, 5.3.0.564, 6.2.0.333 and 6.4.0.74, and it was
-  tested on 6.4.0.74.
+  (`mk/tns.mk`); it logs the calculator's OS id word and was tested on 6.4.0.74.
 - Free storage for the program (about 1.2 MB) and your games.
 - Optional: a USB OTG adapter (micro-B) with a USB audio adapter for sound, or a USB flash drive for games, or a
   hub for both.

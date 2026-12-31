@@ -10,72 +10,107 @@
 #define SCREEN_W 320
 #define SCREEN_H 240
 
-/* Keys: PocketSNES's numbering (1 + the bit index over the four keypad words at 0x900E0010..1C, CX II layout,
- * frontend/platform.h). 0 = no key. Only the keys this frontend names are listed; keymap.c has the names. */
-#define NUM_KEYS        128
-#define KEY_NONE        0
-#define KEY_RETURN      1
-#define KEY_ENTER       2
-#define KEY_NEGATIVE    4
-#define KEY_SPACE       5
-#define KEY_Z           6
-#define KEY_Y           7
-#define KEY_0           8
-#define KEY_QUESTION    9
-#define KEY_HOME        10
-#define KEY_X           17
-#define KEY_3           20
-#define KEY_S           23
-#define KEY_1           24
-#define KEY_PI          25
-#define KEY_TRIG        26
-#define KEY_10X         27
-#define KEY_R           33
-#define KEY_Q           34
-#define KEY_6           36
-#define KEY_4           40
-#define KEY_EE          41
-#define KEY_SQUARE      42
-#define KEY_L           49
-#define KEY_9           52
-#define KEY_H           54
-#define KEY_7           56
-#define KEY_DIVIDE      57
-#define KEY_EX          58
-#define KEY_F           65
-#define KEY_EQUALS      72
-#define KEY_MULTIPLY    73
-#define KEY_POWER       74
-#define KEY_VAR         82
-#define KEY_MINUS       83
-#define KEY_RPAREN      84
-#define KEY_PERIOD      85
-#define KEY_LPAREN      86
-#define KEY_5           87
-#define KEY_CAT         88
-#define KEY_FRAC        89
-#define KEY_DEL         90
-#define KEY_SCRATCHPAD  91
-#define KEY_FLAG        97
-#define KEY_CLICK       98
-#define KEY_PLUS        99
-#define KEY_DOC         100
-#define KEY_2           101
-#define KEY_MENU        102
-#define KEY_8           103
-#define KEY_ESC         104
-#define KEY_TAB         106
-#define KEY_UP          113
-#define KEY_UPRIGHT     114
-#define KEY_RIGHT       115
-#define KEY_RIGHTDOWN   116
-#define KEY_DOWN        117
-#define KEY_DOWNLEFT    118
-#define KEY_LEFT        119
-#define KEY_LEFTUP      120
-#define KEY_SHIFT       121
-#define KEY_CTRL        122
-#define KEY_COMMA       123
+/* Keypad key definitions written from the TI-Nspire CX II keypad hardware matrix (0x900E0010..0x900E001C).
+ * Each key sits at (row, col) in the 8x16 scan matrix (two 16-bit rows per 32-bit MMIO word); platform_poll()
+ * folds on_key_pressed() into row 0 col 9 and touchpad click/arrows into row 6 col 1 and row 7 cols 0..7. 0 = no key. */
+#define NUM_KEYS            128
+#define NSP_KEY(row, col)   ((row) * 16 + (col) + 1)
+#define KEY_NONE            0
+
+/* Row 0 (0x900E0010 low halfword) */
+#define KEY_RETURN          NSP_KEY(0, 0)
+#define KEY_ENTER           NSP_KEY(0, 1)
+#define KEY_NEG             NSP_KEY(0, 3)
+#define KEY_SPACE           NSP_KEY(0, 4)
+#define KEY_Z               NSP_KEY(0, 5)
+#define KEY_Y               NSP_KEY(0, 6)
+#define KEY_0               NSP_KEY(0, 7)
+#define KEY_QUESTION        NSP_KEY(0, 8)
+#define KEY_HOME            NSP_KEY(0, 9)   /* on_key_pressed() folded into word 0 bit 9 */
+
+/* Row 1 (0x900E0010 high halfword) */
+#define KEY_X               NSP_KEY(1, 0)
+#define KEY_W               NSP_KEY(1, 1)
+#define KEY_V               NSP_KEY(1, 2)
+#define KEY_3               NSP_KEY(1, 3)
+#define KEY_U               NSP_KEY(1, 4)
+#define KEY_T               NSP_KEY(1, 5)
+#define KEY_S               NSP_KEY(1, 6)
+#define KEY_1               NSP_KEY(1, 7)
+#define KEY_PI              NSP_KEY(1, 8)
+#define KEY_TRIG            NSP_KEY(1, 9)
+#define KEY_10X             NSP_KEY(1, 10)
+
+/* Row 2 (0x900E0014 low halfword) */
+#define KEY_R               NSP_KEY(2, 0)
+#define KEY_Q               NSP_KEY(2, 1)
+#define KEY_P               NSP_KEY(2, 2)
+#define KEY_6               NSP_KEY(2, 3)
+#define KEY_O               NSP_KEY(2, 4)
+#define KEY_N               NSP_KEY(2, 5)
+#define KEY_M               NSP_KEY(2, 6)
+#define KEY_4               NSP_KEY(2, 7)
+#define KEY_EE              NSP_KEY(2, 8)
+#define KEY_SQUARED         NSP_KEY(2, 9)
+
+/* Row 3 (0x900E0014 high halfword) */
+#define KEY_L               NSP_KEY(3, 0)
+#define KEY_K               NSP_KEY(3, 1)
+#define KEY_J               NSP_KEY(3, 2)
+#define KEY_9               NSP_KEY(3, 3)
+#define KEY_I               NSP_KEY(3, 4)
+#define KEY_H               NSP_KEY(3, 5)
+#define KEY_G               NSP_KEY(3, 6)
+#define KEY_7               NSP_KEY(3, 7)
+#define KEY_DIV             NSP_KEY(3, 8)
+#define KEY_EXP             NSP_KEY(3, 9)
+
+/* Row 4 (0x900E0018 low halfword) */
+#define KEY_F               NSP_KEY(4, 0)
+#define KEY_E               NSP_KEY(4, 1)
+#define KEY_D               NSP_KEY(4, 2)
+#define KEY_C               NSP_KEY(4, 4)
+#define KEY_B               NSP_KEY(4, 5)
+#define KEY_A               NSP_KEY(4, 6)
+#define KEY_EQUALS          NSP_KEY(4, 7)
+#define KEY_MUL             NSP_KEY(4, 8)
+#define KEY_CARET           NSP_KEY(4, 9)
+
+/* Row 5 (0x900E0018 high halfword) */
+#define KEY_VAR             NSP_KEY(5, 1)
+#define KEY_MINUS           NSP_KEY(5, 2)
+#define KEY_RPAREN          NSP_KEY(5, 3)
+#define KEY_DOT             NSP_KEY(5, 4)
+#define KEY_LPAREN          NSP_KEY(5, 5)
+#define KEY_5               NSP_KEY(5, 6)
+#define KEY_CAT             NSP_KEY(5, 7)
+#define KEY_FRAC            NSP_KEY(5, 8)
+#define KEY_DEL             NSP_KEY(5, 9)
+#define KEY_SCRATCHPAD      NSP_KEY(5, 10)
+
+/* Row 6 (0x900E001C low halfword) */
+#define KEY_FLAG            NSP_KEY(6, 0)
+#define KEY_CLICK           NSP_KEY(6, 1)   /* touchpad click folded into word 3 bit 1 */
+#define KEY_PLUS            NSP_KEY(6, 2)
+#define KEY_DOC             NSP_KEY(6, 3)
+#define KEY_2               NSP_KEY(6, 4)
+#define KEY_MENU            NSP_KEY(6, 5)
+#define KEY_8               NSP_KEY(6, 6)
+#define KEY_ESC             NSP_KEY(6, 7)
+#define KEY_TAB             NSP_KEY(6, 9)
+
+/* Row 7 (0x900E001C high halfword; cols 0..7 folded from touchpad arrows) */
+#define KEY_UP              NSP_KEY(7, 0)
+#define KEY_UPRIGHT         NSP_KEY(7, 1)
+#define KEY_RIGHT           NSP_KEY(7, 2)
+#define KEY_RIGHTDOWN       NSP_KEY(7, 3)
+#define KEY_DOWN            NSP_KEY(7, 4)
+#define KEY_DOWNLEFT        NSP_KEY(7, 5)
+#define KEY_LEFT            NSP_KEY(7, 6)
+#define KEY_LEFTUP          NSP_KEY(7, 7)
+#define KEY_SHIFT           NSP_KEY(7, 8)
+#define KEY_CTRL            NSP_KEY(7, 9)
+#define KEY_COMMA           NSP_KEY(7, 10)
 
 /* 0 if the program can't run here (a message was shown). */
 int  platform_init(int *argc, char **argv);

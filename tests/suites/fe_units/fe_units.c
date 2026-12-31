@@ -1761,6 +1761,15 @@ static void test_keys_f3(void)
     CHECK(keymap_bindable(KEY_7) && keymap_bindable(KEY_DEL) && keymap_bindable(KEY_ENTER));
     CHECK(!keymap_bindable(KEY_UP) && !keymap_bindable(KEY_LEFTUP) && !keymap_bindable(KEY_CLICK) &&
           !keymap_bindable(KEY_HOME) && !keymap_bindable(KEY_ESC) && !keymap_bindable(0) && !keymap_bindable(3));
+    /* every named key round-trips uniquely and has no comma or space (config_format / script separator) */
+    for (int k = 1; k <= NUM_KEYS; k++) {
+        const char *nm = keymap_key_name(k);
+        if (!nm) continue;
+        CHECK(nm[0] && !strchr(nm, ',') && !strchr(nm, ' '));
+        CHECK_EQ_U32(keymap_key_by_name(nm), (uint32_t) k);
+    }
+    CHECK(keymap_key_name(0) == NULL && keymap_key_name(NUM_KEYS + 1) == NULL);
+    CHECK_EQ_U32(keymap_key_by_name(""), 0);
 }
 
 static void put_rgb(uint8_t *ban, int i, int r, int g, int b)
