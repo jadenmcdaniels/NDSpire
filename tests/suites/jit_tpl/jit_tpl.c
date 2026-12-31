@@ -9,7 +9,8 @@
  *      TF_ALL, TF_DEV, any_lo/any_hi (>31), nwatch > nguest, dis_pos + tpl_callee + jit_tpl_guard, TH_IOX, TH_IND,
  *      TH_SELF, TH_ADDR, TH_CALL, TH_PC, TH_WORD, TH_DEST, TH_ZERO, SMC watch invalidation (host + guest STR),
  *      DTCM overlays (callee, I/O page, OAM), direct I/O path off, page-crossing rejection, sdkleaf bit gating.
- * Real-game verification of the 17 hashed production templates is in tests/suites/jit_tpl_games (make test-games). */
+ * The 17 production templates themselves, stopped at every cycle: tests/suites/jit_tpl_sdk, with the routines out of your games;
+ * whole games with and without them: tests/suites/jit_tpl_games (both make test-games). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -176,6 +177,13 @@ static void hash_engine_checks(void)
         for (uint32_t b = 0; b < 32; b++) CHECK(jit_tpl_hash_first(edge[k] ^ (1u << b)) != h);
     }
     for (uint32_t i = 0; i < 512; i++) CHECK(jit_tpl_hash_first(rnd()) != 0);
+
+    /* a made-up routine's numbers, the same as tools/code_hash.py --check has */
+    static const uint32_t made_up[4] = { 0xE2800001u, 0xE2811002u, 0x12345678u, 0xE12FFF1Eu }, known[4] = { 0xEA9A99C2u, 0xDBF0D4E8u, 0xFF578420u, 0x4819307Fu };
+    uint32_t got[4];
+    CHECK_EQ_U32(jit_tpl_hash_first(made_up[0]), 0x8C3D6A27u);
+    jit_tpl_hash128(made_up, 4, 1u << 2, TPL_DIS_NONE, got);
+    CHECK_MEM(got, known, sizeof known);
 
     /* jit_tpl_hash128: 40-word buffer with any_lo, any_hi, and dis_pos */
     uint32_t buf[40], base[4], dig[4];

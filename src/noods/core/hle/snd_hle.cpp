@@ -7,6 +7,7 @@
 #include <new>
 #include "snd_hle.h"
 #include "../../../prof/prof.h"
+#include "../../../common/code_hash.h"
 
 extern "C" {
 int nds_snd_hle = 0; // the audible SND HLE (hle_arm7.h): off unless the settings' hidden key or sndhle= turns it on
@@ -1348,6 +1349,15 @@ __attribute__((cold)) static uint32_t infoCallback(const InfoRd &rd, uint32_t se
     return found;
 }
 
+// The n words from a are the routine whose hash is want (src/common/code_hash.h, tools/code_hash.py)
+__attribute__((noinline, cold)) static bool isRoutine(const InfoRd &rd, uint32_t a, uint32_t n, const uint32_t want[4]) {
+    uint32_t w[10], h[4];
+    if (n > sizeof(w) / 4) return false;
+    for (uint32_t i = 0; i < n; i++) w[i] = rd(a + 4u * i);
+    code_hash128(w, n, 0, CODE_HASH_NO_POS, h);
+    return h[0] == want[0] && h[1] == want[1] && h[2] == want[2] && h[3] == want[3];
+}
+
 __attribute__((cold)) bool sndInfoScan(SndRd32 rdf, void *ctx, uint32_t cmdProc, uint32_t seqMain, uint32_t lo, uint32_t hi, uint32_t weakAddr,
                  uint32_t lockAddr, uint32_t *workOut, uint32_t *callbackOut) {
     const InfoRd rd = { rdf, ctx };
@@ -1366,20 +1376,12 @@ __attribute__((cold)) bool sndInfoScan(SndRd32 rdf, void *ctx, uint32_t cmdProc,
         d = (rd(p) >> 12) & 15u;
         if (rd(p) != (0xE1A00000u | d << 12) || !(rd(f) >> d & 1u) || !infoBody(rd, p + 4, d, &work, fn)) return false;
     }
-    // MI_CpuCopy32 (add ip, r1, r2; cmp r1, ip; ldmltia r0!, {r2}; stmltia r1!, {r2}; blt; bx lr), or the 2007 SDK's
-    // with each conditional transfer behind "blt +0; b +0" (Platinum's build)
-    static const uint32_t copy[6] = { 0xE081C002u, 0xE151000Cu, 0xB8B00004u, 0xB8A10004u, 0xBAFFFFFBu, 0xE12FFF1Eu };
-    static const uint32_t copy2[10] = { 0xE081C002u, 0xE151000Cu, 0xBA000000u, 0xEA000000u, 0xE8B00004u, 0xBA000000u,
-                                        0xEA000000u, 0xE8A10004u, 0xBAFFFFF7u, 0xE12FFF1Eu };
-    bool c1 = true, c2 = true;
-    for (uint32_t i = 0; i < 10; i++) {
-        c1 = c1 && (i >= 6 || rd(fn[0] + 4u * i) == copy[i]);
-        c2 = c2 && rd(fn[0] + 4u * i) == copy2[i];
-    }
-    if (!c1 && !c2) return false;
-    // SND_GetChannelControl: the channel's SOUNDxCNT word
-    static const uint32_t ctrl[4] = { 0xE1A00200u, 0xE2800301u, 0xE5900400u, 0xE12FFF1Eu };
-    for (uint32_t i = 0; i < 4; i++) if (rd(fn[1] + 4u * i) != ctrl[i]) return false;
+    // MI_CpuCopy32, in the form of the 2005-2006 SDKs or the 2007 one's (Platinum's build: each conditional transfer behind
+    // two branches), and SND_GetChannelControl (the channel's SOUNDxCNT word)
+    static const uint32_t copy[4] = { 0x4ABD00A6u, 0x44760DEAu, 0x4FB55F04u, 0xCA2A8E91u }, copy2[4] = { 0xA5F29F45u, 0x5706BEC0u, 0x4DD14419u, 0x3445C635u };
+    static const uint32_t ctrl[4] = { 0x40CBDDA0u, 0x0F21F07Eu, 0x8CD7081Cu, 0x161467FAu };
+    if (!isRoutine(rd, fn[0], 6, copy) && !isRoutine(rd, fn[0], 10, copy2)) return false;
+    if (!isRoutine(rd, fn[1], 4, ctrl)) return false;
     // SND_GetLockedChannel(flags): flags & 1 ? sWeakLockChannel : sLockChannel. (a) ands r0, r0, #1; ldrne r0, =weak;
     // ldrne r0, [r0]; ldreq r0, =lock; ldreq r0, [r0]; bx lr. (b) tst r0, #1; the same, the eq load =weak, [r0, #4]
     uint32_t g = fn[2], y = rd(g + 4), z = rd(g + 12);

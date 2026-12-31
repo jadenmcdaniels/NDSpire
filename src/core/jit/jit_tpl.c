@@ -8,49 +8,14 @@
 
 #if JIT_NATIVE
 #define TPL_FN __attribute__((noinline, cold, section(".coldend")))
+#define CODE_HASH_FN TPL_FN
+#include "../../common/code_hash.h"
 extern const uint32_t jit_tpl_index[];
 extern const uint32_t jit_tplw_cpsr_dis[];
 uint32_t jit_tpl_addr(interp_cpu_t *st, uint32_t k);
 int jit_tpl_guard(interp_cpu_t *st, uint32_t *v);
 
 static inline uint32_t tpl_dest(uint32_t pc, uint32_t w) { return pc + 8 + (uint32_t) ((int32_t) (w << 8) >> 6); }
-
-/* SplitMix64 avalanche and two independent 64-bit FNV-1a streams -> one-way 32-bit first-word hash and 128-bit digest. */
-static TPL_FN uint64_t tpl_mix64(uint64_t h)
-{
-    h ^= h >> 30;
-    h *= 0xbf58476d1ce4e5b9ULL;
-    h ^= h >> 27;
-    h *= 0x94d049bb133111ebULL;
-    return h ^ (h >> 31);
-}
-static TPL_FN uint64_t tpl_fnv_u32(uint64_t h, uint32_t w, uint64_t prm)
-{
-    for (uint32_t k = 0; k < 4; k++) h = (h ^ ((w >> (8u * k)) & 0xFFu)) * prm;
-    return h;
-}
-static TPL_FN uint32_t tpl_hash_first(uint32_t w)
-{
-    uint32_t r = (uint32_t) (tpl_mix64(tpl_fnv_u32(0xcbf29ce484222325ULL, w, 0x00000100000001b3ULL)) >> 32);
-    return r ? r : 1u;
-}
-static TPL_FN void tpl_hash128(const uint32_t *g, uint32_t nguest, uint64_t any_mask, uint32_t dis_pos, uint32_t out[4])
-{
-    const uint64_t pa = 0x00000100000001b3ULL, pb = 0x0000010000000157ULL;
-    uint64_t ha = 0xcbf29ce484222325ULL, hb = 0x6a09e667f3bcc908ULL;
-    for (uint32_t i = 0; i < nguest; i++) {
-        if ((i < 64u && ((any_mask >> i) & 1u)) || i == dis_pos) continue;
-        uint32_t w = g[i];
-        ha = tpl_fnv_u32((ha ^ i) * pa, w, pa);
-        hb = tpl_fnv_u32((hb ^ (i ^ 0xA5u)) * pb, w, pb);
-    }
-    ha = tpl_mix64((ha ^ nguest) * pa);
-    hb = tpl_mix64((hb ^ nguest) * pb);
-    out[0] = (uint32_t) ha;
-    out[1] = (uint32_t) (ha >> 32);
-    out[2] = (uint32_t) hb;
-    out[3] = (uint32_t) (hb >> 32);
-}
 
 /* 1 = OS_DisableInterrupts, which a template holds besides its own routine, is at pc, in one page, and (watch) blocks that
  * are there now watch every word of it: a write to one drops that block, and nds_memo_gen moves */
@@ -70,7 +35,7 @@ static TPL_FN int tpl_callee(interp_cpu_t *st, uint32_t pc, int watch)
     if ((off & 0xFFFu) + n > 0x1000u) return 0;
     uint32_t dig[4];
     uint64_t any = ((uint64_t) t->any_hi << 32) | t->any_lo;
-    tpl_hash128((const uint32_t *) (const void *) h, t->nguest, any, t->dis_pos, dig);
+    code_hash128((const uint32_t *) (const void *) h, t->nguest, any, t->dis_pos, dig);
     if (dig[0] != t->h0 || dig[1] != t->h1 || dig[2] != t->h2 || dig[3] != t->h3) return 0;
     while (watch && at < n) {
         uint32_t end = at;
@@ -107,7 +72,7 @@ static TPL_FN int tpl_match_entry(interp_cpu_t *st, const interp_blk_t *b, const
         return 0;
     uint32_t dig[4];
     uint64_t any = ((uint64_t) t->any_hi << 32) | t->any_lo;
-    tpl_hash128(g, t->nguest, any, t->dis_pos, dig);
+    code_hash128(g, t->nguest, any, t->dis_pos, dig);
     if (dig[0] != t->h0 || dig[1] != t->h1 || dig[2] != t->h2 || dig[3] != t->h3) return 0;
     if (t->dis_pos != TPL_DIS_NONE) {
         uint32_t dp = t->dis_pos;
@@ -122,7 +87,7 @@ static TPL_FN const jit_tpl_t *tpl_find(interp_cpu_t *st, const interp_blk_t *b,
     uint32_t off = (uint32_t) (b->host - st->membase), room = 0x1000u - (off & 0xFFFu), page = off >> 12;
     if (count != b->count || page - st->ctx->cpu[1].jit_cwp0 < 16u) return 0;   /* (not in the WRAM the ARM7 can have) */
     const uint32_t *g = (const uint32_t *) (const void *) b->host;
-    uint32_t fh = tpl_hash_first(g[0]);
+    uint32_t fh = code_hash_first(g[0]);
     for (const uint32_t *x = jit_tpl_index; x[0]; x += 2) {
         if (x[0] != fh) continue;
         const jit_tpl_t *t = (const jit_tpl_t *) (const void *) (jit_tpl_index + (int32_t) x[1] / 4);
@@ -209,10 +174,10 @@ TPL_FN int jit_tpl_io_ok(interp_cpu_t *st, uint32_t a) { return jit_io_thunk_ok(
 
 /* tests: hash helpers and the index of the template that the live block at pc starts with (its body's first words), -1 = none */
 #if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)
-uint32_t jit_tpl_hash_first(uint32_t w0) { return tpl_hash_first(w0); }
+uint32_t jit_tpl_hash_first(uint32_t w0) { return code_hash_first(w0); }
 void jit_tpl_hash128(const uint32_t *g, uint32_t nguest, uint64_t any_mask, uint32_t dis_pos, uint32_t out[4])
 {
-    tpl_hash128(g, nguest, any_mask, dis_pos, out);
+    code_hash128(g, nguest, any_mask, dis_pos, out);
 }
 static int tpl_body_match(const jit_tpl_t *t, const uint32_t *body, uint32_t n)
 {

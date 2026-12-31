@@ -444,6 +444,7 @@ docs-check:
 	@python3 -I tools/test_cc0_audit.py
 	@python3 -I tools/cc0_audit.py check
 	@python3 -I tools/gen_fonts.py --check
+	@python3 -I tools/code_hash.py --check
 
 clean:
 	$(RM) -r -- $(BUILD) _NDSpire.tns ndspire.tns nds4nspire.tns   # (fe/trim: the two older names, should one be left)

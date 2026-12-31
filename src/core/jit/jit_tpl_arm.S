@@ -1013,7 +1013,7 @@ jit_tplw_\name:
     DECLINE
     ENDT  gxsend
 
-@ ---- the table: each routine's first-word hash (tpl_hash_first) and its entry ----
+@ ---- the table: each routine's first-word hash (code_hash.h code_hash_first; tools/code_hash.py makes a TPL line's numbers) and its entry ----
 .macro ROW name, fhash
     .word \fhash, jit_tplw_\name - jit_tpl_index
 .endm
