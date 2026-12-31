@@ -1020,23 +1020,23 @@ jit_tplw_\name:
     .global jit_tpl_index
     .type jit_tpl_index, %object
 jit_tpl_index:
-    ROW   cpsr_dis, 0x61713C81
-    ROW   cpsr_res, 0x97EA9534
-    ROW   gxsend, 0x89CAF188
-    ROW   copy16, 0xA7A445BF
-    ROW   getirq, 0x314B1C77
-    ROW   ie_set_a, 0x48872A8D
-    ROW   if_ack_a, 0x48872A8D
-    ROW   ie_or_a, 0x2697F824
-    ROW   ie_andn_a, 0x1302DB99
-    ROW   ie_set_b, 0x86CAF85F
-    ROW   if_ack_b, 0x86CAF85F
-    ROW   ie_or_b, 0xE153F8EC
-    ROW   irqend_a, 0x5D0AAA5B
-    ROW   ie_andn_b, 0x8D3322E2
-    ROW   irq_a, 0x04BDF47F
-    ROW   dma_a, 0x93BD7206
-    ROW   setirq, 0xDCE42F58
+    ROW   cpsr_dis, 0xE159C430
+    ROW   cpsr_res, 0x181196A3
+    ROW   gxsend, 0xC20B26BD
+    ROW   copy16, 0x6CE0E11A
+    ROW   getirq, 0xE8111D2D
+    ROW   ie_set_a, 0x7FA434E9
+    ROW   if_ack_a, 0x7FA434E9
+    ROW   ie_or_a, 0xA820AD57
+    ROW   ie_andn_a, 0x09DD0EAE
+    ROW   ie_set_b, 0xEE897005
+    ROW   if_ack_b, 0xEE897005
+    ROW   ie_or_b, 0xA8522E2E
+    ROW   irqend_a, 0xF01B6161
+    ROW   ie_andn_b, 0x0ADE5408
+    ROW   irq_a, 0x217C4195
+    ROW   dma_a, 0x47B62575
+    ROW   setirq, 0x963CFD63
     .global jit_tpl_zero           @ (also what gxPending, gxqOpen and GXSTAT are to a template without the fast FIFO timing)
 jit_tpl_zero:
     .word 0, 0

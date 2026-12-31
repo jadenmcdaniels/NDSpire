@@ -186,7 +186,7 @@ static void hash_engine_checks(void)
     /* a made-up routine's numbers, the same as tools/code_hash.py --check has */
     static const uint32_t made_up[4] = { 0xE2800001u, 0xE2811002u, 0x12345678u, 0xE12FFF1Eu }, known[4] = { 0xEA9A99C2u, 0xDBF0D4E8u, 0xFF578420u, 0x4819307Fu };
     uint32_t got[4];
-    CHECK_EQ_U32(jit_tpl_hash_head(made_up), 0x7B3B9829u);
+    CHECK_EQ_U32(jit_tpl_hash_head(made_up), 0x13D1D294u);
     jit_tpl_hash128(made_up, 4, 1u << 2, TPL_DIS_NONE, got);
     CHECK_MEM(got, known, sizeof known);
 

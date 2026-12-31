@@ -3,7 +3,7 @@
  *
  * code_hash_head: 32 bits of the first two words, to look a routine up (0 is never returned: it ends the tables). Two, because
  * many functions begin with the same one (push {lr}): hardly a block that is none of the routines gets as far as the long
- * hash. code_hash128: 128 bits over all of the words but those a mask leaves
+ * hash. Two multiplications, because it is made for one in six of the blocks that the JIT translates. code_hash128: 128 bits over all of the words but those a mask leaves
  * out (literals, branch targets), from two independent streams over the position and the word.
  *
  * CODE_HASH_FN: the functions' attributes, for a file whose code has a fixed place in the link. */
@@ -31,8 +31,8 @@ static CODE_HASH_FN uint64_t code_hash_word(uint64_t h, uint32_t w, uint64_t pri
 }
 static CODE_HASH_FN uint32_t code_hash_head(const uint32_t g[2])
 {
-    const uint64_t p = 0x00000100000001b3ULL;
-    uint32_t r = (uint32_t) (code_hash_mix(code_hash_word(code_hash_word(0xcbf29ce484222325ULL, g[0], p), g[1], p)) >> 32);
+    uint32_t r = (g[0] * 0x9E3779B1u ^ g[1]) * 0x2C1B3C6Du;
+    r ^= r >> 15;
     return r ? r : 1u;
 }
 /* any_mask: bit i = word i (of the first 64) is not part of it; skip_pos: one more that is not */

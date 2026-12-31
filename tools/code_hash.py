@@ -33,7 +33,8 @@ def word(h, w, prime):
 
 
 def head(words):
-    return mix(word(word(0xCBF29CE484222325, words[0], PA), words[1], PA)) >> 32 or 1
+    r = ((words[0] * 0x9E3779B1 & 0xFFFFFFFF ^ words[1]) * 0x2C1B3C6D) & 0xFFFFFFFF
+    return r ^ r >> 15 or 1
 
 
 def hash128(words):
@@ -81,7 +82,7 @@ def main(argv):
     return 0
 
 
-CHECK = (0x7B3B9829, [0xEA9A99C2, 0xDBF0D4E8, 0xFF578420, 0x4819307F])
+CHECK = (0x13D1D294, [0xEA9A99C2, 0xDBF0D4E8, 0xFF578420, 0x4819307F])
 
 if __name__ == '__main__':
     sys.exit(main(sys.argv[1:]))
