@@ -38,9 +38,7 @@
 #include "hle/dldi.h"
 #include "hle/hle_arm7.h"
 #include "hle/hle_bios.h"
-#include "io/aes.h"
 #include "io/div_sqrt.h"
-#include "io/i2c.h"
 #include "io/input.h"
 #include "io/ipc.h"
 #include "io/rtc.h"
@@ -50,8 +48,6 @@
 #include "memory/cartridge.h"
 #include "memory/dma.h"
 #include "memory/memory.h"
-#include "memory/ndma.h"
-#include "memory/sd_mmc.h"
 
 // dec11 loose timing (core.cpp): 1 = the calculator's one fast mode (default), 0 = the exact slice timing
 extern "C" int nds_loose;
@@ -59,11 +55,18 @@ extern "C" int nds_loose;
 enum CoreError {
     ERROR_NDS_BIOS = 1,
     ERROR_NDS_FIRM,
-    ERROR_DSI_BIOS,
-    ERROR_DSI_FIRM,
-    ERROR_DSI_NAND,
     ERROR_ROM
 };
+
+// Issue #115: what stands in Core for the DSi's parts of NooDS: AES before cartridgeGba, I2C behind hleBios, NDMA and
+// SD/MMC behind Memory, and five tasks. On the 32-bit builds every member keeps its offset, main RAM and what lies behind
+// it less the 64 KB that the BIOS arrays gave back (Memory::padBios makes the 80 KB 64): the data cache's sets, the
+// on-chip pages (`events` begins one, noods_core.cpp new_core), main RAM at the start of a cache line, and the offsets
+// that the code adds as one or two immediates were all measured with them (noods_core.cpp checks the offsets)
+enum { CORE_PAD_AES = 3104, CORE_PAD_I2C = 12, CORE_PAD_NDMA = 536, CORE_PAD_TASKS = 60 };
+
+// (A state file holds these numbers, Core::saveState: a task that goes must not give its number to another. The DSi's
+// were the last five, 32 to 36)
 
 enum SchedTask {
     UPDATE_RUN,
@@ -98,11 +101,6 @@ enum SchedTask {
     WIFI_COUNT_MS,
     WIFI_TRANS_REPLY,
     WIFI_TRANS_ACK,
-    AES_UPDATE,
-    NDMA9_UPDATE,
-    NDMA7_UPDATE,
-    SDMMC_READ_BLOCK,
-    SDMMC_WRITE_BLOCK,
 #ifdef NDS_EV_PROBE
     EV_PROBE, // ev1's measurement build only (make EVPROBE=1; core.cpp nds_ev_probe): a no-op event
 #endif
@@ -113,6 +111,7 @@ struct SchedEvent {
     SchedTask task;
     uint32_t cycles;
 
+#line 116 // (issue #115: the line pgo/ knows what follows by)
     SchedEvent(SchedTask task, uint32_t cycles): task(task), cycles(cycles) {}
     SchedEvent(): task(MAX_TASKS), cycles(0) {}
     bool operator<(const SchedEvent &event) const { return cycles < event.cycles; }
@@ -203,11 +202,10 @@ public:
     int error = 0; // CoreError, set by the constructor instead of throwing (0 = ok)
     int fps = 0;
     bool arm7Hle = false;
-    bool dsiMode = false;
     bool gbaMode = false;
 
     ActionReplay actionReplay;
-    Aes aes;
+    uint8_t padAes[CORE_PAD_AES];
     CartridgeGba cartridgeGba;
     CartridgeNds cartridgeNds;
     Cp15 cp15;
@@ -220,15 +218,15 @@ public:
     Gpu3DRenderer gpu3DRenderer;
     HleArm7 hleArm7;
     HleBios hleBios[3];
-    I2c i2c;
+    // (issue #115: the pads, see CORE_PAD_AES above)
+    uint8_t padI2c[CORE_PAD_I2C];
     Input input;
     Interpreter interpreter[2];
     Ipc ipc;
     Memory memory;
-    Ndma ndma[2];
+    uint8_t padNdma[CORE_PAD_NDMA];
     Rtc rtc;
     SaveStates saveStates;
-    SdMmc sdMmc;
     Spi spi;
     Wifi wifi;
 
@@ -240,6 +238,7 @@ public:
     // compile time. Before: spu, timers, wifi, then blk, the flags, events, tasks, globalCycles.
     EventQueue events;
     SchedTaskFn tasks[MAX_TASKS];
+    uint8_t padTasks[CORE_PAD_TASKS];
     uint32_t globalCycles = 0;
 
 #ifdef NDS_CPU_BLOCK
@@ -261,7 +260,7 @@ public:
 #else
     std::atomic<bool> running;
 #endif
-    uint8_t runMode = 0; // 0 = both (NDS), 1 = ARM9 only, 2 = ARM7 only, 3 = both halted, 4 = other (GBA/DSi)
+    uint8_t runMode = 0; // 0 = both (NDS), 1 = ARM9 only, 2 = ARM7 only, 3 = both halted, 4 = other (GBA)
     uint8_t drvExit = 0; // 1 = endFrame / request_stop / mode exit must return to caller
     // dec11 loose timing (nds_loose, read at construction; slice mode only): DraStic-style relaxed device timing, the
     // calculator's one fast mode (core.cpp "loose")

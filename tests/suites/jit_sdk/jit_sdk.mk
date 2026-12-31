@@ -6,7 +6,7 @@ SUITE_jit_sdk_TARGET   := arm
 SUITE_jit_sdk_ARMOBJS   = $(NOODS_ARM_OBJS)
 SUITE_jit_sdk_LIBS     := -lstdc++
 SUITE_jit_sdk_CFLAGS   := -Wl,--wrap=time,--wrap=localtime \
-                          -Wl,--wrap=_ZN11Interpreter7writeIeEijj,--wrap=_ZN11Interpreter8writeIrfEijj,--wrap=_ZN11Interpreter8writeImeEh
+                          -Wl,--wrap=_ZN11Interpreter7writeIeEjj,--wrap=_ZN11Interpreter8writeIrfEjj,--wrap=_ZN11Interpreter8writeImeEh
 SUITE_jit_sdk_BIGHEAP  := 1
 SUITE_jit_sdk_INC      := tests/suites/block_interp src/core/cpu src/core/jit src/noods $(BUILD)/gen
 SUITE_jit_sdk_ROMS     := testroms

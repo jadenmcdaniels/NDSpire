@@ -45,12 +45,12 @@ public:
     static void runCoreNone(Core &core);
     template <bool, int> static void runCoreSingle(Core &core);
     static void runCoreNds(Core &core);
-    static void runCoreDsi(Core &core);
 
     uint16_t getOpcode16();
     uint32_t getOpcode32();
 
     void halt(int bit);
+#line 54 // (issue #115: the line pgo/ knows what follows by)
     // nds4nspire M4 JIT stage 5: unhalt of a CPU that is not halted does nothing (halted stays 0): in line; the geometry
     // engine calls unhalt(1) after its batches whether the FIFO-full halt was on or not
     void unhalt(int bit) { if (halted) unhaltAct(bit); }
@@ -60,7 +60,7 @@ public:
     // rest is the out-of-line sendInterruptAct (interpreter.cpp), NooDS's code unchanged. The geometry engine's level
     // IRQ calls it at every batch end (2.7K a frame in NSMB's opening cutscene), each a cold call before.
     void sendInterrupt(int bit) {
-        irf |= BITL(bit);
+        irf |= BIT(bit);
         if (!(ie & irf)) return;
         if (!(ime && !(cpsr & BIT(7))) && !((ime || arm7) && halted)) return;
         sendInterruptAct();
@@ -70,7 +70,7 @@ public:
     // geom-lazy (gpu_3d.cpp gxqDeliver): the GXFIFO words of the ARM9's stage are delivered with no interrupt and no
     // unhalt, each of which was nothing when its word came (the JIT thunk's test: IF bit 21 set, IE & IF zero, the CPU
     // running): quietBegin keeps ie, irf and halted and clears ie and halted; quietEnd puts the three back
-    struct Quiet { uint64_t ie, irf; uint8_t halted; };
+    struct Quiet { uint32_t ie, irf; uint8_t halted; };
     void quietBegin(Quiet &q) { q.ie = ie; q.irf = irf; q.halted = halted; ie = 0; halted = 0; }
     void quietEnd(const Quiet &q) { ie = q.ie; irf = q.irf; halted = q.halted; }
 
@@ -83,13 +83,13 @@ public:
 #endif
 
     uint8_t readIme() { return ime; }
-    uint32_t readIe(int i) { return ie >> (i * 32); }
-    uint32_t readIrf(int i) { return irf >> (i * 32); }
+    uint32_t readIe() { return ie; }
+    uint32_t readIrf() { return irf; }
     uint8_t readPostFlg() { return postFlg; }
 
     void writeIme(uint8_t value);
-    void writeIe(int i, uint32_t mask, uint32_t value);
-    void writeIrf(int i, uint32_t mask, uint32_t value);
+    void writeIe(uint32_t mask, uint32_t value);
+    void writeIrf(uint32_t mask, uint32_t value);
     void writePostFlg(uint8_t value);
 
 private:
@@ -111,11 +111,11 @@ private:
     uint32_t spsrFiq = 0, spsrSvc = 0, spsrAbt = 0, spsrIrq = 0, spsrUnd = 0;
 
     uint32_t cycles = 0;
-    bool dsiCycle = false;
 
     uint8_t ime = 0;
-    uint64_t ie = 0, irf = 0;
+    uint32_t ie = 0, irf = 0; // (side by side: src/core/jit reads both through jit_iep)
     uint8_t postFlg = 0;
+    uint8_t padIe2[12]; // (issue #115: the second CPU and what follows keep their offsets, core.h CORE_PAD_AES)
 
     static int (Interpreter::*armInstrs[0x1000])(uint32_t);
     static int (Interpreter::*thumbInstrs[0x400])(uint16_t);

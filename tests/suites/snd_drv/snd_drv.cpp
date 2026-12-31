@@ -1433,7 +1433,7 @@ void test_review_core() {
         CHECK_EQ_U32(c->arm7Fast.snd.work, W2);
         CHECK_EQ_U32(queued(c, ARM7_SND_HLE), 1);
         CHECK_EQ_U32(when(c, ARM7_SND_HLE), due);
-        // zone14: a version-12 state: lend (its loadBegin said 0 first); the same state with the key off: its driver
+        // zone14: a version-14 state: lend (its loadBegin said 0 first); the same state with the key off: its driver
         // is taken (to be handed back) but no lending is wished; a handoff (the real driver's turn): 0
         CHECK_EQ_U32(nds_snd_hle_stats.zone, 1);
         told = nds_snd_hle_stats.zoneTold;
@@ -1483,20 +1483,20 @@ void test_review_core() {
             c->schedule(ARM7_SND_HLE, 5000);                // what the loaded body's queue holds
             load_trailers(c, k ? "build/tests/snd_drv_trailer2.bin" : "build/tests/snd_drv_trailer.bin");
             CHECK_EQ_U32(h->aud.audible, 0);
-            CHECK_EQ_U32(nds_snd_hle_stats.zone, 0);       // (zone14: a version-11 state: not lent)
+            CHECK_EQ_U32(nds_snd_hle_stats.zone, 0);       // (zone14: a version-13 state: not lent)
             CHECK_EQ_U32(queued(c, ARM7_SND_HLE), 0);
         }
-        // 3: the NooDS form writes no trailers: never version 12
+        // 3: the NooDS form writes no trailers: never version 14
         c->saveStates.setPath("build/tests/snd_drv_state.bin", false);
         h->aud.audible = 1;                                 // (as while the audible driver plays)
-        CHECK_EQ_U32(c->hleArm7.stateVersion(), 12);
+        CHECK_EQ_U32(c->hleArm7.stateVersion(), 14);
         CHECK(c->saveStates.saveState());
         h->aud.audible = 0;
         FILE *sf = fopen("build/tests/snd_drv_state.bin", "rb");
         uint32_t hdr[2] = { 0, 0 };
         CHECK(sf && fread(hdr, 4, 2, sf) == 2);
         if (sf) fclose(sf);
-        CHECK_EQ_U32(hdr[1], 11);
+        CHECK_EQ_U32(hdr[1], 13);
     }
     c->~Core();
     ::operator delete((void *)c);

@@ -713,7 +713,7 @@ uint32_t Spu::deferAhead() const {
         r = winLen - winPos;           // the rest of the window; the next sample after it starts the next one
     }
     else if (!enabled) r = deferN;     // nothing plays: the bias alone (no window to start)
-    else return 0;                     // (no windows: spubatch off, DSi mode, data outside main RAM / ARM7 WRAM)
+    else return 0;                     // (no windows: spubatch off, data outside main RAM / ARM7 WRAM)
     return r < deferN ? r : deferN;
 }
 
@@ -1455,9 +1455,6 @@ bool Spu::captureLocked(int u, int i) const {
 
 bool Spu::startWindow() {
     if (!enabled || !Settings::emulateAudio) return false; // (nothing playing: runSampleFast's bias alone)
-#ifndef SPU_UNIT_CORE
-    if (core->dsiMode) return false; // (the safe ranges are the DS's)
-#endif
     if (!hotOwner) {
         for (int i = 0; i < 16; i++) canonToHot(i);
         hotOwner = true;
@@ -1537,6 +1534,7 @@ bool Spu::startWindow() {
     return true;
 }
 
+#line 1540 // (issue #115: the line pgo/ knows what follows by)
 // One sample's event inside a window: the other channels now (NooDS's order), the capture, the output, the ends
 // ev1: the per-sample path of a window (one call a sample, the code cold every time: the event runs between other
 // work) kept to a few cache lines; the parts the games rarely need are out of line (windowOthers / windowSelect /

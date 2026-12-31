@@ -17,7 +17,7 @@ extern int32_t (*nds_snd_phase)(void); // snd_shadow.cpp
 #endif
 }
 
-// "A7S3": the audible layer's state trailer (Arm7SndAud + SndDrvState), before the A7S2 one; state version 12
+// "A7S3": the audible layer's state trailer (Arm7SndAud + SndDrvState), before the A7S2 one; state version 14
 static const uint32_t k_aud_magic = 0x33533741u;
 static const int32_t k_snd_period = 2728 * 64; // SND_PROC_INTERVAL: 2,728 OS ticks of 64 cycles (192 Hz)
 // The real driver's timing as the ARM9 and the speakers see it (perf/snd-hle2 3, FINDINGS Part 53; scheduler cycles,
@@ -74,7 +74,7 @@ static uint32_t rd7(void *ctx, uint32_t a) __attribute__((noinline));
 // zone14 (src/core/jit/jit.c "lent zone pages"): while the audible driver answers with the key on, the ARM7 runs
 // little guest code and the JIT's ARM7 zone bytes go to the ARM9's zone; told at every change of aud.audible (engage,
 // the handoff's toSilent, disable, a state's loadBegin and loadTrailer). The JIT does it at its next driver entry, at
-// the top level; with the key off the wish is 0 (a version-12 state loaded with the key off hands its sound back).
+// the top level; with the key off the wish is 0 (a version-14 state (or 12) loaded with the key off hands its sound back).
 extern "C" void jit_zone_lend(void *ctx, int want) __attribute__((weak));
 static void sndHleZone(Core *c, bool audible) {
     int want = nds_snd_hle != 0 && audible;
@@ -105,7 +105,7 @@ SndHle *sndHleGet(Core *c) {
 
 uint32_t HleArm7::stateVersion() const {
     SndHle *h = sndHleOf(core);
-    return h && h->aud.audible ? 12u : 11u;
+    return h && h->aud.audible ? 14u : 13u;
 }
 
 // ---------------------------------------------------------------- the port
@@ -742,7 +742,7 @@ void SndHle::saveTrailer(FILE *file) {
 }
 
 void SndHle::loadBegin() {
-    // (integ/r2 review 3) the event queue is the loaded state's now: its ARM7_SND_HLE event (a version-12 state's, at
+    // (integ/r2 review 3) the event queue is the loaded state's now: its ARM7_SND_HLE event (a version-14 state (or 12)'s, at
     // the cycle its iteration is due) stays for loadTrailer; only the slot's task goes back. (taskSet(false) took it
     // off the queue, and loadTrailer queued a new one from aud.tickLeft, which counts from the event's last schedule:
     // a load during play moved the next iteration late by the time since then.) sndHleLoadEnd drops it when no
@@ -760,7 +760,7 @@ void SndHle::loadBegin() {
     resume = 0;     // sound/resume: until resumeBegin at the load's end takes it over at its first idle point)
 }
 
-// The audible layer's trailer (state version 12), before the A7S2 one (s: what that one gave)
+// The audible layer's trailer (state version 14), before the A7S2 one (s: what that one gave)
 void SndHle::loadTrailer(FILE *file, const Arm7SndState &s) {
     Arm7SndAud ain;
     static SndDrvState dst; // (4.9 KB: not on the calculator's stack)
@@ -808,7 +808,7 @@ void SndHle::loadTrailer(FILE *file, const Arm7SndState &s) {
     }
 }
 
-// Whether the file holds an 'A7S3' trailer before the A7S2 one (a version-12 state): with the key off too, its
+// Whether the file holds an 'A7S3' trailer before the A7S2 one (a version-14 state, or a 12): with the key off too, its
 // audible driver must be stopped by a handoff, so its SndHle is made
 static bool trailerIn(FILE *file) {
     uint32_t magic = 0;

@@ -57,6 +57,33 @@ SCENES = [
 ]
 
 
+# Issue #115: functions of the hot stretch are smaller without the DSi's branches and the high words of IE and IF. The one
+# behind each of them begins where it did, that many bytes into the stretch: all of it stays in the cache sets its order
+# was searched with. (The next search for an order starts without this list.)
+PLACES = """
+    _ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE8_4_FUNES6_i 0x400
+    _ZN3Dma10readDmaCntEi 0x11b0
+    _ZN5Gpu3D5wsAddEv 0x18fc
+    _ZN5Gpu3D12beginVtxsCmdEj 0x1a5c
+    _ZN6Timers11writeTmCntLEitt 0x2148
+    _ZN11Interpreter16sendInterruptActEv 0x24ac
+    jit_resume_peek 0x256c
+    interp_jit_find 0x34f4
+    _ZN5Gpu3D15processVerticesEv 0x3680
+    spu_batch_arm 0x3ea8
+    _ZN5Gpu3D9normalCmdEj 0x4e40
+    _ZN5Gpu3D10addPolygonEv 0x5160
+    jit_memo_ok 0x75e4
+    _ZN3Spu11startWindowEv 0x849c
+    _ZN5Gpu3D7lazyEndEj 0x8dd0
+    _ZN5Gpu3D11writeGxFifoEjj 0x90b0
+    _ZN7DivSqrt10squareRootEv 0xa3bc
+    _Z14spu_defer_wakeP4Core 0xb044
+    _ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE3_4_FUNES6_i 0xbe18
+    _ZN5Gpu3D11skipRunLazyEPKjS1_Pj 0xe068
+""".split()
+
+
 def require(ok, message):
     if not ok:
         sys.exit(message)
@@ -112,6 +139,9 @@ def ordering(training, order=BUILD / 'gen/hot_sections_arm.ld', paired=False):
             edit('  KEEP(*(.text.nds_hot_end))\n',
                  '  KEEP(*(.text.nds_hot_end))\n'
                  '    *(.text._ZZN5Gpu3D15clipPolygonSlowEiENKUlbiP6VertexS1_E_clEbiS1_S1_)\n')
+            for name, offset in zip(PLACES[::2], PLACES[1::2]):
+                line = f'  *(.text.{name})\n'
+                edit(line, f'  . = MAX(., nds_hot_begin + {offset});\n{line}')
         else:
             # With jit.c profiled too (not in the shipped pair) GCC folds jit_step_post into its caller.
             edit('  *(.text.jit_step_post)\n', '')

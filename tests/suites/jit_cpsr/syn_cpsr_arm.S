@@ -87,9 +87,8 @@ syn_cpsr_h1:
     ldrb  r0, [r0]
     cmp   r0, #0
     beq   1f
-    ldmia r1, {r0, r1, r2, lr}     @ ie lo, hi, irf lo, hi
+    ldmia r1, {r0, r2}             @ ie, irf
     tst   r0, r2
-    tsteq r1, lr
     beq   1f
     ldr   r0, 2f
     mov   r2, #3

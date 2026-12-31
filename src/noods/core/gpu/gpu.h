@@ -66,7 +66,6 @@ public:
     Gpu(Core *core);
     ~Gpu();
 
-    void init();
     void saveState(FILE *file);
     void loadState(FILE *file);
 
@@ -83,6 +82,7 @@ public:
     typedef void (*StripFn)(int screen, int y, int lines, const uint16_t *pix);
     bool out565 = false;
     StripFn stripFn = nullptr;
+#line 86 // (issue #115: the line pgo/ knows what follows by)
     const uint16_t *frame565Of(int s) const { return frame565[s]; } // valid like takeFrame's pointers
     uint32_t frame565GenOf(int s) const { return frame565Gen[s]; }  // monotonic gen bumped only when frameBuf[s] changes
     uint32_t frameStripsMask() const { return frameStrips; }

@@ -155,7 +155,7 @@ static MemoRec g_run_irq_rec;   /* EXP-0116: ~2.1 KB recording-only scratch kept
         a.gen = 0;
         if (m.s.fail || a.s.count || !st->hit || st->snap_n || st->shorten || i.halted ||
             st->st.snapshots != m.s.snap0 || st->st.uncached - m.s.unc0 != m.s.nbios ||
-            st->next_pc != m.s.cpu_e[16] || st->cpsr != m.s.cpu_e[15] || i.irf != (m.s.io_e[3] & ~BIT(1)) ||
+            st->next_pc != m.s.cpu_e[16] || st->cpsr != m.s.cpu_e[15] || i.irf != (m.s.io_e[2] & ~BIT(1)) ||
             st->c - m.s.t0 > m.s.lim || nds_memo_gen != m.s.gen || *st->epoch != m.s.epoch ||
             memo_build(st, r) || r.n_w != 1 || r.cnt[r.n_r] != a.s.peak ||
             r.addr[r.n_r] != a.s.sp - 4 * a.s.peak || r.pgw) {
@@ -196,7 +196,7 @@ static MemoRec g_run_irq_rec;   /* EXP-0116: ~2.1 KB recording-only scratch kept
         }
         a.saved = a.check + n;
         a.ie = r.io_e[1];
-        a.irf = r.io_e[3];
+        a.irf = r.io_e[2];
         a.gen = m.s.gen;
         a.cycles = r.c_end;
         a.insns = r.insns + m.s.nhle;
@@ -237,8 +237,8 @@ static MemoRec g_run_irq_rec;   /* EXP-0116: ~2.1 KB recording-only scratch kept
         if (a.owner != core || !core->running.load() ||
             core->runMode != 1 || !core->interpreter[1].halted || st->bank != 0x1F || (st->cpsr & 31) != 0x1F ||
             !i.bios || !core->cp15.exceptionAddr || i.bios->shouldCheck() || st->refetch || st->snap_n ||
-            core->gbaMode || core->dsiMode || st->ctx->lockstep_log || core->memory.blkLog || !jit_memo_ok(st) ||
-            i.irf >> 32 || i.ie >> 32 || (st->next_pc & ((st->cpsr & 32) ? 1 : 3))) return false;
+            core->gbaMode || st->ctx->lockstep_log || core->memory.blkLog || !jit_memo_ok(st) ||
+            (st->next_pc & ((st->cpsr & 32) ? 1 : 3))) return false;
         uint32_t t = std::max(core->globalCycles, i.cycles);
         if (core->events.size() < 2 || core->events[1].cycles <= t) return false;
         uint32_t room = core->events[1].cycles - t;
@@ -259,7 +259,7 @@ static MemoRec g_run_irq_rec;   /* EXP-0116: ~2.1 KB recording-only scratch kept
         st->usr[14] = st->r[14];
         st->resume = 0;
         st->jumped = 1;
-        i.irf &= ~uint64_t(BIT(1));
+        i.irf &= ~BIT(1);
         st->c = i.cycles = t + a.cycles;
 #ifdef IP_COUNT_INSNS
         st->insns += a.insns;

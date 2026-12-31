@@ -69,26 +69,25 @@ extern "C" { int nds_loose = 1; }
 
 Core::Core(std::string ndsRom, std::string gbaRom, int id, int ndsRomFd, int gbaRomFd,
     int ndsSaveFd, int gbaSaveFd, int ndsStateFd, int gbaStateFd, int ndsCheatFd):
-        id(id), actionReplay(this), aes(this), cartridgeGba(this), cartridgeNds(this), cp15(this), divSqrt(this), dldi(
+        id(id), actionReplay(this), cartridgeGba(this), cartridgeNds(this), cp15(this), divSqrt(this), dldi(
         this), dma { Dma(this, 0), Dma(this, 1) }, gpu(this), gpu2D { Gpu2D(this, 0), Gpu2D(this, 1) }, gpu3D(this),
         gpu3DRenderer(this), hleArm7(this), hleBios { HleBios(this, 0, HleBios::swiTable9), HleBios(this, 1, HleBios::
-        swiTable7), HleBios(this, 1, HleBios::swiTableGba) }, i2c(this), input(this), interpreter { Interpreter(
-        this, 0), Interpreter(this, 1) }, ipc(this), memory(this), ndma { Ndma(this, 0), Ndma(this, 1) }, rtc(this),
-        saveStates(this), sdMmc(this), spi(this), wifi(this), timers { Timers(this, 0), Timers(this, 1) }, spu(this) {
+        swiTable7), HleBios(this, 1, HleBios::swiTableGba) }, input(this), interpreter { Interpreter(
+        this, 0), Interpreter(this, 1) }, ipc(this), memory(this), rtc(this),
+        saveStates(this), spi(this), wifi(this), timers { Timers(this, 0), Timers(this, 1) }, spu(this) {
 #ifdef NDS_CPU_BLOCK
     loose = (nds_loose && nds_cpu_slices) ? 1 : 0; // dec11 loose timing (above)
 #endif
-    // Set DSi mode now and ignore changes to it later
-    dsiMode = false; // DSi mode is dropped (original: Settings::dsiMode)
     updateRun();
 
     // Try to load BIOS and firmware; require DS files when not direct booting
-    bool req = !Settings::directBoot || dsiMode || (ndsRom == "" && gbaRom == "" && ndsRomFd == -1 && gbaRomFd == -1);
+    bool req = !Settings::directBoot || (ndsRom == "" && gbaRom == "" && ndsRomFd == -1 && gbaRomFd == -1);
     if (!memory.loadBios9() && req) { error = ERROR_NDS_BIOS; return; }
     if (!memory.loadBios7() && req) { error = ERROR_NDS_BIOS; return; }
     if (!spi.loadFirmware() && req) { error = ERROR_NDS_FIRM; return; }
     realGbaBios = memory.loadGbaBios();
 
+#line 92 // (issue #115: the line pgo/ knows what follows by)
     // Define the tasks that can be scheduled
     // (gx1: plain function, object and argument per task; same functions and arguments as NooDS's std::bind table)
     setTask(UPDATE_RUN, [](void *o, int) { ((Core*)o)->updateRun(); }, this);
@@ -113,11 +112,6 @@ Core::Core(std::string ndsRom, std::string gbaRom, int id, int ndsRomFd, int gba
     setTask(WIFI_COUNT_MS, [](void *o, int) { ((Wifi*)o)->countMs(); }, &wifi);
     setTask(WIFI_TRANS_REPLY, [](void *o, int) { ((Wifi*)o)->transmitPacket(CMD_REPLY); }, &wifi);
     setTask(WIFI_TRANS_ACK, [](void *o, int) { ((Wifi*)o)->transmitPacket(CMD_ACK); }, &wifi);
-    setTask(AES_UPDATE, [](void *o, int) { ((Aes*)o)->update(); }, &aes);
-    setTask(NDMA9_UPDATE, [](void *o, int) { ((Ndma*)o)->update(); }, &ndma[0]);
-    setTask(NDMA7_UPDATE, [](void *o, int) { ((Ndma*)o)->update(); }, &ndma[1]);
-    setTask(SDMMC_READ_BLOCK, [](void *o, int) { ((SdMmc*)o)->readBlock(); }, &sdMmc);
-    setTask(SDMMC_WRITE_BLOCK, [](void *o, int) { ((SdMmc*)o)->writeBlock(); }, &sdMmc);
 #ifdef NDS_EV_PROBE
     setTask(EV_PROBE, [](void *o, int) { if (nds_ev_probe == 2 && (probeTog ^= 1)) ((Core*)o)->schedule(EV_PROBE, 1000); }, this);
 #endif
@@ -133,156 +127,6 @@ Core::Core(std::string ndsRom, std::string gbaRom, int id, int ndsRomFd, int gba
     memory.updateMap7(0x00000000, 0xFFFFFFFF);
     interpreter[0].init();
     interpreter[1].init();
-    gpu.init();
-
-    // HLE boot stage 1 in DSi mode since it's not easily dumpable
-    if (dsiMode) {
-        // Read the stage 2 header
-        uint8_t header[0x200];
-        FILE *nand = fopen(Settings::dsiNandPath.c_str(), "rb");
-        if (!nand) { error = ERROR_DSI_NAND; return; }
-        fseek(nand, 0x200, SEEK_SET);
-        fread(header, sizeof(uint8_t), 0x200, nand);
-
-        // Apply the header's WRAM mappings
-        memory.writeWramCnt(header[0x1AF]);
-        for (int i = 0; i < 4; i++) {
-            memory.writeMbk1(i, header[0x180 + i]);
-            memory.writeMbk23(i + 0, header[0x184 + i]);
-            memory.writeMbk23(i + 4, header[0x188 + i]);
-            memory.writeMbk45(i + 0, header[0x18C + i]);
-            memory.writeMbk45(i + 4, header[0x190 + i]);
-            if (i >= 2) continue;
-            memory.writeMbk6(i, -1, U8TO32(header, 0x194 + i * 0xC));
-            memory.writeMbk7(i, -1, U8TO32(header, 0x198 + i * 0xC));
-            memory.writeMbk8(i, -1, U8TO32(header, 0x19C + i * 0xC));
-        }
-
-        // Normally, a Y-key is extracted from an RSA block and used to generate the final key
-        // Just hardcode the result here instead, to avoid needing the RSA key
-        aes.writeKey(0, 0, -1, 0x8080EE98);
-        aes.writeKey(0, 1, -1, 0xF6B46C00);
-        aes.writeKey(0, 2, -1, 0x626EC23A);
-        aes.writeKey(0, 3, -1, 0xAD34ECF9);
-
-        // Extract ARM9 code details and load the code itself
-        uint32_t offset9 = U8TO32(header, 0x20);
-        uint32_t size9 = U8TO32(header, 0x24);
-        uint32_t entry9 = interpreter[0].entryAddr = U8TO32(header, 0x28);
-        uint32_t align9 = U8TO32(header, 0x2C);
-        uint8_t *code9 = new uint8_t[size9];
-        fseek(nand, offset9, SEEK_SET);
-        fread(code9, sizeof(uint8_t), size9, nand);
-
-        // Configure AES for CTR decryption with IV based on aligned ARM9 code size
-        aes.writeBlkcnt(-1, size9 << 12);
-        aes.writeIv(0, -1, align9);
-        aes.writeIv(1, -1, -align9);
-        aes.writeIv(2, -1, ~align9);
-        aes.writeIv(3, -1, 0);
-        aes.writeCnt(-1, 0xA000C000);
-
-        // Send ARM9 code through the AES engine and write it to memory
-        for (int i = 0; i < size9 / 64; i++) {
-            for (int j = 0; j < 64; j += 4)
-                aes.writeWrfifo(-1, U8TO32(code9, i * 64 + j));
-            aes.update();
-            for (int j = 0; j < 64; j += 4)
-                memory.write<uint32_t>(0, entry9 + i * 64 + j, aes.readRdfifo());
-            aes.update();
-        }
-
-        // Reset the AES FIFO
-        aes.writeCnt(-1, 0xC00);
-
-        // Extract ARM7 code details and load the code itself
-        uint32_t offset7 = U8TO32(header, 0x30);
-        uint32_t size7 = U8TO32(header, 0x34);
-        uint32_t entry7 = interpreter[1].entryAddr = U8TO32(header, 0x38);
-        uint32_t align7 = U8TO32(header, 0x3C);
-        uint8_t *code7 = new uint8_t[size7];
-        fseek(nand, offset7, SEEK_SET);
-        fread(code7, sizeof(uint8_t), size7, nand);
-
-        // Configure AES for CTR decryption with IV based on aligned ARM7 code size
-        aes.writeBlkcnt(-1, size7 << 12);
-        aes.writeIv(0, -1, align7);
-        aes.writeIv(1, -1, -align7);
-        aes.writeIv(2, -1, ~align7);
-        aes.writeIv(3, -1, 0);
-        aes.writeCnt(-1, 0xA000C000);
-
-        // Send ARM7 code through the AES engine and write it to memory
-        for (int i = 0; i < size7 / 64; i++) {
-            for (int j = 0; j < 64; j += 4)
-                aes.writeWrfifo(-1, U8TO32(code7, i * 64 + j));
-            aes.update();
-            for (int j = 0; j < 64; j += 4)
-                memory.write<uint32_t>(1, entry7 + i * 64 + j, aes.readRdfifo());
-            aes.update();
-        }
-
-        // Clean up what was used
-        delete[] code9;
-        delete[] code7;
-        fclose(nand);
-
-        // Map Instruction TCM to its entire available space
-        cp15.write(1, 0, 0, 0x0005707D); // Control
-        cp15.write(9, 1, 1, 0x00000020); // ITCM size
-
-        // Copy some keys from BIOS9 to ITCM
-        for (int i = 0; i < 0x400; i += 4)
-            memory.write<uint32_t>(0, 0x1FFC400 + i, memory.read<uint32_t>(0, 0xFFFF87F4 + i));
-        for (int i = 0; i < 0x80; i += 4)
-            memory.write<uint32_t>(0, 0x1FFC800 + i, memory.read<uint32_t>(0, 0xFFFF9920 + i));
-        for (int i = 0; i < 0x1048; i += 4)
-            memory.write<uint32_t>(0, 0x1FFC894 + i, memory.read<uint32_t>(0, 0xFFFF99A0 + i));
-        for (int i = 0; i < 0x1048; i += 4)
-            memory.write<uint32_t>(0, 0x1FFD8DC + i, memory.read<uint32_t>(0, 0xFFFFA9E8 + i));
-
-        // Copy some keys from BIOS7 to WRAM
-        for (int i = 0; i < 0x200; i += 4)
-            memory.write<uint32_t>(1, 0x3FFC400 + i, memory.read<uint32_t>(1, 0x8188 + i));
-        for (int i = 0; i < 0x40; i += 4)
-            memory.write<uint32_t>(1, 0x3FFC600 + i, memory.read<uint32_t>(1, 0xB5D8 + i));
-        for (int i = 0; i < 0x1048; i += 4)
-            memory.write<uint32_t>(1, 0x3FFC654 + i, memory.read<uint32_t>(1, 0xC6D0 + i));
-        for (int i = 0; i < 0x1048; i += 4)
-            memory.write<uint32_t>(1, 0x3FFD69C + i, memory.read<uint32_t>(1, 0xD718 + i));
-
-        // Initialize SD/MMC and fill in the info struct
-        uint32_t *mmcCid = sdMmc.init();
-        for (int i = 0; i < 0x10; i += 4)
-            memory.write<uint32_t>(1, 0x3FFE6E4 + i, mmcCid[i / 4]);
-
-        // Initialize string-based AES slot 0 key X values
-        aes.writeKeyx(0, 0, -1, 0x746E694E); // "Nint"
-        aes.writeKeyx(0, 1, -1, 0x6F646E65); // "endo"
-
-        // Initialize console-based AES slot 1 key X values
-        aes.writeKeyx(1, 0, -1, 0x4E00004A);
-        aes.writeKeyx(1, 1, -1, 0x4A00004E);
-        aes.writeKeyx(1, 2, -1, sdMmc.readConsoleId(1) ^ 0xC80C4B72);
-        aes.writeKeyx(1, 3, -1, sdMmc.readConsoleId(0));
-
-        // Initialize string-based AES slot 2 key X values
-        aes.writeKeyx(2, 0, -1, 0x746E694E); // "Nint"
-        aes.writeKeyx(2, 1, -1, 0x6F646E65); // "endo"
-        aes.writeKeyx(2, 2, -1, 0x00534420); // " DS"
-
-        // Initialize console-based AES slot 3 key X/Y values
-        aes.writeKeyx(3, 0, -1, sdMmc.readConsoleId(0));
-        aes.writeKeyx(3, 1, -1, sdMmc.readConsoleId(0) ^ 0x24EE6906);
-        aes.writeKeyx(3, 2, -1, sdMmc.readConsoleId(1) ^ 0xE65B601D);
-        aes.writeKeyx(3, 3, -1, sdMmc.readConsoleId(1));
-        aes.writeKeyy(3, 0, -1, 0x0AB9DC76);
-        aes.writeKeyy(3, 1, -1, 0xBD4DC4D3);
-        aes.writeKeyy(3, 2, -1, 0x202DDD1D);
-
-        interpreter[0].directBoot();
-        interpreter[1].directBoot();
-    }
 
     if (gbaRom != "" || gbaRomFd != -1) {
         // Load a GBA ROM
@@ -348,13 +192,13 @@ Core::Core(std::string ndsRom, std::string gbaRom, int id, int ndsRomFd, int gba
     running.store(true);
 }
 
+#line 351 // (issue #115: the line pgo/ knows what follows by)
 void Core::saveState(FILE *file) {
     // Ensure ARM7 timers and scheduler events are saved in canonical unscaled form
     hleArm7.fastBeforeSave();
 
     // Write state data to the file
     fwrite(&arm7Hle, sizeof(arm7Hle), 1, file);
-    fwrite(&dsiMode, sizeof(dsiMode), 1, file);
     fwrite(&gbaMode, sizeof(gbaMode), 1, file);
     fwrite(&globalCycles, sizeof(globalCycles), 1, file);
 
@@ -368,23 +212,26 @@ void Core::saveState(FILE *file) {
     }
 }
 
+#line 371 // (issue #115: the line pgo/ knows what follows by)
 void Core::loadState(FILE *file) {
     hleArm7.fastDisable();
 
     // Read state data from the file
     fread(&arm7Hle, sizeof(arm7Hle), 1, file);
-    fread(&dsiMode, sizeof(dsiMode), 1, file);
+    uint8_t skipped;
+    if (saveStates.dsiFields()) fread(&skipped, 1, 1, file); // (dsiMode, in a state from before version 13)
     fread(&gbaMode, sizeof(gbaMode), 1, file);
     fread(&globalCycles, sizeof(globalCycles), 1, file);
 
     // Reset the scheduler and refill it with loaded events
     events.clear();
-    uint32_t count;
+    uint32_t count = 0;
     SchedEvent event(MAX_TASKS, 0);
     fread(&count, sizeof(count), 1, file);
     for (uint32_t i = 0; i < count; i++) {
         uint32_t fields[2];
-        fread(fields, 4, 2, file);
+        if (fread(fields, 4, 2, file) != 2) break; // (a file cut short here: the load fails at its end)
+        if (fields[0] >= MAX_TASKS) continue; // (no task of this build: the DSi's, or 82b2356's 37, snd_hle.cpp loadTrailer)
         event.task = (SchedTask)fields[0];
         event.cycles = fields[1];
         events.push_back(event);
@@ -395,18 +242,15 @@ void Core::loadState(FILE *file) {
     updateRun();
 }
 
+#line 398 // (issue #115: the line pgo/ knows what follows by)
 void Core::updateRun() {
     // Set the run function based on active CPUs and core mode
     if (interpreter[0].halted && interpreter[1].halted) {
         runFunc = &Interpreter::runCoreNone;
-        runMode = (gbaMode || dsiMode) ? 4 : 3;
+        runMode = gbaMode ? 4 : 3;
     }
     else if (gbaMode) {
         runFunc = &Interpreter::runCoreSingle<true, 0>;
-        runMode = 4;
-    }
-    else if (dsiMode) {
-        runFunc = &Interpreter::runCoreDsi;
         runMode = 4;
     }
     else if (!interpreter[0].halted && !interpreter[1].halted) {
@@ -424,6 +268,7 @@ void Core::updateRun() {
     running.store(false);
 }
 
+#line 427 // (issue #115: the line pgo/ knows what follows by)
 void Core::resetCycles() {
     // Reset the global cycle count periodically to prevent overflow
     for (size_t i = 0; i < events.size(); i++)

@@ -65,7 +65,7 @@ bool Spi::loadFirmware() {
         delete[] firmware;
 
     // Load the firmware from a file if it exists
-    std::string &path = core->dsiMode ? Settings::dsiFirmPath : Settings::ndsFirmPath;
+    std::string &path = Settings::ndsFirmPath;
     if (FILE *file = fopen(path.c_str(), "rb")) {
         fseek(file, 0, SEEK_END);
         firmSize = ftell(file);
@@ -86,7 +86,7 @@ bool Spi::loadFirmware() {
         }
 
         // Check if the firmware is from the correct system based on its size
-        return core->dsiMode ? (firmSize <= 0x20000) : (firmSize > 0x20000);
+        return firmSize > 0x20000;
     }
 
     // Create a basic, non-bootable firmware if one isn't provided

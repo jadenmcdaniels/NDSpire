@@ -15,20 +15,20 @@
      * change of theirs moves it to other sets of the instruction cache: tools/speed/moved.py checks it. They are the last
      * of the files before the first pin in LAYOUT_SEED's orders too, where they would lie among them */
     EXCLUDE_FILE(*r3df_lcd.o *r3df_raster.o *r3df_span.o *r3df_tex.o *r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *v35_codec.o *prof.o *jit_tpl.o *src/noods/*.o
-                 *ndma.o *sd_mmc.o *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *core_stack_wrap.o *_shim.o *.a:*) *(.text .stub .text.* .gnu.linkonce.t.*)
+                 *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *core_stack_wrap.o *_shim.o *.a:*) *(.text .stub .text.* .gnu.linkonce.t.*)
     *r3df_lcd.o(.text .text.*) *r3df_raster.o(.text .text.*) *r3df_span.o(.text .text.*) *r3df_tex.o(.text .text.*)
     . = ALIGN(0x1000) - 0x1000 + 0xfb4 >= . ? ALIGN(0x1000) - 0x1000 + 0xfb4 : ALIGN(0x1000) + 0xfb4;
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *src/noods/core/hle/*.o *src/noods/core/io/*.o *src/noods/core/memory/*.o
-                 *ndma.o *sd_mmc.o *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *core_stack_wrap.o *_shim.o *.a:*) *(.text .stub .text.* .gnu.linkonce.t.*)
+                 *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *core_stack_wrap.o *_shim.o *.a:*) *(.text .stub .text.* .gnu.linkonce.t.*)
     /* Issue #101: and what is behind the CPU core, the GPU and the 3D of NooDS (main's at 1b09bd6): rockwrestler's loop runs
      * through Ipc::writeIpcSync, and lost 17% when that moved by 304 bytes against the page */
     . = ALIGN(0x1000) - 0x1000 + 0x37c >= . ? ALIGN(0x1000) - 0x1000 + 0x37c : ALIGN(0x1000) + 0x37c;
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *src/noods/core/memory/dma.o *src/noods/core/memory/memory.o
-                 *ndma.o *sd_mmc.o *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *core_stack_wrap.o *_shim.o *.a:*) *(.text .stub .text.* .gnu.linkonce.t.*)
+                 *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *core_stack_wrap.o *_shim.o *.a:*) *(.text .stub .text.* .gnu.linkonce.t.*)
     /* ... and what is behind cartridge.o (issue #92 made it 1 KB longer) */
     . = ALIGN(0x1000) - 0x1000 + 0xd0 >= . ? ALIGN(0x1000) - 0x1000 + 0xd0 : ALIGN(0x1000) + 0xd0;
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o
-                 *ndma.o *sd_mmc.o *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *core_stack_wrap.o *_shim.o *.a:*) *(.text .stub .text.* .gnu.linkonce.t.*)
+                 *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *core_stack_wrap.o *_shim.o *.a:*) *(.text .stub .text.* .gnu.linkonce.t.*)
     . = ALIGN(0x1000) - 0x1000 + 0xb8 >= . ? ALIGN(0x1000) - 0x1000 + 0xb8 : ALIGN(0x1000) + 0xb8;
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o
                  *geom_core_arm.o *core_stack_arm.o *jit_stubs.o *jit_tpl_arm.o *core_stack_wrap.o *_shim.o *.a:*) *(.text .stub .text.* .gnu.linkonce.t.*)
@@ -129,18 +129,29 @@
     *snd_drv.o(.rodata .rodata.*) *snd_hle.o(.rodata .rodata.*) *snd_shadow.o(.rodata .rodata.*)
     *r3dx_*.o(.rodata .rodata.*)
     /* (at main's own offset in a page, 1b09bd6, whatever the constants weigh: .data and its hot variables come next. 104
-     * bytes more of cartridge.o's took them to other lines of the data cache: nsmb-boot +0.3%) */
-    . = ALIGN(0x1000) - 0x1000 + 0xde4 >= . ? ALIGN(0x1000) - 0x1000 + 0xde4 : ALIGN(0x1000) + 0xde4;
+     * bytes more of cartridge.o's took them to other lines of the data cache: nsmb-boot +0.3%. Issue #115: and at main's
+     * place in its 2 MB, as the code's end above: the DSi's constants were four pages, and .data, .bss and the heap would
+     * have moved with them) */
+    . = ALIGN(0x200000) - 0x200000 + 0x1e9de4 >= . ? ALIGN(0x200000) - 0x200000 + 0x1e9de4 : ALIGN(0x200000) + 0x1e9de4;
 }
 .data : {
+    /* (the unwind tables lie between, and are smaller by the DSi's functions. 0x600 in a page: written without the
+     * pins' "- 0x1000", which at a section's start is below it) */
+    . = ALIGN(0x1000) >= . + 0xa00 ? ALIGN(0x1000) - 0xa00 : ALIGN(0x1000) + 0x600;
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *geom_arm.o) *(.data .data.* .gnu.linkonce.d.*)
     *geom_arm.o(.data .data.*)
     *snd_drv.o(.data .data.*) *snd_hle.o(.data .data.*) *snd_shadow.o(.data .data.*)
     *r3dx_*.o(.data .data.*)
 }
 .bss : {
-    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(.bss .bss.* .gnu.linkonce.b.*)
+    EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *arena_shim.o) *(.bss .bss.* .gnu.linkonce.b.*)
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(COMMON)
+    /* Issue #115: the heap (arena_shim.c). The Core is 64 KB smaller, and what is allocated behind it (the block tables, the
+     * JIT's) lies that much lower: the ARM7's tables came into the megabyte that the SRAM mover splits into pages, whose
+     * entries they then cost in the TLB (nsmb, nsmb-map and nsmb-intro2 +0.4 to +0.6% at fewer instructions). The heap
+     * begins 64 KB further on for it. Only here, as above */
+    . = . + 0x10000;
+    *arena_shim.o(.bss .bss.*)
     nds_cold_bss_begin = .;
     *snd_drv.o(.bss .bss.* COMMON)
     *snd_hle.o(.bss .bss.* COMMON) *snd_shadow.o(.bss .bss.* COMMON)

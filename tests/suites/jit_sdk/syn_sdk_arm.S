@@ -20,11 +20,11 @@
     str   \a, [\b]
 .endm
 
-@ Shared fast-path end for IE (reg=0) or IF (reg=8): declines to 9f if restoring IME lets an IRQ in;
+@ Shared fast-path end for IE (reg=0) or IF (reg=JIT_IEP_IF): declines to 9f if restoring IME lets an IRQ in;
 @ otherwise writes [r2, #reg] = lr, puts old reg in r4, old IME in r1.
 .macro SYN_MASKEND reg
     ldr   r1, [r11, #JO_IMEP]
-    ldr   r0, [r2, #8 - \reg]      @ the other of IE and IF
+    ldr   r0, [r2, #JIT_IEP_IF - \reg]   @ the other of IE and IF
     ldrb  r1, [r1]                 @ old IME
     tst   r0, lr
     beq   1f
@@ -131,12 +131,12 @@ syn_sdk_h1:
     ldrb  r0, [r11, #JO_IOD]
     ldr   r2, [r11, #JO_IEP]
     cmp   r0, #0
-    ldr   r0, [r2, #8]             @ old IF
+    ldr   r0, [r2, #JIT_IEP_IF]    @ old IF
     beq   9f
     tst   r4, #0x200000            @ GXFIFO ack -> go through TH_IOX (writeIrf re-raises if condition holds)
     bne   8f
     bic   lr, r0, r4
-    SYN_MASKEND 8
+    SYN_MASKEND JIT_IEP_IF
     mov   r5, r4
     mov   r6, r1
     mov   r7, #0x04000000
@@ -151,7 +151,7 @@ syn_sdk_h1:
     mov   r1, #0
     ldrb  r6, [r2]
     strb  r1, [r2]
-    ldr   r5, [r0, #8]
+    ldr   r5, [r0, #JIT_IEP_IF]
     mov   r1, r4
     mov   r2, #4
     ldr   r0, 10f
@@ -226,7 +226,7 @@ syn_sdk_h2:
     tst   lr, #0x200000
     bne   8f
     ldr   r1, [r11, #JO_IMEP]
-    ldr   r0, [r2, #8]             @ IF
+    ldr   r0, [r2, #JIT_IEP_IF]    @ IF
     ldrb  r1, [r1]                 @ old IME
     tst   r0, lr
     beq   1f

@@ -9,8 +9,10 @@
  *            real driver keeps playing on an ARM7 that is not slowed: its instructions in frames 1201-1800 with
  *            arm7fast=1 are at least half those with arm7fast=0
  *   statedn  a state saved with sound (frame 1200) loaded muted: the same ARM7 check
- *   v10      that state with its version word set to 10 (the format before the A7S2 trailer, which it does not
- *            carry) loads and runs the same frames */
+ *   v10      that state in the layout before version 13 (stateold=1) with its version word set to 10 (the format before
+ *            the A7S2 trailer, which it does not carry) loads and runs the same frames
+ *   v12      the same for a state saved while the audible HLE plays (sndhle=3), whose A7S3 trailer comes with it: a
+ *            version 12 in that layout and this build's 14 run on to the same frames and the same sound */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,6 +63,22 @@ static unsigned wav_level(const char *path, unsigned from)
         for (size_t i = 0; i < got; i++) { sum += (unsigned) (buf[i] < 0 ? -buf[i] : buf[i]); n++; }
     fclose(f);
     return n ? (unsigned) (sum / n) : 0;
+}
+
+static unsigned version_of(const char *state)
+{
+    unsigned char h[8] = { 0 };
+    FILE *f = fopen(state, "rb");
+    size_t n = f ? fread(h, 1, 8, f) : 0;
+    if (f) fclose(f);
+    return n == 8 && !memcmp(h, "NOOD", 4) ? h[4] : 0;
+}
+
+static int same_file(const char *a, const char *b)
+{
+    char cmd[600];
+    snprintf(cmd, sizeof cmd, "cmp -s %s %s", a, b);
+    return system(cmd) == 0;
 }
 
 void suite_run(void)
@@ -119,18 +137,21 @@ void suite_run(void)
         CHECK(i0 > 0 && i1 * 2 >= i0);
 
         /* v10 */
-        char want_all[16], v10[256];
+        char want_all[16], old[256], v10[256];
+        snprintf(old, sizeof old, OUT "%s_old.state", n);
+        snprintf(args, sizeof args, ROMS "%s.nds 1201 " BASE " audio=1 arm7fast=1 stateold=1 savestate=1200:%s", n, old);
+        CHECK(run(args, 1201, 0));
         snprintf(args, sizeof args, ROMS "%s.nds 1500 " BASE " audio=1 loadstate=%s", n, st);
         CHECK(run(args, 1500, 0));
         memcpy(want_all, last_all, sizeof want_all);
         snprintf(v10, sizeof v10, OUT "%s_v10.state", n);
-        FILE *in = fopen(st, "rb"), *out = fopen(v10, "wb");
+        FILE *in = fopen(old, "rb"), *out = fopen(v10, "wb");
         CHECK(in && out);
         if (in && out) {
             static unsigned char buf[1 << 16];
             size_t got, total = 0;
             while ((got = fread(buf, 1, sizeof buf, in)) > 0) {
-                if (total == 0 && got >= 8) { buf[4] = 10; buf[5] = buf[6] = buf[7] = 0; }
+                if (total == 0 && got >= 8) { CHECK_EQ_U32(buf[4], 11); buf[4] = 10; buf[5] = buf[6] = buf[7] = 0; }
                 fwrite(buf, 1, got, out);
                 total += got;
             }
@@ -140,5 +161,20 @@ void suite_run(void)
         snprintf(args, sizeof args, ROMS "%s.nds 1500 " BASE " audio=1 loadstate=%s", n, v10);
         CHECK(run(args, 1500, 0));
         CHECK(want_all[0] && !strcmp(last_all, want_all));
+
+        /* v12 */
+        char wav2[2][256];
+        for (int k = 0; k < 2; k++) {
+            snprintf(st, sizeof st, OUT "%s_%s.state", n, k ? "v14" : "v12");
+            snprintf(args, sizeof args, ROMS "%s.nds 1201 " BASE " audio=1 sndhle=3 stateold=%d savestate=1200:%s", n, !k, st);
+            CHECK(run(args, 1201, 0));
+            CHECK_EQ_U32(version_of(st), k ? 14 : 12);
+            snprintf(wav2[k], sizeof wav2[k], OUT "%s_%s.wav", n, k ? "v14" : "v12");
+            snprintf(args, sizeof args, ROMS "%s.nds 1500 " BASE " sndhle=3 loadstate=%s wav=%s", n, st, wav2[k]);
+            CHECK(run(args, 1500, 0));
+            if (!k) memcpy(want_all, last_all, sizeof want_all);
+        }
+        CHECK(want_all[0] && !strcmp(last_all, want_all));
+        CHECK(wav_level(wav2[0], 0) > 100 && same_file(wav2[0], wav2[1]));
     }
 }

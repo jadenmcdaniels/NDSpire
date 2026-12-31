@@ -14,32 +14,39 @@
   *(.text._ZN3Gpu11scanline355Ev)
   *(.text.jit_head.constprop.0)
   *(.text.v35_decode)
-  *(.text._ZN11Interpreter8writeIrfEijj)
+  *(.text._ZN11Interpreter8writeIrfEjj)
+  . = MAX(., nds_hot_begin + 0x400);
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE8_4_FUNES6_i)
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE7_4_FUNES6_i)
   *(.text._ZN4Core8scheduleE9SchedTaskj)
   *(.text._ZN3Spu9runSampleEv)
   *(.text.jit_hle_irq_enter)
   *(.text.interp_g_irq_fast)
+  . = MAX(., nds_hot_begin + 0x11b0);
   *(.text._ZN3Dma10readDmaCntEi)
   *(.text._ZN5Gpu3D7gxDrainEv)
   *(.text._ZN3Gpu11scanline256Ev)
+  . = MAX(., nds_hot_begin + 0x18fc);
   *(.text._ZN5Gpu3D5wsAddEv)
   *(.text.interp_g_irq_check)
+  . = MAX(., nds_hot_begin + 0x1a5c);
   *(.text._ZN5Gpu3D12beginVtxsCmdEj)
   *(.text._ZN3Dma11writeDmaCntEijj)
   *(.text._ZN3Dma11writeDmaDadEijj)
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE14_4_FUNES6_i)
   *(.text.memcpy)
   *(.text._ZN3Spu11deferSampleEv)
-  *(.text._ZN11Interpreter7writeIeEijj)
+  *(.text._ZN11Interpreter7writeIeEjj)
+  . = MAX(., nds_hot_begin + 0x2148);
   *(.text._ZN6Timers11writeTmCntLEitt)
   *(.text._Z17blk_dl_mark_pagesP4Corejj)
   *(.text.memset)
   *(.text.jit_drv_after_c)
   *(.text.interp_jit_peek)
   *(.text._ZN11Interpreter13sendInterruptEi)
+  . = MAX(., nds_hot_begin + 0x24ac);
   *(.text._ZN11Interpreter16sendInterruptActEv)
+  . = MAX(., nds_hot_begin + 0x256c);
   *(.text.jit_resume_peek)
   *(.text.jit_step_post)
   *(.text._ZN3Dma10gxFifoFastEiiiiRi)
@@ -53,8 +60,10 @@
   *(.text._ZN5Gpu3D9addVertexEv)
   *(.text.jit_drv_slice_c)
   *(.text._ZN5Gpu3D8gxqCloseEv)
+  . = MAX(., nds_hot_begin + 0x34f4);
   *(.text.interp_jit_find)
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE_4_FUNES6_i)
+  . = MAX(., nds_hot_begin + 0x3680);
   *(.text._ZN5Gpu3D15processVerticesEv)
   *(.text._ZN3Spu10deferEventEv)
   *(.text.jit_indirect)
@@ -63,12 +72,15 @@
   *(.text._ZN5Gpu3D12gxqMaybeOpenEv)
   *(.text._ZN5Gpu2D11writeBgHOfsEitt)
   *(.text._Z16blk_on_interruptP4Corei)
+  . = MAX(., nds_hot_begin + 0x3ea8);
   *(.text.spu_batch_arm)
   *(.text._ZN5Gpu3D13writeGxFifo32Ej)
   *(.text.jit_c_mem)
   *(.text._ZN5Gpu3D7lazyRunEPKjS1_)
+  . = MAX(., nds_hot_begin + 0x4e40);
   *(.text._ZN5Gpu3D9normalCmdEj)
   *(.text._ZN5Gpu3D10gxIrqLevelEv)
+  . = MAX(., nds_hot_begin + 0x5160);
   *(.text._ZN5Gpu3D10addPolygonEv)
   *(.text._ZN5Gpu3D11mtxScaleCmdEPKj)
   *(.text.__udivmoddi4)
@@ -80,19 +92,25 @@
   *(.text.geom_clip_check)
   *(.text.jit_step)
   *(.text._ZN5Gpu3D8tryDlRefEjPKjj)
+  . = MAX(., nds_hot_begin + 0x75e4);
   *(.text.jit_memo_ok)
   *(.text._ZN6SndHle4rd32Ej)
   *(.text._ZN5Gpu3D10directFastEPKjS1_jRb)
   *(.text._ZN5Gpu3D11writeGxStatEjj)
+  . = MAX(., nds_hot_begin + 0x849c);
   *(.text._ZN3Spu11startWindowEv)
+  . = MAX(., nds_hot_begin + 0x8dd0);
   *(.text._ZN5Gpu3D7lazyEndEj)
+  . = MAX(., nds_hot_begin + 0x90b0);
   *(.text._ZN5Gpu3D11writeGxFifoEjj)
   *(.text._Z14blk_vram_guardP4Core)
   *(.text.interp_g_write)
   *(.text._ZN3Dma8transferEi)
+  . = MAX(., nds_hot_begin + 0xa3bc);
   *(.text._ZN7DivSqrt10squareRootEv)
   *(.text.an_scan_block)
   *(.text._ZN5Gpu3D11runCommandsEv)
+  . = MAX(., nds_hot_begin + 0xb044);
   *(.text._Z14spu_defer_wakeP4Core)
   *(.text._ZN5Gpu3D12writeMtxModeEjj)
   *(.text._ZN7DivSqrt6divideEv)
@@ -100,6 +118,7 @@
   *(.text._ZN5Gpu3D13gxDrainIfNeedEv)
   *(.text._ZN5Gpu3D15clipPolygonSlowEi)
   *(.text._ZN5Gpu3D17writeGxFifo32WordEj)
+  . = MAX(., nds_hot_begin + 0xbe18);
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE3_4_FUNES6_i)
   *(.text._ZN5Gpu3D11mtxTransCmdEPKj)
   *(.text._ZN5Gpu3D8addEntryE5Entry.isra.0)
@@ -114,6 +133,7 @@
   . = MAX(., nds_kspan_room + 0x2c8);
   *(.text._ZN5Gpu3D11clipPolygonEP6VertexS1_Ph)
   *(.text._ZN5Gpu3D10directSkipEv)
+  . = MAX(., nds_hot_begin + 0xe068);
   *(.text._ZN5Gpu3D11skipRunLazyEPKjS1_Pj)
   *(.text._ZN5Gpu3D13writeTexCoordEjj)
   *(.text.interp_host)
@@ -714,19 +734,19 @@
      * is behind them, and what is behind memory.o, begins at a page offset of its own (main's at 6aa0cfc), so that no
      * change of theirs moves it to other sets of the instruction cache: tools/speed/moved.py checks it. */
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *v35_codec.o *prof.o *jit_tpl.o *src/noods/*.o
-                 *ndma.o *sd_mmc.o *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *clock_switch_nspire.o *.a:*) *(.text.*)
+                 *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *clock_switch_nspire.o *.a:*) *(.text.*)
     . = ALIGN(0x1000) - 0x1000 + 0x97c >= . ? ALIGN(0x1000) - 0x1000 + 0x97c : ALIGN(0x1000) + 0x97c;
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *src/noods/core/hle/*.o *src/noods/core/io/*.o *src/noods/core/memory/*.o
-                 *ndma.o *sd_mmc.o *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *clock_switch_nspire.o *.a:*) *(.text.*)
+                 *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *clock_switch_nspire.o *.a:*) *(.text.*)
     /* Issue #101: and what is behind the CPU core, the GPU and the 3D of NooDS (main's at 1b09bd6): rockwrestler's loop runs
      * through Ipc::writeIpcSync, and lost 17% when that moved by 304 bytes against the page */
     . = ALIGN(0x1000) - 0x1000 + 0x36c >= . ? ALIGN(0x1000) - 0x1000 + 0x36c : ALIGN(0x1000) + 0x36c;
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *src/noods/core/memory/dma.o *src/noods/core/memory/memory.o
-                 *ndma.o *sd_mmc.o *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *clock_switch_nspire.o *.a:*) *(.text.*)
+                 *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *clock_switch_nspire.o *.a:*) *(.text.*)
     /* ... and what is behind cartridge.o (issue #92 made it 1 KB longer) */
     . = ALIGN(0x1000) - 0x1000 + 0x5b0 >= . ? ALIGN(0x1000) - 0x1000 + 0x5b0 : ALIGN(0x1000) + 0x5b0;
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o
-                 *ndma.o *sd_mmc.o *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *clock_switch_nspire.o *.a:*) *(.text.*)
+                 *save_states.o *src/noods/core/settings.o *noods_core.o *rtc_fixed.o *interp_glue.o *src/video/geom/*.o *prof_core.o *jit_tpl_dev.o *_arm.o *jit_stubs.o *clock_switch_nspire.o *.a:*) *(.text.*)
     . = ALIGN(0x1000) - 0x1000 + 0x9f0 >= . ? ALIGN(0x1000) - 0x1000 + 0x9f0 : ALIGN(0x1000) + 0x9f0;
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o
                  *geom_core_arm.o *core_stack_arm.o *jit_stubs.o *jit_tpl_arm.o *clock_switch_nspire.o *.a:*) *(.text.*)

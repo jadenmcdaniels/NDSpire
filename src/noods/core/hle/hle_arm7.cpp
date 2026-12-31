@@ -271,7 +271,7 @@ void HleArm7::sndFinishHandoff() {
 
 void HleArm7::fastSaveTrailer(FILE *file) const {
     const Arm7SndState &s = core->arm7Fast.snd;
-    sndHleSaveTrailer(core, file); // ('A7S3', state version 12, while the audible driver plays)
+    sndHleSaveTrailer(core, file); // ('A7S3', state version 14, while the audible driver plays)
     if (!s.work && !s.active && !s.alarmActive) return;
     Arm7SndState out = s;
     out.magic = k_snd_magic;
@@ -1043,25 +1043,25 @@ void HleArm7::fastArm7IrqTask(void *obj, int) {
     Arm7FastState &f = c->arm7Fast;
     Interpreter &arm7 = c->interpreter[1];
     if (f.active && arm7.halted && arm7.readIme()) {
-        uint32_t pend = arm7.readIe(0) & arm7.readIrf(0);
-        if (pend && !(arm7.readIe(1) & arm7.readIrf(1))) {
+        uint32_t pend = arm7.readIe() & arm7.readIrf();
+        if (pend) {
             // Hold the 4x/frame auto-touch VCount wakes while the stylus is idle, at the first alarm after the edge
             if (pend == BIT(2) && (f.mode & ARM7F_VCOUNT)) {
                 bool penDown = !(c->input.readExtKeyIn() & BIT(6));
                 if (!penDown && !f.touchGrace && !(f.vcount & VC_WCUR) && (f.vcount & (VC_WPREV | VC_HOLD))) {
                     f.vcount |= VC_HOLD;
-                    arm7.writeIrf(0, BIT(2), BIT(2));
+                    arm7.writeIrf(BIT(2), BIT(2));
                     return;
                 }
             }
             // Suppress idle ARM7 VBlank wakes
             if (pend == BIT(0) && (f.mode & ARM7F_VBLANK)) {
-                arm7.writeIrf(0, BIT(0), BIT(0));
+                arm7.writeIrf(BIT(0), BIT(0));
                 return;
             }
         }
     }
-    if (arm7.readIe(0) & arm7.readIrf(0) & BIT(2)) f.vcount &= ~VC_HOLD; // (a VCount IRQ that runs steps the chain)
+    if (arm7.readIe() & arm7.readIrf() & BIT(2)) f.vcount &= ~VC_HOLD; // (a VCount IRQ that runs steps the chain)
     f.savedIrqFn(f.savedIrqObj, f.savedIrqArg);
 }
 

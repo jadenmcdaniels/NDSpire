@@ -12,7 +12,7 @@ sched    sched       (^sched_)|((^| )(Core|Gpu)::)
 3dpost   3dpost      ^(post3d_|fog_|edge_)
 geom     geom        (^(geom_|geom[A-Z]|gx_))|((^| )(Gpu3D|GeomRecipS64)::)
 gxfifo   gxfifo      ^gxfifo_
-dma      dma         (^dma_)|((^| )(Dma|Ndma)::)
+dma      dma         (^dma_)|((^| )Dma::)
 io       io          (^(io_|mmio_|tlb_))|((^| )(Memory|Ipc|Timers|Input|Spi|Rtc|Cartridge\w*|DivSqrt|Wifi|ActionReplay|Dldi|SaveStates)::)
 spu      spu         (^spu_)|((^| )Spu::)
 div      division    ^(__aeabi_.*div|__(u)?div|__(u)?mod|__udivmoddi4|__divmoddi4)

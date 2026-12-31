@@ -121,7 +121,6 @@ private:
 
     virtual bool loadRom();
     void loadNdsCode(bool arm7);
-    void loadDsiCode(bool arm7);
 
     uint64_t encrypt64(uint64_t value);
     uint64_t decrypt64(uint64_t value);
@@ -131,6 +130,7 @@ private:
 
 class CartridgeGba: public Cartridge {
 public:
+#line 134 // (issue #115: the line pgo/ knows what follows by)
     CartridgeGba(Core *core): Cartridge(core) {}
     void saveState(FILE *file);
     void loadState(FILE *file);

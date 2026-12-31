@@ -259,7 +259,7 @@ void Cartridge::loadRomSection(size_t offset, size_t size) {
     int32_t got = CS_OS3(int32_t, rom_read, (uint32_t)offset, rom, (uint32_t)size);
     if (got < 0) got = 0;
     if ((size_t)got < size) memset(rom + got, 0, size - got); // the original left the tail uninitialised
-    if (!core->dsiMode) core->dldi.patchRom(rom, offset, size);
+    core->dldi.patchRom(rom, offset, size);
 }
 
 int Cartridge::getSaveDbSize() const {
@@ -520,67 +520,19 @@ void CartridgeNds::loadNdsCode(bool arm7) {
     }
 }
 
-void CartridgeNds::loadDsiCode(bool arm7) {
-    // Extract information about initial DSi code from the header
-    if (romFile) loadRomSection(0, 0x200);
-    uint32_t offset = U8TO32(rom, arm7 ? 0x1D0 : 0x1C0);
-    uint32_t address = U8TO32(rom, arm7 ? 0x1D8 : 0x1C8);
-    uint32_t size = U8TO32(rom, arm7 ? 0x1DC : 0x1CC);
-    LOG_INFO("ARM%di code ROM offset: 0x%X\n", arm7 ? 7 : 9, offset);
-    LOG_INFO("ARM%di RAM address: 0x%X\n", arm7 ? 7 : 9, address);
-    LOG_INFO("ARM%di code size: 0x%X\n", arm7 ? 7 : 9, size);
-
-    // Load the code data from file if needed
-    uint32_t offset2 = offset;
-    if (romFile) {
-        loadRomSection(offset, size);
-        offset = 0;
-    }
-
-    // Copy the initial DSi code into memory
-    for (uint32_t i = 0; i < size && offset2 + i < romSize; i += 4)
-        core->memory.write<uint32_t>(arm7, address + i, U8TO32(rom, offset + i));
-}
-
+#line 545 // (issue #115: the line pgo/ knows what follows by)
 void CartridgeNds::directBoot() {
-    // Load the ROM header and check for DSi mode
-    if (romFile) loadRomSection(0, 0x1000);
-    bool dsi = core->dsiMode && (rom[0x12] & BIT(1));
+    // Load the ROM header and copy it into memory
+    if (romFile) loadRomSection(0, 0x170);
+    for (uint32_t i = 0; i < 0x170; i += 4)
+        core->memory.write<uint32_t>(0, 0x2FFFE00 + i, U8TO32(rom, i));
 
-    // Handle the header based on DSi mode
-    if (dsi) {
-        // Apply the header's WRAM mappings
-        core->memory.writeWramCnt(rom[0x1AF]);
-        for (int i = 0; i < 4; i++) {
-            core->memory.writeMbk1(i, rom[0x180 + i]);
-            core->memory.writeMbk23(i + 0, rom[0x184 + i]);
-            core->memory.writeMbk23(i + 4, rom[0x188 + i]);
-            core->memory.writeMbk45(i + 0, rom[0x18C + i]);
-            core->memory.writeMbk45(i + 4, rom[0x190 + i]);
-            if (i >= 2) continue;
-            core->memory.writeMbk6(i, -1, U8TO32(rom, 0x194 + i * 0xC));
-            core->memory.writeMbk7(i, -1, U8TO32(rom, 0x198 + i * 0xC));
-            core->memory.writeMbk8(i, -1, U8TO32(rom, 0x19C + i * 0xC));
-        }
-
-        // Copy the DSi ROM header into memory
-        for (uint32_t i = 0; i < 0x1000; i += 4)
-            core->memory.write<uint32_t>(0, 0x2FFE000 + i, U8TO32(rom, i));
-    }
-    else {
-        // Copy the NDS ROM header into memory
-        for (uint32_t i = 0; i < 0x170; i += 4)
-            core->memory.write<uint32_t>(0, 0x2FFFE00 + i, U8TO32(rom, i));
-    }
-
-    // Load initial NDS/DSi code segments
+    // Load the initial NDS code segments
     loadNdsCode(false);
     loadNdsCode(true);
-    if (!dsi) return;
-    loadDsiCode(false);
-    loadDsiCode(true);
 }
 
+#line 584 // (issue #115: the line pgo/ knows what follows by)
 uint64_t CartridgeNds::encrypt64(uint64_t value) {
     // Encrypt a 64-bit value using the Blowfish algorithm
     // This is a translation of the pseudocode from GBATEK to C++

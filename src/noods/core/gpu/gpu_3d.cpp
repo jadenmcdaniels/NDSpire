@@ -92,7 +92,7 @@ inline bool Gpu3D::gxNeedDrain() const {
 #ifdef GEOM_STANDALONE
     return (gxStat & 0xC0000000u) != 0 && geom_standalone_ie; // (IE bit 21, set by the tool)
 #else
-    return (gxStat & 0xC0000000u) != 0 && (core->interpreter[0].readIe(0) & BIT(21)) != 0;
+    return (gxStat & 0xC0000000u) != 0 && (core->interpreter[0].readIe() & BIT(21)) != 0;
 #endif
 }
 
@@ -5683,7 +5683,7 @@ __attribute__((noinline)) void Gpu3D::writeGxFifo32Word(uint32_t v) {
     // update at the end of the complete command in lazyEnd.
     LZP((lzp.cpuWords++, (gxStat + 0x40000000u) >> 31 ? lzp.cpuWordsIrqMode++ : 0));
 #if defined(GEOM_LZPROBE) && !defined(GEOM_STANDALONE)
-    if ((core->interpreter[0].readIe(0) & BIT(21))) lzp.cpuWordsIe21++;
+    if ((core->interpreter[0].readIe() & BIT(21))) lzp.cpuWordsIe21++;
 #endif
     if (lazyPart && nds_gx32) {
         LZP(lzp.w32Part++);

@@ -1034,8 +1034,8 @@ static JIT_COLD_FN void jit_send_emit(E *e, uint32_t cy)
     jit_sw(e, 0xE0503004u);                                                    /* subs r3, r0, r4: the bytes left */
     OUT(13);                                                               /* le */
     jit_sw(e, 0xE59B2000u | R11_OFF(jit_iep));                                 /* ldr r2, [r11, #jit_iep] */
-    jit_sw(e, 0xE5920008u);                                                    /* ldr r0, [r2, #8]: irf lo */
-    jit_sw(e, 0xE5922000u);                                                    /* ldr r2, [r2]: ie lo */
+    jit_sw(e, 0xE5920000u | JIT_IEP_IF);                                       /* ldr r0, [r2, #4]: irf */
+    jit_sw(e, 0xE5922000u);                                                    /* ldr r2, [r2]: ie */
     jit_sw(e, 0xE3100602u);                                                    /* tst r0, #0x200000 */
     OUT(0);
     jit_sw(e, 0xE1100002u);                                                    /* tst r0, r2 */
@@ -1398,8 +1398,8 @@ uint32_t jit_emit_thunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t add
         /* geom-lazy (DEVNOTES "geom-lazy"): a GXFIFO word of the ARM9 goes into the stage (st->jit_gxq, the next free
          * word; Gpu3D::gxqClose delivers the words at the engine's next access, before anything else reaches it) when
          * bit 8 of the pointer is set (clear: closed, full at 63 words, or never attached: null) and the delivery's
-         * GXFIFO interrupt is nothing now: IF bit 21 already set and IE & IF zero (the ARM9's IE high word is always
-         * 0, writeIe's mask), the CPU running. No time is written: nothing in the delivery reads it (gxfast=2).
+         * GXFIFO interrupt is nothing now: IF bit 21 already set and IE & IF zero, the CPU running.
+         * No time is written: nothing in the delivery reads it (gxfast=2).
          * Anything else goes to the register's function through stub_io_x as before; a closed stage (the eager
          * engine, every word of MKDS and NSMB) falls through to it after three instructions. r0, r2 scratch; r1 the
          * value, r3 the flags, lr, r12 kept */
@@ -1413,11 +1413,11 @@ uint32_t jit_emit_thunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t add
         o.w[o.n - 1] &= ~0x01000000u;                          /* (b, not bl: lr stays the site's) */
         if (bq < o.max) o.w[bq] = jit_enc_b(1, 0, at + 4 * bq, HERE(e));   /* NE */
         emit_ldr(e, AL, 2, R11_OFF(jit_iep));
-        W(e, 0xE5920008u);                                     /* ldr r0, [r2, #8]: irf lo */
+        W(e, 0xE5920000u | JIT_IEP_IF);                        /* ldr r0, [r2, #4]: irf */
         W(e, 0xE3100602u);                                     /* tst r0, #0x200000 */
         uint32_t b1 = o.n; W(e, 0);                            /* beq slow: IF bit 21 clear */
         if (b1 < o.max) o.w[b1] = jit_enc_b(0, 0, at + 4 * b1, at + 4 * slow);
-        W(e, 0xE5922000u);                                     /* ldr r2, [r2]: ie lo */
+        W(e, 0xE5922000u);                                     /* ldr r2, [r2]: ie */
         W(e, 0xE1120000u);                                     /* tst r2, r0 */
         uint32_t b2 = o.n; W(e, 0);                            /* bne slow: an interrupt enabled and requested */
         if (b2 < o.max) o.w[b2] = jit_enc_b(1, 0, at + 4 * b2, at + 4 * slow);
@@ -1436,10 +1436,10 @@ uint32_t jit_emit_thunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t add
     if (inl) {
         /* stage 5 step 2: an interrupt register done here (interp_glue.cpp jit_io_inline): Core::globalCycles = the
          * access's start time, L - r12 + pend - 1 (what stub_io writes), then the Interpreter's field through
-         * st->jit_imep / jit_iep (ie at +0, irf at +8); a store of IME or IE that would schedule the interrupt it
-         * enables (writeIme / writeIe: ime, ie & irf both words, I clear in NooDS's CPSR mirror) goes to the register's
+         * st->jit_imep / jit_iep (ie at +0, irf at +4); a store of IME or IE that would schedule the interrupt it
+         * enables (writeIme / writeIe: ime, ie & irf, I clear in NooDS's CPSR mirror) goes to the register's
          * function through stub_io_x instead, with nothing written. r0, r2 scratch (r1 the value, r3 the flags, lr
-         * the site, r12 the budget stay); r4 / r5 pushed around the check */
+         * the site, r12 the budget stay) */
         uint32_t slow = 0;
         emit_ldr(e, AL, 2, R11_OFF(jit_lim));
         W(e, 0xE042200Cu);                                     /* sub r2, r2, r12 */
@@ -1449,12 +1449,12 @@ uint32_t jit_emit_thunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t add
         switch (inl) {
         case JIO_R_IME: emit_ldr(e, AL, 0, R11_OFF(jit_imep)); W(e, 0xE5D00000u); break;   /* ldrb r0, [r0] */
         case JIO_R_IE:  emit_ldr(e, AL, 0, R11_OFF(jit_iep)); W(e, 0xE5900000u); break;    /* ldr r0, [r0] */
-        case JIO_R_IF:  emit_ldr(e, AL, 0, R11_OFF(jit_iep)); W(e, 0xE5900008u); break;    /* ldr r0, [r0, #8] */
+        case JIO_R_IF:  emit_ldr(e, AL, 0, R11_OFF(jit_iep)); W(e, 0xE5900000u | JIT_IEP_IF); break;    /* ldr r0, [r0, #4] */
         case JIO_W_IF:
             emit_ldr(e, AL, 0, R11_OFF(jit_iep));
-            W(e, 0xE5902008u);                                 /* ldr r2, [r0, #8] */
+            W(e, 0xE5902000u | JIT_IEP_IF);                    /* ldr r2, [r0, #4] */
             W(e, 0xE1C22001u);                                 /* bic r2, r2, r1 */
-            W(e, 0xE5802008u);                                 /* str r2, [r0, #8] */
+            W(e, 0xE5802000u | JIT_IEP_IF);                    /* str r2, [r0, #4] */
             break;
         case JIO_W_IME: {
             W(e, 0xE3110001u);                                 /* tst r1, #1 */
@@ -1463,13 +1463,9 @@ uint32_t jit_emit_thunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t add
             W(e, 0xE5900000u);                                 /* ldr r0, [r0] */
             W(e, 0xE3100080u);                                 /* tst r0, #0x80 */
             uint32_t b2 = o.n; W(e, 0);                        /* bne store: I set */
-            W(e, 0xE92D0030u);                                 /* push {r4, r5} */
             emit_ldr(e, AL, 0, R11_OFF(jit_iep));
-            W(e, 0xE8900035u);                                 /* ldmia r0, {r0, r2, r4, r5}: ie lo, hi, irf lo, hi */
-            W(e, 0xE0000004u);                                 /* and r0, r0, r4 */
-            W(e, 0xE0022005u);                                 /* and r2, r2, r5 */
-            W(e, 0xE8BD0030u);                                 /* pop {r4, r5} */
-            W(e, 0xE1900002u);                                 /* orrs r0, r0, r2 */
+            W(e, 0xE8900005u);                                 /* ldmia r0, {r0, r2}: ie, irf */
+            W(e, 0xE1100002u);                                 /* tst r0, r2 */
             slow = o.n; W(e, 0);                               /* bne slow: writeIme schedules */
             if (b1 < o.max) o.w[b1] = jit_enc_b(0, 0, at + 4 * b1, HERE(e));   /* EQ */
             if (b2 < o.max) o.w[b2] = jit_enc_b(1, 0, at + 4 * b2, HERE(e));   /* NE */
@@ -1479,7 +1475,7 @@ uint32_t jit_emit_thunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t add
             break;
         }
         case JIO_W_IE: {
-            /* the new low word: writeIe(0, ~0, v)'s mask, ARM9 0xFFFFFF7F (bit 7 kept), ARM7 (not GBA mode) all */
+            /* the new word: writeIe(~0, v)'s mask, ARM9 0xFFFFFF7F (bit 7 kept), ARM7 (not GBA mode) all */
             if (!st->arm7) {
                 emit_ldr(e, AL, 0, R11_OFF(jit_iep));
                 W(e, 0xE5900000u);                             /* ldr r0, [r0] */
@@ -1495,15 +1491,9 @@ uint32_t jit_emit_thunk(interp_cpu_t *st, uint32_t at, uint32_t *w, uint32_t add
             W(e, 0xE5900000u);                                 /* ldr r0, [r0] */
             W(e, 0xE3100080u);                                 /* tst r0, #0x80 */
             uint32_t b2 = o.n; W(e, 0);                        /* bne store: I set */
-            W(e, 0xE92D0030u);                                 /* push {r4, r5} */
             emit_ldr(e, AL, 0, R11_OFF(jit_iep));
-            W(e, 0xE5904008u);                                 /* ldr r4, [r0, #8]: irf lo */
-            W(e, 0xE0044002u);                                 /* and r4, r4, r2: & the new ie lo */
-            W(e, 0xE5905004u);                                 /* ldr r5, [r0, #4]: ie hi */
-            W(e, 0xE590000Cu);                                 /* ldr r0, [r0, #12]: irf hi */
-            W(e, 0xE0000005u);                                 /* and r0, r0, r5 */
-            W(e, 0xE1900004u);                                 /* orrs r0, r0, r4 */
-            W(e, 0xE8BD0030u);                                 /* pop {r4, r5} */
+            W(e, 0xE5900000u | JIT_IEP_IF);                    /* ldr r0, [r0, #4]: irf */
+            W(e, 0xE1100002u);                                 /* tst r0, r2: & the new ie */
             slow = o.n; W(e, 0);                               /* bne slow: writeIe schedules */
             if (b1 < o.max) o.w[b1] = jit_enc_b(0, 0, at + 4 * b1, HERE(e));   /* EQ */
             if (b2 < o.max) o.w[b2] = jit_enc_b(1, 0, at + 4 * b2, HERE(e));   /* NE */
@@ -1577,7 +1567,7 @@ uint32_t jit_emit_io_span(interp_cpu_t *st, uint32_t at, uint32_t *w, int32_t pe
     } else {
         emit_ldr(e, AL, 2, R11_OFF(jit_iep));
         W(e, 0xE5920000u);                                         /* ldr r0, [r2]: IE */
-        W(e, 0xE5922008u);                                         /* ldr r2, [r2, #8]: IF */
+        W(e, 0xE5922000u | JIT_IEP_IF);                            /* ldr r2, [r2, #4]: IF */
         emit_str(e, AL, 0, R11_OFF(jit_iobuf[0]));
         emit_str(e, AL, 2, R11_OFF(jit_iobuf[1]));
         emit_addi(e, AL, 0, 11, R11_OFF(jit_iobuf[0]));            /* r0 = the buffer: the run's "host pointer" */

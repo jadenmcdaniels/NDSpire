@@ -207,6 +207,9 @@ static_assert(sizeof(void *) != 4 || (offsetof(Core, globalCycles) < offsetof(Co
               offsetof(Core, events) < offsetof(Core, spu) && offsetof(Core, spu) + 0xb68u - offsetof(Core, events) <= 4096u),
               "32-bit builds (the mover's): from the scheduler's members to Spu's first 0xb68 bytes in one 4 KB page "
               "(core.h, perf/core-stack)");
+/* (issue #115: core.h's CORE_PAD_*. Memory, and so main RAM, begins a cache line, at 0x8c0 in its page) */
+static_assert(sizeof(void *) != 4 || (offsetof(Core, events) - offsetof(Core, memory)) % 4096u == 4096u - 0x8c0u,
+              "32-bit builds: Memory's place in its 4 KB page");
 /* EXP-0116: what level 3 adds to the dynamic mapping (sram.c core_regions, after level 2's): the rows block's second page
  * (interp_glue.cpp sram_regions2 has the first), in the megabyte of the scheduler's page, which has its table already. Only
  * the open machine's (its tail). */
@@ -284,7 +287,6 @@ extern "C" int nds_core_open(const nds_options_t *opt)
     Settings::screenFilter = 0;
     Settings::emulateAudio = 1; /* as the baseline: with 0 the SPU never starts channels and games behave differently (frames diverge at MKDS frame 2091); Spu::getSamples is never called, so no buffer fills */
     Settings::audio16Bit = 1;
-    Settings::dsiMode = 0;
     Settings::arm7Hle = (opt->flags & NDS_OPT_HLE_ARM7) ? 1 : 0;
     Settings::saveDb = (opt->flags & NDS_OPT_SAVE_DB) ? 1 : 0;
     Settings::savesFolder = 0;
@@ -701,29 +703,61 @@ extern "C" int nds_core_state_load(const char *path)
 }
 
 /* ---- FE_API 5: the stream forms. A state's parts in SaveStates::saveState's / loadState's order
- * (src/noods/core/save_states.cpp:75-160; the noods core is not edited for this): tests/suites/fe_api5 checks that
- * the path form and this one write the same bytes and that a state loads the same either way. ---- */
+ * (src/noods/core/save_states.cpp): tests/suites/fe_api5 checks that the path form and this one write the same bytes and
+ * that a state loads the same either way. What versions load, and what a part skips of an old one, is SaveStates's
+ * (checkHeader, dsiFields); the version written is HleArm7::stateVersion: 14 while the audible ARM7 SND HLE answers,
+ * whose 'A7S3' trailer follows, else 13. ---- */
 static const char k_state_tag[4] = { 'N', 'O', 'O', 'D' };
-/* Keep in sync with SaveStates::stateVersion (save_states.cpp:26). */
-static const uint32_t k_state_version = 11;
-/* (10: the same parts. 12: the same parts again, written while the audible ARM7 SND HLE answers, with its 'A7S3'
- * trailer: HleArm7::stateVersion. A state of this build with that HLE off is an 11, byte for byte as before it.) */
-static inline bool state_version_ok(uint32_t v) { return v == k_state_version || v == 10 || v == 12; }
 struct StateSaver { FILE *f; template <typename P> void operator()(P &part) const { part.saveState(f); } };
 struct StateLoader { FILE *f; template <typename P> void operator()(P &part) const { part.loadState(f); } };
 template <typename F> static void state_parts(Core *c, const F &each)
 {
     each(*c);
-    each(c->aes); each(c->cartridgeGba); each(c->cartridgeNds); each(c->cp15); each(c->divSqrt);
+    each(c->cartridgeGba); each(c->cartridgeNds); each(c->cp15); each(c->divSqrt);
     each(c->dma[0]); each(c->dma[1]); each(c->gpu); each(c->gpu2D[0]); each(c->gpu2D[1]); each(c->gpu3D);
     each(c->gpu3DRenderer); each(c->hleArm7); each(c->hleBios[0]); each(c->hleBios[1]); each(c->hleBios[2]);
-    each(c->i2c); each(c->interpreter[0]); each(c->interpreter[1]); each(c->ipc); each(c->memory);
-    each(c->ndma[0]); each(c->ndma[1]); each(c->rtc); each(c->sdMmc); each(c->spi); each(c->spu);
+    each(c->interpreter[0]); each(c->interpreter[1]); each(c->ipc); each(c->memory);
+    each(c->rtc); each(c->spi); each(c->spu);
     each(c->timers[0]); each(c->timers[1]); each(c->wifi);
 }
+#ifndef _TINSPIRE
+/* tests (noods_state; headless stateold=1): a state is written as the builds before version 13 wrote it, 11 or 12, with
+ * the bytes a load skips now (save_states.cpp): Core::dsiMode behind the first byte, each Interpreter's dsiCycle behind
+ * halted, IE2 and IF2 behind IE and IF, all 0 */
+extern "C" { int nds_state_old = 0; }
+#ifdef __arm__
+extern "C" FILE *open_memstream(char **, size_t *);   /* (newlib has it, and declares it for POSIX 2008 only) */
+#endif
+struct StateSaverOld {
+    FILE *f;
+    template <typename P> void operator()(P &part) const { part.saveState(f); }
+    void operator()(Core &c) const { static const size_t at[2] = { 1, 1 }; put(c, at, 1); }
+    void operator()(Interpreter &i) const { static const size_t at[6] = { 161, 1, 166, 4, 170, 4 }; put(i, at, 3); }
+    template <typename P> void put(P &part, const size_t *at, int n) const   /* at: n times {where, how many 0 bytes} */
+    {
+        static const char zero[4] = {};
+        char *buf = nullptr;
+        size_t size = 0, done = 0;
+        FILE *m = open_memstream(&buf, &size);
+        if (!m) return;
+        part.saveState(m);
+        fclose(m);
+        for (int k = 0; k < n; k++) {
+            fwrite(buf + done, 1, at[2 * k] - done, f);
+            fwrite(zero, 1, at[2 * k + 1], f);
+            done = at[2 * k];
+        }
+        fwrite(buf + done, 1, size - done, f);
+        free(buf);
+    }
+};
+#endif
 static void state_write(Core *c, FILE *f)
 {
     uint32_t version = c->hleArm7.stateVersion();
+#ifndef _TINSPIRE
+    if (nds_state_old) version -= 2;
+#endif
     /* geom3 (review-usbdrive3 R9): the samples due mixed first, as SaveStates::saveState does (save_states.cpp:83):
      * with spuev=N their capture stores are in the RAM the state writes */
     c->spu.syncLate();
@@ -731,16 +765,12 @@ static void state_write(Core *c, FILE *f)
     if (c->gpu3D.gxqOpen) c->gpu3D.gxqClose(); // (geom-lazy: the stage's words before any part is written)
     fwrite(k_state_tag, 1, 4, f);
     fwrite(&version, sizeof version, 1, f);
+#ifndef _TINSPIRE
+    if (nds_state_old) { state_parts(c, StateSaverOld{ f }); return; }
+#endif
     state_parts(c, StateSaver{ f });
 }
-static int state_header(FILE *f)
-{
-    uint8_t tag[4];
-    uint32_t version = 0;
-    if (fseek(f, 0, SEEK_SET) || fread(tag, 1, 4, f) != 4 || fread(&version, sizeof version, 1, f) != 1) return -1;
-    if (memcmp(tag, k_state_tag, 4) || !state_version_ok(version)) return -1;
-    return 0;
-}
+static int state_header(Core *c, FILE *f) { return c->saveStates.checkHeader(f) == STATE_SUCCESS ? 0 : -1; }
 static int state_body(Core *c, FILE *f)
 {
     /* dec13 spu-late (integ/r1, review): the samples deferred so far (their times are past) reach the ring before the
@@ -763,7 +793,7 @@ static int state_body(Core *c, FILE *f)
  * block-interpreter sync): the stream load's own path, which the frontend uses, on a test core */
 extern "C" int noods_test_state_body(void *core, FILE *f)
 {
-    return state_header(f) ? -1 : state_body((Core *) core, f);
+    return state_header((Core *) core, f) ? -1 : state_body((Core *) core, f);
 }
 /* zone14 (jit_determinism): the open core's JIT told the sound HLE's wish (src/core/jit/jit.c jit_zone_lend), as
  * snd_hle.cpp sndHleZone tells it: done at the next driver entry */
@@ -792,7 +822,7 @@ extern "C" int nds_core_state_save_fp(FILE *f)
     blk_sync_out(g_core);
 #endif
     /* integ/r2 (review 3): a handoff fastSync would make (the key turned off, the sound muted) happens before the
-     * version is chosen, so a version-12 header always has its 'A7S3' trailer; fastSync after the parts gives the
+     * version is chosen, so a version-14 header always has its 'A7S3' trailer; fastSync after the parts gives the
      * ARM7 timers their scale again (Core::saveState's fastBeforeSave set it to 0) and changes nothing else. Should it
      * change the version anyway, the save fails rather than write a header without its trailer. */
     g_core->hleArm7.fastSync();
@@ -815,13 +845,13 @@ extern "C" int nds_core_state_load_fp(FILE *f)
     long size = ftell(f);
     if (size < 16) return -1;   /* (the path form's checkState: an empty file is no state) */
     if (fseek(f, -8, SEEK_END) == 0 && fread(trailer, 4, 2, f) != 2) trailer[0] = 0;
-    if (state_header(f)) return -1;
+    if (state_header(g_core, f)) return -1;
     /* from here the machine is read over: a failed read leaves it dead (-2) */
     if (state_body(g_core, f)) { g_damaged = 1; return -2; }
 #ifdef NDS_CPU_BLOCK
     blk_sync_in(g_core);
     if (g_shadow) {
-        if (state_header(f) || state_body(g_shadow, f)) { g_damaged = 1; return -2; }
+        if (state_header(g_shadow, f) || state_body(g_shadow, f)) { g_damaged = 1; return -2; }
         blk_sync_in(g_shadow);
     }
 #endif

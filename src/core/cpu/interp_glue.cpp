@@ -318,10 +318,10 @@ struct BlkGlue {
     static void irq_ptrs(interp_cpu_t *st)
     {
         Interpreter &i = I(st);
-        static_assert(sizeof(i.ime) == 1 && sizeof(i.ie) == 8 && sizeof(i.irf) == 8, "irq_check's fields");
+        static_assert(sizeof(i.ime) == 1 && sizeof(i.ie) == 4 && sizeof(i.irf) == 4, "irq_check's fields");
         st->jit_imep = &i.ime;
-        st->jit_iep = (const uint32_t *) (const void *) &i.ie;
-        if ((const uint8_t *) &i.irf != (const uint8_t *) &i.ie + 8) abort();   /* (the stub reads irf at ie + 8) */
+        st->jit_iep = &i.ie;
+        if ((const uint8_t *) &i.irf != (const uint8_t *) &i.ie + JIT_IEP_IF) abort();   /* (the stubs read irf there) */
     }
     static void irq_check(interp_cpu_t *st)
     {
@@ -504,9 +504,9 @@ struct BlkGlue {
 #define ML(name, p, n) fprintf(stderr, "mem: %s %08x %u\n", name, (unsigned) (uintptr_t) (p), (unsigned) (n));
 #define MM(x) ML("core." #x, &c->x, sizeof c->x)
         ML("core", c, sizeof *c);
-        MM(actionReplay) MM(aes) MM(cartridgeGba) MM(cartridgeNds) MM(cp15) MM(divSqrt) MM(dldi) MM(dma) MM(gpu)
-        MM(gpu2D[0]) MM(gpu2D[1]) MM(gpu3D) MM(gpu3DRenderer) MM(hleArm7) MM(hleBios) MM(i2c) MM(input) MM(interpreter[0])
-        MM(interpreter[1]) MM(ipc) MM(ndma) MM(rtc) MM(saveStates) MM(sdMmc) MM(spi) MM(spu) MM(timers) MM(wifi) MM(events)
+        MM(actionReplay) MM(cartridgeGba) MM(cartridgeNds) MM(cp15) MM(divSqrt) MM(dldi) MM(dma) MM(gpu)
+        MM(gpu2D[0]) MM(gpu2D[1]) MM(gpu3D) MM(gpu3DRenderer) MM(hleArm7) MM(hleBios) MM(input) MM(interpreter[0])
+        MM(interpreter[1]) MM(ipc) MM(rtc) MM(saveStates) MM(spi) MM(spu) MM(timers) MM(wifi) MM(events)
         MM(tasks) MM(globalCycles)
         MM(gpu.scratchRow)   /* (v2d3 / draw5: the row a late 2D line is composed in, meant to stay in the D-cache) */
         MM(gpuTurn)          /* (dec05 twod: GpuTurn, its rows the ones a late line is composed in while turning) */
@@ -624,10 +624,8 @@ struct BlkGlue {
         uintptr_t h0 = (uintptr_t) s9->membase + ((uintptr_t) p << 12), h1 = h0 + 0x1000;
         auto in = [&](const uint8_t *a, size_t n) { return h0 < (uintptr_t) a + n && h1 > (uintptr_t) a; };
         if (in(m.ram, sizeof m.ram)) {
-            for (int c = 0; c < 2; c++) {
+            for (int c = 0; c < 2; c++)
                 tlb_unmap_host(&x->cpu[c], 0x2000000, 0x3000000, h0, h1);
-                if (core.dsiMode) tlb_unmap_host(&x->cpu[c], 0xC000000, 0xD000000, h0, h1);
-            }
         }
         if (in(m.wram, sizeof m.wram)) { tlb_unmap_host(s9, 0x3000000, 0x4000000, h0, h1); tlb_unmap_host(s7, 0x3000000, 0x3800000, h0, h1); }
         if (in(m.wram7, sizeof m.wram7)) tlb_unmap_host(s7, 0x3000000, 0x4000000, h0, h1);
@@ -643,6 +641,7 @@ struct BlkGlue {
             tlb_unmap_host(s7, 0x6000000, 0x7000000, h0, h1);
         }
     }
+#line 646 // (issue #115: the line pgo/ knows what follows by)
     /* the DTCM window: CP15's DTCM where the maps agree with it (ITCM not over it, readable / writable, no code) */
     static void dtcm_window(interp_cpu_t *st)
     {
@@ -1401,8 +1400,8 @@ static inline int jit_io_read(Core &core, int arm7, uint32_t a, int size, uint32
     if (size == 4) {
         switch (r) {
         case 0x208: *out = core.interpreter[arm7].readIme(); return 1;
-        case 0x210: *out = core.interpreter[arm7].readIe(0); return 1;
-        case 0x214: *out = core.interpreter[arm7].readIrf(0); return 1;
+        case 0x210: *out = core.interpreter[arm7].readIe(); return 1;
+        case 0x214: *out = core.interpreter[arm7].readIrf(); return 1;
         case 0x1A4: *out = core.cartridgeNds.readRomCtrl(arm7); return 1;
         case 0x100010: *out = core.cartridgeNds.readRomDataIn(arm7); return 1;
         }
@@ -1476,8 +1475,8 @@ static inline int jit_io_write(Core &core, int arm7, uint32_t a, int size, uint3
     if (r == 0x208) { core.interpreter[arm7].writeIme((uint8_t) v); return 1; }
     if (size == 4) {
         switch (r) {
-        case 0x210: core.interpreter[arm7].writeIe(0, 0xFFFFFFFFu, v); return 1;
-        case 0x214: core.interpreter[arm7].writeIrf(0, 0xFFFFFFFFu, v); return 1;
+        case 0x210: core.interpreter[arm7].writeIe(0xFFFFFFFFu, v); return 1;
+        case 0x214: core.interpreter[arm7].writeIrf(0xFFFFFFFFu, v); return 1;
         }
         if (r - 0xB0u < 0x30u && !(r & 3)) {   /* stage 5 step 2: DMA0-3 SAD / DAD / CNT (memory.cpp ioWrite9 / ioWrite7) */
             uint32_t k = r - 0xB0u, ch = k / 12u, f = k % 12u;
@@ -1563,7 +1562,7 @@ JIO7 static int jit_io7_read(Core &core, uint32_t a, int size, uint32_t *out)
         if (r == 0x1C0 && size == 2) { *out = core.spi.readSpiCnt(); return 1; }
         if (r == 0x1C2 && size != 4) { *out = core.spi.readSpiData(); return 1; }
     }
-    /* stage 5: RCNT (0x134: no register in DS or DSi mode, ioRead7's unknown first byte: the whole access reads 0, a
+    /* stage 5: RCNT (0x134: no register in DS mode, ioRead7's unknown first byte: the whole access reads 0, a
      * word too), EXTKEYIN (0x136, DEF_IO16: readExtKeyIn, a byte its half), RTC (0x138, DEF_IO08: readRtc; 0x139-0x13B
      * are no registers, ignored by a wider access) */
     if (nds_jit_io7 & JIO7_KEYRTC) {
@@ -1610,8 +1609,8 @@ JIO7 static int jit_io7_write(Core &core, uint32_t a, int size, uint32_t v)
     if (JIO7_SKIP(a, (uint32_t) size) || (a >> 24) != 4 || (a & (uint32_t) (size - 1))) return 0;
     if (r == 0x208) { core.interpreter[1].writeIme((uint8_t) v); return 1; }   /* (jit_io_write's, for arm7 = 1) */
     if (size == 4) {
-        if (r == 0x210) { core.interpreter[1].writeIe(0, 0xFFFFFFFFu, v); return 1; }
-        if (r == 0x214) { core.interpreter[1].writeIrf(0, 0xFFFFFFFFu, v); return 1; }
+        if (r == 0x210) { core.interpreter[1].writeIe(0xFFFFFFFFu, v); return 1; }
+        if (r == 0x214) { core.interpreter[1].writeIrf(0xFFFFFFFFu, v); return 1; }
         if (r - 0xB0u < 0x30u) {
             uint32_t k = r - 0xB0u, ch = k / 12u, f = k % 12u;
             Dma &d = core.dma[1];
@@ -1701,7 +1700,7 @@ extern "C" void interp_g_jit_drv(interp_ctx_t *x)
              q.headCycles == q[0].cycles;
     uint8_t *run = (uint8_t *) (void *) &core.running;
     int rok = (*run != 0) == core.running.load();
-    int mok = ok && rok && !core.gbaMode && !core.dsiMode && !core.memory.blkLog;
+    int mok = ok && rok && !core.gbaMode && !core.memory.blkLog;
     for (int c = 0; c < 2; c++) {
         x->cpu[c].jit_evn = ok ? n : 0;
         x->cpu[c].jit_evdata = ok ? (void **) (void *) data : 0;
@@ -1789,8 +1788,8 @@ extern "C" uint32_t blk_test_io(void *p, int cpu, uint32_t a, int size, uint32_t
 #define JTK __attribute__((noinline)) static uint32_t
 #define JC(st) (*(Core *) (st)->core)
 JTK jit_tk_r_ime(interp_cpu_t *st, uint32_t) { return JC(st).interpreter[st->arm7].readIme(); }
-JTK jit_tk_r_ie(interp_cpu_t *st, uint32_t) { return JC(st).interpreter[st->arm7].readIe(0); }
-JTK jit_tk_r_if(interp_cpu_t *st, uint32_t) { return JC(st).interpreter[st->arm7].readIrf(0); }
+JTK jit_tk_r_ie(interp_cpu_t *st, uint32_t) { return JC(st).interpreter[st->arm7].readIe(); }
+JTK jit_tk_r_if(interp_cpu_t *st, uint32_t) { return JC(st).interpreter[st->arm7].readIrf(); }
 JTK jit_tk_r_romctrl(interp_cpu_t *st, uint32_t) { return JC(st).cartridgeNds.readRomCtrl(st->arm7); }
 JTK jit_tk_r_romdata(interp_cpu_t *st, uint32_t) { return JC(st).cartridgeNds.readRomDataIn(st->arm7); }
 static_assert(offsetof(Memory, oam) % 2 == 0, "Memory::oam must be halfword aligned for jit_tk_w_oam16");
@@ -1910,8 +1909,8 @@ JTK jit_tk_w_gxport(interp_cpu_t *st, uint32_t v)
 }
 /* stage 4 step 1: the interrupt registers' stores (jit_io_write's calls; they no longer end the slice) */
 JTK jit_tk_w_ime(interp_cpu_t *st, uint32_t v) { JC(st).interpreter[st->arm7].writeIme((uint8_t) v); return 0; }
-JTK jit_tk_w_ie(interp_cpu_t *st, uint32_t v) { JC(st).interpreter[st->arm7].writeIe(0, 0xFFFFFFFFu, v); return 0; }
-JTK jit_tk_w_if(interp_cpu_t *st, uint32_t v) { JC(st).interpreter[st->arm7].writeIrf(0, 0xFFFFFFFFu, v); return 0; }
+JTK jit_tk_w_ie(interp_cpu_t *st, uint32_t v) { JC(st).interpreter[st->arm7].writeIe(0xFFFFFFFFu, v); return 0; }
+JTK jit_tk_w_if(interp_cpu_t *st, uint32_t v) { JC(st).interpreter[st->arm7].writeIrf(0xFFFFFFFFu, v); return 0; }
 /* sdk-leaf: the store functions of the SDK leaves' intrinsics (jit_emit.c jit_sdk_emit writes them into the block: addresses taken in code) */
 extern "C" void jit_sdk_fns(uint32_t *w_ime, uint32_t *w_ie, uint32_t *w_if)
 {
@@ -2266,9 +2265,9 @@ extern "C" uint32_t jit_io_family(interp_cpu_t *st, uint32_t a, int size, int st
     return 0;
 }
 /* stage 5 step 2: the interrupt registers whose thunk does the access itself (jit_emit.c jit_emit_thunk): IME at any
- * width (Interpreter::readIme / writeIme of the byte), IE and IF words (readIe(0) / writeIe(0, ~0, v), readIrf(0) /
- * writeIrf(0, ~0, v)). The thunk does what those functions do to the Interpreter's fields (st->jit_imep, st->jit_iep:
- * ie at +0, irf at +8) except where writeIme / writeIe would schedule the interrupt they enable (ime, (ie & irf) and
+ * width (Interpreter::readIme / writeIme of the byte), IE and IF words (readIe() / writeIe(~0, v), readIrf() /
+ * writeIrf(~0, v)). The thunk does what those functions do to the Interpreter's fields (st->jit_imep, st->jit_iep:
+ * ie at +0, irf at +4) except where writeIme / writeIe would schedule the interrupt they enable (ime, (ie & irf) and
  * NooDS's CPSR mirror without I): that case goes to the function through stub_io_x as before. IF under gxfast keeps the
  * function (writeIrf's gxIrqLevel). Only jit_io_thunk's cases of these registers. */
 /* geom-lazy (gpu_3d.cpp Gpu3D::geomPlan): every translation of the ARM9 made again, once the engine has recorded, so
@@ -2335,8 +2334,8 @@ extern "C" uint32_t blk_test_events(void *p) { return (uint32_t) ((Core *) p)->e
 extern "C" uint64_t blk_test_irq_get(void *p, int cpu)   /* ime << 63 | ie low 31 bits << 32 | irf low word */
 {
     Interpreter &i = ((Core *) p)->interpreter[cpu];
-    return (uint64_t) (i.readIme() & 1) << 63 | (uint64_t) (i.readIe(0) & 0x7FFFFFFFu) << 32 |
-           (i.readIrf(0) ^ i.readIe(1) ^ i.readIrf(1));
+    return (uint64_t) (i.readIme() & 1) << 63 | (uint64_t) (i.readIe() & 0x7FFFFFFFu) << 32 |
+           i.readIrf();
 }
 extern "C" void blk_test_jit_fast(void *p, int cpu, uint32_t *hle, uint32_t *irq)
 {

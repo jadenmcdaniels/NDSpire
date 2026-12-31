@@ -89,12 +89,6 @@ ORIGIN_RULES = [
 
     ("tests/suites/snd_drv/*", "sound_drv", "Builds pieces of the games' sound driver (#115 part 3)"),
 
-    # DSi-only NooDS files (#115 part 1, difficulty 1)
-    ("src/noods/core/memory/sd_mmc.*", "noods_dsi", "NooDS DSi-only SD/MMC"),
-    ("src/noods/core/memory/ndma.*", "noods_dsi", "NooDS DSi-only NDMA"),
-    ("src/noods/core/io/aes.*", "noods_dsi", "NooDS DSi-only AES"),
-    ("src/noods/core/io/i2c.*", "noods_dsi", "NooDS DSi-only I2C"),
-
     # Remaining NooDS core files (#115 part 1)
     ("src/noods/core/*", "noods_core", "NooDS emulation core"),
 
