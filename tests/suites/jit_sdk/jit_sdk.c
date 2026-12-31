@@ -2,7 +2,7 @@
  * infrastructure using clean-room synthetic leaves (syn_sdk_arm.S, registered via jit_tpl_test_extra) on three cores:
  * NooDS's interpreter (A), the JIT with templates (B) and the JIT without them (C, sdkleaf=0).
  * Covers: IME/IE/IF/mask/CPSR-I combinations (including GXFIFO bit 21 through TH_IOX and exact Core::globalCycles via
- * wrapped writeIe/writeIrf/writeIme), shared first_hash disambiguation, interrupt scheduling point, near misses, SMC
+ * wrapped writeIe/writeIrf/writeIme), shared head_hash disambiguation, interrupt scheduling point, near misses, SMC
  * (host write and guest STR on code and literals), direct I/O path off (store log), DTCM over I/O page epoch kills,
  * JIT_SDK_N=32 slot exhaustion, and zone14 lent-zone promotion/invalidation. */
 #include <stdio.h>
@@ -102,13 +102,13 @@ static void init_syn_sigs(void)
         t->h0 = dig[0]; t->h1 = dig[1]; t->h2 = dig[2]; t->h3 = dig[3];
         memcpy(t->host, s->h, 4u * nh);
         syn_tpls[k] = t;
-        syn_extra[k].first_hash = jit_tpl_hash_first(s->g[0]);
+        syn_extra[k].head_hash = jit_tpl_hash_head(s->g);
         syn_extra[k].tpl = t;
     }
-    syn_extra[NSIGS].first_hash = 0;
+    syn_extra[NSIGS].head_hash = 0;
     syn_extra[NSIGS].tpl = NULL;
-    /* syn_ie_set and syn_if_ack intentionally share first_hash to exercise hash-bucket disambiguation */
-    CHECK_EQ_U32(syn_extra[0].first_hash, syn_extra[1].first_hash);
+    /* syn_ie_set and syn_if_ack intentionally share head_hash to exercise hash-bucket disambiguation */
+    CHECK_EQ_U32(syn_extra[0].head_hash, syn_extra[1].head_hash);
 }
 
 /* ime, ie, irf, the mask (r0), CPSR I */

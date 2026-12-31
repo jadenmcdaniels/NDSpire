@@ -1013,30 +1013,30 @@ jit_tplw_\name:
     DECLINE
     ENDT  gxsend
 
-@ ---- the table: each routine's first-word hash (code_hash.h code_hash_first; tools/code_hash.py makes a TPL line's numbers) and its entry ----
+@ ---- the table: the hash of each routine's first two words (code_hash.h code_hash_head) and its entry; tools/code_hash.py makes the numbers ----
 .macro ROW name, fhash
     .word \fhash, jit_tplw_\name - jit_tpl_index
 .endm
     .global jit_tpl_index
     .type jit_tpl_index, %object
 jit_tpl_index:
-    ROW   cpsr_dis, 0x2866793D
-    ROW   cpsr_res, 0x9BC501D0
-    ROW   gxsend, 0x15E7F6CA
-    ROW   copy16, 0xEEC5E21F
-    ROW   getirq, 0x31D08C7E
-    ROW   ie_set_a, 0xF0B8E0D8
-    ROW   if_ack_a, 0xF0B8E0D8
-    ROW   ie_or_a, 0x547476B9
-    ROW   ie_andn_a, 0xE7A021E5
-    ROW   ie_set_b, 0xE7A021E5
-    ROW   if_ack_b, 0xE7A021E5
-    ROW   ie_or_b, 0x0C15C0EE
-    ROW   irqend_a, 0xDA230087
-    ROW   ie_andn_b, 0x5935604F
-    ROW   irq_a, 0x5935604F
-    ROW   dma_a, 0xB2D5AB45
-    ROW   setirq, 0x7ED610EE
+    ROW   cpsr_dis, 0x61713C81
+    ROW   cpsr_res, 0x97EA9534
+    ROW   gxsend, 0x89CAF188
+    ROW   copy16, 0xA7A445BF
+    ROW   getirq, 0x314B1C77
+    ROW   ie_set_a, 0x48872A8D
+    ROW   if_ack_a, 0x48872A8D
+    ROW   ie_or_a, 0x2697F824
+    ROW   ie_andn_a, 0x1302DB99
+    ROW   ie_set_b, 0x86CAF85F
+    ROW   if_ack_b, 0x86CAF85F
+    ROW   ie_or_b, 0xE153F8EC
+    ROW   irqend_a, 0x5D0AAA5B
+    ROW   ie_andn_b, 0x8D3322E2
+    ROW   irq_a, 0x04BDF47F
+    ROW   dma_a, 0x93BD7206
+    ROW   setirq, 0xDCE42F58
     .global jit_tpl_zero           @ (also what gxPending, gxqOpen and GXSTAT are to a template without the fast FIFO timing)
 jit_tpl_zero:
     .word 0, 0

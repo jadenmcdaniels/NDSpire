@@ -10,7 +10,7 @@
                                           0x02000000). They are read, never printed.
     tools/code_hash.py --check            this file against the constants the sources hold for a made-up routine
 
-Prints the first word's hash, the wildcard mask and the 128 bits, as jit_tpl_arm.S's TPL and ROW lines take them. The words
+Prints the hash of the first two words, the wildcard mask and the 128 bits, as jit_tpl_arm.S's TPL and ROW lines take them. The words
 themselves do not belong in this repository.
 """
 import struct
@@ -32,8 +32,8 @@ def word(h, w, prime):
     return h
 
 
-def first(w):
-    return mix(word(0xCBF29CE484222325, w, PA)) >> 32 or 1
+def head(words):
+    return mix(word(word(0xCBF29CE484222325, words[0], PA), words[1], PA)) >> 32 or 1
 
 
 def hash128(words):
@@ -50,8 +50,9 @@ def hash128(words):
 
 def show(words, dis):
     mask = sum(1 << i for i, w in enumerate(words) if w is None and i != dis)
-    print('words %d  first 0x%08X  dis_pos %s' % (len(words), first(words[0]) if words[0] is not None else 0,
-                                                  'TPL_DIS_NONE' if dis is None else dis))
+    if len(words) < 2 or None in words[:2]:
+        sys.exit('the first two words are what a routine is looked up by: they have to be given')
+    print('words %d  head 0x%08X  dis_pos %s' % (len(words), head(words), 'TPL_DIS_NONE' if dis is None else dis))
     print('any_lo 0x%08X, any_hi 0x%08X' % (mask & 0xFFFFFFFF, mask >> 32))
     print('hash ' + ', '.join('0x%08X' % h for h in hash128(words)))
 
@@ -59,7 +60,7 @@ def show(words, dis):
 def main(argv):
     if argv == ['--check']:   # suite jit_tpl checks the C side against the same numbers
         made_up = [0xE2800001, 0xE2811002, None, 0xE12FFF1E]   # add r0,r0,#1; add r1,r1,#2; (any); bx lr
-        assert (first(made_up[0]), hash128(made_up)) == CHECK, (hex(first(made_up[0])), [hex(h) for h in hash128(made_up)])
+        assert (head(made_up), hash128(made_up)) == CHECK, (hex(head(made_up)), [hex(h) for h in hash128(made_up)])
         print('code_hash.py --check: OK')
         return 0
     if argv and argv[0] == '--dump' and len(argv) in (4, 5):
@@ -80,7 +81,7 @@ def main(argv):
     return 0
 
 
-CHECK = (0x8C3D6A27, [0xEA9A99C2, 0xDBF0D4E8, 0xFF578420, 0x4819307F])
+CHECK = (0x7B3B9829, [0xEA9A99C2, 0xDBF0D4E8, 0xFF578420, 0x4819307F])
 
 if __name__ == '__main__':
     sys.exit(main(sys.argv[1:]))
