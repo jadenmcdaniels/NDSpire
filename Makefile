@@ -400,6 +400,7 @@ test-games:
 .PHONY: docs-check
 docs-check:
 	@python3 tools/exp_index.py --check
+	@python3 -I tools/test_cc0_audit.py
 
 clean:
 	$(RM) -r -- $(BUILD) _NDSpire.tns ndspire.tns nds4nspire.tns   # (fe/trim: the two older names, should one be left)
