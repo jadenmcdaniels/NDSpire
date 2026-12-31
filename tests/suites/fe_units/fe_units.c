@@ -822,6 +822,12 @@ static void test_config_keys(void)
     CHECK_EQ_U32(bindable, N);   /* (the list is complete) */
     for (int i = 0; i < N; i++) {
         uint8_t a = was[i].key, b = was[(i + 1) % N].key;
+        if (a == KEY_COMMA) {
+            CHECK(!strcmp(keymap_key_name(a), "comma"));
+            CHECK(!strcmp(keymap_key_display(a), ","));
+        } else {
+            CHECK(!strcmp(keymap_key_display(a), keymap_key_name(a)));
+        }
         config_defaults();
         keymap[ACT_X][0] = a;
         keymap[ACT_X][1] = 0;

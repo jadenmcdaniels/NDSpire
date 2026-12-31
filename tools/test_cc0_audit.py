@@ -176,6 +176,32 @@ class TestCC0Audit(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("tests/oracle/x.cpp:2", err)
         self.assertEqual(check({"src/noods/core/x.cpp": "/* Copyright 2019-2026 Hydr8gon */\n"})[0], 0)
+        for notice in ("/* BSD-2-Clause */\n", "/* MIT License */\n", "/* GPLv3 */\n",
+                       "/* This software is provided 'as-is' */\n"):
+            self.assertEqual(check({"src/app/n.c": notice})[0], 1, notice)
+
+    def test_inc_and_per_ref_bucket_cap(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            ref1, ref2, tgt = td / "ref1", td / "ref2", td / "tgt"
+            for d in (ref1, ref2, tgt / "src/video"):
+                d.mkdir(parents=True)
+            # 20 copies in ref1 must not starve ref2's match on the same snippet
+            for i in range(20):
+                (ref1 / f"dup{i}.c").write_text(REF_SAMPLE)
+            (ref2 / "late.c").write_text(REF_SAMPLE)
+            (tgt / "src/video/copied.inc").write_text(REF_SAMPLE)
+            p = subprocess.run(
+                [sys.executable, str(ROOT / "tools/cc0_audit.py"), "compare",
+                 "--root", str(tgt), "--ref", f"early={ref1}", "--ref", f"late={ref2}",
+                 "--fail-on-ours", "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(p.returncode, 1, p.stderr)
+            data = json.loads(p.stdout)
+            self.assertEqual(data["failures"], ["src/video/copied.inc"])
+            top_names = {r[0] for r in data["matches"][0]["raw_refs"]}
+            self.assertIn("late", top_names)
 
     def test_assembler_and_tables(self):
         asm = "start:\n    ldr r0, [r1, #4]\n    add r0, r0, #1   @ one more\n"

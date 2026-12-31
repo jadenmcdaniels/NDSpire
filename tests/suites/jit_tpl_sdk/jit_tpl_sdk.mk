@@ -1,3 +1,4 @@
+# Written for NDSpire (#115) from Makefile suite conventions.
 # EXP-0117: the NitroSDK routines done whole (src/core/jit/jit_tpl_arm.S, jit_tpl.c, jit_tpl_dev.cpp; sdkleaf) against NooDS's
 # interpreter and against the JIT's own translation of them, stopped at every cycle of the routine: registers, memory,
 # device registers, time, events. The routines come out of your own games by their hashes (#115), so it is a suite of make

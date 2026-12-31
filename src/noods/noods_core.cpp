@@ -125,7 +125,16 @@ extern "C" void nds_core_set_speedups(int on)
 }
 extern "C" void nds_core_set_sound_driver(int mode) { nds_snd_hle = mode; }
 extern "C" int nds_core_sound_driver(void) { return nds_snd_hle; }
-static_assert((int) NDS_SOUND_WHY_NO_FAST == (int) SND_WHY_NO_FAST && (int) NDS_SOUND_WHY_WAIT == (int) SND_WHY_WAIT,
+static_assert((int) NDS_SOUND_WHY_NONE == (int) SND_WHY_NONE &&
+              (int) NDS_SOUND_WHY_INIT == (int) SND_WHY_INIT &&
+              (int) NDS_SOUND_WHY_RESUMED == (int) SND_WHY_RESUMED &&
+              (int) NDS_SOUND_WHY_TRAILER == (int) SND_WHY_TRAILER &&
+              (int) NDS_SOUND_WHY_WAIT == (int) SND_WHY_WAIT &&
+              (int) NDS_SOUND_WHY_UNKNOWN == (int) SND_WHY_UNKNOWN &&
+              (int) NDS_SOUND_WHY_NO_RESUME == (int) SND_WHY_NO_RESUME &&
+              (int) NDS_SOUND_WHY_FAIL == (int) SND_WHY_FAIL &&
+              (int) NDS_SOUND_WHY_HANDOFF == (int) SND_WHY_HANDOFF &&
+              (int) NDS_SOUND_WHY_NO_FAST == (int) SND_WHY_NO_FAST,
               "the kinds of nds_core_sound_driver_why are snd_hle.h's, in its order");
 extern "C" uint32_t nds_core_sound_driver_why(uint32_t out[4]) { return nds_snd_hle_why(out); }
 extern "C" int nds_spu_ring_fail;

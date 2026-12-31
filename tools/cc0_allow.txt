@@ -1,3 +1,4 @@
+# Written for NDSpire (#115) from manual inspection of tools/cc0_audit.py compare output.
 # tools/cc0_audit.py compare --fail-on-ours: files of ours with lines that also stand in another project, looked at one by
 # one and not copies of its work. PATH, the verbatim lines allowed, why. More lines than that are to be looked at again.
 
