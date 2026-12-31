@@ -1,10 +1,10 @@
-/* divsqrt: the DIV/SQRT unit (src/noods/core/io/div_sqrt.cpp) against the NooDS code that computes on every operand
- * write, kept below as the reference (RefDivSqrt: the WI-2 divide() and squareRoot() unchanged). Written for M2's
- * "compute on the first result read" (measured under 1%, reverted: DEVNOTES "M2 free wins" item 4); it stays as the
- * oracle for any later change to the unit (DraStic's io9.c version at M6). Random sequences of register writes (all masks, all modes, operands biased
- * to the edge cases: 0, -1, INT32_MIN, INT64_MIN, powers of two) with every register read after each write, and
- * read-free runs of writes followed by reads; every value read must be equal, including DIVCNT's division-by-zero
- * bit and the 64-bit modes. A state save/load round trip in the middle of a sequence must keep them equal too. */
+/* Reference oracle written from GBATEK ("DS Maths"). */
+/* divsqrt: the DIV/SQRT unit (src/noods/core/io/div_sqrt.cpp) against an independent GBATEK reference model
+ * (RefDivSqrt) that recomputes on every control/operand write. Random sequences of register writes (all masks, all
+ * modes, operands biased to the edge cases: 0, -1, INT32_MIN, INT64_MIN, powers of two) with every register read
+ * after each write, and read-free runs of writes followed by reads; every value read must be equal, including
+ * DIVCNT's division-by-zero bit and the 64-bit modes. A state save/load round trip in the middle of a sequence must
+ * keep them equal too. */
 extern "C" {
 #include "check.h"
 }
@@ -37,87 +37,167 @@ static uint32_t isqrt64(uint64_t n) {
     return (uint32_t)res;
 }
 
-// The reference: computes on every write (NooDS io/div_sqrt.cpp before M2)
 struct RefDivSqrt {
     uint16_t divCnt = 0;
-    int64_t divNumer = 0, divDenom = 0, divResult = 0, divRemResult = 0;
+    int64_t divNumer = 0;
+    int64_t divDenom = 0;
+    int64_t divResult = 0;
+    int64_t divRemResult = 0;
+
     uint16_t sqrtCnt = 0;
     uint32_t sqrtResult = 0;
     uint64_t sqrtParam = 0;
 
     void divide() {
-        divDenom ? (divCnt &= ~BIT(14)) : (divCnt |= BIT(14));
-        switch (divCnt & 0x3) {
-        case 0:
-            if ((int32_t)divNumer == INT32_MIN && (int32_t)divDenom == -1) {
-                divResult = (int32_t)divNumer ^ (0xFFFFFFFFULL << 32);
+        // GBATEK: DIVCNT bit 14 checks the full 64-bit denominator even in 32-bit modes.
+        if (divDenom == 0)
+            divCnt |= BIT(14);
+        else
+            divCnt &= (uint16_t)~BIT(14);
+
+        switch (divCnt & 3) {
+        case 0: { // 32-bit / 32-bit
+            int32_t n = (int32_t)divNumer;
+            int32_t d = (int32_t)divDenom;
+            if (d == 0) {
+                divResult = (n < 0) ? (int64_t)0xFFFFFFFF00000001ULL
+                                    : (int64_t)0x00000000FFFFFFFFULL;
+                divRemResult = (int64_t)n;
+            } else if (n == INT32_MIN && d == -1) {
+                divResult = (int64_t)0x0000000080000000ULL;
                 divRemResult = 0;
-            }
-            else if ((int32_t)divDenom != 0) {
-                divResult = (int32_t)divNumer / (int32_t)divDenom;
-                divRemResult = (int32_t)divNumer % (int32_t)divDenom;
-            }
-            else {
-                divResult = (((int32_t)divNumer < 0) ? 1 : -1) ^ (0xFFFFFFFFULL << 32);
-                divRemResult = (int32_t)divNumer;
-            }
-            break;
-        case 1: case 3:
-            if (divNumer == INT64_MIN && (int32_t)divDenom == -1) {
-                divResult = divNumer;
-                divRemResult = 0;
-            }
-            else if ((int32_t)divDenom != 0) {
-                divResult = divNumer / (int32_t)divDenom;
-                divRemResult = divNumer % (int32_t)divDenom;
-            }
-            else {
-                divResult = (divNumer < 0) ? 1 : -1;
-                divRemResult = divNumer;
-            }
-            break;
-        case 2:
-            if (divNumer == INT64_MIN && divDenom == -1) {
-                divResult = divNumer;
-                divRemResult = 0;
-            }
-            else if (divDenom != 0) {
-                divResult = divNumer / divDenom;
-                divRemResult = divNumer % divDenom;
-            }
-            else {
-                divResult = (divNumer < 0) ? 1 : -1;
-                divRemResult = divNumer;
+            } else {
+                divResult = (int64_t)(n / d);
+                divRemResult = (int64_t)(n % d);
             }
             break;
         }
+        case 1:
+        case 3: { // 64-bit / 32-bit (mode 3 behaves as mode 1)
+            int64_t n = divNumer;
+            int32_t d = (int32_t)divDenom;
+            if (d == 0) {
+                divResult = (n < 0) ? 1 : -1;
+                divRemResult = n;
+            } else if (n == INT64_MIN && d == -1) {
+                divResult = INT64_MIN;
+                divRemResult = 0;
+            } else {
+                divResult = n / d;
+                divRemResult = n % d;
+            }
+            break;
+        }
+        case 2: { // 64-bit / 64-bit
+            int64_t n = divNumer;
+            int64_t d = divDenom;
+            if (d == 0) {
+                divResult = (n < 0) ? 1 : -1;
+                divRemResult = n;
+            } else if (n == INT64_MIN && d == -1) {
+                divResult = INT64_MIN;
+                divRemResult = 0;
+            } else {
+                divResult = n / d;
+                divRemResult = n % d;
+            }
+            break;
+        }
+        }
     }
-    void squareRoot() { sqrtResult = (sqrtCnt & 1) ? isqrt64(sqrtParam) : isqrt64((uint32_t)sqrtParam); }
 
-    void writeDivCnt(uint16_t mask, uint16_t value) { mask &= 3; divCnt = (divCnt & ~mask) | (value & mask); divide(); }
-    void writeDivNumerL(uint32_t mask, uint32_t value) { divNumer = (divNumer & ~((uint64_t)mask)) | (value & mask); divide(); }
-    void writeDivNumerH(uint32_t mask, uint32_t value) { divNumer = (divNumer & ~((uint64_t)mask << 32)) | ((uint64_t)(value & mask) << 32); divide(); }
-    void writeDivDenomL(uint32_t mask, uint32_t value) { divDenom = (divDenom & ~((uint64_t)mask)) | (value & mask); divide(); }
-    void writeDivDenomH(uint32_t mask, uint32_t value) { divDenom = (divDenom & ~((uint64_t)mask << 32)) | ((uint64_t)(value & mask) << 32); divide(); }
-    void writeSqrtCnt(uint16_t mask, uint16_t value) { mask &= 1; sqrtCnt = (sqrtCnt & ~mask) | (value & mask); squareRoot(); }
-    void writeSqrtParamL(uint32_t mask, uint32_t value) { sqrtParam = (sqrtParam & ~((uint64_t)mask)) | (value & mask); squareRoot(); }
-    void writeSqrtParamH(uint32_t mask, uint32_t value) { sqrtParam = (sqrtParam & ~((uint64_t)mask << 32)) | ((uint64_t)(value & mask) << 32); squareRoot(); }
+    void squareRoot() {
+        uint64_t param = (sqrtCnt & 1) ? sqrtParam : (uint64_t)(uint32_t)sqrtParam;
+        sqrtResult = isqrt64(param);
+    }
+
+    void writeDivCnt(uint16_t mask, uint16_t value) {
+        mask &= 0x0003u;
+        divCnt = (uint16_t)((divCnt & ~mask) | (value & mask));
+        divide();
+    }
+
+    void writeDivNumerL(uint32_t mask, uint32_t value) {
+        uint64_t m = (uint64_t)mask;
+        divNumer = (int64_t)(((uint64_t)divNumer & ~m) | (uint64_t)(value & mask));
+        divide();
+    }
+
+    void writeDivNumerH(uint32_t mask, uint32_t value) {
+        uint64_t m = (uint64_t)mask << 32;
+        divNumer = (int64_t)(((uint64_t)divNumer & ~m) | ((uint64_t)(value & mask) << 32));
+        divide();
+    }
+
+    void writeDivDenomL(uint32_t mask, uint32_t value) {
+        uint64_t m = (uint64_t)mask;
+        divDenom = (int64_t)(((uint64_t)divDenom & ~m) | (uint64_t)(value & mask));
+        divide();
+    }
+
+    void writeDivDenomH(uint32_t mask, uint32_t value) {
+        uint64_t m = (uint64_t)mask << 32;
+        divDenom = (int64_t)(((uint64_t)divDenom & ~m) | ((uint64_t)(value & mask) << 32));
+        divide();
+    }
+
+    void writeSqrtCnt(uint16_t mask, uint16_t value) {
+        mask &= 0x0001u;
+        sqrtCnt = (uint16_t)((sqrtCnt & ~mask) | (value & mask));
+        squareRoot();
+    }
+
+    void writeSqrtParamL(uint32_t mask, uint32_t value) {
+        uint64_t m = (uint64_t)mask;
+        sqrtParam = (sqrtParam & ~m) | (uint64_t)(value & mask);
+        squareRoot();
+    }
+
+    void writeSqrtParamH(uint32_t mask, uint32_t value) {
+        uint64_t m = (uint64_t)mask << 32;
+        sqrtParam = (sqrtParam & ~m) | ((uint64_t)(value & mask) << 32);
+        squareRoot();
+    }
 };
 
-uint64_t rng = 0x2545F4914F6CDD1Dull;
-uint32_t rnd() { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return (uint32_t)(rng >> 16); }
+uint32_t rng = 0x2468ACE1u;
+
+uint32_t rnd() {
+    uint32_t x = rng;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    return rng = x;
+}
+
+uint32_t maskv() {
+    static const uint32_t masks[] = {
+        0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
+        0x0000FFFFu, 0xFFFF0000u,
+        0x000000FFu, 0x0000FF00u, 0x00FF0000u, 0xFF000000u
+    };
+    return masks[rnd() % (sizeof(masks) / sizeof(masks[0]))];
+}
+
 uint32_t value() {
-    switch (rnd() % 8) {
-    case 0: return 0;
-    case 1: return 0xFFFFFFFFu;
-    case 2: return 0x80000000u;
-    case 3: return 1u << (rnd() & 31);
-    case 4: return rnd() & 0xFF;
-    case 5: return 0x7FFFFFFFu;
-    default: return rnd();
+    static const uint32_t edges[] = {
+        0u, 1u, 2u, 3u,
+        0xFFFFFFFFu, 0xFFFFFFFEu,
+        0x7FFFFFFFu, 0x80000000u, 0x80000001u,
+        0x0000FFFFu, 0xFFFF0000u, 0x00010000u
+    };
+    uint32_t r = rnd();
+    switch (r & 7u) {
+    case 0: case 1: case 2:
+        return edges[(r >> 3) % (sizeof(edges) / sizeof(edges[0]))];
+    case 3:
+        return 1u << ((r >> 3) & 31u);
+    case 4:
+        return (1u << ((r >> 3) & 31u)) - 1u;
+    default:
+        return rnd();
     }
 }
-uint32_t maskv() { static const uint32_t m[] = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFF, 0xFFFF0000u, 0xFF, 0xFF00 }; return m[rnd() % 7]; }
 
 int compare(DivSqrt &d, RefDivSqrt &r) {
     int bad = 0;
@@ -156,6 +236,60 @@ extern "C" void suite_run(void)
 {
     int bad = 0;
     long reads = 0;
+    // Directed corner cases across all modes (GBATEK: div-by-zero with/without upper 32 bits of denom,
+    // INT32_MIN/-1, INT64_MIN/-1, 32-bit and 64-bit sqrt boundaries)
+    {
+        DivSqrt d(nullptr);
+        RefDivSqrt r;
+        auto set_div = [&](uint16_t mode, int64_t num, int64_t den) {
+            d.writeDivCnt(0xFFFFu, mode);           r.writeDivCnt(0xFFFFu, mode);
+            d.writeDivNumerL(0xFFFFFFFFu, (uint32_t)num);
+            r.writeDivNumerL(0xFFFFFFFFu, (uint32_t)num);
+            d.writeDivNumerH(0xFFFFFFFFu, (uint32_t)((uint64_t)num >> 32));
+            r.writeDivNumerH(0xFFFFFFFFu, (uint32_t)((uint64_t)num >> 32));
+            d.writeDivDenomL(0xFFFFFFFFu, (uint32_t)den);
+            r.writeDivDenomL(0xFFFFFFFFu, (uint32_t)den);
+            d.writeDivDenomH(0xFFFFFFFFu, (uint32_t)((uint64_t)den >> 32));
+            r.writeDivDenomH(0xFFFFFFFFu, (uint32_t)((uint64_t)den >> 32));
+            bad += compare(d, r);
+            reads += 13;
+        };
+        static const int64_t nums[] = {
+            0, 1, -1, 7, -7,
+            INT32_MAX, INT32_MIN,
+            (int64_t)0x0000000100000000LL, (int64_t)0xFFFFFFFF00000000ULL,
+            INT64_MAX, INT64_MIN
+        };
+        static const int64_t dens[] = {
+            0, 1, -1, 3, -3,
+            INT32_MAX, INT32_MIN,
+            (int64_t)0x00000000FFFFFFFFULL,
+            (int64_t)0x0000000100000000LL,
+            INT64_MAX, INT64_MIN
+        };
+        for (uint16_t mode = 0; mode < 4; mode++)
+            for (int64_t num : nums)
+                for (int64_t den : dens)
+                    set_div(mode, num, den);
+
+        static const uint64_t sparams[] = {
+            0ULL, 1ULL, 2ULL, 3ULL, 4ULL,
+            0x00000000FFFFFFFFULL, 0x0000000100000000ULL,
+            0xFFFFFFFE00000000ULL, 0xFFFFFFFE00000001ULL,
+            0xFFFFFFFFFFFFFFFFULL
+        };
+        for (uint16_t mode = 0; mode < 2; mode++) {
+            for (uint64_t p : sparams) {
+                d.writeSqrtCnt(0xFFFFu, mode);              r.writeSqrtCnt(0xFFFFu, mode);
+                d.writeSqrtParamL(0xFFFFFFFFu, (uint32_t)p);
+                r.writeSqrtParamL(0xFFFFFFFFu, (uint32_t)p);
+                d.writeSqrtParamH(0xFFFFFFFFu, (uint32_t)(p >> 32));
+                r.writeSqrtParamH(0xFFFFFFFFu, (uint32_t)(p >> 32));
+                bad += compare(d, r);
+                reads += 13;
+            }
+        }
+    }
     // Every register read after every write
     {
         DivSqrt d(nullptr);
