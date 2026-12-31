@@ -205,7 +205,11 @@ public:
     bool gbaMode = false;
 
     ActionReplay actionReplay;
-    uint8_t padAes[CORE_PAD_AES];
+    // A block that a card read brings, 512 bytes as the DS's SDK reads them (Cartridge::loadRomSection), in a part of the
+    // pad: it lies beside the card's registers, which the loop that reads it goes through as well. Each read allocated
+    // one before, wherever the heap had a hole
+    uint8_t padAes[CORE_PAD_AES - 0x200], cardBlock[0x200];
+#line 210 // (issue #115: the line pgo/ knows what follows by)
     CartridgeGba cartridgeGba;
     CartridgeNds cartridgeNds;
     Cp15 cp15;

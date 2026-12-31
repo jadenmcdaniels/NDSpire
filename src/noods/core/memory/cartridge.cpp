@@ -193,7 +193,7 @@ Cartridge::~Cartridge() {
     dropDetect(this);
 
     // Free the ROM and save memory
-    if (rom) delete[] rom;
+    if (rom != core->cardBlock) delete[] rom;
     if (save) delete[] save;
 }
 
@@ -249,13 +249,13 @@ bool Cartridge::loadRom() {
 
 void Cartridge::loadRomSection(size_t offset, size_t size) {
     // Load a section of the current ROM file into memory
-    // (no exceptions: a failed allocation leaves the previous section in place)
-    uint8_t *newRom = new (std::nothrow) uint8_t[size];
+    // (no exceptions: a failed allocation leaves the previous section in place. A block of the DS card has its own: core.h)
+    uint8_t *own = core->cardBlock, *newRom = this == &core->cartridgeNds && size <= sizeof(core->cardBlock) ? own : new (std::nothrow) uint8_t[size];
     if (!newRom) return;
-    if (rom) delete[] rom;
+    if (rom != own) delete[] rom;
     rom = newRom;
     // perf/core-stack: from a frame this runs on the core's stack; the frontend's read (its page cache, the USB drive's
-    // reads, the page that waits for a pulled drive: app.c drive_lost) runs on the OS's (rom: the heap block above)
+    // reads, the page that waits for a pulled drive: app.c drive_lost) runs on the OS's (rom: the block above)
     int32_t got = CS_OS3(int32_t, rom_read, (uint32_t)offset, rom, (uint32_t)size);
     if (got < 0) got = 0;
     if ((size_t)got < size) memset(rom + got, 0, size - got); // the original left the tail uninitialised
@@ -320,7 +320,7 @@ void Cartridge::trimRom() {
         romSize = newSize;
         uint8_t *newRom = new uint8_t[newSize];
         memcpy(newRom, rom, newSize * sizeof(uint8_t));
-        delete[] rom;
+        if (rom != core->cardBlock) delete[] rom;
         rom = newRom;
     }
 }
