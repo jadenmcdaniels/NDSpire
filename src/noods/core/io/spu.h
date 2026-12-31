@@ -56,12 +56,12 @@ public:
     void runGbaSample();
     void runSample();
 
-    // nds4nspire SPU mixer speed (DEVNOTES "SPU mixer speed"): runSample schedules the next sample and calls one of
-    // the two mixers. runSampleNoods is NooDS's original mixer unchanged (the oracle; `make pc SPU=noods` uses it);
-    // runSampleFast is the fast path, bit-identical in output, state and register values. SPU=check (PC) runs a
-    // shadow Spu with the oracle beside the fast one and compares them every sample. Both are public for the
-    // spu_mix unit suite, which drives two Spu objects through register writes.
-    void runSampleNoods();
+    // nds4nspire SPU mixer speed (DEVNOTES "SPU mixer speed"): runSample schedules the next sample and makes this one with
+    // runSampleFast (or a window, below). What it has to make is in tests/suites/spu_mix/SPEC.md, and spu_ref.cpp there is
+    // a plain model of it, written from that page and GBATEK. Suite spu_mix compares the two through register writes, and
+    // SPU=check (PC) in a running game, at every sample. Public for that suite.
+    // (Take care with lines above the inline functions: the profile in pgo/ of every module that uses them goes by their
+    // line numbers.)
     void runSampleFast();
     void rebuildDerived(); // the fast path's derived per-channel values, from the registers (load, construction)
 
@@ -157,7 +157,7 @@ public:
     // Samples already decoded on all enabled channels. These sample events only
     // consume the mixer window and produce audio, without guest memory access.
     uint32_t memoDecodedSamples() const {
-#if defined(SPU_CHECK) || defined(SPU_NOODS)
+#if defined(SPU_CHECK)
         return 0;
 #else
         return !lateN && !deferOn && !capturing() && winLen && !(enabled & ~winA) ? winLen - winPos : 0;
@@ -404,14 +404,16 @@ private:
 #endif
 #ifdef SPU_CHECK
 public:
-    Spu(Core *core, bool isShadow);
     void checkSample();
     void checkWindowSample();
+    void checkSample(bool window);
     void syncShadow();
 private:
-    Spu *shadow = nullptr;
-    bool isShadow = false;
+    class SpuRef *shadow = nullptr; // tests/suites/spu_mix/spu_ref.h
+    static uint32_t refRead(void *spu, uint32_t address, int bytes);
+    static void refStore(void *spu, uint32_t address, uint32_t value, int bytes);
     uint32_t capLog[8192], capLogCount = 0; // capture stores of one sample: (address << 4) | size, then the value
+    uint32_t refLog[8192], refLogCount = 0; // the model's
     uint64_t checkSamples = 0, checkDiffs = 0, winSamples = 0;
 #endif
 };

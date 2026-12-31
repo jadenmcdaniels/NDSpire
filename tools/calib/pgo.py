@@ -138,8 +138,14 @@ def recipes(out, paired=False):
     return commands, [objects.get(x, x) for x in link]
 
 
+# SMALL's room for inlining is a share of the file's size. spu.cpp lost NooDS's mixer (#115), 6% of it, and with 8 the
+# mixer's own hot functions came apart into calls and the code behind them moved: with 9 they are as they were.
+GROWTH = {'spu': 9}
+
+
 def use_flags(name):
-    return USE + (SMALL if name in LIMIT else [])
+    flags = USE + (SMALL if name in LIMIT else [])
+    return [re.sub(r'^(--param=inline-unit-growth=).*', rf'\g<1>{GROWTH[name]}', f) for f in flags] if name in GROWTH else flags
 
 
 def profile_path_flags(out, dumpdir):

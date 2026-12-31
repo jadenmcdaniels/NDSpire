@@ -119,7 +119,7 @@ class Export(unittest.TestCase):
     def test_fallback_flags(self):
         mk = Path('mk/pgo.mk').read_text().replace('\\\n', ' ')
         strip = set(re.search(r'^export PGO_USE_FLAGS := (.*)$', mk, re.M)[1].split())
-        self.assertEqual(strip, set(pgo.USE + pgo.SMALL))
+        self.assertEqual(strip, set(pgo.USE + pgo.SMALL).union(*(pgo.use_flags(m) for m in pgo.GROWTH)))
         text = self.committed()[0]
         for flags in re.findall(r'^\S+: private \w+ \+?= (.*)$', text, re.M):
             rest = [f for f in flags.split() if f not in strip]

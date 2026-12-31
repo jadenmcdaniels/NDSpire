@@ -1948,7 +1948,7 @@ JTK7 jit_io7_r_soundcnt1(interp_cpu_t *st, uint32_t) { return (uint8_t) (JC(st).
  * channels decoded again into its sums, reads of sample data only), the field, startChannel (an ADPCM header read
  * through Memory::read, as on the C path), and at the end silChanPost / silCapPost / silQueue, which may unschedule and
  * schedule NDS_SPU_SAMPLE: the budget is re-derived after the call. No store to guest memory (the capture stores are
- * made at the sample's event only: runSampleNoods / captureExact / captureUnit), no interrupt, no halt, no map. The
+ * made at the sample's event only: runSampleFast / captureExact / captureUnit), no interrupt, no halt, no map. The
  * family's functions take the address from st->jit_arg; the value is cut to the store's width (r1 is the register) */
 JTK7 jit_io7_w_snd8(interp_cpu_t *st, uint32_t v) { jit_io7_sndw(JC(st).spu, st->jit_arg, 1, (uint8_t) v); return 0; }
 JTK7 jit_io7_w_snd16(interp_cpu_t *st, uint32_t v) { jit_io7_sndw(JC(st).spu, st->jit_arg, 2, (uint16_t) v); return 0; }
