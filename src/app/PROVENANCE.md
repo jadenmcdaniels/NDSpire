@@ -23,8 +23,9 @@ ui.c, platform_common.c and their headers) is new.
 
 ## Frontend F2: the USB device layer (src/app/dev, SOUND=1)
 
-Donors: the gpSP Nspire port r19 (70e9ce2; GPL-2.0-or-later), the PocketSNES port's frontend (f166d34;
-`frontend/`, `frontend/dev/`).
+Donors: the author's own frontend commits in the gpSP Nspire port r19 (70e9ce2) and the PocketSNES port's frontend
+(f166d34; `frontend/`, `frontend/dev/`), relabeled under CC0 1.0 here (GPL-3.0-or-later as part of NDSpire; the Ndless
+OS version ID table in `dev/nspire_os.c` remains excluded).
 The libraries: third_party/README.md.
 
 | File | From | Changes |
@@ -46,8 +47,8 @@ The libraries: third_party/README.md.
 
 ## Frontend F3: the r19 look (src/app, 2026-11-28)
 
-Donor: the gpSP Nspire port r19 (70e9ce2; GPL-2.0-or-later, the same author's frontend files); its docs/ui/r19.txt
-is the specification followed.
+Donor: the author's own frontend commits in the gpSP Nspire port r19 (70e9ce2; relabeled under CC0 1.0 here, except the
+IBM Plex Mono bitmaps in `ui_font.h` and `docs/fonts/`); its docs/ui/r19.txt is the specification followed.
 
 | File | From | Changes |
 |---|---|---|
@@ -87,8 +88,8 @@ tests/suites/fe_usb, usb_saves, usbms_lib, fe_usb_games, fe_api5.
 
 ## CPU speed (branch fe/clock1, 2026-11-29)
 
-Donor: the gpSP Nspire port r19 (70e9ce2; the three files last changed in 474e6f9), the same author's work
-(GPL-2.0-or-later), itself from the PocketSNES port (its frontend/clock_switch_nspire.S: the same file but one comment
+Donor: the author's own commits in the gpSP Nspire port r19 (70e9ce2; the three files last changed in 474e6f9; relabeled
+under CC0 1.0 here), itself from the PocketSNES port (its frontend/clock_switch_nspire.S: the same file but one comment
 line).
 
 | File | From | Changes |

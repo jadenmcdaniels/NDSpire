@@ -211,6 +211,7 @@ point, `BENCH.md` the historical speed log, `PERF-REPORT.md` the current breakdo
 ## License
 
 NDSpire as a whole is licensed under the **GNU General Public License, version 3 or (at your option) any later
-version** ([LICENSE](LICENSE)). The files written for NDSpire itself are in addition dedicated to the public domain
-under **CC0 1.0 Universal** ([LICENSES/CC0-1.0.txt](LICENSES/CC0-1.0.txt)); third-party parts keep their own licences.
-[LICENSING.md](LICENSING.md) says which is which and credits every third-party part.
+version** ([LICENSE](LICENSE)). Files written solely by NDSpire's author—without third-party or NooDS passages—are in
+addition dedicated to the public domain under **CC0 1.0 Universal** ([LICENSES/CC0-1.0.txt](LICENSES/CC0-1.0.txt));
+third-party parts and NDSpire files that still contain NooDS passages remain under their existing licences (GPL for
+now). [LICENSING.md](LICENSING.md) says which is which and credits every third-party part.
