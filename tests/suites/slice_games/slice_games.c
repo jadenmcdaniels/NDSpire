@@ -52,7 +52,7 @@ void suite_run(void)
         if (!r) { if (!write && !loose) printf("  %s: ROM not found, skipped\n", scenes[s].name); continue; }
         fclose(r);
         snprintf(name, sizeof name, "%s%s", scenes[s].name, loose ? "_loose" : "");
-        snprintf(cmd, sizeof cmd, "build/pc/nds4nspire-headless %s %u %s slices=1 loose=%u dump=%u+%u out=build/tests/slice_%s 2>/dev/null",
+        snprintf(cmd, sizeof cmd, NDSPIRE_BUILD_DIR "/pc/nds4nspire-headless %s %u %s slices=1 loose=%u dump=%u+%u out=build/tests/slice_%s 2>/dev/null",
                  scenes[s].rom, scenes[s].frames, scenes[s].args, loose, scenes[s].a, scenes[s].b, name);
         FILE *p = popen(cmd, "r");
         int seen = 0;

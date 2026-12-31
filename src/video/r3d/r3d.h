@@ -104,6 +104,19 @@ void r3d_test_write_clear(void *h, int which, uint32_t value);
 void r3d_test_set_mode(void *h, int which, int mode);
 const uint32_t *r3d_test_layer(void *h, int which);
 
+/* The corners a polygon can have: a quad that crosses itself has more than 10 after the clipping (16, the most in 1.2 billion
+ * random ones, issue #93). The geometry engine's own limit, GEOM_CLIP_MAX. */
+#define R3D_CORNERS 64
+
+/* Slot i of the n texture or palette slots, null when there is no such slot: a palette base reaches slot 7, a compressed
+ * texture's own offset 11, a large texture that starts in the last slot 19; the DS reads 0 there (issue #97). No branch,
+ * so that the functions with it keep their profile (mk/pgo.mk). */
+#define R3D_SLOT(slots, i, n) ((uint8_t *) ((uintptr_t) (slots)[(i) & (0u - (uint32_t) ((i) < (n)))] & ((uintptr_t) 0 - (uintptr_t) ((i) < (n)))))
+
+/* The bytes of palette a texture of each format reads (0: none, or 4x4 blocks with offsets of their own). In r3dx_texgen.c,
+ * whose constants lie behind all others: 20 bytes more before them took the hot ones to other lines of the data cache */
+extern const uint16_t r3d_pal_bytes[8];
+
 #ifdef __cplusplus
 }
 #endif

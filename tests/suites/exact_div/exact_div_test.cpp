@@ -132,10 +132,10 @@ static void test_recip_s64()
         uint16_t vw = rnd32() & 0x1FF, vh = rnd32() & 0x1FF;
         RecipS64 r;
         r.set((int64_t)w * 2);
-        int64_t nx = ((int64_t)x + w) * vw, ny = (-(int64_t)y + w) * vh, nz = ((int64_t)z << 14) * 2;
+        int64_t nx = ((int64_t)x + w) * vw, ny = (-(int64_t)y + w) * vh, nz = (int64_t)z * (1 << 14) * 2;
         if (r.div(nx) != nx / ((int64_t)w * 2)) bad++;
         if (r.div(ny) != ny / ((int64_t)w * 2)) bad++;
-        if (r.div(nz) != ((int64_t)z << 14) / w) bad++;
+        if (r.div(nz) != ((int64_t)z * (1 << 14)) / w) bad++;
     }
     for (uint32_t i = 0; i < 300000 / SCALE; i++) {
         int64_t n = (int64_t)rnd64() >> (rnd32() & 63), d = (int64_t)rnd64() >> (rnd32() & 63);

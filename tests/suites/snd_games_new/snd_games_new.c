@@ -29,7 +29,7 @@
 static const char *headless(void)
 {
     const char *h = getenv("HEADLESS");
-    return h && *h ? h : "build/pc/nds4nspire-headless";
+    return h && *h ? h : NDSPIRE_BUILD_DIR "/pc/nds4nspire-headless";
 }
 
 static const char *games_dir(void)

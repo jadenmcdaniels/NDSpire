@@ -728,7 +728,7 @@ static void mesh(Stream &s, int type, int nv, int32_t cx, int32_t cy, int32_t cz
             case 0: x = cx + crd(size); y = cy + crd(size); z = cz + crd(size);
                     { uint32_t q[2] = { v16(x, y), (uint32_t)(uint16_t)z }; s.cmd(0x23, q); } break;
             case 1: { int32_t a = (cx + crd(size)) >> 6, b = (cy + crd(size)) >> 6, c = (cz + crd(size)) >> 6;
-                      x = (int16_t)(a << 6); y = (int16_t)(b << 6); z = (int16_t)(c << 6);
+                      x = (int16_t)((uint32_t)a << 6); y = (int16_t)((uint32_t)b << 6); z = (int16_t)((uint32_t)c << 6);
                       s.cmd1(0x24, (uint32_t)(a & 0x3FF) | (uint32_t)(b & 0x3FF) << 10 | (uint32_t)(c & 0x3FF) << 20);
                       // (the engine's own decoding: VTX_10 is s3.6, the low six bits zero)
                       x = (int16_t)(((uint32_t)(a & 0x3FF)) << 6); y = (int16_t)(((uint32_t)(b & 0x3FF)) << 6);

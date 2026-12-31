@@ -15,7 +15,7 @@
 #define D "build/tests/fe_e2e"
 /* (fe/trim: the fast CPU is on at every start; the runs about other things keep the exact CPU: --exact-cpu. The fast
  * CPU's, ON-CHIP MEMORY's and CPU SPEED's runs (FEJ) have it on, as the calculator does) */
-#define FE "build/pc/nds4nspire --exact-cpu --games " D "/games --files " D "/files --shots build/shots/fe --log " D "/fe.log "
+#define FE NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " D "/games --files " D "/files --shots build/shots/fe --log " D "/fe.log "
 
 static int run(const char *cmd) { int r = system(cmd); return r == -1 ? -1 : WEXITSTATUS(r); }
 static int has_in(const char *log, const char *text)
@@ -80,7 +80,7 @@ static pace_t pace_of(void)
 /* ---------------------------------------------------------------- the fast CPU ---- */
 #define J D "/jit"
 #define JROM NDSPIRE_TESTROMS_DIR "spirits_ds.nds"
-#define FEJ "build/pc/nds4nspire --games " J "/games --files " J "/files --program " J "/prog.tns --shots build/shots/fejit "
+#define FEJ NDSPIRE_BUILD_DIR "/pc/nds4nspire --games " J "/games --files " J "/files --program " J "/prog.tns --shots build/shots/fejit "
 #define GAME "--game " J "/games/spirits_ds.nds.tns --no-savedb --frameskip 1 "
 
 /* a program file (3000 bytes) whose settings area holds text, as selfstore.c writes it */
@@ -329,10 +329,10 @@ static void jit_checks(void)
     CHECK(run("grep -q 'jit: at the close: blocks [1-9][0-9]*/[1-9]' " J "/run.log") == 0);
     CHECK(prog_has("jit_state=OK") && prog_has("cpu_jit=1"));
     CHECK(run("grep -aq '^jit_info=[1-9][0-9]*,2048,[0-9]*,[1-9][0-9]*,512,[0-9]*$' " J "/prog.tns") == 0);
-    CHECK(run("build/pc/nds4nspire-headless " JROM " 400 slices=1 jit=1 r3d=fast hash=all > " J "/h_boot.txt 2>/dev/null") == 0);
-    CHECK(run("build/pc/nds4nspire-headless " JROM " 500 loadstate=" J "/files/spirits_ds.nds.st1.tns slices=1 jit=1 r3d=fast "
+    CHECK(run(NDSPIRE_BUILD_DIR "/pc/nds4nspire-headless " JROM " 400 slices=1 jit=1 r3d=fast hash=all > " J "/h_boot.txt 2>/dev/null") == 0);
+    CHECK(run(NDSPIRE_BUILD_DIR "/pc/nds4nspire-headless " JROM " 500 loadstate=" J "/files/spirits_ds.nds.st1.tns slices=1 jit=1 r3d=fast "
               "hash=all > " J "/h_load.txt 2>/dev/null") == 0);
-    CHECK(run("build/pc/nds4nspire-headless " JROM " 400 r3d=fast hash=all > " J "/h_exact.txt 2>/dev/null") == 0);
+    CHECK(run(NDSPIRE_BUILD_DIR "/pc/nds4nspire-headless " JROM " 400 r3d=fast hash=all > " J "/h_exact.txt 2>/dev/null") == 0);
     CHECK(run("python3 -I tests/suites/fe_e2e/jit_hashes.py " J "/run.log " J "/h_boot.txt " J "/h_load.txt " J "/h_exact.txt") == 0);
     /* the next start: no test (no game opened), no message; ABOUT has the last game's numbers */
     CHECK(fej("about", "", "jit_about") == 0);
@@ -479,7 +479,7 @@ static void jit_checks(void)
 
     /* review-fejit 5: the USB tree busy at the open (SOUND=1 builds: the fake adapter): nothing forced, no TESTING or
      * RUNNING written, the game without it, the toast */
-    if (run("grep -q 'SOUND=1' build/pc/app/.sound") == 0) {
+    if (run("grep -q 'SOUND=1' " NDSPIRE_BUILD_DIR "/pc/app/.sound") == 0) {
         program_with(JIT_ON);
         CHECK(fej("busy", GAME, "jit_busy") == 0);
         CHECK(!has_in(J "/busy.log", "script: FAILED"));
@@ -500,7 +500,7 @@ static void jit_checks(void)
 /* Always on (jamclown: 3D from its first frames): with frameskip 3 every frame handed out equals the run without it (--no-geomskip), and it skipped; no room
  * for its 456 KB: off, the game the same; the logger's header line and its two interval columns (gskip, grepl) */
 #define G D "/geom"
-#define FEG(dir, more) "build/pc/nds4nspire --exact-cpu --games " G "/games --files " G "/" dir " --log " G "/" dir ".log --seen-help --hashes " \
+#define FEG(dir, more) NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " G "/games --files " G "/" dir " --log " G "/" dir ".log --seen-help --hashes " \
     "--frameskip 3 --game " G "/games/jamclown.nds.tns --script tests/suites/fe_e2e/geomskip.script " more " 2>/dev/null"
 static void test_geomskip(void)
 {
@@ -550,7 +550,7 @@ static void test_geomskip(void)
 
 /* ---------------------------------------------------------------- the logger (fe/prof1) ---- */
 #define P D "/prof"
-#define FEP(dir) "build/pc/nds4nspire --exact-cpu --games " P "/games --files " P "/" dir " --log " P "/" dir ".log --seen-help --hashes " \
+#define FEP(dir) NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " P "/games --files " P "/" dir " --log " P "/" dir ".log --seen-help --hashes " \
     "--frameskip 2 --game " P "/games/traffic_escape.nds.tns --script tests/suites/fe_e2e/prof.script "
 static void test_prof(void)
 {
@@ -627,7 +627,7 @@ static void test_prof(void)
     CHECK(has_in(P "/table.txt", "  sum "));
     /* the speed test (SETTINGS > MORE > SPEED TEST): three blocks of 600 frames, the page, the game goes on */
     CHECK(run("mkdir -p " P "/st && rm -f " P "/st/nds4nspire_log.txt.tns " P "/st.log") == 0);
-    CHECK(run("build/pc/nds4nspire --exact-cpu --games " P "/games --files " P "/st --log " P "/st.log --seen-help --shots build/shots/prof1 "
+    CHECK(run(NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " P "/games --files " P "/st --log " P "/st.log --seen-help --shots build/shots/prof1 "
               "--game " P "/games/traffic_escape.nds.tns --script tests/suites/fe_e2e/speedtest.script 2>/dev/null") == 0);
     CHECK(!has_in(P "/st.log", "script: FAILED"));
     CHECK(has_in(P "/st.log", "message: SPEED TEST ALL DRAWN, BOTH SCREENS: "));
@@ -650,7 +650,7 @@ static void check_rgb565_presentation(void)
 #define RGB6 D "/rgb6"
     CHECK(run("mkdir -p " RGB6 "/files " RGB6 "/shots && rm -f " RGB6 "/files/traffic_escape.nds.st1.tns "
               RGB6 "/files/traffic_escape.nds.thm.tns && head -c 3000 /dev/zero > " RGB6 "/program.tns") == 0);
-    CHECK(run(": > " RGB6 "/game.log && build/pc/nds4nspire --exact-cpu --no-rgb565 --games " D "/games --files " RGB6 "/files --shots " RGB6 "/shots "
+    CHECK(run(": > " RGB6 "/game.log && " NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --no-rgb565 --games " D "/games --files " RGB6 "/files --shots " RGB6 "/shots "
               "--program " RGB6 "/program.tns --log " RGB6 "/game.log --script tests/suites/fe_e2e/main.script 2>/dev/null") == 0);
     CHECK(!has_in(RGB6 "/game.log", "script: FAILED"));
     static const char *const shots[] = {

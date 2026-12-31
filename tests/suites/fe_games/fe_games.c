@@ -45,10 +45,10 @@ void suite_run(void)
     CHECK(run("mkdir -p build/tests/fe_games/files build/shots/fe_games") == 0);
     remove("build/tests/fe_games/fe.log");
     program_file("build/tests/fe_games/prog_plain.tns", "nds4nspire settings 1\nsndhle=0\n");
-    snprintf(cmd, sizeof cmd, "build/pc/nds4nspire --exact-cpu --game " ROM " --files build/tests/fe_games/files --frameskip 1 "
+    snprintf(cmd, sizeof cmd, NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --game " ROM " --files build/tests/fe_games/files --frameskip 1 "
              "--program build/tests/fe_games/prog_plain.tns --script tests/suites/fe_games/nsmb.script --shots build/shots/fe_games --log build/tests/fe_games/fe.log 2>/dev/null");
     CHECK(run(cmd) == 0);
-    snprintf(cmd, sizeof cmd, "build/pc/nds4nspire-headless " ROM " 3700 args=tests/suites/noods_games/nsmb.keys dump=3399+3699 "
+    snprintf(cmd, sizeof cmd, NDSPIRE_BUILD_DIR "/pc/nds4nspire-headless " ROM " 3700 args=tests/suites/noods_games/nsmb.keys dump=3399+3699 "
              "out=build/tests/fe_games/h r3d=fast >build/tests/fe_games/h.txt 2>/dev/null");
     CHECK(run(cmd) == 0);
     CHECK(run("grep -q 'frame 3699 top=3f1fecf6 bottom=78d63ced' build/tests/fe_games/h.txt") == 0);
@@ -69,7 +69,7 @@ void suite_run(void)
     /* (a folder of its own: the run above wrote NSMB's battery save, which a boot would load and play differently) */
     CHECK(run("mkdir -p build/tests/fe_games/files_jit") == 0);
     remove("build/tests/fe_games/files_jit/nsmb.nds.sav.tns");
-    snprintf(cmd, sizeof cmd, "build/pc/nds4nspire --game " ROM " --files build/tests/fe_games/files_jit --frameskip 1 --hashes "
+    snprintf(cmd, sizeof cmd, NDSPIRE_BUILD_DIR "/pc/nds4nspire --game " ROM " --files build/tests/fe_games/files_jit --frameskip 1 --hashes "
              "--program build/tests/fe_games/prog_jit.tns --script tests/suites/fe_games/nsmb_jit.script "
              "--shots build/shots/fe_games --log build/tests/fe_games/jit.log 2>/dev/null");
     CHECK(run(cmd) == 0);
@@ -78,10 +78,10 @@ void suite_run(void)
     CHECK(run("grep -aqx 'jit_state=OK' build/tests/fe_games/prog_jit.tns") == 0);
     /* (spusilent=1: the frontend runs silent, no sound device here; dec11 loose timing makes that the SPU's silent
      *  mode 2, whose sparse event is a slice timing of its own, so the runner is silent too) */
-    snprintf(cmd, sizeof cmd, "build/pc/nds4nspire-headless " ROM " 1201 args=tests/suites/noods_games/nsmb.keys slices=1 jit=1 "
+    snprintf(cmd, sizeof cmd, NDSPIRE_BUILD_DIR "/pc/nds4nspire-headless " ROM " 1201 args=tests/suites/noods_games/nsmb.keys slices=1 jit=1 "
              "spusilent=1 r3d=fast hash=all >build/tests/fe_games/hj.txt 2>/dev/null");
     CHECK(run(cmd) == 0);
-    snprintf(cmd, sizeof cmd, "build/pc/nds4nspire-headless " ROM " 1201 args=tests/suites/noods_games/nsmb.keys r3d=fast "
+    snprintf(cmd, sizeof cmd, NDSPIRE_BUILD_DIR "/pc/nds4nspire-headless " ROM " 1201 args=tests/suites/noods_games/nsmb.keys r3d=fast "
              "hash=all >build/tests/fe_games/he.txt 2>/dev/null");
     CHECK(run(cmd) == 0);
     CHECK(run("python3 -I -c \"import re\n"
@@ -108,7 +108,7 @@ void suite_run(void)
                  "build/tests/fe_games/%s.log", dir[g], dir[g], dir[g]);
         CHECK(run(cmd) == 0);
         program_jit_on();
-        snprintf(cmd, sizeof cmd, "build/pc/nds4nspire --game " ROM " --files build/tests/fe_games/%s --frameskip 3 --hashes %s"
+        snprintf(cmd, sizeof cmd, NDSPIRE_BUILD_DIR "/pc/nds4nspire --game " ROM " --files build/tests/fe_games/%s --frameskip 3 --hashes %s"
                  "--program build/tests/fe_games/prog_jit.tns --script tests/suites/fe_games/nsmb_geom.script "
                  "--log build/tests/fe_games/%s.log 2>/dev/null", dir[g], g ? "--no-geomskip " : "", dir[g]);
         CHECK(run(cmd) == 0);

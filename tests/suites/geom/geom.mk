@@ -13,4 +13,3 @@ SUITE_geom_CFLAGS += -DGEOM_CHECK=1 -I$(GEOM_REF_DIR) -Isrc/video/geom
 endif
 SUITE_geom_LIBS   := -lstdc++
 SUITE_geom_BIGHEAP := 1
-$(BUILD)/tests/host/geom/geom $(BUILD)/tests/arm/geom/geom.elf: $(GEOM_REF_STAMP)

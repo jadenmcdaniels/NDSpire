@@ -30,6 +30,10 @@ void suite_run(void);
  * Return -1 to run suite_run normally, or an exit status to exit with. */
 int suite_probe(int argc, char **argv);
 
+#ifndef NDSPIRE_BUILD_DIR
+#define NDSPIRE_BUILD_DIR "build"
+#endif
+
 #define CHECK(cond)            check_report(!!(cond), #cond, __FILE__, __LINE__)
 #define CHECK_EQ_U32(a, b)     check_report_u32((uint32_t) (a), (uint32_t) (b), #a, #b, __FILE__, __LINE__)
 #define CHECK_MEM(a, b, n)     check_report_mem((a), (b), (n), #a, #b, __FILE__, __LINE__)

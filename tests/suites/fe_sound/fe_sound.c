@@ -30,7 +30,7 @@
 
 #define D "build/tests/fe_sound"
 #define S "tests/suites/fe_sound/"
-#define FE "build/pc/nds4nspire --exact-cpu --games " D "/games --files " D "/files --no-savedb --frameskip 1 --seen-help "
+#define FE NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " D "/games --files " D "/files --no-savedb --frameskip 1 --seen-help "
 #define CLEAN "fake usb at exit: registered 0 pipes 0 transfers 0 queued 0 callbacks 0"
 
 static int run(const char *cmd) { int r = system(cmd); return r == -1 ? -1 : WEXITSTATUS(r); }
@@ -267,7 +267,7 @@ static void spu3_cases(void)
     CHECK(f >= 100 && f < 110 && r == 0);
     {
         char cmd[400];
-        snprintf(cmd, sizeof cmd, "build/pc/nds4nspire-headless " NDSPIRE_TESTROMS_DIR "delve.nds 1000 "
+        snprintf(cmd, sizeof cmd, NDSPIRE_BUILD_DIR "/pc/nds4nspire-headless " NDSPIRE_TESTROMS_DIR "delve.nds 1000 "
                  "wav=" D "/mid.wav quiet=1 spusilent=1 spumix=%u >/dev/null 2>&1", f);
         CHECK(run(cmd) == 0);
     }
@@ -311,7 +311,7 @@ void suite_run(void)
               "/games/delve.nds.tns") == 0);
     run("mv -f " D "/files/delve.nds.st1.tns " D "/old_state.bin 2>/dev/null");
     /* the core's own PCM for the same frames (no input in any run) */
-    CHECK(run("build/pc/nds4nspire-headless " NDSPIRE_TESTROMS_DIR "delve.nds 1300 wav=" D "/core.wav "
+    CHECK(run(NDSPIRE_BUILD_DIR "/pc/nds4nspire-headless " NDSPIRE_TESTROMS_DIR "delve.nds 1300 wav=" D "/core.wav "
               "quiet=1 >/dev/null 2>&1") == 0);
 
     /* ---- full speed ---- */

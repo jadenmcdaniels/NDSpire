@@ -21,26 +21,26 @@
     .arm
     .arch armv5te
 
-    .equ SF_VT, 0                   @ the vertices in polygon order (10 pointers)
-    .equ SF_WALK, 40                @ offsets into SF_VT: forward from and to, backward from and to
-    .equ SF_SIZE4, 56               @ 4 * the number of vertices
-    .equ SF_FL, 60                  @ SMF_*
-    .equ SF_L, 64                   @ the left side: p0, p1, SMS_*
-    .equ SF_R, 76                   @ the right side
-    .equ SF_X, 88                   @ x1, x2 of the left side
-    .equ SF_LV, 96                  @ values: z s t r g b on the left, then on the right
-    .equ SF_RV, 120
-    .equ SF_P, 144
-    .equ SF_LB, 148
-    .equ SF_W, 152                  @ the span: its width, first pixel (va), end (vb), x1
-    .equ SF_VA, 156
-    .equ SF_LR, 160                 @ (vb's word: a return address once vb is used)
-    .equ SF_X1, 164
-    .equ SF_SEG, 168                @ x1e, x4e, xend (a translucent span with hidden ends)
-    .equ SF_BASE, 180               @ its values at x1: S T dS dT D dD R G B dR dG dB
-    .equ SF_CROSS, 228
-    .equ SF_ATTRI, 232
-    .equ SF_SIZE, 236
+    .equ SF_VT, 0                   @ the vertices in polygon order (R3D_CORNERS pointers: issue #93)
+    .equ SF_WALK, 256                @ offsets into SF_VT: forward from and to, backward from and to
+    .equ SF_SIZE4, 272               @ 4 * the number of vertices
+    .equ SF_FL, 276                  @ SMF_*
+    .equ SF_L, 280                   @ the left side: p0, p1, SMS_*
+    .equ SF_R, 292                   @ the right side
+    .equ SF_X, 304                   @ x1, x2 of the left side
+    .equ SF_LV, 312                  @ values: z s t r g b on the left, then on the right
+    .equ SF_RV, 336
+    .equ SF_P, 360
+    .equ SF_LB, 364
+    .equ SF_W, 368                  @ the span: its width, first pixel (va), end (vb), x1
+    .equ SF_VA, 372
+    .equ SF_LR, 376                 @ (vb's word: a return address once vb is used)
+    .equ SF_X1, 380
+    .equ SF_SEG, 384                @ x1e, x4e, xend (a translucent span with hidden ends)
+    .equ SF_BASE, 396               @ its values at x1: S T dS dT D dD R G B dR dG dB
+    .equ SF_CROSS, 444
+    .equ SF_ATTRI, 448
+    .equ SF_SIZE, 452
     .equ SF_K, SF_SIZE + 36
     .equ SF_KERN, SF_K + 4
     .equ SF_FLAGS, SF_K + 8

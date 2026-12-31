@@ -9,7 +9,7 @@ typedef struct {
     uint8_t  type;     /* GAMEDB_* */
     uint32_t size;     /* save bytes, 0 for none */
     uint32_t chip_id;  /* FLASH JEDEC id, 0 when the database has none */
-    uint8_t  found;    /* 0 = the code is not in the database: FLASH 512 KB */
+    uint8_t  found;    /* 0 = the code is not in the database (then the numbers are a guess) */
 } gamedb_save;
 
 /* Looks code[0..3] up in n entries of data (n * 8 bytes). An unknown code gives FLASH 512 KB, found 0. */

@@ -175,8 +175,8 @@ void nds_core_set_render_ahead(uint32_t mask);
 /* Soft reset: the same ROM from power-on, battery save kept. Returns 0 or negative. */
 int nds_core_reset(void);
 
-/* Battery save (backup memory). dirty: nonzero when changed since the last flush. flush: write it to path
- * (and clear dirty); load: read it from path. Return 0 or negative. */
+/* Battery save (backup memory). dirty: nonzero when changed since the last flush. flush: write it to path (and clear
+ * dirty). load: a save of any kind (noods_core.cpp); 0, -1 no save this game can use, -2 not read, -3 no memory. */
 int nds_core_backup_dirty(void);
 int nds_core_backup_flush(const char *path);
 int nds_core_backup_load(const char *path);

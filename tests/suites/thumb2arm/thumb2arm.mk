@@ -6,7 +6,7 @@ ORA_CPP   := ARMInterpreter ARMInterpreter_ALU ARMInterpreter_Branch ARMInterpre
 ORA_LIB   := $(BUILD)/tests/arm/oracle/melonds_arm.a
 ifeq ($(HAVE_melonds),1)
 ORA_HDRS  := $(wildcard $(ORA_DIR)/*.h $(ORA_DIR)/shim/*.h)
-$(ORA_LIB): $(addprefix $(ORA_DIR)/,$(addsuffix .cpp,$(ORA_CPP))) $(ORA_HDRS) $(MELONDS_STAMP)
+$(ORA_LIB): $(addprefix $(ORA_DIR)/,$(addsuffix .cpp,$(ORA_CPP))) $(ORA_HDRS)
 	@mkdir -p $(dir $@)/obj
 	@for f in $(ORA_CPP); do $(ARM_CXX) -std=c++17 $(ARCH) -O2 -fno-exceptions -fno-rtti -w \
 	    -I$(ORA_DIR)/shim -I$(ORA_DIR) -c $(ORA_DIR)/$$f.cpp -o $(dir $@)/obj/$$f.o || exit 1; done

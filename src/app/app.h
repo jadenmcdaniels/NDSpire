@@ -23,7 +23,7 @@ int app_main(void);
 void app_on_abort(void);   /* the abort path (right after the USB stop): the JIT's fatal text into the settings */
 
 /* The save-type hook (nds_core_set_save_db): the embedded gamedb.bin's size for the header's game code; 0 for "no
- * save", -1 for NAND (unsupported: the core detects). */
+ * save", -1 for a game that is not in it, whose chip the core finds, and for NAND (unsupported). */
 int32_t app_save_db(const uint8_t *header, uint32_t rom_size);
 
 /* gamedb.bin, embedded (build/gen/gamedb_data.c from data/gamedb.bin by tools/bin2c.py). */

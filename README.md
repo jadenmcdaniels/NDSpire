@@ -94,7 +94,8 @@ on the drive are read from it while they play; their battery saves and states ar
 
 ## Saves and states
 
-- **Battery saves** (the game's own save) are kept in `znds4nspire_files/<game>.sav.tns` on the calculator. The save type comes from a built-in game database (`data/gamedb.bin`).
+- **Battery saves** (the game's own save) are kept in `znds4nspire_files/<game>.sav.tns` on the calculator. The save type comes from a built-in game database (`data/gamedb.bin`); for a game that is not in it, from how the game uses its save chip.
+  A save from another emulator or a flash card can be put there under that name: padded files, DeSmuME's `.dsv` and files cut short work as they are. A file that is no save is left alone: the game then saves to `<game> (other 1).sav.tns` beside it and loads that one next time.
 - **Save states:** five slots per game (S saves, L loads, ( and ) pick the slot), with a picture of each in the SAVES
   screen; `znds4nspire_files/<game>.st<N>.tns`.
 - The settings are stored in the program file itself (`_NDSpire.tns`), so a new copy of the program starts with the
@@ -145,6 +146,10 @@ make arm-qemu   # build/arm-qemu/nds4nspire.elf: the calculator's code for qemu-
 make clean
 ```
 
+A changed flag (`make tns ARM_OPT=-O2`, or an edit in `Makefile` or `mk/`) and a source file added to or taken from the
+program are noticed: what they touch is compiled and linked again, and a `make` with nothing changed does nothing
+(`mk/stamps.mk`, checked by `tests/check_stamps.sh`).
+
 `make tns` compiles the busiest modules with the GCC profile committed in `pgo/` (`-fprofile-use`, `mk/pgo.mk`)
 and orders their code by `pgo/hot_tns.ld`. The profile was written by arm-none-eabi GCC 14.2 and matches the
 committed sources exactly: with another GCC version, or after editing one of the files `pgo/profile.mk` names, GCC
@@ -168,6 +173,8 @@ leave the retraining to whoever makes the release.
 make test                 # the unit suites (host and ARM; the ARM ones under qemu-arm -cpu arm926)
 make test SUITE=ndz       # one suite
 make test-games           # suites that need your own game dumps
+make test TARGETS=host    # only the PC's half (or TARGETS=arm)
+make test BUILD=build/san SAN=1 TARGETS=host   # with the address and undefined-behaviour sanitizers, in their own folder
 ```
 
 On a calculator (CX II): `make tns-autotest` builds `_NDSpire_autotest.tns`, the headless runner as a server that takes
@@ -196,7 +203,7 @@ that runs a test, the emulator or qemu re-runs itself under `tools/capmem.sh` (a
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs `make tns`, `make pc` and `make test` on every push to `main` and every pull request,
+`.github/workflows/ci.yml` runs `make tns`, `make pc`, `make test` and the host suites with the sanitizers on every push to `main` and every pull request,
 in the toolchain image built from `ci/toolchain.Dockerfile` (Ubuntu 24.04, the Ndless SDK with its GCC 14.2, qemu-arm
 10.2; published to GHCR by `toolchain-image.yml`). No ROMs are needed there: the suites that read them are skipped.
 A pull request from a branch of this repository is also benched (`bench.yml`) on a self-hosted runner that holds the

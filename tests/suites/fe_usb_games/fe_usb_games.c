@@ -65,7 +65,7 @@ void suite_run(void)
     CHECK(run("truncate -s 0 " D "/drive.img && truncate -s 96M " D "/drive.img && mkfs.vfat -F 32 -n NDSDRIVE " D "/drive.img >/dev/null "
               "&& MTOOLS_SKIP_CHECK=1 mmd -i " D "/drive.img ::/nds && MTOOLS_SKIP_CHECK=1 mcopy -i " D "/drive.img " NDZ " ::/nds/nsmb.ndz") == 0);
     program_sndhle_off();
-    CHECK(run(": > " D "/fe.log && build/pc/nds4nspire --exact-cpu --games " D "/games --files " D "/files --usb " D "/drive.img "
+    CHECK(run(": > " D "/fe.log && " NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " D "/games --files " D "/files --usb " D "/drive.img "
               "--program " D "/prog.tns "
               "--game usb:/nds/nsmb.ndz --frameskip 1 --seen-help --hashes --shots build/shots/usbdrive --log " D "/fe.log "
               "--script tests/suites/fe_usb_games/nsmb.script >/dev/null 2>&1") == 0);
@@ -85,7 +85,7 @@ void suite_run(void)
     /* (a drive with no save of NSMB yet: the game makes one at once, so its save is due) */
     CHECK(run("truncate -s 0 " D "/drive.img && truncate -s 96M " D "/drive.img && mkfs.vfat -F 32 -n NDSDRIVE " D "/drive.img >/dev/null "
               "&& MTOOLS_SKIP_CHECK=1 mmd -i " D "/drive.img ::/nds && MTOOLS_SKIP_CHECK=1 mcopy -i " D "/drive.img " NDZ " ::/nds/nsmb.ndz") == 0);
-    CHECK(run(": > " D "/full.log && build/pc/nds4nspire --exact-cpu --games " D "/games --files " D "/files_ro --usb " D "/drive.img "
+    CHECK(run(": > " D "/full.log && " NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " D "/games --files " D "/files_ro --usb " D "/drive.img "
               "--game usb:/nds/nsmb.ndz --frameskip 1 --seen-help --cache 1024 --shots build/shots/usbdrive --log " D "/full.log "
               "--script tests/suites/fe_usb_games/full.script >/dev/null 2>&1") == 0);
     CHECK(run("chmod 755 " D "/files_ro") == 0);

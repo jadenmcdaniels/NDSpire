@@ -8,8 +8,11 @@
 #include <inttypes.h>
 
 #define PT_QEMU "qemu-arm"   /* last resort: PT_QEMU in the environment, else ~/nspire/build/tools/qemu-plugins/... */
-#define PT_PLUGIN "build/speed/arm926.so"
-#define PT_PROGS "build/plugin_tests/progs.elf"
+#ifndef NDSPIRE_BUILD_DIR
+#define NDSPIRE_BUILD_DIR "build"
+#endif
+#define PT_PLUGIN NDSPIRE_BUILD_DIR "/speed/arm926.so"
+#define PT_PROGS NDSPIRE_BUILD_DIR "/plugin_tests/progs.elf"
 
 static int pt_sh(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static int pt_sh(const char *fmt, ...)
@@ -22,10 +25,10 @@ static int pt_sh(const char *fmt, ...)
     return system(cmd);
 }
 
-/* Builds the plugin and the test programs (make rules in the root Makefile): 0 on success */
+/* Builds the plugin and the test programs (make rules in the root Makefile) in this suite's build folder: 0 on success */
 static int pt_build(void)
 {
-    return pt_sh("make -s build/speed/arm926.so %s >/dev/null 2>&1", PT_PROGS);
+    return pt_sh("make -s BUILD='%s' %s %s >/dev/null 2>&1", NDSPIRE_BUILD_DIR, PT_PLUGIN, PT_PROGS);
 }
 
 /* Address (hex digits as a string) of a symbol in the test programs */

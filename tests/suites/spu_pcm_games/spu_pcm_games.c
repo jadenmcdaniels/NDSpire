@@ -20,7 +20,7 @@ void suite_run(void)
         char cmd[640], out[256];
         /* "games/NAME" is a game dump under NDSPIRE_GAMES, any other name a homebrew ROM under NDSPIRE_TESTROMS */
         int game = !strncmp(rom, "games/", 6);
-        snprintf(cmd, sizeof cmd, "build/pc/nds4nspire-headless %s%s %u %s%s quiet=1 "
+        snprintf(cmd, sizeof cmd, NDSPIRE_BUILD_DIR "/pc/nds4nspire-headless %s%s %u %s%s quiet=1 "
                  "audio=1 2>/dev/null", game ? NDSPIRE_GAMES_DIR : NDSPIRE_TESTROMS_DIR, game ? rom + 6 : rom, frames, strcmp(keys, "-") ? "args=" : "", strcmp(keys, "-") ? keys : "");
         FILE *p = popen(cmd, "r");
         char got_all[16] = "", got_aud[16] = "";

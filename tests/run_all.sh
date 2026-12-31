@@ -7,6 +7,26 @@ if [ -z "$CAPMEM_IN" ]; then d=$(cd "$(dirname "$0")" && pwd); while [ ! -x "$d/
 cd "$(dirname "$0")/.." || exit 2
 # qemu-arm: $QEMU, else the one on PATH, else the toolchain folder's own build
 QEMU=${QEMU:-$(command -v qemu-arm || echo "$HOME/nspire/build/tools/qemu/root/usr/bin/qemu-arm")}
+TARGETS_NORM=""
+if [ -n "$TARGETS" ]; then
+    TARGETS_NORM="${TARGETS//,/ }"
+    for t in $TARGETS_NORM; do
+        case "$t" in
+            host|arm) ;;
+            *) echo "Invalid TARGETS entry '$t' (expected host and/or arm)" >&2; exit 2 ;;
+        esac
+    done
+    if [ -z "${TARGETS_NORM// /}" ]; then
+        echo "Invalid empty TARGETS='$TARGETS'" >&2; exit 2
+    fi
+fi
+MAKE_ARGS=()
+# Only override BUILD on make's command line when explicitly requested; otherwise let Makefile pick
+# (e.g. V2D=check -> build/v2dcheck, VIEWCACHE=0 -> build/nocache).
+[ -n "$BUILD" ] && MAKE_ARGS+=(BUILD="$BUILD")
+[ -n "$SAN" ] && MAKE_ARGS+=(SAN="$SAN")
+[ -n "$TARGETS_NORM" ] && MAKE_ARGS+=(TARGETS="$TARGETS_NORM")
+BUILD=$(make -s "${MAKE_ARGS[@]}" print-build) || exit 1
 
 run_suite() {
     local s=$1 targets=$2 probes=$3 report=$4 split=$5
@@ -18,8 +38,16 @@ run_suite() {
     t0=$(date +%s%N)
     # Each target's exit status goes to REPORT.TARGET.rc. With SUITE_<name>_SPLIT the targets write different files
     # (the ARM run's carry an "arm-" prefix) and run at the same time; otherwise one after the other, as before.
+    if [ -n "$TARGETS_NORM" ]; then
+        local filtered=""
+        for t in $targets; do
+            case " $TARGETS_NORM " in *" $t "*) filtered+="$t ";; esac
+        done
+        targets=$filtered
+        probes=$(case " $TARGETS_NORM " in *" arm "*) printf '%s' "$probes";; esac)
+    fi
     for t in $targets; do
-        if [ "$t" = host ]; then cmd=(build/tests/host/"$s"/"$s"); else cmd=(qemu_slot "$QEMU" -cpu arm926 build/tests/arm/"$s"/"$s".elf); fi
+        if [ "$t" = host ]; then cmd=("$BUILD"/tests/host/"$s"/"$s"); else cmd=(qemu_slot "$QEMU" -cpu arm926 "$BUILD"/tests/arm/"$s"/"$s".elf); fi
         : > "$report.$t.rc"
         if [ -n "$split" ]; then
             { "${cmd[@]}" > "$report.$t.log" 2>&1; echo $? > "$report.$t.rc"; } &
@@ -44,7 +72,7 @@ run_suite() {
     # Extra ARM runs must exit with the specified status. Each is one check.
     for p in $probes; do
         arg=${p%%:*}; want=${p##*:}
-        ( ulimit -c 0; qemu_slot "$QEMU" -cpu arm926 build/tests/arm/"$s"/"$s".elf "$arg" >/dev/null 2>&1 ) 2>/dev/null; rc=$?
+        ( ulimit -c 0; qemu_slot "$QEMU" -cpu arm926 "$BUILD"/tests/arm/"$s"/"$s".elf "$arg" >/dev/null 2>&1 ) 2>/dev/null; rc=$?
         checks=$((checks+1))
         if [ "$rc" != "$want" ]; then failed=$((failed+1)); detail+="  probe $arg: exit $rc, wanted $want"$'\n'; fi
     done
@@ -81,7 +109,8 @@ if [ -z "$JOBS" ] && [[ " ${MAKEFLAGS%% -- *} " =~ [[:space:]]-j([1-9][0-9]*)[[:
     JOBS=${BASH_REMATCH[1]}
 fi
 # Unset: tools/gate_jobs.sh sizes the workers to the idle CPUs and free memory now (2..8 on the shared machine).
-JOBS=${JOBS:-$(tools/gate_jobs.sh)}
+# (Under the sanitizers a suite takes one to two GB: three at a time, or tools/capmem.sh's 8 GB run out.)
+JOBS=${JOBS:-$(GATE_JOBS_MAX=${GATE_JOBS_MAX:-${SAN:+3}} tools/gate_jobs.sh)}
 if ! [[ $JOBS =~ ^[1-9][0-9]*$ ]]; then echo "JOBS must be a positive integer" >&2; exit 2; fi
 (( JOBS > 8 )) && JOBS=8
 cpus=$(nproc) || exit 1
@@ -92,18 +121,19 @@ t0=$(date +%s)
 if ! command -v arm-none-eabi-gcc >/dev/null; then
     NSPIRE_TOOLS=${NSPIRE_TOOLS:-$HOME/nspire/build/env.sh}
     [ -r "$NSPIRE_TOOLS" ] && . "$NSPIRE_TOOLS"
-    command -v arm-none-eabi-gcc >/dev/null || { echo "arm-none-eabi-gcc not on PATH (set NSPIRE_TOOLS to a script that puts it there)" >&2; exit 2; }
 fi
-reports=build/tests/reports/$MODE
-mkdir -p "$reports" || exit 1
-# Separate invocations in the same checkout share build products, saves and screenshots.
+# Separate invocations in the same checkout (including BUILD=build/san vs BUILD=build) share scratch fixtures
+# under build/tests/, so always create build/tests and take the checkout-wide lock there.
+mkdir -p build/tests || exit 1
 exec 8>build/tests/runner.lock || exit 1
 flock 8 || exit 1
-slot_dir=build/tests/reports
+reports=$BUILD/tests/reports/$MODE
+mkdir -p "$reports" || exit 1
+slot_dir=$BUILD/tests/reports
 mkdir -p "$slot_dir" || exit 1
-plan=$(make -s MODE=$MODE SUITE="$SUITE" suite-run-plan) || exit 1
+plan=$(make -s "${MAKE_ARGS[@]}" MODE=$MODE SUITE="$SUITE" suite-run-plan) || exit 1
 # Suites whose ROM folders are not set (Makefile SUITE_<name>_ROMS): one line each, not counted
-skipped=$(make -s MODE=$MODE SUITE="$SUITE" suite-skip-list) || exit 1
+skipped=$(make -s "${MAKE_ARGS[@]}" MODE=$MODE SUITE="$SUITE" suite-skip-list) || exit 1
 while IFS='|' read -r s need; do
     [ -n "$s" ] || continue
     why=""
@@ -127,8 +157,20 @@ fi
 if [ -z "$plan" ]; then
     echo "no suites selected (MODE=$MODE SUITE=$SUITE)"; [ "$MODE" = games ] || [ -n "$skipped" ] && exit 0; exit 1
 fi
-if ! make -s -j"$JOBS" MODE=$MODE SUITE="$SUITE" test-build >build/tests/build.log 2>&1; then
-    echo "BUILD FAILED, see build/tests/build.log:"; grep -E 'error|Error' build/tests/build.log | head -10; exit 1
+need_arm_cc=""
+if [ -z "$TARGETS_NORM" ] || [[ " $TARGETS_NORM " == *" arm "* ]]; then
+    need_arm_cc=1
+else
+    while IFS='|' read -r _s _rest; do
+        case $_s in bounds|tns_link) need_arm_cc=1; break;; esac
+    done <<< "$plan"
+fi
+if [ -n "$need_arm_cc" ] && ! command -v arm-none-eabi-gcc >/dev/null; then
+    echo "arm-none-eabi-gcc not on PATH (set NSPIRE_TOOLS to a script that puts it there)" >&2
+    exit 2
+fi
+if ! make -s -j"$JOBS" "${MAKE_ARGS[@]}" MODE=$MODE SUITE="$SUITE" test-build >"$BUILD/tests/build.log" 2>&1; then
+    echo "BUILD FAILED, see $BUILD/tests/build.log:"; grep -E 'error|Error' "$BUILD/tests/build.log" | head -10; exit 1
 fi
 
 names=(); files=()
@@ -164,7 +206,22 @@ trap 'stop_workers 129' HUP
 # Report order is the plan's; dispatch order is longest first (the previous run's times in this checkout, else
 # tests/suite_ms.txt, else unknown suites first), so the longest suites do not start last behind short ones.
 plan_lines=()
-while IFS= read -r line; do plan_lines+=("$line"); done <<< "$plan"
+while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    if [ -n "$TARGETS_NORM" ]; then
+        IFS='|' read -r _s _targets _rest <<< "$line"
+        _keep=""
+        for _t in $_targets; do
+            case " $TARGETS_NORM " in *" $_t "*) _keep=1; break;; esac
+        done
+        [ -n "$_keep" ] || continue
+    fi
+    plan_lines+=("$line")
+done <<< "$plan"
+if (( ${#plan_lines[@]} == 0 )); then
+    echo "no suites selected for TARGETS='$TARGETS' (MODE=$MODE SUITE=$SUITE)" >&2
+    exit 1
+fi
 for i in "${!plan_lines[@]}"; do
     s=${plan_lines[i]%%|*}
     names+=("$s"); files+=("$reports/$i-$s")

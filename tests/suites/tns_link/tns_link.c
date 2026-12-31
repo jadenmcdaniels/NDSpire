@@ -11,7 +11,7 @@
 #ifndef TNS_HOT_ORDER
 #define TNS_HOT_ORDER "src/core/sram/hot_sections.ld"
 #endif
-#define ELF "build/tns/nds4nspire.elf"
+#define ELF NDSPIRE_BUILD_DIR "/tns/nds4nspire.elf"
 static int run(const char *cmd) { int r = system(cmd); return r == -1 ? -1 : WEXITSTATUS(r); }
 
 /* the address of a symbol, 0 if absent */
@@ -88,7 +88,7 @@ void suite_run(void)
     unsigned long noop = sym("_ZNK13Gpu3DRenderer11canFastNoopEi");
     CHECK(range && range < noop && noop < hb && (!check || (range < check && check < noop)));
     char hot_order[256] = TNS_HOT_ORDER, buf[256];
-    FILE *hf = fopen("build/tns/hot_order.txt", "r");
+    FILE *hf = fopen(NDSPIRE_BUILD_DIR "/tns/hot_order.txt", "r");
     if (hf) {
         if (fgets(buf, sizeof buf, hf)) {
             buf[strcspn(buf, "\r\n")] = '\0';
@@ -111,7 +111,7 @@ void suite_run(void)
      * where GCC may move the hot body after a merge: inside the stretch too (sram_hot.py lists a chosen function's
      * clones with it); a .cold part may stay out. Either failing: tools/speed/sram_rank.sh again (TESTING 5). */
     unsigned long l3c = sym("nds_l3_cold"), l3ce = sym("nds_l3_cold_end");
-    snprintf(cmd, sizeof cmd, "f=build/tns/obj-block/src/core/cpu/interp_glue.o; [ -s $f ] || f=build/tns/obj/src/core/cpu/interp_glue.o; "
+    snprintf(cmd, sizeof cmd, "f=" NDSPIRE_BUILD_DIR "/tns/obj-block/src/core/cpu/interp_glue.o; [ -s $f ] || f=" NDSPIRE_BUILD_DIR "/tns/obj/src/core/cpu/interp_glue.o; "
              "arm-none-eabi-objdump -t $f | awk '$3 == \"F\" && $4 ~ /^[.]text[.].*jit_tk_/ {print $NF}' > build/tests/tns_link_io.txt && "
              "arm-none-eabi-nm " ELF " | awk -v lo=%08lx -v hi=%08lx -v clo=%08lx -v chi=%08lx 'NR == FNR {want[$1] = 1; n++; next} "
              "($3 in want) && $2 ~ /[tT]/ && ((\"\" $1 >= lo && \"\" $1 < hi) || (clo != \"00000000\" && \"\" $1 >= clo && \"\" $1 < chi)) {seen[$3] = 1} "
@@ -127,7 +127,7 @@ void suite_run(void)
     /* perf/layout: no code GCC took for cold lies in the stretch: no function of an object's .text.unlikely sections
      * (a function marked cold, or one a profile found cold, gets .text.unlikely.NAME, which no *(.text.NAME) line of
      * hot_sections.ld takes) and no .cold part */
-    snprintf(cmd, sizeof cmd, "d=build/tns/obj-block; [ -d $d ] || d=build/tns/obj; find $d -name '*.o' | "
+    snprintf(cmd, sizeof cmd, "d=" NDSPIRE_BUILD_DIR "/tns/obj-block; [ -d $d ] || d=" NDSPIRE_BUILD_DIR "/tns/obj; find $d -name '*.o' | "
              "xargs arm-none-eabi-objdump -t 2>/dev/null | awk '$3 == \"F\" && $4 ~ /^\\.text\\.unlikely/ {print $NF}' | "
              "sort -u > build/tests/tns_link_cold.txt && arm-none-eabi-nm " ELF " | awk -v lo=%08lx -v hi=%08lx "
              "'NR == FNR {c[$1] = 1; next} $2 ~ /[tTwW]/ && (($3 in c) || $3 ~ /\\.cold(\\.[0-9]+)?$/) && \"\" $1 >= lo && "
@@ -158,7 +158,7 @@ void suite_run(void)
     for (unsigned i = 0; i < sizeof objs / sizeof *objs; i++) {
         char c[400];
         /* objects per CPU variant (mk/tns.mk TNS_OBJ): obj-block for CPU=block (the default), obj for CPU=noods */
-        snprintf(c, sizeof c, "f=build/tns/obj-block/%s; [ -s $f ] || f=build/tns/obj/%s; test -s $f && "
+        snprintf(c, sizeof c, "f=" NDSPIRE_BUILD_DIR "/tns/obj-block/%s; [ -s $f ] || f=" NDSPIRE_BUILD_DIR "/tns/obj/%s; test -s $f && "
                  "! arm-none-eabi-nm -u $f | grep -q '__aeabi_[fd]\\|__aeabi_[ifl]2[fd]\\|__aeabi_[fd]2'", objs[i], objs[i]);
         CHECK(run(c) == 0);
     }

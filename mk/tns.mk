@@ -10,7 +10,7 @@ TNS_LD      ?= nspire-g++
 # atomic_shim.c: __atomic_exchange_N for the core's std::atomic (ARMv5, no libatomic; one thread, as under qemu)
 TNS_SRCS    := src/fe/tns_main.c src/app/platform_nspire.c src/app/platform_nspire_ui.c $(APP_COMMON) $(APP_DEV_TNS) src/platform/arm_qemu/atomic_shim.c \
                src/core/sram/core_stack_wrap.c   # perf/core-stack: with CS_WRAP_LD and fwrite/fread (below)
-TNS_CFLAGS  := $(ARCH) -O3 -fomit-frame-pointer -fno-strict-aliasing -ffunction-sections -fdata-sections $(INT32) \
+TNS_CFLAGS   = $(ARCH) $(ARM_OPT) $(INT32) \
                -Wall -Wextra -Wno-unused-parameter $(INCLUDES) $(APP_INCLUDES)
 # clock1: the core's fixed date (src/noods/rtc_fixed.cpp) is the PC's and qemu's; the calculator keeps the real time()
 TNS_CORE    := $(filter-out src/noods/rtc_fixed.cpp,$(filter %.cpp,$(CORE_SRCS)))   # the .c core files (CPU=block: src/core/cpu/*.c) go through the %.c rule
@@ -52,27 +52,27 @@ $(TNS_OBJ)/src/app/dev/%.o $(TNS_OBJ)/third_party/%.o: XFLAGS = $(DEV_XFLAGS)
 # nspire-usbms at -Os (gpSP Makefile:290-301, PocketSNES Makefile.nspire: its retry loops are not inlined into every
 # command; each command waits on the drive, milliseconds)
 $(TNS_OBJ)/$(MS_DIR)/%.o: XFLAGS = $(DEV_XFLAGS) -Os -Wno-unused-parameter -Wno-implicit-fallthrough
-$(TNS_OBJ)/%.o: %.c $(BUILD)/tns/.sound
+$(TNS_OBJ)/%.o: %.c $(BUILD)/tns/.sound $(TNS_OBJ)/.cflags
 	@mkdir -p $(dir $@)
 	$(PGO_CC) $(TNS_CC) -std=gnu11 $(TNS_CFLAGS) $(XFLAGS) -MMD -MP -c $< -o $@
-$(TNS_OBJ)/%.o: %.S
+$(TNS_OBJ)/%.o: %.S $(TNS_OBJ)/.asflags
 	@mkdir -p $(dir $@)
 	$(TNS_CC) $(ARCH) -I$(BUILD)/gen -Isrc/core/jit -MMD -MP -c $< -o $@
 $(TNS_OBJ)/src/app/proflog.o: $(BUILD_ID_H)
 $(TNS_OBJ)/src/app/proflog.o: XFLAGS = -I$(BUILD)/gen
 $(TNS_OBJ)/src/core/jit/jit_stubs.o $(TNS_OBJ)/src/core/jit/jit_tpl_arm.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h src/core/jit/jit_tpl.h
-$(TNS_OBJ)/%.o: %.cpp
+$(TNS_OBJ)/%.o: %.cpp $(TNS_OBJ)/.cxxflags
 	@mkdir -p $(dir $@)
 	$(PGO_CC) $(TNS_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
 ifneq ($(GEOM_REF_SRC),)
-$(TNS_OBJ)/ext/geom_ref.o: $(GEOM_REF_SRC) $(GEOM_REF_DIR)/geom_ref.h
+$(TNS_OBJ)/ext/geom_ref.o: $(GEOM_REF_SRC) $(GEOM_REF_DIR)/geom_ref.h $(TNS_OBJ)/.cxxflags
 	@mkdir -p $(dir $@)
 	$(TNS_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
 endif
-$(TNS_OBJ)/$(BUILD)/gen/%.o: $(BUILD)/gen/%.c
+$(TNS_OBJ)/$(BUILD)/gen/%.o: $(BUILD)/gen/%.c $(TNS_OBJ)/.cflags
 	@mkdir -p $(dir $@)
 	$(TNS_CC) -std=gnu11 $(ARCH) -O2 -c $< -o $@
-$(BUILD)/tns/nds4nspire.elf: $(TNS_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS)
+$(BUILD)/tns/nds4nspire.elf: $(TNS_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS) $(BUILD)/tns/nds4nspire.elf.link
 	@$(TNS_PICK_HOT); printf '%s\n' "$$hot" > $(BUILD)/tns/hot_order.txt; \
 	$(TNS_LD) $(TNS_OBJS) -o $@ $(TNS_LDFLAGS) -Wl,--section-ordering-file="$$hot" -Wl,-Map=$(BUILD)/tns/nds4nspire.map   # (the map: tools/cpu/core_stack_audit.py)
 $(TNS_OUT): $(BUILD)/tns/nds4nspire.elf
@@ -103,10 +103,6 @@ ifeq ($(SRAM_PROBE),1)
 AUTOTEST_OBJS += $(TNS_OBJ)/autotest/sram3_job.o
 $(TNS_OBJ)/src/fe/tns_autotest.o: private TNS_CFLAGS += -DAUTOTEST_SRAM_PROBE
 endif
-$(BUILD)/gen/sram_probe.txt: FORCE
-	@mkdir -p $(dir $@)
-	@echo '$(SRAM_PROBE)' | cmp -s - $@ || echo '$(SRAM_PROBE)' > $@
-$(TNS_OBJ)/src/fe/tns_autotest.o $(BUILD)/tns/autotest.elf: $(BUILD)/gen/sram_probe.txt
 SRAM3_JOB_CC := nspire-gcc -marm -mcpu=arm926ej-s -fomit-frame-pointer -fno-strict-aliasing -Wall -Wextra -DNDS_SRAM_LEVEL3=1 -DSRAM_L3_PROVEN=0x1FFFu
 SRAM3_WEAK   := blk_sram_regions2 noods_sram_regions3 nds_l3_data nds_l3_end nds_l3_pf r3df_pf_onchip jit_write_code
 $(TNS_OBJ)/autotest/sram3_job.o: tools/sram_probe/sram3_probe.c tools/sram_probe/probe_common.h tools/sram_probe/l3_known.h \
@@ -119,7 +115,7 @@ $(TNS_OBJ)/autotest/sram3_job.o: tools/sram_probe/sram3_probe.c tools/sram_probe
 	    --rename-section .text.nds_hot_begin=.text.sram3_job_begin --rename-section .text.nds_hot_end=.text.sram3_job_end $(@:.o=_all.o) $@
 .PHONY: tns-autotest
 tns-autotest: $(AUTOTEST_OUT)
-$(TNS_OBJ)/autotest/headless_main.o: src/fe/headless_main.c $(BUILD)/tns/.sound
+$(TNS_OBJ)/autotest/headless_main.o: src/fe/headless_main.c $(BUILD)/tns/.sound $(TNS_OBJ)/.cflags
 	@mkdir -p $(dir $@)
 	$(TNS_CC) -std=gnu11 $(TNS_CFLAGS) -Dmain=headless_main -DNDS_AUTOTEST -MMD -MP -c $< -o $@
 	@# its globals in two sections of their own (hl_data, hl_bss), which tns_autotest.c puts back between jobs.
@@ -128,7 +124,7 @@ $(TNS_OBJ)/autotest/headless_main.o: src/fe/headless_main.c $(BUILD)/tns/.sound
 	@# (no section renamed: objcopy would do nothing and say nothing; the link then fails on __start_hl_data, tns_autotest.c)
 	arm-none-eabi-objcopy $$(arm-none-eabi-objdump -h $@ | awk '$$2 ~ /^\.data\./ {printf " --rename-section %s=hl_data", $$2} $$2 ~ /^\.bss\./ {printf " --rename-section %s=hl_bss,alloc,load,contents,data", $$2}') $@
 # (its memory is noted block by block, and what is left at its end given back: src/fe/heap_track.c)
-$(TNS_OBJ)/autotest/core_stack_wrap.o: src/core/sram/core_stack_wrap.c src/core/sram/core_stack.h
+$(TNS_OBJ)/autotest/core_stack_wrap.o: src/core/sram/core_stack_wrap.c src/core/sram/core_stack.h $(TNS_OBJ)/.cflags
 	@mkdir -p $(dir $@)
 	$(TNS_CC) -std=gnu11 $(TNS_CFLAGS) -DCS_TRACK -c $< -o $@
 $(TNS_OBJ)/src/fe/tns_autotest.o: XFLAGS = -Isrc/app/dev -Isrc/app -I$(BUILD)/gen/autotest
@@ -137,11 +133,11 @@ $(TNS_OBJ)/src/fe/autotest_rom.o: XFLAGS = $(APP_INCLUDES)
 AUTOTEST_ID_H := $(BUILD)/gen/autotest/build_id.h
 $(AUTOTEST_ID_H): FORCE
 	@mkdir -p $(dir $@)
-	@sh tools/build_id.sh autotest $(if $(filter 1,$(PGO)),,-nopgo)$(if $(filter 0,$(SRAM_L3)),,-l3.$(SRAM_L3)) > $@.new
-	@cmp -s $@.new $@ || mv -f $@.new $@
+	@p="$@.tmp.$$$$"; sh tools/build_id.sh autotest $(if $(filter 1,$(PGO)),,-nopgo)$(if $(filter 0,$(SRAM_L3)),,-l3.$(SRAM_L3)) > "$$p" && \
+	if cmp -s "$$p" "$@" 2>/dev/null; then rm -f "$$p"; else mv -f "$$p" "$@"; fi
 $(TNS_OBJ)/src/fe/tns_autotest.o: $(AUTOTEST_ID_H)
 $(TNS_OBJ)/src/fe/clock_switch_timing.o: src/app/dev/clock_switch_nspire.S
-$(BUILD)/tns/autotest.elf: $(AUTOTEST_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS)
+$(BUILD)/tns/autotest.elf: $(AUTOTEST_OBJS) $(BUILD)/tns/cpu.txt $(HOT_LD_TNS) $(BUILD)/tns/autotest.elf.link
 	@$(TNS_PICK_HOT); \
 	$(TNS_LD) $(AUTOTEST_OBJS) -o $@ $(TNS_LDFLAGS) -Wl,--section-ordering-file="$$hot" -Wl,--wrap=time,--wrap=localtime \
 	    -Wl,--wrap=_malloc_r,--wrap=_calloc_r,--wrap=_realloc_r,--wrap=_free_r,--wrap=_exit

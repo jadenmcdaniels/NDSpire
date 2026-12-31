@@ -821,8 +821,8 @@ void Spu::outputRun(const int32_t *mix, uint32_t n) {
             l = std::max(0, std::min<int32_t>(0xFFFF, l + (bias << 6))) - 0x8000;
             r = std::max(0, std::min<int32_t>(0xFFFF, r + (bias << 6))) - 0x8000;
         } else {
-            l = (std::max(0, std::min<int32_t>(0x3FF, (l >> 6) + bias)) - 0x200) << 6;
-            r = (std::max(0, std::min<int32_t>(0x3FF, (r >> 6) + bias)) - 0x200) << 6;
+            l = (std::max(0, std::min<int32_t>(0x3FF, (l >> 6) + bias)) - 0x200) * 64;
+            r = (std::max(0, std::min<int32_t>(0x3FF, (r >> 6) + bias)) - 0x200) * 64;
         }
         ring[w * 2] = (int16_t)l;
         ring[w * 2 + 1] = (int16_t)r;
@@ -1709,7 +1709,7 @@ uint32_t Spu::chanBatch(int i, uint32_t k, int32_t *out) {
                 timer = h->timer;
             }
             else {
-                data = size == 1 ? (int8_t)pg[cur & 0xFFF] << 8 : *(const int16_t*)(pg + (cur & 0xFFE));
+                data = size == 1 ? (int32_t)(int8_t)pg[cur & 0xFFF] * 256 : *(const int16_t*)(pg + (cur & 0xFFE));
                 uint32_t t = timer + 512;
                 if (t <= 0xFFFF) timer = t;
                 else if (t - 0x10000 + tmr <= 0xFFFF && cur + size < h->end) { cur += size; timer = t - 0x10000 + tmr; }
@@ -1834,7 +1834,7 @@ void Spu::runSampleNoods() {
         // Read the sample data
         switch (format) {
         case 0: // PCM8
-            data = (int8_t)core->memory.read<uint8_t>(1, soundCurrent[i]) << 8;
+            data = (int32_t)(int8_t)core->memory.read<uint8_t>(1, soundCurrent[i]) * 256;
             break;
 
         case 1: // PCM16
@@ -1957,13 +1957,13 @@ void Spu::runSampleNoods() {
         // The sample now has 4 fractional bits
         int divShift = (soundCnt[i] & 0x00000300) >> 8;
         if (divShift == 3) divShift++;
-        data <<= 4 - divShift;
+        data *= 1 << (4 - divShift);
 
         // Apply the volume factor
         // The sample now has 11 fractional bits
         int mulFactor = (soundCnt[i] & 0x0000007F);
         if (mulFactor == 127) mulFactor++;
-        data = (data << 7) * mulFactor / 128;
+        data = (data * 128) * mulFactor / 128;
 
         // Apply panning
         // The samples are now rounded to 8 fractional bits
@@ -2070,8 +2070,8 @@ void Spu::runSampleNoods() {
     }
     else {
         // Convert to 10-bit, apply sound bias and clipping, and expand to signed 16-bit
-        sampleLeft = (std::max(0, std::min<int32_t>(0x3FF, (sampleLeft >> 6) + soundBias)) - 0x200) << 6;
-        sampleRight = (std::max(0, std::min<int32_t>(0x3FF, (sampleRight >> 6) + soundBias)) - 0x200) << 6;
+        sampleLeft = (std::max(0, std::min<int32_t>(0x3FF, (sampleLeft >> 6) + soundBias)) - 0x200) * 64;
+        sampleRight = (std::max(0, std::min<int32_t>(0x3FF, (sampleRight >> 6) + soundBias)) - 0x200) * 64;
     }
     if (tapRing) { // nds4nspire: keep the mixed sample (drops the oldest when full)
         tapRing[tapWrite * 2] = (int16_t)sampleLeft;
@@ -2336,7 +2336,7 @@ int32_t Spu::chanSample(int i, uint32_t t) {
         // memory.read<uint8_t>(1, cur), its mapped-page case inline (memory.h Memory::read)
         uint32_t cur = h->cur;
         const uint8_t *pg = cur < SPU_MAP_BYTES ? core->memory.readMap7[cur >> 12] : nullptr;
-        data = (pg ? (int8_t)pg[cur & 0xFFF] : (int8_t)core->memory.read<uint8_t>(1, cur)) << 8;
+        data = (int32_t)(pg ? (int8_t)pg[cur & 0xFFF] : (int8_t)core->memory.read<uint8_t>(1, cur)) * 256;
         if (t <= 0xFFFF) h->timer = t; else stepPcm(i, t);
         break;
     }
@@ -2593,8 +2593,8 @@ void Spu::outputSample(int32_t sampleLeft, int32_t sampleRight) {
         sampleRight = (std::max(0, std::min<int32_t>(0xFFFF, sampleRight + (bias << 6))) - 0x8000);
     }
     else {
-        sampleLeft = (std::max(0, std::min<int32_t>(0x3FF, (sampleLeft >> 6) + bias)) - 0x200) << 6;
-        sampleRight = (std::max(0, std::min<int32_t>(0x3FF, (sampleRight >> 6) + bias)) - 0x200) << 6;
+        sampleLeft = (std::max(0, std::min<int32_t>(0x3FF, (sampleLeft >> 6) + bias)) - 0x200) * 64;
+        sampleRight = (std::max(0, std::min<int32_t>(0x3FF, (sampleRight >> 6) + bias)) - 0x200) * 64;
     }
     if (int16_t *ring = tapRing) {
         uint32_t w = tapWrite, n = tapCount;

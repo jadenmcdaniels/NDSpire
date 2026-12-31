@@ -40,7 +40,7 @@
 #define SHOTS "build/shots/usbdrive"
 /* (fe/trim: the fast CPU is on at every start; FE keeps the exact CPU for the runs about other things, FEJ (the runs
  * whose program file says cpu_jit=1) has it on as before) */
-#define FEJ "build/pc/nds4nspire --games " D "/games --files " D "/files --frameskip 1 --seen-help --shots " SHOTS " "
+#define FEJ NDSPIRE_BUILD_DIR "/pc/nds4nspire --games " D "/games --files " D "/files --frameskip 1 --seen-help --shots " SHOTS " "
 #define FE FEJ "--exact-cpu "
 
 static int run(const char *cmd) { int r = system(cmd); return r == -1 ? -1 : WEXITSTATUS(r); }
@@ -122,7 +122,7 @@ static void state_sync_failure(void)
     CHECK(fwrite(rom, 1, sizeof rom, f) == sizeof rom);
     CHECK(pclose(f) == 0);
     remove(D "/sync/files/nds4nspire_log.txt.tns");
-    CHECK(run(": > " D "/sync.log && build/pc/nds4nspire --exact-cpu --games " D "/sync/games --files " D
+    CHECK(run(": > " D "/sync.log && " NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " D "/sync/games --files " D
               "/sync/files --frameskip 1 --seen-help --hashes --usb " D "/sync/drive.img --game usb:/probe.nds "
               "--cache 64 --log " D "/sync.log --script " S "sync.script >/dev/null 2>&1") == 0);
     ok_run("sync");
@@ -227,7 +227,7 @@ void suite_run(void)
         FILE *f = fopen(D "/ref.script", "w");
         fputs("waitframe 700\nquit\n", f);
         fclose(f);
-        CHECK(run(": > " D "/ref.log && build/pc/nds4nspire --exact-cpu --games " D "/gref --files " D "/files --frameskip 1 --seen-help --hashes "
+        CHECK(run(": > " D "/ref.log && " NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " D "/gref --files " D "/files --frameskip 1 --seen-help --hashes "
                   "--game " D "/gref/traffic_escape.nds.tns --log " D "/ref.log --script " D "/ref.script >/dev/null 2>&1") == 0);
     }
     CHECK(fe("play", "--usb " D "/drive --hashes --cache 64") == 0);
@@ -327,7 +327,7 @@ void suite_run(void)
         FILE *f = fopen(D "/nomem.script", "w");
         fputs("wait 20\nquit\n", f);
         fclose(f);
-        CHECK(run(": > " D "/nomem.log && build/pc/nds4nspire --exact-cpu --games " D "/games --files " D "/files --frameskip 1 --seen-help "
+        CHECK(run(": > " D "/nomem.log && " NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " D "/games --files " D "/files --frameskip 1 --seen-help "
                   "--usb " D "/drive --game usb:/nds/traffic_escape.nds --heap-kb 8000 --log " D "/nomem.log --script " D "/nomem.script "
                   ">/dev/null 2>&1") == 0);
         CHECK(has("nomem", "message: Not enough memory for this game"));
@@ -357,7 +357,7 @@ void suite_run(void)
     }
 
     /* ---- review-usbdrive 12: a calculator game in a run with no drive keeps no room for one ---- */
-    CHECK(run(": > " D "/room.log && build/pc/nds4nspire --exact-cpu --games " D "/gref --files " D "/files --frameskip 1 --seen-help "
+    CHECK(run(": > " D "/room.log && " NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " D "/gref --files " D "/files --frameskip 1 --seen-help "
               "--game " D "/gref/traffic_escape.nds.tns --log " D "/room.log --script " D "/nomem.script >/dev/null 2>&1") == 0);
     CHECK(run("grep -Eq 'memory: the open needs .* usb drive 0;' " D "/room.log") == 0);
 
@@ -449,7 +449,7 @@ void suite_run(void)
     CHECK(has("hubpull", "hub: the USB hub left the port") && has("hubpull", "the game goes on"));
     CHECK(!has("hubpull", "connected, not enabled"));
     /* gpSP's Hub 5: the hub dead after a fall of its power, the sound stalled: its power restarted, the adapter back */
-    CHECK(run(": > " D "/hubdead.log && build/pc/nds4nspire --exact-cpu --games " D "/gref --files " D "/files --frameskip 1 --seen-help "
+    CHECK(run(": > " D "/hubdead.log && " NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " D "/gref --files " D "/files --frameskip 1 --seen-help "
               "--sleepy --log " D "/hubdead.log --script " S "hubdead.script >/dev/null 2>&1") == 0);
     ok_run("hubdead");
     /* review-usbdrive2 (no automatic power restart): the dead hub is said, nothing else */
@@ -461,7 +461,7 @@ void suite_run(void)
     /* ---- review-usbdrive2 ---- */
     /* N1: the USB-quiet rule sees a device being set up behind a hub: a state saved right after waits for it */
     remove(D "/files_q/traffic_escape.nds.st1.tns");
-    CHECK(run("mkdir -p " D "/files_q && : > " D "/hubquiet.log && build/pc/nds4nspire --exact-cpu --games " D "/gref --files " D "/files_q "
+    CHECK(run("mkdir -p " D "/files_q && : > " D "/hubquiet.log && " NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " D "/gref --files " D "/files_q "
               "--frameskip 1 --seen-help --sleepy --log " D "/hubquiet.log --script " S "hubquiet.script >/dev/null 2>&1") == 0);
     ok_run("hubquiet");
     CHECK(has("hubquiet", "usb quiet: a save state waits (a device on a hub port not set up yet)"));
@@ -476,7 +476,7 @@ void suite_run(void)
         for (long i = 0; in && cut && i < 2L * 1024 * 1024; i++) { int c = fgetc(in); if (c == EOF) break; fputc(c, cut); }
         if (in) fclose(in);
         if (cut) fclose(cut);
-        CHECK(run(": > " D "/statecut.log && build/pc/nds4nspire --exact-cpu --games " D "/gref --files " D "/files_q --frameskip 1 "
+        CHECK(run(": > " D "/statecut.log && " NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " D "/gref --files " D "/files_q --frameskip 1 "
                   "--seen-help --shots " SHOTS " --log " D "/statecut.log --script " S "statecut.script >/dev/null 2>&1") == 0);
         ok_run("statecut");
         CHECK(has("statecut", "state load slot 2: -2") && has("statecut", "osd: State not read: game closed, save untouched"));
@@ -507,7 +507,7 @@ void suite_run(void)
     CHECK(has("hubblip", "power fell under the hub (OTGCSR") && has("hubblip", "nor before it: not said"));
     CHECK(!has("hubblip", "message: USB hub stopped"));
     /* N13: an idle adapter on the hub does not stop the hub's OS ticks in a game (gpSP's serves_os rule) */
-    CHECK(run(": > " D "/hubidle.log && build/pc/nds4nspire --exact-cpu --games " D "/gref --files " D "/files_q --frameskip 1 --seen-help "
+    CHECK(run(": > " D "/hubidle.log && " NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " D "/gref --files " D "/files_q --frameskip 1 --seen-help "
               "--sleepy --cost 20000 --log " D "/hubidle.log --script " S "hubidle.script >/dev/null 2>&1") == 0);
     ok_run("hubidle");
     CHECK(run("grep -q 'idle 1' " D "/hubidle.log && grep -Eq 'usb watch: [1-9][0-9]* hub ticks in games' " D "/hubidle.log") == 0);
@@ -525,7 +525,7 @@ void suite_run(void)
         fclose(pf);
     }
     remove(D "/files_hd/nds4nspire_log.txt.tns");
-    CHECK(run("mkdir -p " D "/files_hd && : > " D "/hubdiag.log && build/pc/nds4nspire --exact-cpu --games " D "/gref --files " D "/files_hd "
+    CHECK(run("mkdir -p " D "/files_hd && : > " D "/hubdiag.log && " NDSPIRE_BUILD_DIR "/pc/nds4nspire --exact-cpu --games " D "/gref --files " D "/files_hd "
               "--program " D "/hubdiag.tns --frameskip 1 --seen-help --sleepy --cost 20000 --log " D "/hubdiag.log --script "
               S "hubidle.script >/dev/null 2>&1") == 0);
     ok_run("hubdiag");
