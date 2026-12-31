@@ -1,15 +1,21 @@
-/* Written from the ARM926EJ-S Technical Reference Manual (ARM DDI 0198E, sections 2.3.13 & 4.2). */
+/* Written from the ARM926EJ-S Technical Reference Manual, revision r0p5 (ARM DDI 0198E): 2.3.8 "Cache Operations Register c7"
+ * (Tables 2-17, 2-18), 4.1 (the caches), 7.1.2 (self-modifying code), chapter 9 "Instruction Memory Barrier". */
 #include <stdint.h>
 #include "jit.h"
 #include "jit_int.h"
 
 #if defined(_TINSPIRE)
-/* ARM926EJ-S Harvard caches: 32-byte line length (TRM 4.2).
- * Clean each D-cache line covering [start, start + len) by MVA, drain the write buffer
- * so cleaned lines reach memory before any instruction fetch refills the I-cache, then
- * invalidate each corresponding I-cache line by MVA (TRM 2.3.13, Table 2-15).
- * Kept out of line inside a single asm block so the per-line I-cache invalidate
- * (mcr p15, 0, Rd, c7, c5, 1) appears exactly once in the binary (tns_link). */
+/* Code is written as data: it is in the D-cache, or the write buffer, while the instruction side fetches from memory and may
+ * hold the old words. What the manual asks for before the new words may run (9.2), for the 32-byte lines (4.1) of
+ * [start, start + len):
+ *   1. clean each D-cache line, by address (c7, c10, 1);
+ *   2. drain the write buffer (c7, c10, 4), so that the lines are in memory before anything fetches them;
+ *   3. synchronize a level two memory system: none is known in the calculator (the start-up self-test would show one);
+ *   4. invalidate each I-cache line, by address (c7, c5, 1);
+ *   5. flush the prefetch buffer: every branch does (7.1.2), and new code is only reached by one (the return first of all).
+ * It is the manual's own example for a changed instruction (9.3), over a range.
+ * Out of line, in one asm block, so that the invalidate by address is in the program once: suite tns_link looks for it, and
+ * the start-up self-test runs the same instructions as everything else. */
 __attribute__((noinline, noclone))
 void jit_write_code(void *start, unsigned len)
 {
@@ -38,16 +44,16 @@ void jit_write_code(void *start, unsigned len)
     );
 }
 
-/* Whole-cache maintenance (TRM 2.3.13 "Test and clean entire DCache"):
- * loop MRC p15, 0, r15, c7, c10, 3 until Z=1, drain the write buffer,
- * then invalidate the entire I-cache. */
+/* The same for all of memory (9.3, the first example): test and clean the D-cache until it says that no line is dirty (2.3.8,
+ * "Test and clean operations": the flags come from the coprocessor, Z set at the end), drain the write buffer, invalidate the
+ * whole I-cache (c7, c5, 0). */
 __attribute__((noinline, noclone))
 void jit_flush_caches(void)
 {
     uint32_t zero = 0;
     __asm__ volatile (
         "1:\n\t"
-        "mrc p15, 0, r15, c7, c10, 3\n\t"
+        "mrc p15, 0, r15, c7, c10, 3\n\t"   /* (r15: into the flags) */
         "bne 1b\n\t"
         "mcr p15, 0, %[z], c7, c10, 4\n\t"
         "mcr p15, 0, %[z], c7, c5, 0\n\t"
@@ -57,6 +63,9 @@ void jit_flush_caches(void)
     );
 }
 #elif JIT_NATIVE
+/* arm-qemu: a user-mode qemu stops at these instructions and keeps its own translations right. A plain function that the
+ * ARM926 plugin watches instead (inval=: r0 the start, r1 the length at its first instruction): a fetch from a line that was
+ * written and has not come through here counts as stale (tools/calc_speed/arm926.c). */
 __attribute__((noinline, noclone, noipa))
 void jit_write_code(void *start, unsigned len)
 {
