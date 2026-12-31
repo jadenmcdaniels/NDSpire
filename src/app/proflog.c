@@ -378,19 +378,17 @@ static void dg_lines(void)
     dg_mark();
 }
 
-/* sound/resume: which ARM7 sound driver plays and why: one "D sound" line after the interval line of each change (the
- * core's nds_snd_hle_why: an engage, a give-up, a load's wait), with the buckets and proflog=1 on or off. Its kinds
- * are snd_hle.h's SND_WHY_* in order; w = {kind, frame (~0: inside a state's load), two numbers} */
-uint32_t nds_snd_hle_why(uint32_t out[4]) __attribute__((weak));   /* (a core without the sound HLE: none) */
-extern int nds_snd_hle __attribute__((weak));
+/* sound/resume: which ARM7 sound driver plays and why: one "D sound" line after the interval line of each change
+ * (fe_api.h nds_core_sound_driver_why: an engage, a give-up, a load's wait), with the buckets and proflog=1 on or off.
+ * w = {kind NDS_SOUND_WHY_*, frame (~0: inside a state's load), two numbers} */
 static uint32_t snd_why_seq;
 static void snd_why_line(void)
 {
     uint32_t w[4];
-    if (!nds_snd_hle_why || nds_snd_hle_why(w) == snd_why_seq) return;
-    snd_why_seq = nds_snd_hle_why(NULL);
+    if (nds_core_sound_driver_why(w) == snd_why_seq) return;
+    snd_why_seq = nds_core_sound_driver_why(NULL);
     char at[32], d[96];
-    int key = &nds_snd_hle ? nds_snd_hle : -1;
+    int key = nds_core_sound_driver();
     if (w[1] == ~0u) snprintf(at, sizeof at, "at the state load");
     else snprintf(at, sizeof at, "frame %u", (unsigned) w[1]);
     snprintf(d, sizeof d, "driver %08x, key sndhle %d", (unsigned) w[2], key);

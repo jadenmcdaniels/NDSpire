@@ -138,6 +138,11 @@ uint32_t nds_core_dl_cache_heap_bytes(void) { return 0; }
 uint32_t nds_core_heap_highwater(void) { return 0; }
 const char *nds_core_r3d_mode_text(void) { return "EXACT"; }
 void nds_core_set_geom_lazy(int on) { (void) on; }
+void nds_core_set_speedups(int on) { (void) on; }
+void nds_core_set_sound_driver(int mode) { (void) mode; }
+int nds_core_sound_driver(void) { return -1; }
+uint32_t nds_core_sound_driver_why(uint32_t out[4]) { if (out) memset(out, 0, 4 * sizeof *out); return 0; }
+int nds_core_test_no_memory(void *(*alloc)(size_t n, size_t size), int ring_fails) { (void) alloc; (void) ring_fails; return -1; }
 uint32_t nds_jit_selftest_mask(void) { return NDS_JIT_NOT_BUILT; }
 int nds_jit_info(nds_jit_info_t *out) { if (out) memset(out, 0, sizeof *out); return -1; }
 int nds_jit_zone(uint32_t *used, uint32_t *size)

@@ -19,7 +19,7 @@
  * "frame offset length" (tools/rom_model.py); --jit-mask N: the fast CPU's
  * self-test reports N (jitmode.h; 0 = the core's own); --exact-cpu: the fast CPU off in this run (fe/trim: it is on at
  * every start; the suites about other things keep their exact-mode frames, memory and timing); --fail-alloc N: every block-interpreter/JIT allocation of
- * exactly N bytes fails (interp_calloc_hook; 2101248 = the JIT's ARM9 arena: an open with NDS_OPT_JIT returns -3);
+ * exactly N bytes fails (nds_core_test_no_memory; 2101248 = the JIT's ARM9 arena: an open with NDS_OPT_JIT returns -3);
  * --probe-refuse N: the memory check's allocation of exactly N bytes fails (a heap without a run that long: 2101248 /
  * 528384 = the JIT's ARM9 / ARM7 arena); --no-geomskip: the geometry skip (FE_API 6) never asked for; --hashes: a "fhash N top=H bottom=H" line per frame handed to fe_vblank (the headless runner's FNV-1a, "-" = not
  * drawn); --fail-ring: the core's sound ring cannot be had (nds_core_spu_silent(0) returns -3); --usb PATH: a USB drive (a disk image, or a folder made into one at PATH.img) plugged in once the drive's
@@ -486,10 +486,9 @@ const char *platform_files_dir(void) { return files_dir; }
 const char *platform_program_path(void) { return have_program ? program_path : NULL; }
 int platform_quit_requested(void) { return quit; }
 
-extern int nds_spu_ring_fail __attribute__((weak));   /* spu3 (spu.cpp): --fail-ring */
-/* --fail-alloc: the core's allocation hook (src/core/cpu/interp.h; CPU=block builds) */
-extern void *(*interp_calloc_hook)(size_t n, size_t size) __attribute__((weak));
+/* --fail-alloc N, --fail-ring: fe_api.h nds_core_test_no_memory */
 static size_t fail_alloc;
+static int fail_ring;
 static void *calloc_failing(size_t n, size_t size)
 {
     if (n * size == fail_alloc) { platform_log("fail-alloc: %zu bytes refused", n * size); return NULL; }
@@ -541,11 +540,14 @@ int platform_init(int *argc, char **argv)
         else if (!strcmp(a, "--exact-cpu")) jit_opt_exact = 1;   /* fe/trim (jitmode.h) */
         else if (OPT("--fail-alloc")) {
             fail_alloc = (size_t) strtoul(v, NULL, 0);
-            if (&interp_calloc_hook) interp_calloc_hook = calloc_failing;
+            nds_core_test_no_memory(calloc_failing, fail_ring);
         }
         else if (!strcmp(a, "--hashes")) app_opt_hashes = 1;
         else if (!strcmp(a, "--no-rgb565")) app_opt_rgb565 = 0;   /* draw5: the picture as framebuffers, converted here */
-        else if (!strcmp(a, "--fail-ring")) { if (&nds_spu_ring_fail) nds_spu_ring_fail = 1; }   /* spu3: the core's sound ring cannot be had */
+        else if (!strcmp(a, "--fail-ring")) {   /* spu3: the core's sound ring cannot be had */
+            fail_ring = 1;
+            nds_core_test_no_memory(fail_alloc ? calloc_failing : NULL, fail_ring);
+        }
         else if (!strcmp(a, "--no-geomskip")) app_opt_geomskip = 0;
         else if (OPT("--probe-refuse")) heap_probe_refuse = (size_t) strtoul(v, NULL, 0);
         else if (!strcmp(a, "--no-savedb")) app_opt_save_db = 0;

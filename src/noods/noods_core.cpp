@@ -8,6 +8,7 @@
 #include "core/core.h"
 #include "fe_api.h"
 #include "devices.h"
+#include "core/hle/snd_hle.h"
 #include "../prof/prof.h"
 #include "../core/sram/core_stack.h"   /* perf/core-stack: the core's own stack */
 
@@ -112,6 +113,28 @@ extern "C" int nds_geom_lazy __attribute__((weak));
 extern "C" void nds_core_set_geom_lazy(int on)
 {
     if (&nds_geom_lazy) nds_geom_lazy = on ? 1 : 0;
+}
+/* dec12-harvest: the display-list cache with its culling, joining and write watch (gpu_3d.cpp), the JIT's one-call GXFIFO
+ * store (nds_gx32), and the idle and running H-blank replay (irq_memo_glue.h: a build without the block interpreter has
+ * none) */
+extern "C" { extern int nds_dlcache, nds_dlcull, nds_gx32, nds_dlcoal, nds_dlwatch, nds_memo_x __attribute__((weak)); }
+extern "C" void nds_core_set_speedups(int on)
+{
+    nds_dlcache = nds_dlcull = nds_gx32 = nds_dlcoal = nds_dlwatch = on ? 1 : 0;
+    if (&nds_memo_x) nds_memo_x = on ? 7 : 0;
+}
+extern "C" void nds_core_set_sound_driver(int mode) { nds_snd_hle = mode; }
+extern "C" int nds_core_sound_driver(void) { return nds_snd_hle; }
+static_assert((int) NDS_SOUND_WHY_NO_FAST == (int) SND_WHY_NO_FAST && (int) NDS_SOUND_WHY_WAIT == (int) SND_WHY_WAIT,
+              "the kinds of nds_core_sound_driver_why are snd_hle.h's, in its order");
+extern "C" uint32_t nds_core_sound_driver_why(uint32_t out[4]) { return nds_snd_hle_why(out); }
+extern "C" int nds_spu_ring_fail;
+extern "C" void *(*interp_calloc_hook)(size_t n, size_t size) __attribute__((weak));
+extern "C" int nds_core_test_no_memory(void *(*alloc)(size_t n, size_t size), int ring_fails)
+{
+    if (&interp_calloc_hook) interp_calloc_hook = alloc;
+    nds_spu_ring_fail = ring_fails;
+    return 0;
 }
 extern "C" uint64_t nds_spu_mixed_samples __attribute__((weak));
 extern "C" uint64_t nds_core_spu_mixed_samples(void)

@@ -1906,9 +1906,11 @@ static void test_high_rates(void)
 }
 
 /* ---------------------------------------------------------------- review F3: the harvest key ---- */
-/* the core's switches (gpu_3d.cpp, irq_memo_glue.h), here: fake.c has none (harvest.c reaches them weakly) */
-int nds_dlcache = 1, nds_dlcull = 1, nds_gx32 = 1, nds_dlcoal = 1, nds_dlwatch = 1, nds_memo_x = 1;
-int nds_snd_hle = 0;
+/* the core's switches (fe_api.h), here: what the frontend asked for last */
+static int fake_speedups = -1, fake_sound_driver;
+void nds_core_set_speedups(int on) { fake_speedups = on; }
+void nds_core_set_sound_driver(int mode) { fake_sound_driver = mode; }
+int nds_core_sound_driver(void) { return fake_sound_driver; }
 /* perf/snd-hle: the hidden key "sndhle". integ/r3 (decision): on by default, mode 3 (any recognised
  * NitroSDK driver, every implemented path), also in a block without the line (an older saved block has none); a
  * block with sndhle=0 keeps it off; 0..3 kept in range, each written back and read again, applied at a game's start */
@@ -1921,12 +1923,12 @@ static void test_sndhle_key(void)
     config_parse("nds4nspire settings 1\nlayout=2\n");   /* a block without the key: the default, on */
     CHECK_EQ_U32(cfg.sndhle, 3);
     sndhle_apply(cfg.sndhle);
-    CHECK_EQ_U32(nds_snd_hle, 3);
+    CHECK_EQ_U32(fake_sound_driver, 3);
     config_defaults();
     config_parse("nds4nspire settings 1\nlayout=2\nsndhle=0\n");   /* a block that says off: off */
     CHECK_EQ_U32(cfg.sndhle, 0);
     sndhle_apply(cfg.sndhle);
-    CHECK_EQ_U32(nds_snd_hle, 0);
+    CHECK_EQ_U32(fake_sound_driver, 0);
     for (int v = 0; v <= 3; v++) {   /* each value: parsed, written back, read again by a fresh start */
         char line[16];
         snprintf(line, sizeof line, "sndhle=%d\n", v);
@@ -1940,7 +1942,7 @@ static void test_sndhle_key(void)
         config_parse(buf);
         CHECK_EQ_U32(cfg.sndhle, (uint32_t) v);
         sndhle_apply(cfg.sndhle);
-        CHECK_EQ_U32(nds_snd_hle, (uint32_t) v);
+        CHECK_EQ_U32(fake_sound_driver, (uint32_t) v);
     }
     config_parse("sndhle=2\n");
     config_parse("sndhle=4\n");    /* out of range: kept */
@@ -1948,7 +1950,7 @@ static void test_sndhle_key(void)
     config_parse("sndhle=-1\n");
     CHECK_EQ_U32(cfg.sndhle, 2);
     sndhle_apply(0);
-    CHECK_EQ_U32(nds_snd_hle, 0);
+    CHECK_EQ_U32(fake_sound_driver, 0);
     config_defaults();
     config_format(buf, sizeof buf);
     CHECK(strstr(buf, "\nsndhle=3\n") != NULL);   /* (a fresh block writes the default) */
@@ -1956,12 +1958,7 @@ static void test_sndhle_key(void)
 static void check_harvest(int enabled)
 {
     harvest_apply(cfg.harvest);
-    CHECK_EQ_U32(nds_dlcache, enabled);
-    CHECK_EQ_U32(nds_dlcull, enabled);
-    CHECK_EQ_U32(nds_gx32, enabled);
-    CHECK_EQ_U32(nds_dlcoal, enabled);
-    CHECK_EQ_U32(nds_dlwatch, enabled);
-    CHECK_EQ_U32(nds_memo_x, enabled ? 7 : 0);
+    CHECK_EQ_U32(fake_speedups, enabled);   /* (what the core does with it: suite fe_api5) */
 }
 
 static void test_harvest(void)
@@ -3329,9 +3326,9 @@ static void test_proflog_off(void)
 }
 
 /* sound/resume: the "D sound" line after the interval line of each change of the core's note (the fake core's
- * nds_snd_hle_why here: snd_hle.h SND_WHY_*), with the logger off too */
+ * nds_core_sound_driver_why here: NDS_SOUND_WHY_*), with the logger off too */
 static uint32_t fake_why_seq, fake_why[4];
-uint32_t nds_snd_hle_why(uint32_t out[4])
+uint32_t nds_core_sound_driver_why(uint32_t out[4])
 {
     if (out) memcpy(out, fake_why, sizeof fake_why);
     return fake_why_seq;
@@ -3345,17 +3342,17 @@ static void test_proflog_sound(void)
     pl_now = 5;
     proflog_platform(pl_clock, 1000, 396, "fake machine");
     proflog_game_open("dir/game.nds", "Sound", &o, 0);
-    nds_snd_hle = 3;
+    fake_sound_driver = 3;
     unsigned n0 = proflog_lines();
     /* a load's wait (inside the load: no frame), then an interval with no change, then the engage at frame 7 */
     fake_why_seq++;
-    fake_why[0] = 4, fake_why[1] = ~0u, fake_why[2] = fake_why[3] = 0;
+    fake_why[0] = NDS_SOUND_WHY_WAIT, fake_why[1] = ~0u, fake_why[2] = fake_why[3] = 0;
     for (uint32_t i = 0; i < 12; i++) {
         pl_now += 1000;
         f.frame_no = i;
         if (i == 7) {
             fake_why_seq++;
-            fake_why[0] = 2, fake_why[1] = 7, fake_why[2] = 0xA48B281Cu;
+            fake_why[0] = NDS_SOUND_WHY_RESUMED, fake_why[1] = 7, fake_why[2] = 0xA48B281Cu;
         }
         proflog_frame(&f, 1, 1, 0, 0, 0);   /* (each second frame closes an interval) */
     }
@@ -3379,7 +3376,7 @@ static void test_proflog_sound(void)
                           "a48b281c, key sndhle 3)"));
     CHECK(last_line_of('H', "H profiling: buckets off") != NULL);   /* (the logger off) */
     proflog_game_close(12);
-    nds_snd_hle = 0;
+    fake_sound_driver = 0;
     proflog_reset();
 }
 

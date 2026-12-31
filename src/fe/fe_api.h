@@ -15,7 +15,8 @@ extern "C" {
 
 #define FE_API_VERSION 9   /* 9 (2026-12-31): core-owned frontend queries/hooks moved into fe_api.h (save DB, log hook,
                             *   turn-to-LCD, frame gen, heap sizing, 3D mode text, geom lazy, JIT status/selftest,
-                            *   video/geom/SPU stats, prof tasks) so fe_api.h is the sole core header for src/app/;
+                            *   video/geom/SPU stats, prof tasks, the speed-up and sound driver switches) so that fe_api.h is
+                            *   src/app's only way into the core (tests/check_fe_api.sh);
                             * 8 (2026-11-30, m5/draw5b): NDS_OPT_RGB565, nds_frame_t.strips, nds_core_set_strips;
                             * 2 (2026-11-28): sound out, shown-screen mask, render on/off; 3: NDS_OPT_R3D_FAST; 4: NDS_OPT_JIT;
                             * 5 (2026-11-29, fe/usbdrive): the stream forms of the saves and states, nds_core_request_stop;
@@ -245,6 +246,25 @@ uint32_t nds_core_heap_highwater(void);
 const char *nds_core_r3d_mode_text(void);
 /* Enable/disable lazy geometry recording before nds_core_open (matches whether geom skip heap was reserved). */
 void nds_core_set_geom_lazy(int on);
+
+/* The core's speed-ups that a player can switch off when a game draws wrong with them (the settings' hidden key harvest):
+ * 1 = on (what a core starts with), 0 = off. Before nds_core_open. They change no picture and no sound; a core without
+ * such switches ignores the call. */
+void nds_core_set_speedups(int on);
+
+/* Which sound driver plays for the game about to open: 0 the game's own; 1 to 3 the core's replacement (1 strict, 2 known
+ * builds of the driver, 3 any it recognises). -1 = this core has no replacement (the call is ignored). */
+void nds_core_set_sound_driver(int mode);
+int nds_core_sound_driver(void);
+/* The last change of the sound driver that plays: returns a number that moves with each change (0 = none yet), and in out
+ * (may be NULL) its kind, one of NDS_SOUND_WHY_*, the frame (~0: inside a state's load) and two numbers for the log. */
+enum { NDS_SOUND_WHY_NONE, NDS_SOUND_WHY_INIT, NDS_SOUND_WHY_RESUMED, NDS_SOUND_WHY_TRAILER, NDS_SOUND_WHY_WAIT,
+       NDS_SOUND_WHY_UNKNOWN, NDS_SOUND_WHY_NO_RESUME, NDS_SOUND_WHY_FAIL, NDS_SOUND_WHY_HANDOFF, NDS_SOUND_WHY_NO_FAST };
+uint32_t nds_core_sound_driver_why(uint32_t out[4]);
+
+/* Tests: make the core's memory run out. alloc (NULL = calloc again) serves the interpreter's and the JIT's blocks;
+ * ring_fails = 1 refuses the sound ring. Returns 0, or -1 when this core has neither. */
+int nds_core_test_no_memory(void *(*alloc)(size_t n, size_t size), int ring_fails);
 
 /* JIT start-up self-test and open-core status. NDS_JIT_NOT_BUILT = no JIT in this build (not a JST_* bit). */
 #define NDS_JIT_NOT_BUILT 0x80000000u
