@@ -110,8 +110,9 @@ uint32_t nds_jit_selftest_mask(void)
 }
 void nds_core_set_log(nds_log_fn fn) { fake_log_hook = fn; }
 uint32_t fake_jit_heap = 2625536;   /* 0: a build without the JIT (CPU=noods), review-fejit2 N4 */
-uint32_t nds_jit_heap_bytes(void) { return fake_jit_heap; }
+uint32_t nds_core_jit_heap_bytes(void) { return fake_jit_heap; }
 int nds_jit_info(nds_jit_info_t *out) { *out = fake_jit_info; return fake_jit_info.on ? 0 : -1; }
+int nds_jit_zone(uint32_t *used, uint32_t *size) { used[0] = used[1] = size[0] = size[1] = 0; return -1; }
 const char *nds_jit_fatal_text(void) { return fake_jit_fatal; }
 int config_save(void);
 int fake_settings_busy;       /* app_settings_try: the USB tree stays busy (nothing written) */
@@ -162,17 +163,18 @@ int nds_core_backup_flush_fp(FILE *f)
 int nds_core_backup_load_fp(FILE *f) { (void) f; return -1; }
 void nds_core_request_stop(void) {}
 /* fe/prof1: what proflog.c reads of the core and app.c */
-void noods_video_stats(noods_video_stats_t *out) { memset(out, 0, sizeof *out); }
+void nds_core_video_stats(nds_video_stats_t *out) { memset(out, 0, sizeof *out); }
 /* geom2: the geometry skip's counters (the logger's gskip / grepl columns) */
 uint32_t fake_geom_skipped, fake_geom_replays;
-void noods_geom_stats(noods_geom_stats_t *out)
+void nds_core_geom_stats(nds_geom_stats_t *out)
 {
     memset(out, 0, sizeof *out);
     out->skipped_swaps = fake_geom_skipped;
     out->replays = fake_geom_replays;
 }
-uint32_t noods_heap_highwater(void) { return 0; }
+uint32_t nds_core_heap_highwater(void) { return 0; }
+int nds_core_prof_tasks(int on) { (void) on; return -1; }
 uint32_t nds_core_frame_count(void) { return 0; }
-const char *app_r3d_text(void) { return "FAST"; }
+const char *nds_core_r3d_mode_text(void) { return "FAST"; }
 uint32_t app_core_flags(void) { return 0; }
 void nds_core_set_shown(uint32_t mask) { (void) mask; }

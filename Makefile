@@ -234,7 +234,8 @@ $(shell mkdir -p $(BUILD)/pc $(BUILD)/arm-qemu $(BUILD)/tns; echo $(PC_VARIANT) 
         echo $(CPU)$(if $(LOCKSTEP),-ls) | cmp -s - $(BUILD)/arm-qemu/cpu.txt || echo $(CPU)$(if $(LOCKSTEP),-ls) > $(BUILD)/arm-qemu/cpu.txt; \
         echo $(CPU) | cmp -s - $(BUILD)/tns/cpu.txt || echo $(CPU) > $(BUILD)/tns/cpu.txt)
 ifeq ($(CORE),stub)
-CORE_SRCS ?= src/core_stub/core_stub.c
+CORE_SRCS ?= src/core_stub/core_stub.c src/core/sram/sram.c src/core/sram/core_stack.c src/prof/prof.c
+PC_LDEXTRA := -Wl,--wrap=fwrite,--wrap=fread
 INCLUDES  := -Isrc/fe -Isrc/common
 else
 CORE_SRCS ?= $(NOODS_SRCS) $(G2D_ARM_ASM) $(JIT_ARM_ASM) $(R3DX_ARM_ASM)

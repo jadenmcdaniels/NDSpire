@@ -31,6 +31,7 @@ extern "C" void nds_mem_map_log(void *core);
 int blk_jit_info(Core *core, nds_jit_info_t *out);
 int blk_jit_zone(Core *core, uint32_t *used, uint32_t *size);
 #include "../core/jit/jit.h"
+#include "../core/jit/jit_config.h"
 #include "../core/sram/sram.h"
 static Core *g_shadow;
 static int g_lockstep_failed;
@@ -56,7 +57,8 @@ static int g_jit_saved, g_jit_was, g_slices_was;
 
 extern "C" size_t arena_used_bytes(void) __attribute__((weak));
 
-extern "C" void noods_set_save_db(noods_save_db_fn fn) { g_save_db = fn; }
+extern "C" void nds_core_set_save_db(nds_save_db_fn fn) { g_save_db = fn; }
+extern "C" void noods_set_save_db(noods_save_db_fn fn) { nds_core_set_save_db(fn); }
 extern "C" int32_t noods_save_db_lookup(const uint8_t *header, uint32_t rom_size)
 {
     /* (perf/core-stack: a frontend callback, on the OS's stack when the core's runs; the open calls it, from there) */
@@ -70,6 +72,52 @@ static constexpr size_t kCoreTail = (4096u - (sizeof(Core) - offsetof(Core, even
                                     NOODS_STACK_BYTES;
 static_assert(kCoreTail <= NOODS_CORE_TAIL && kCoreTail >= NOODS_ROWS_BYTES + NOODS_STACK_BYTES, "g_core's tail");
 extern "C" uint32_t noods_sizeof_core(void) { return (uint32_t) (sizeof(Core) + kCoreTail + NOODS_CORE_ALIGN); }
+extern "C" uint32_t nds_core_sizeof(void) { return noods_sizeof_core(); }
+extern "C" uint32_t nds_core_blk_heap_bytes_for(int jit)
+{
+#ifdef NDS_CPU_BLOCK
+    return nds_cpu_block ? blk_heap_bytes_for(jit) : 0;
+#else
+    (void) jit;
+    return 0;
+#endif
+}
+extern "C" uint32_t nds_core_jit_heap_bytes(void)
+{
+#ifdef NDS_CPU_BLOCK
+    return nds_cpu_block ? nds_jit_heap_bytes() : 0;
+#else
+    return 0;
+#endif
+}
+extern "C" void nds_core_jit_arena_sizes(uint32_t *arm9, uint32_t *arm7, uint32_t *extra)
+{
+#ifdef NDS_CPU_BLOCK
+    if (arm9) *arm9 = JIT_ARENA9_KB * 1024u;
+    if (arm7) *arm7 = JIT_ARENA7_KB * 1024u;
+    if (extra) *extra = JIT_ARENA_EXTRA;
+#else
+    if (arm9) *arm9 = 0;
+    if (arm7) *arm7 = 0;
+    if (extra) *extra = 0;
+#endif
+}
+extern "C" uint32_t nds_core_r3d_arena_bytes(void) { return R3DF_ARENA_DEFAULT; }
+extern "C" const char *nds_core_r3d_mode_text(void)
+{
+    if (nds_r3d_mode == R3D_MODE_FAST) return r3df_ready() ? "FAST" : "FAST (NO ARENA: EXACT)";
+    return nds_r3d_mode == R3D_MODE_EXACT ? "EXACT" : "ORACLE";
+}
+extern "C" int nds_geom_lazy __attribute__((weak));
+extern "C" void nds_core_set_geom_lazy(int on)
+{
+    if (&nds_geom_lazy) nds_geom_lazy = on ? 1 : 0;
+}
+extern "C" uint64_t nds_spu_mixed_samples __attribute__((weak));
+extern "C" uint64_t nds_core_spu_mixed_samples(void)
+{
+    return &nds_spu_mixed_samples ? nds_spu_mixed_samples : 0;
+}
 #ifndef NDS_CPU_BLOCK
 extern "C" uint32_t blk_heap_bytes(void) { return 0; }   /* no block interpreter in CPU=noods builds */
 extern "C" uint32_t blk_heap_bytes_for(int jit) { (void) jit; return 0; }
@@ -82,6 +130,7 @@ extern "C" int nds_jit_zone(uint32_t *used, uint32_t *size) { used[0] = used[1] 
 extern "C" const char *nds_jit_fatal_text(void) { return ""; }
 #endif
 extern "C" uint32_t noods_heap_highwater(void) { return arena_used_bytes ? (uint32_t) arena_used_bytes() : 0; }
+extern "C" uint32_t nds_core_heap_highwater(void) { return noods_heap_highwater(); }
 
 extern "C" uint32_t noods_dbg_read(int arm7, uint32_t address, int size, int tcm)
 {
@@ -814,9 +863,11 @@ extern "C" void noods_draw_stats(uint32_t *out)
     if (!g_core) return;
     out[0] = g_core->gpu.strips565; out[1] = g_core->gpu.swapped565;
 }
-extern "C" uint32_t nds_geom_skip_heap_bytes(void) { return GEOM_REC_BYTES; }
-extern "C" uint32_t nds_dl_cache_heap_bytes(void) { return (uint32_t) Gpu3D::dlHeapBytes(); }
-extern "C" void noods_geom_stats(noods_geom_stats_t *out)
+extern "C" uint32_t nds_core_geom_skip_heap_bytes(void) { return GEOM_REC_BYTES; }
+extern "C" uint32_t nds_geom_skip_heap_bytes(void) { return nds_core_geom_skip_heap_bytes(); }
+extern "C" uint32_t nds_core_dl_cache_heap_bytes(void) { return (uint32_t) Gpu3D::dlHeapBytes(); }
+extern "C" uint32_t nds_dl_cache_heap_bytes(void) { return nds_core_dl_cache_heap_bytes(); }
+extern "C" void nds_core_geom_stats(nds_geom_stats_t *out)
 {
     memset(out, 0, sizeof *out);
     if (!g_core) return;
@@ -842,16 +893,18 @@ extern "C" void noods_geom_stats(noods_geom_stats_t *out)
     out->compact_full = k.compactFull;
     out->stat_clears = k.statClrs;
 }
+extern "C" void noods_geom_stats(noods_geom_stats_t *out) { nds_core_geom_stats(out); }
 /* the 3D layer as the 2D engine reads it (Gpu3DRenderer::framebuffer[0]); headless layer3d=1 */
 extern "C" const uint32_t *noods_3d_layer(void) { return g_core ? g_core->gpu3DRenderer.colorLayer() : nullptr; }
-extern "C" int noods_prof_tasks(int on)   /* logger-off (devices.h) */
+extern "C" int nds_core_prof_tasks(int on)
 {
     if (!g_core) return -1;
     if (on) prof_tasks_wrap(g_core);
     else prof_tasks_unwrap(g_core);
     return prof_tasks_wrapped(g_core);
 }
-extern "C" void noods_video_stats(noods_video_stats_t *out)
+extern "C" int noods_prof_tasks(int on) { return nds_core_prof_tasks(on); }
+extern "C" void nds_core_video_stats(nds_video_stats_t *out)
 {
     memset(out, 0, sizeof *out);
     if (!g_core) return;
@@ -865,3 +918,4 @@ extern "C" void noods_video_stats(noods_video_stats_t *out)
     out->lines_3d = v.lines3D;
     out->partial = v.partial;
 }
+extern "C" void noods_video_stats(noods_video_stats_t *out) { nds_core_video_stats(out); }

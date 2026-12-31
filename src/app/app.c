@@ -5,7 +5,6 @@
 #include "app.h"
 #include "clockmode.h"   /* clock1: CPU SPEED (gpSP r19's switch) */
 #include "config.h"
-#include "devices.h"   /* src/noods/devices.h: noods_set_save_db */
 #include "dev_quiet.h"
 #include "usbdev.h"
 #include "draw.h"
@@ -25,7 +24,6 @@
 #include "srammode.h"   /* M7: ON-CHIP MEMORY */
 #include "thumbs.h"
 #include "ui.h"
-#include "../video/r3d/r3df.h"   /* the 3D mode after the open (FE_API 3), read only */
 #include "harvest.h"
 #include "diag.h"   /* logger-off part B: the settings key proflog=1's counters */
 #include "uikit.h"
@@ -62,15 +60,8 @@ static int render_next = 1, last_n_logged, last_pen;
  * --no-geomskip) never asks for it */
 static int geom_skip;
 int app_opt_geomskip = 1;
-/* (weak: a core without the skip) */
-uint32_t nds_geom_skip_heap_bytes(void) __attribute__((weak));
-extern int nds_geom_lazy __attribute__((weak));   /* dec05-geom round 2 (gpu_3d.cpp): 0 off, 1 by its policy */
-void noods_geom_stats(noods_geom_stats_t *out) __attribute__((weak));
-uint32_t nds_core_frame_gen(int screen) __attribute__((weak));
-/* dec05 twod (devices.h): the core's turn into the LCD buffer; the target given for the frame being run (turn_at: NULL
+/* dec05 twod (fe_api.h): the core's turn into the LCD buffer; the target given for the frame being run (turn_at: NULL
  * none, turn_si its screen) */
-int nds_core_set_turn(int screen, uint16_t *dst, uint32_t pitch) __attribute__((weak));
-int nds_core_turned(int screen) __attribute__((weak));
 static uint16_t *turn_at;
 /* review-dec05-B F1: pages were presented while the core was turning a frame (drive_lost, called from inside a ROM
  * read): what that frame left in its target is not its picture; the next frame runs without a target, so the core
@@ -78,7 +69,7 @@ static uint16_t *turn_at;
 static int turn_void;
 static int turn_si;
 static int last_cursor_show;   /* the cursor's state at the last present (present, turn_next) */
-static uint32_t geom_heap_bytes(void) { return nds_geom_skip_heap_bytes ? nds_geom_skip_heap_bytes() : 0; }
+static uint32_t geom_heap_bytes(void) { return nds_core_geom_skip_heap_bytes(); }
 
 /* After every nds_core_set_render: the frames after the next one as the pacer will decide them (the speed test's own
  * while it runs), so the core does not build the 3D of frames that will not be drawn; a wrong guess costs time only */
@@ -325,7 +316,7 @@ static void present(const uint16_t *single_rgb565, int turned)
     }
     if (turned && direct_ok) {
         /* dec05 twod: the core put the picture into the next portrait buffer (NDS_TURNED), or it is the one shown */
-        uint32_t gen = nds_core_frame_gen ? nds_core_frame_gen(si) : 0;
+        uint32_t gen = nds_core_frame_gen(si);
         if (turned == NDS_TURN_SAME && gen != 0 && gen == last_presented_gen[si] && ne == 0) {
             last_cursor_show = cursor_show;
             platform_present(extra, 0, ui_gen);
@@ -360,7 +351,7 @@ static void present(const uint16_t *single_rgb565, int turned)
     }
     if (single_rgb565 && !layout_dirty && !osd_on && ((pl[0].kind != 0) + (pl[1].kind != 0) == 1)) {
         if (pl[si].r.w == DS_W && pl[si].r.h == DS_H && !(si == 1 && (cursor_show || last_cursor_show))) {
-            uint32_t gen = nds_core_frame_gen ? nds_core_frame_gen(si) : 0;
+            uint32_t gen = nds_core_frame_gen(si);
             int same = gen != 0 && gen == last_presented_gen[si] && single_rgb565 == last_presented_ptr[si];
             if (same && ne == 0) {
                 last_cursor_show = cursor_show;
@@ -384,7 +375,7 @@ static void present(const uint16_t *single_rgb565, int turned)
     }
     for (int i = 0; i < 2; i++)
         if (pl[i].kind) {
-            uint32_t gen = (single_rgb565 && nds_core_frame_gen) ? nds_core_frame_gen(i) : 0;
+            uint32_t gen = single_rgb565 ? nds_core_frame_gen(i) : 0;
             int same = !layout_dirty && !osd_on && !(i == 1 && (cursor_show || last_cursor_show)) &&
                        pic_deferred[i] != 2 &&
                        gen != 0 && gen == last_presented_gen[i] && single_rgb565 == last_presented_ptr[i];
@@ -714,14 +705,6 @@ int app_settings_try(void)
 }
 /* __wrap_abort (platform_nspire.c, right after the USB stop, before the keypad hand-back) and the PC's SIGABRT */
 void app_on_abort(void) { jit_on_abort(); }
-
-/* the core's 3D mode after the open (src/video/r3d/r3df.h: nds_r3d_mode, r3df_ready): "FAST", or "EXACT" when the
- * fast mode's arena could not be had */
-const char *app_r3d_text(void)
-{
-    if (nds_r3d_mode == R3D_MODE_FAST) return r3df_ready() ? "FAST" : "FAST (NO ARENA: EXACT)";
-    return nds_r3d_mode == R3D_MODE_EXACT ? "EXACT" : "ORACLE";
-}
 
 /* the options the core runs with now (proflog.c's speed test: core_sound changes the sound mode in a game) */
 uint32_t app_core_flags(void) { return opened_flags; }
@@ -1054,7 +1037,7 @@ static void turn_next(void)
     uint16_t *at = NULL;
     uint32_t pitch = 0;
     int si = shown_mask == 1u ? 0 : shown_mask == 2u ? 1 : -1;
-    if (app_opt_turn && nds_core_set_turn && nds_core_turned && render_next && !layout_dirty && !osd_on && si >= 0 &&
+    if (app_opt_turn && render_next && !layout_dirty && !osd_on && si >= 0 &&
         view.layout == LAYOUT_SINGLE && !(si == 1 && (cursor_show || last_cursor_show))) {
         screen_place pl[2];
         layout_places(&view, pl);
@@ -1064,7 +1047,6 @@ static void turn_next(void)
         }
     }
     turn_at = NULL;
-    if (!nds_core_set_turn) return;
     for (int s = 0; s < 2; s++)
         if (nds_core_set_turn(s, s == si ? at : NULL, pitch)) at = NULL;
     turn_at = at;
@@ -1074,7 +1056,8 @@ static void turn_next(void)
 /* the next frame without a target (after turn_next gave it one, or instead of it) */
 static void turn_none(void)
 {
-    if (nds_core_set_turn) { nds_core_set_turn(0, NULL, 0); nds_core_set_turn(1, NULL, 0); }
+    nds_core_set_turn(0, NULL, 0);
+    nds_core_set_turn(1, NULL, 0);
     turn_at = NULL;
 }
 
@@ -1087,7 +1070,7 @@ int fe_vblank(const nds_frame_t *f)
     int prof_was = prof_switch(PB_PRESENT);   /* fe/prof1: the frontend's buckets (proflog.h) */
     const uint16_t *single_rgb565 = NULL;
     /* dec05 twod: the frame ran with a turn target (turn_next): its picture may be in the next portrait buffer already */
-    int turned = turn_at && nds_core_turned ? nds_core_turned(turn_si) : 0;
+    int turned = turn_at ? nds_core_turned(turn_si) : 0;
     int turn_was_void = turn_void;
     if (turn_void) { turn_void = 0; turned = 0; }   /* (F1: not shown; the last picture shown is in pic[], drive_lost) */
     /* (no picture of it at all: what the core wrote there, if anything, is not to be shown) */
@@ -1225,7 +1208,6 @@ uint32_t app_opt_heap_kb;
 #define MEM_CACHE_MIN_KB 1024u
 #define MEM_CACHE_STEP_KB 256u
 #define MEM_CACHE_DL_KB 2048u
-uint32_t nds_dl_cache_heap_bytes(void) __attribute__((weak));
 static uint32_t mem_limit_kb(void) { return app_opt_heap_kb ? app_opt_heap_kb : heap_model_limit_kb(); }
 static int memory_for(const char *path, int jit)
 {
@@ -1236,8 +1218,9 @@ static int memory_for(const char *path, int jit)
         if (s > 0) save = (uint32_t) s;
     }
     uint32_t asked = romsrc_cache_bytes() >> 10;
+    int has_dl = nds_core_dl_cache_heap_bytes() != 0;
     /* 2: the skip (when asked for) and the display-list cache, 1: the skip, 0: neither */
-    for (int stage = nds_dl_cache_heap_bytes ? 2 : app_opt_geomskip != 0; stage >= 0; stage--) {
+    for (int stage = has_dl ? 2 : app_opt_geomskip != 0; stage >= 0; stage--) {
         int with_geom = stage && app_opt_geomskip;
         uint32_t least = stage < 2 ? MEM_CACHE_MIN_KB : asked < MEM_CACHE_DL_KB ? asked : MEM_CACHE_DL_KB;
         if (stage == 1 && !app_opt_geomskip) continue;
@@ -1257,7 +1240,7 @@ static int memory_for(const char *path, int jit)
             uint32_t cache_kb = h.cache >> 10;
             if (ok) {
                 if (!with_geom && app_opt_geomskip) platform_log("memory: no room for the geometry skip: it is off for this game");
-                if (stage < 2 && nds_dl_cache_heap_bytes) platform_log("memory: no room kept for the display-list cache");
+                if (stage < 2 && has_dl) platform_log("memory: no room kept for the display-list cache");
                 if (cache_kb < asked) platform_log("memory: the ROM cache is %u KB (%u asked)", (unsigned) cache_kb, (unsigned) asked);
                 proflog_memory(h.rest >> 10, cache_kb, 1);   /* fe/prof1 */
                 geom_skip = h.geom != 0;
@@ -1365,7 +1348,7 @@ static void run_game_body(const char *path)
             jit = 0;
             jit_why = JIT_TOAST_MEMORY;
         }
-        noods_set_save_db(app_save_db);
+        nds_core_set_save_db(app_save_db);
         opt.version = FE_API_VERSION;
         /* FE_API 3: the calculator draws 3D with the fast rasteriser (no setting: decided for the player; it falls back
          * to the exact one by itself when its 640 KB arena is not there). nds_core_reset keeps the open's options. */
@@ -1381,7 +1364,7 @@ static void run_game_body(const char *path)
         sram_mode_before_open();   /* M7: the setting takes effect at this open */
         /* review-dec05-C F1: the lazy geometry path takes the same 456 KB recording as the skip: only when memory_for
          * kept the heap for it (read when the core is built; nds_core_reset builds it with the same value) */
-        if (&nds_geom_lazy) nds_geom_lazy = geom_skip ? 1 : 0;
+        nds_core_set_geom_lazy(geom_skip ? 1 : 0);
         harvest_apply(cfg.harvest);   /* review F3: the dec12-harvest set as the settings say (harvest.h) */
         proflog_buckets(cfg.proflog);   /* logger-off: the buckets (and the core's wrapped tasks) only when asked */
         proflog_diag(cfg.proflog);      /* logger-off part B: and the diagnostic D lines (diag.h) */
@@ -1409,7 +1392,7 @@ static void run_game_body(const char *path)
         }
         platform_log("open %s (save db %d)", path, app_opt_save_db);
         platform_log("core mixing %d", (opt.flags & NDS_OPT_AUDIO) != 0);
-        platform_log("3d: %s", app_r3d_text());
+        platform_log("3d: %s", nds_core_r3d_mode_text());
         opened_flags = opt.flags;
         pending_slot = 0;
         audio_new_game();
@@ -1439,9 +1422,9 @@ static void run_game_body(const char *path)
         devices_in_game(1);
         proflog_game_open(path, game_title, &opt, jit_on);   /* fe/prof1: the header; the cpu bucket from here */
         uint32_t frames = nds_core_run(0xFFFFFFFFu);
-        if (noods_geom_stats) {
-            noods_geom_stats_t g;
-            noods_geom_stats(&g);
+        {
+            nds_geom_stats_t g;
+            nds_core_geom_stats(&g);
             platform_log("geometry skip: %u of %u 3D frames left unbuilt, %u replays (%u commands), %u RAM_COUNT reads",
                          (unsigned) g.skipped_swaps, (unsigned) g.swaps, (unsigned) g.replays, (unsigned) g.replay_cmds,
                          (unsigned) g.ramcount_reads);

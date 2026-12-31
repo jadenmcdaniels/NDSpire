@@ -31,10 +31,10 @@ void heap_need_compute(heap_need *h, uint32_t cache_bytes, uint32_t save_bytes, 
  * nspire_drive_open_room; 0 when no driver runs or one is open), as the player may open the drive from the game's menu. */
 #define HEAP_DRIVE_WRITES (64u * 1024u + 32u * 1024u + 16u * 1024u)
 void heap_need_add_drive(heap_need *h, int game_on_drive, uint32_t open_room);
-/* geom2: the geometry skip's heap (devices.h nds_geom_skip_heap_bytes, 464 KB; 0 in a core without it), added to rest
+/* geom2: the geometry skip's heap (fe_api.h nds_core_geom_skip_heap_bytes, 456 KB; 0 in a core without it), added to rest
  * and total. The frontend probes with it first and, when that fails, without it and the skip off (FE_API 6). */
 void heap_need_add_geom(heap_need *h);
-/* the display-list cache (devices.h nds_dl_cache_heap_bytes, 443 KB; 0 in a core without it), the same way */
+/* the display-list cache (fe_api.h nds_core_dl_cache_heap_bytes, 443 KB; 0 in a core without it), the same way */
 void heap_need_add_dl(heap_need *h);
 /* 1 when the rest is there now: the Core's one block, the interpreter's largest one and the JIT's ARM9 arena held together with the
  * remainder in 1 MB pieces (as the core allocates), all freed again. limit_kb != 0 (PC tests): the heap's size

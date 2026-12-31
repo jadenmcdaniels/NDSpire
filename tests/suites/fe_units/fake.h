@@ -4,15 +4,15 @@
 #define FAKE_BACKUP 512
 extern char fake_files_dir[512], fake_program[512];
 extern uint32_t fake_ticks;
-extern uint32_t fake_geom_skipped, fake_geom_replays;   /* geom2: noods_geom_stats */
+extern uint32_t fake_geom_skipped, fake_geom_replays;   /* geom2: nds_core_geom_stats */
 extern uint8_t fake_backup[FAKE_BACKUP];
 extern int fake_dirty;
 extern int fake_flush_fp_fails;
 extern uint32_t fake_audio_left, fake_audio_pos, fake_state_value;
 extern int fake_audio_hz;
-/* the core's JIT calls (devices.h) for jitmode.c: the self-test's mask and how often it ran, nds_jit_info's numbers
+/* the core's JIT calls (fe_api.h) for jitmode.c: the self-test's mask and how often it ran, nds_jit_info's numbers
  * (on = 0: no JIT core open), the fatal text, the log hook; app_settings_now's writes */
-#include "devices.h"
+#include "fe_api.h"
 extern uint32_t fake_jit_mask, fake_jit_tests, fake_jit_heap;
 extern nds_jit_info_t fake_jit_info;
 extern char fake_jit_fatal[160];

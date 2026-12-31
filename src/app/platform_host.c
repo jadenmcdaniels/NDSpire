@@ -72,6 +72,7 @@
 #include "jitmode.h"
 #include "keymap.h"
 #include "platform.h"
+#include "fe_api.h"
 #include "diag.h"   /* logger-off part B: the calculator's spans over the virtual clock (--padcost, --drawcost) */
 #include "proflog.h"
 #include "romsrc.h"
@@ -465,7 +466,6 @@ int platform_key_pressed(int k) { return k > 0 && k <= NUM_KEYS && keys_now[k] &
 int platform_any_key_down(void) { for (int k = 1; k <= NUM_KEYS; k++) if (keys_now[k]) return 1; return 0; }
 void platform_touchpad(pad_state *out) { *out = pad; }
 
-extern uint64_t nds_spu_mixed_samples __attribute__((weak));   /* spu3 (fast-model): see the exit log line */
 uint32_t platform_ticks(void) { return (uint32_t) vticks; }
 uint32_t platform_time(void) { return 1795867200u + (uint32_t) (vticks / TICK_HZ); }   /* 2026-11-28 12:00 UTC */
 void platform_host_advance(uint32_t t) { vticks += t; }
@@ -593,8 +593,8 @@ void platform_shutdown(void)
         platform_log("exit: the OS's file list kept (no name it shows went)");
     platform_log("exit: the program's last steps %u virtual ms", (unsigned) ((vticks - t0) * 1000 / TICK_HZ));
     platform_log("exit after %u presents, %u virtual ms", (unsigned) presents, (unsigned) (vticks * 1000 / TICK_HZ));
-    /* spu3 (fast-model): the core's mixed samples (src/noods/core/io/spu.cpp; weak: programs with the core stub) */
-    if (&nds_spu_mixed_samples) platform_log("sound: the core mixed %llu samples", (unsigned long long) nds_spu_mixed_samples);
+    /* spu3 (fast-model): the core's mixed samples (FE_API 9: 0 when untracked or silent) */
+    platform_log("sound: the core mixed %llu samples", (unsigned long long) nds_core_spu_mixed_samples());
     if (logf) fclose(logf);
     logf = NULL;
 }

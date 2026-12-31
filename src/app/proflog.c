@@ -22,7 +22,6 @@
 #include "diag.h"
 #include "usbsound.h"
 #include "dev_quiet.h"
-#include "devices.h"   /* src/noods/devices.h: video stats, JIT info, heap high-water */
 #include "platform.h"
 #include "romsrc.h"
 #include "usbdev.h"
@@ -35,7 +34,6 @@
 #define NDS_BUILD_GIT "unknown"
 #endif
 
-const char *app_r3d_text(void);   /* app.c */
 uint32_t app_core_flags(void);     /* app.c: the options the core runs with now (its sound mode follows the setting) */
 
 #define HDR_MAX 12
@@ -286,12 +284,10 @@ static void iv_usb_mark(void)
     iv_usb_ticks0 = ds.ticks;
 }
 
-void noods_geom_stats(noods_geom_stats_t *out) __attribute__((weak));   /* (a core without the geometry skip) */
 static void iv_geom_mark(uint32_t *skipped, uint32_t *replays)
 {
-    noods_geom_stats_t g;
-    memset(&g, 0, sizeof g);
-    if (noods_geom_stats) noods_geom_stats(&g);
+    nds_geom_stats_t g;
+    nds_core_geom_stats(&g);
     *skipped = g.skipped_swaps;
     *replays = g.replays;
 }
@@ -306,7 +302,6 @@ void proflog_geomskip(int state, uint32_t kb)
 void usbsound_stats(struct usbsound_stats *s) __attribute__((weak));   /* (SOUND=0 builds and the unit suites: none) */
 uint32_t usbsound_ring_min_take(void) __attribute__((weak));
 uint32_t usbsound_rate(void) __attribute__((weak));
-int nds_jit_zone(uint32_t *used, uint32_t *size) __attribute__((weak));
 static struct usbsound_stats dg_usb0;
 static audio_counts dg_aud0;
 typedef struct { uint32_t n, us, min, max; } frame_row;
@@ -378,7 +373,7 @@ static void dg_lines(void)
     add_line("D held frames %u us %u min_us %u max_us %u", (unsigned) dg_held.n, (unsigned) dg_held.us,
              (unsigned) dg_held.min, (unsigned) dg_held.max);
     uint32_t zu[2] = { 0, 0 }, zs[2] = { 0, 0 };
-    if (nds_jit_zone) (void) nds_jit_zone(zu, zs);
+    (void) nds_jit_zone(zu, zs);
     add_line("D clock mhz %u a7zone %u a7zone_size %u", clock_mode_register_mhz(), (unsigned) zu[1], (unsigned) zs[1]);
     dg_mark();
 }
@@ -428,8 +423,8 @@ static void iv_start(void)
 {
     iv_usb_mark();
     iv_geom_mark(&iv_gskip0, &iv_grepl0);
-    noods_video_stats_t vs;
-    noods_video_stats(&vs);
+    nds_video_stats_t vs;
+    nds_core_video_stats(&vs);
     iv_3dlines0 = vs.lines_3d;
     iv_frames = iv_drawn = iv_top = iv_bottom = 0;
     iv_t0 = take_now(NULL, NULL);
@@ -474,7 +469,7 @@ void proflog_game_open(const char *path, const char *title, const nds_options_t 
     add_hdr("H settings: layout %s swap %d, frameskip %s, hud %d, sound %d (%s) volume %d, cpu %s, 3d %s, "
             "flags %#x", layout_names[cfg.layout & 3], cfg.swap, fs,
             cfg.hud, cfg.sound, devices_sound_text(), cfg.volume, jit_on && ji_ok && ji.on ? "FAST (JIT)" : cfg.cpu_jit ? "exact (fast cpu wanted, not running)" : "exact",
-            app_r3d_text(), (unsigned) opt->flags);
+            nds_core_r3d_mode_text(), (unsigned) opt->flags);
     add_hdr("H sound: %s", (opt->flags & NDS_OPT_AUDIO) ? "mixing" : (opt->flags & NDS_OPT_SPU_SILENT) ?
             "silent mode (nothing decoded or mixed; FE_API 7)" : "not mixed");   /* spu3 */
     /* geom2: the geometry skip; gskip/grepl in the interval lines are its 3D frames left unbuilt and its replays */
@@ -521,8 +516,8 @@ static void iv_close(void)
     uint32_t t[PB_COUNT], n[PC_COUNT];
     uint32_t now = take_now(t, n);
     uint64_t wall = (uint32_t) (now - iv_t0);
-    noods_video_stats_t vs;
-    noods_video_stats(&vs);
+    nds_video_stats_t vs;
+    nds_core_video_stats(&vs);
     uint32_t r3d = (vs.lines_3d - iv_3dlines0 + 191) / 192;
     char b[PB_COUNT * 12 + 8];
     int k = 0;
@@ -579,7 +574,7 @@ static void st_settings(void)
     memset(&ji, 0, sizeof ji);
     int ji_ok = nds_jit_info(&ji) == 0;
     uint32_t f = app_core_flags();
-    add_line("T settings: cpu %s, 3d %s, sound %s, clock %u MHz", ji_ok && ji.on ? "FAST (JIT)" : "exact", app_r3d_text(),
+    add_line("T settings: cpu %s, 3d %s, sound %s, clock %u MHz", ji_ok && ji.on ? "FAST (JIT)" : "exact", nds_core_r3d_mode_text(),
              (f & NDS_OPT_AUDIO) ? "mixing" : (f & NDS_OPT_SPU_SILENT) ? "silent mode" : "not mixed",
              clock_mode_register_mhz());
 }
@@ -618,16 +613,15 @@ static void st_way_end(void)
 
 /* logger-off: the speed test's buckets when the game runs without them: on (the clock, the core's tasks wrapped) at
  * its start, off again at its end (called after the interval it ended was closed: nothing of it is lost) */
-int noods_prof_tasks(int on) __attribute__((weak));   /* (devices.h: the unit suites' fake core has none) */
 static void st_buckets(int on)
 {
     if (on && !prof_clock && log_clock) {
         prof_start(log_clock, clock_hz, in_menu ? PB_MENU : PB_CPU);   /* (a game's frame runs in cpu) */
         buckets_test = 1;
-        if (noods_prof_tasks) noods_prof_tasks(1);
+        nds_core_prof_tasks(1);
     } else if (!on && buckets_test) {
         buckets_test = 0;
-        if (noods_prof_tasks) noods_prof_tasks(0);
+        nds_core_prof_tasks(0);
         if (!buckets_wanted) prof_start(NULL, 0, PB_MENU);
     }
 }
@@ -776,8 +770,8 @@ void proflog_menu_close(int old)
     if (in_game) add_line("M menu %u ms after frame %u", (unsigned) to_ms((uint32_t) (now - menu_t0)), (unsigned) iv_last_frame);
     iv_t0 = now;
     if (in_game) {
-        noods_video_stats_t vs;
-        noods_video_stats(&vs);
+        nds_video_stats_t vs;
+        nds_core_video_stats(&vs);
         iv_3dlines0 = vs.lines_3d;
         dg_have = 0;   /* part B: the menu's time is no frame's; its presents and USB time are not the game's */
         if (diag_on) dg_mark();
@@ -829,9 +823,10 @@ void proflog_game_close(uint32_t frames)
     /* item 6: the high-water is the ARM shim's (arm-qemu; 0 on the calculator and the PC): there, the heap still free
      * with the game open (the margin the memory check left) */
     char hw[64];
-    if (noods_heap_highwater()) snprintf(hw, sizeof hw, "heap high-water %u KB", (unsigned) (noods_heap_highwater() >> 10));
+    uint32_t hhw = nds_core_heap_highwater();
+    if (hhw) snprintf(hw, sizeof hw, "heap high-water %u KB", (unsigned) (hhw >> 10));
     else snprintf(hw, sizeof hw, "free heap with the game open %u KB", (unsigned) free_heap_kb(65536));
-    add_line("S state: 3d %s; jit %s%s%s; %s; sound %d (%s)", app_r3d_text(),
+    add_line("S state: 3d %s; jit %s%s%s; %s; sound %d (%s)", nds_core_r3d_mode_text(),
              ji_ok && ji.on ? "on" : "off", fatal && fatal[0] ? ", fatal: " : "", fatal && fatal[0] ? fatal : "",
              hw, cfg.sound, devices_sound_text());
     proflog_flush("close");
