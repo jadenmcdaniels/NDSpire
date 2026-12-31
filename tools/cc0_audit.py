@@ -3,18 +3,28 @@
 """Origin inventory and two-pass similarity audit for NDSpire (#115).
 
 Usage:
-  python3 tools/cc0_audit.py inventory [--root DIR] [--comments] [--json]
-  python3 tools/cc0_audit.py compare --ref NAME=DIR [--ref NAME=DIR ...]
-      [--root DIR] [--files PATH ...] [--changed-since REF]
-      [--min-raw-tokens N] [--min-norm-tokens N] [--min-lines N]
-      [--fail-on-ours] [--json]
+  python3 tools/cc0_audit.py inventory [--root DIR] [--verbose] [--comments] [--json]
+      How much of the tree is ours, by origin (ORIGIN_RULES below, kept in step with LICENSING.md).
+  python3 tools/cc0_audit.py check [--root DIR]
+      Needs no reference trees; make docs-check runs it. Exit 1 when a tracked file has no origin rule, or a file
+      counted as ours carries somebody else's copyright or licence notice.
+  python3 tools/cc0_audit.py compare --ref NAME=DIR [--ref NAME=DIR ...] [--fail-on-ours]
+      [--root DIR] [--files PATH ...] [--changed-since REF] [--renamed] [--json]
+      Looks for passages of other projects, whose source trees lie outside this repository (issue #115 rule 3):
 
-Two similarity passes are run against every reference directory supplied via --ref:
-  1. raw  - language tokens with comments/includes stripped and identifiers kept
-  2. norm - the same tokens with non-keyword identifiers and literals normalized
-            (catches renamed copies)
+        D=~/src; python3 tools/cc0_audit.py compare --fail-on-ours --ref noods=$D/NooDS/src \\
+            --ref melonds=$D/melonDS/src --ref desmume=$D/desmume --ref seedless=$D/SeedlessDS-Core \\
+            --ref gpsp=$D/lr-gpsp-nspire --ref psnes=$D/pocketsnes-nspire --ref ndless=$D/Ndless
 
-Reference trees always live outside this repository (issue #115 rule 3).
+Two passes are run against every reference tree:
+  1. verbatim - the tokens with comments and includes stripped and the names kept
+  2. renamed  - the same with names and literals made equal, so that a copy with other names shows too. In assembler the
+                mnemonics are kept, and stretches that are only numbers (tables) are left out.
+
+--fail-on-ours (exit 1) goes by the first pass: a file counted as ours with more verbatim lines than tools/cc0_allow.txt
+allows it. That list holds the matches that were looked at and are not copies (hardware tables, type names, interfaces),
+each with its reason. The second pass only suggests where to look: short loops of the same shape are common. --renamed
+makes --fail-on-ours count it too (for one file: --files PATH).
 """
 
 import argparse
@@ -77,6 +87,8 @@ ORIGIN_RULES = [
     ("src/noods/core/hle/snd_hle.h", "sound_drv", "Sound driver HLE (#115 part 3)"),
     ("src/noods/core/hle/snd_shadow.cpp", "sound_drv", "Sound driver shadow (#115 part 3)"),
 
+    ("tests/suites/snd_drv/*", "sound_drv", "Builds pieces of the games' sound driver (#115 part 3)"),
+
     # DSi-only NooDS files (#115 part 1, difficulty 1)
     ("src/noods/core/memory/sd_mmc.*", "noods_dsi", "NooDS DSi-only SD/MMC"),
     ("src/noods/core/memory/ndma.*", "noods_dsi", "NooDS DSi-only NDMA"),
@@ -87,6 +99,9 @@ ORIGIN_RULES = [
     ("src/noods/core/*", "noods_core", "NooDS emulation core"),
 
     # NDSpire files containing NooDS passages (#115 part 2)
+    ("src/video/r3d/r3df_raster.c", "noods_in_ours", "NooDS colour conversion, interpolation and edge trimming"),
+    ("src/video/r3d/r3df_walk3.h", "noods_in_ours", "NooDS edge trimming"),
+    ("src/video/r3d/r3df_band_body.h", "noods_in_ours", "NooDS edge trimming"),
     ("src/video/geom/geom_kernels.h", "noods_in_ours", "NooDS cross-product passage"),
     ("src/video/geom/geom_v35_fast.cpp", "noods_in_ours", "NooDS vertex-unpack passage"),
     ("src/video/r3d/r3d_raster.c", "noods_in_ours", "NooDS polygon setup/texel passages"),
@@ -99,6 +114,7 @@ ORIGIN_RULES = [
     ("src/core/cpu/interp_glue.cpp", "noods_in_ours", "NooDS run loops"),
     ("src/core/cpu/noods_tables.h", "noods_in_ours", "Generated from NooDS decode tables"),
     ("tests/suites/spu_mix/*", "noods_in_ours", "NooDS SPU reference in test"),
+    ("tools/r3dbench/r3dbench.c", "noods_in_ours", "NooDS polygon bounds loop"),
 
     # Other third-party parts (#115 part 3)
     ("third_party/nspire-usbms/fatfs/*", "fatfs", "ChaN FatFs (BSD-style)"),
@@ -107,13 +123,53 @@ ORIGIN_RULES = [
     ("src/core/cpu/thumb2arm.*", "seedlessds", "Ported from SeedlessDS-Core"),
     ("src/core/cpu/analyze.*", "seedlessds", "Ported from SeedlessDS-Core"),
     ("src/core/jit/jit.c", "gpsp_upstream", "Contains gpSP cache-maintenance routine"),
+    ("src/rom/inflate.c", "puff_in_ours", "Slow path follows zlib's contrib/puff/puff.c"),
     ("tools/pgo_cc.sh", "pr18_pending", "PR #18 contributor build fix"),
     ("mk/pgo.mk", "pr18_pending", "PR #18 contributor build fix"),
     ("tools/calib/test_pgo.py", "pr18_pending", "PR #18 contributor build fix"),
 
-    # Everything else is ours
-    ("*", "ours", "NDSpire own work"),
+    # Ours. No rule for everything: a file somewhere new has to be given an origin here (check).
+    ("src/app/*", "ours", "Frontend"),
+    ("src/common/*", "ours", "Shared helpers"),
+    ("src/core/*", "ours", "Block interpreter, JIT, on-chip memory"),
+    ("src/core_stub/*", "ours", "Stub core"),
+    ("src/fe/*", "ours", "Core interface, runners"),
+    ("src/platform/*", "ours", "Platform shims"),
+    ("src/prof/*", "ours", "Profiler"),
+    ("src/rom/*", "ours", "ROM formats"),
+    ("src/video/*", "ours", "Renderers"),
+    ("tests/*", "ours", "Tests"),
+    ("tools/*", "ours", "Tools"),
+    ("mk/*", "ours", "Build"),
+    ("ci/*", "ours", "CI"),
+    (".github/*", "ours", "CI"),
+    ("docs/*", "ours", "Documents"),
+    ("pgo/*", "ours", "Profile of our own runs"),
+    ("third_party/README.md", "ours", "Notes on the vendored libraries"),
+    ("third_party/nspire-usbaudio/*", "ours", "The author's USB audio library"),
+    ("third_party/nspire-usbshim/*", "ours", "The author's USB shim"),
+    ("third_party/nspire-usbms/*", "ours", "The author's USB storage library"),
+    ("Makefile", "ours", "Build"),
+    ("README.md", "ours", "Documents"),
+    ("LICENSING.md", "ours", "Documents"),
+    ("CLAUDE.md", "ours", "Documents"),
+    (".gitignore", "ours", "Build"),
+    (".gitattributes", "ours", "Build"),
 ]
+
+UNCLASSIFIED = "unclassified"
+ALLOW_FILE = Path(__file__).resolve().parent / "cc0_allow.txt"
+
+# A notice that gives a file to somebody else: a copyright line or the head of a licence. (Files that only talk about
+# licences, this one among them, are named in NOTICE_OK.)
+NOTICE_RE = re.compile(
+    r"copyright\s*(?:\(c\)|\u00a9)?\s*[0-9]{4}|SPDX-License-Identifier|GNU (?:Lesser )?General Public License|"
+    r"Redistribution and use in source and binary|Permission is hereby granted|SIL Open Font License",
+    re.IGNORECASE,
+)
+NOTICE_OK = frozenset({
+    "LICENSING.md", "README.md", "tools/cc0_audit.py", "tools/test_cc0_audit.py",
+})
 
 SOURCE_ATTRIBUTION_RE = re.compile(
     r"\b(NooDS|Hydr8gon|melonDS|DeSmuME|SeedlessDS|DraStic|Exophase|andymcca|"
@@ -145,7 +201,7 @@ def classify_path(rel_path: str):
     for pattern, bucket, reason in ORIGIN_RULES:
         if fnmatch.fnmatch(rel_path, pattern):
             return bucket, reason
-    return "ours", "NDSpire own work"
+    return UNCLASSIFIED, "no origin rule"
 
 
 def git_tracked_files(root: Path):
@@ -185,6 +241,10 @@ def strip_comments_preserve_lines(text: str, ext: str) -> str:
     return text
 
 
+ASM_EXTS = {".s", ".S"}
+ASM_MNEMONIC_RE = re.compile(r"^\s*(?:[A-Za-z_.$][\w.$]*:|\d+:)?\s*(\.?[A-Za-z][\w.]*)")
+
+
 def tokenize_source(text: str, ext: str):
     """Return (raw_tokens, norm_tokens, token_lines, sig_lines).
 
@@ -202,8 +262,17 @@ def tokenize_source(text: str, ext: str):
         if not line_tokens:
             continue
         sig_lines.add(lineno)
+        keep = None
+        if ext in ASM_EXTS:   # without its mnemonics one line of assembler looks like any other
+            m = ASM_MNEMONIC_RE.match(line)
+            keep = m.group(1).lstrip(".") if m else None
         for tok in line_tokens:
             raw_tokens.append(tok)
+            if keep is not None and tok == keep:
+                norm_tokens.append(tok.lower())
+                token_lines.append(lineno)
+                keep = None
+                continue
             c0 = tok[0]
             if c0 in {'"', "'"}:
                 norm_tokens.append("STR")
@@ -219,13 +288,11 @@ def tokenize_source(text: str, ext: str):
 
 
 def kgram_hashes(tokens, k: int):
-    """Compute 64-bit blake2b hashes for every sliding k-gram of tokens."""
+    """A 61-bit rolling hash of every run of k tokens."""
     n = len(tokens)
     if n < k:
         return []
-    # Rolling polynomial hash (two 32-bit lanes packed to 64 bits) for speed in pure Python.
-    M1 = 0xFFFFFFFFFFFFFFC5  # large 64-bit prime? Use 2^61 - 1 (Mersenne prime) for exact fast mod
-    P = (1 << 61) - 1
+    P = (1 << 61) - 1  # (a Mersenne prime)
     B = 1315423911
     tok_ids = {}
     ids = []
@@ -334,8 +401,14 @@ def build_ref_index(ref_dirs, k_raw: int, k_norm: int, win: int):
     return raw_idx, norm_idx, ref_files
 
 
+def is_table(tokens):
+    """Mostly numbers and their separators: a table's shape says nothing about where its numbers are from."""
+    plain = sum(1 for t in tokens if t in {"NUM", "STR", ",", "{", "}", "-", "(", ")"})
+    return plain >= 0.8 * len(tokens)
+
+
 def match_pass(tokens, token_lines, k: int, win: int, index, ref_files,
-               min_tokens: int, min_lines: int, min_distinct: int = 5):
+               min_tokens: int, min_lines: int, min_distinct: int = 5, skip_tables: bool = False):
     """Match one token stream against a winnowed k-gram index.
 
     Returns dict with matched_lines (sorted list), spans (list of (lo, hi)),
@@ -377,6 +450,8 @@ def match_pass(tokens, token_lines, k: int, win: int, index, ref_files,
                 continue
             if len(set(tokens[lo:hi + 1])) < min_distinct:
                 continue
+            if skip_tables and is_table(tokens[lo:hi + 1]):
+                continue
             lines_in_span = set(token_lines[lo:hi + 1])
             if len(lines_in_span) < min_lines:
                 continue
@@ -401,6 +476,48 @@ def match_pass(tokens, token_lines, k: int, win: int, index, ref_files,
         "spans": [tuple(s) for s in spans],
         "top_refs": [(rname, rrel, cnt) for cnt, rname, rrel in ref_line_counts[:3]],
     }
+
+
+def load_allowlist(path: Path):
+    """{path: (verbatim lines allowed, reason)} from lines of 'PATH LINES REASON...'."""
+    allow = {}
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        f = line.split(None, 2)
+        if len(f) != 3 or not f[1].isdigit() or f[0] in allow:
+            raise ValueError(f"{path}:{n}: wanted 'PATH LINES REASON', once per path")
+        allow[f[0]] = (int(f[1]), f[2])
+    return allow
+
+
+def cmd_check(args):
+    root = Path(args.root).resolve()
+    files = git_tracked_files(root)
+    bad = []
+    for rel in files:
+        full = root / rel
+        if not full.is_file():
+            continue
+        bucket, _ = classify_path(rel)
+        if bucket == UNCLASSIFIED:
+            bad.append(f"{rel}: no origin (ORIGIN_RULES in tools/cc0_audit.py, and LICENSING.md if it is not ours)")
+        elif bucket == "ours" and rel not in NOTICE_OK:
+            data = full.read_bytes()
+            if b"\x00" in data[:4096]:
+                continue
+            for lineno, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), start=1):
+                if NOTICE_RE.search(line):
+                    bad.append(f"{rel}:{lineno}: counted as ours, but: {line.strip()[:90]}")
+                    break
+    if ALLOW_FILE.is_file() and root == Path(__file__).resolve().parent.parent:
+        for rel in load_allowlist(ALLOW_FILE):
+            if not (root / rel).is_file() or classify_path(rel)[0] != "ours":
+                bad.append(f"tools/cc0_allow.txt: {rel} is gone or not counted as ours: take its line out")
+    for b in bad:
+        print(b, file=sys.stderr)
+    print(f"cc0_audit check: {len(files)} files, {len(bad)} to settle")
+    return 1 if bad else 0
 
 
 def cmd_inventory(args):
@@ -511,6 +628,7 @@ def cmd_compare(args):
     else:
         targets = git_tracked_files(root)
 
+    allow = load_allowlist(Path(args.allow)) if args.allow else {}
     results = []
     ours_failures = []
 
@@ -529,7 +647,7 @@ def cmd_compare(args):
         raw_m = match_pass(raw_t, tlines, args.k_raw, args.window, raw_idx, ref_files,
                            args.min_raw_tokens, args.min_lines)
         norm_m = match_pass(norm_t, tlines, args.k_norm, args.window, norm_idx, ref_files,
-                            args.min_norm_tokens, args.min_lines)
+                            args.min_norm_tokens, args.min_lines, skip_tables=True)
         if not raw_m["matched_lines"] and not norm_m["matched_lines"]:
             continue
 
@@ -550,17 +668,23 @@ def cmd_compare(args):
             "norm_spans": norm_m["spans"],
             "norm_refs": norm_m["top_refs"],
         }
+        allowed, why = allow.get(rel, (0, ""))
+        rec["allowed_lines"] = allowed
         results.append(rec)
-        if bucket == "ours":
+        if bucket == "ours" and (rec["raw_lines"] > allowed or (args.renamed and rec["norm_lines"])):
             ours_failures.append(rec)
 
     results.sort(key=lambda r: (-max(r["raw_lines"], r["norm_lines"]), r["path"]))
 
     if args.json:
-        print(json.dumps({"ref_file_count": len(ref_files), "matches": results}, indent=2))
+        print(json.dumps({"ref_file_count": len(ref_files), "matches": results,
+                          "failures": [r["path"] for r in ours_failures]}, indent=2))
     else:
         print(f"Indexed {len(ref_files)} reference files across {len(refs)} tree(s).")
-        print(f"Matched {len(results)} target file(s) ({len(ours_failures)} in bucket 'ours').\n")
+        ours = [r for r in results if r["bucket"] == "ours"]
+        print(f"Matched {len(results)} target file(s), {len(ours)} of them counted as ours: "
+              f"{sum(1 for r in ours if r['raw_lines'])} with verbatim lines ({len(ours_failures)} to settle), "
+              f"the others only of the same shape.\n")
         if results:
             print(f"{'Bucket':<14} {'Raw%':>6} {'Norm%':>6} {'Lines':>6}  {'File':<42} Top match")
             print("-" * 105)
@@ -569,6 +693,9 @@ def cmd_compare(args):
                 top_s = f"{top[0]}:{top[1]} ({top[2]}L)"
                 print(f"{r['bucket']:<14} {r['raw_pct']:>5.1f}% {r['norm_pct']:>5.1f}% {r['sig_lines']:>6}  "
                       f"{r['path']:<42} {top_s}")
+            for r in ours_failures:
+                print(f"\nto settle: {r['path']}: {r['raw_lines']} verbatim lines, {r['allowed_lines']} allowed; "
+                      f"at {', '.join(f'{a}-{b}' for a, b in r['raw_spans'][:12])}")
 
     if args.fail_on_ours and ours_failures:
         return 1
@@ -597,10 +724,18 @@ def main(argv=None):
     p_cmp.add_argument("--min-raw-tokens", type=int, default=20, help="Minimum raw matched tokens per span")
     p_cmp.add_argument("--min-norm-tokens", type=int, default=30, help="Minimum normalized matched tokens per span")
     p_cmp.add_argument("--min-lines", type=int, default=3, help="Minimum matched significant lines per span")
-    p_cmp.add_argument("--fail-on-ours", action="store_true", help="Exit 1 if any 'ours' file has a match")
+    p_cmp.add_argument("--fail-on-ours", action="store_true",
+                       help="Exit 1 if a file counted as ours has more verbatim lines than the allowlist gives it")
+    p_cmp.add_argument("--renamed", action="store_true", help="Count matches of the second pass as failures too")
+    p_cmp.add_argument("--allow", default=str(ALLOW_FILE), help="The allowlist (default: tools/cc0_allow.txt; '' = none)")
     p_cmp.add_argument("--json", action="store_true", help="Emit JSON output")
 
+    p_chk = sub.add_parser("check", help="Every file has an origin, and none of ours carries another's notice")
+    p_chk.add_argument("--root", default=".", help="Repository root (default: .)")
+
     args = ap.parse_args(argv)
+    if args.cmd == "check":
+        return cmd_check(args)
     if args.cmd == "compare":
         return cmd_compare(args)
     if args.cmd is None:

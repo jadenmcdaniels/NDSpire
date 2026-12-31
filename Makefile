@@ -442,6 +442,7 @@ test-games:
 docs-check:
 	@python3 tools/exp_index.py --check
 	@python3 -I tools/test_cc0_audit.py
+	@python3 -I tools/cc0_audit.py check
 	@python3 -I tools/gen_fonts.py --check
 
 clean:

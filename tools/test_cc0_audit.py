@@ -117,15 +117,77 @@ class TestCC0Audit(unittest.TestCase):
             self.assertEqual(p_ok.returncode, 0, p_ok.stderr)
             self.assertEqual(json.loads(p_ok.stdout)["matches"], [])
 
-            (tgt / "copied.c").write_text(RENAMED_COPY)
-            p_bad = subprocess.run(
-                [sys.executable, str(ROOT / "tools/cc0_audit.py"), "compare",
-                 "--root", str(tgt), "--ref", f"donor={ref}", "--fail-on-ours", "--json"],
-                capture_output=True, text=True, check=False,
-            )
-            self.assertEqual(p_bad.returncode, 1)
-            data = json.loads(p_bad.stdout)
-            self.assertEqual([m["path"] for m in data["matches"]], ["copied.c"])
+            # (src/rom/ counts as ours; a path without an origin rule does not)
+            (tgt / "src/rom").mkdir(parents=True)
+            copied = tgt / "src/rom/copied.c"
+
+            def compare(*extra):
+                p = subprocess.run(
+                    [sys.executable, str(ROOT / "tools/cc0_audit.py"), "compare",
+                     "--root", str(tgt), "--ref", f"donor={ref}", "--fail-on-ours", "--json", *extra],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertIn(p.returncode, (0, 1), p.stderr)
+                return p.returncode, json.loads(p.stdout)
+
+            # a renamed copy is shown, and fails only when asked for
+            copied.write_text(RENAMED_COPY)
+            code, data = compare()
+            self.assertEqual((code, data["failures"]), (0, []))
+            self.assertEqual([m["path"] for m in data["matches"]], ["src/rom/copied.c"])
+            code, data = compare("--renamed")
+            self.assertEqual((code, data["failures"]), (1, ["src/rom/copied.c"]))
+
+            # a verbatim one fails, unless the allowlist gives the file that many lines
+            copied.write_text(REF_SAMPLE)
+            code, data = compare()
+            self.assertEqual((code, data["failures"]), (1, ["src/rom/copied.c"]))
+            lines = data["matches"][0]["raw_lines"]
+            allow = td / "allow.txt"
+            allow.write_text(f"# why\n\nsrc/rom/copied.c {lines} looked at\n")
+            self.assertEqual(compare("--allow", str(allow))[0], 0)
+            allow.write_text(f"src/rom/copied.c {lines - 1} looked at\n")
+            self.assertEqual(compare("--allow", str(allow))[0], 1)
+
+    def test_allowlist_format(self):
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "allow.txt"
+            for bad in ("src/a.c 3\n", "src/a.c many because\n", "src/a.c 1 x\nsrc/a.c 2 y\n"):
+                f.write_text(bad)
+                with self.assertRaises(ValueError):
+                    cc0_audit.load_allowlist(f)
+        for rel, (lines, reason) in cc0_audit.load_allowlist(cc0_audit.ALLOW_FILE).items():
+            self.assertTrue(lines and reason, rel)
+
+    def test_check(self):
+        def check(files):
+            with tempfile.TemporaryDirectory() as td:
+                for rel, text in files.items():
+                    (Path(td) / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (Path(td) / rel).write_text(text)
+                p = subprocess.run([sys.executable, str(ROOT / "tools/cc0_audit.py"), "check", "--root", td],
+                                   capture_output=True, text=True, check=False)
+                return p.returncode, p.stderr
+        self.assertEqual(check({"src/app/a.c": INDEPENDENT_CODE})[0], 0)
+        code, err = check({"vendor/a.c": INDEPENDENT_CODE})
+        self.assertEqual(code, 1)
+        self.assertIn("vendor/a.c: no origin", err)
+        code, err = check({"tests/oracle/x.cpp": "/*\n    Copyright 2016-2025 melonDS team\n*/\n"})   # the oracle put back
+        self.assertEqual(code, 1)
+        self.assertIn("tests/oracle/x.cpp:2", err)
+        self.assertEqual(check({"src/noods/core/x.cpp": "/* Copyright 2019-2026 Hydr8gon */\n"})[0], 0)
+
+    def test_assembler_and_tables(self):
+        asm = "start:\n    ldr r0, [r1, #4]\n    add r0, r0, #1   @ one more\n"
+        _, norm, _, _ = cc0_audit.tokenize_source(asm, ".S")
+        self.assertIn("ldr", norm)
+        self.assertIn("add", norm)
+        self.assertNotIn("r0", norm)
+        table = "static const int t[] = { " + ", ".join(map(str, range(40))) + " };"
+        _, norm, _, _ = cc0_audit.tokenize_source(table, ".c")
+        self.assertTrue(cc0_audit.is_table(norm))
+        _, norm, _, _ = cc0_audit.tokenize_source(INDEPENDENT_CODE, ".c")
+        self.assertFalse(cc0_audit.is_table(norm))
 
     def test_comment_scanner(self):
         code = "// clean comment\n/* ported from NooDS gpu_3d */\nint x = 1;\n"

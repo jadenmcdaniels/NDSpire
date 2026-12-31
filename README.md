@@ -197,9 +197,31 @@ them with environment variables:
 | `NDSPIRE_MELONDS` | folder holding the external melonDS ARM interpreter test oracle (`ARMInterpreter*.cpp/.h`, `ARM_InstrTable.h`, `shim/`, `mel_oracle.cpp/.h`) | `thumb2arm` is skipped; `block_interp` runs its NooDS lockstep tests and skips the melonDS sub-test |
 | `QEMU_PLUGIN_DIR`, `PT_QEMU` | the build folder of a qemu 10.2.1 built with TCG plugins, and its `qemu-arm` (default `$QEMU_PLUGIN_DIR/qemu-arm`), for the ARM926 cache-model plugin (`make plugin`, `tools/calc_speed/arm926.c`) | `kernels`, `plugin_self` and `plugin_sram` are skipped |
 
+The two references that are other projects' code are not in the tree. `tools/oracles.sh` fetches both from this
+repository's history (commit `873e00b`, the last one that had them) and prints the settings, as CI does before its tests:
+
+```
+eval "$(tools/oracles.sh ~/ndspire-oracles)"      # sets NDSPIRE_GEOM_REF and NDSPIRE_MELONDS
+make test SUITE=geom,thumb2arm,block_interp
+```
+
 The development tools under `tools/` (the speed model and bench, lockstep checks, screenshots) read the same
 variables through `tools/romdir.sh`; the speed-model scripts take the plugin-enabled qemu-arm in `QEMU=`. Every script
 that runs a test, the emulator or qemu re-runs itself under `tools/capmem.sh` (a systemd scope with a memory cap).
+
+### Whose code is where
+
+`make docs-check` runs `tools/cc0_audit.py check`: every tracked file has an origin in its list (kept in step with
+[LICENSING.md](LICENSING.md)), and no file counted as ours carries another project's notice. `tools/cc0_audit.py inventory`
+prints how much of the tree is ours. Before a change that replaces another project's code is merged, run its `compare` against
+that project's sources, which stay outside the tree:
+
+```
+python3 tools/cc0_audit.py compare --fail-on-ours --ref noods=~/src/NooDS/src --ref melonds=~/src/melonDS/src
+```
+
+It fails on verbatim lines in our files beyond what `tools/cc0_allow.txt` lists with a reason. What it prints about lines of
+the same shape under other names is a hint where to look, not a verdict (`tools/cc0_audit.py --help`).
 
 ### Continuous integration
 

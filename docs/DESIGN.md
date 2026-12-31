@@ -1058,7 +1058,7 @@ Nothing here deploys to a calculator, copies the game dumps, or modifies a refer
   - `src/core/cpu/thumb2arm.c/.h`: port of SeedlessDS `cpu/arm.c:485-800` with named fields;
   - `src/core/cpu/analyze.c/.h`: port of `jit-arm64/analyze.c` (1322 lines) with static record buffers, 32-bit record layout, the recursion bound and the 64-instruction cap;
   - `tests/suites/thumb2arm/` with a sandbox runner in ARM asm;
-  - `tests/oracle/melonds_arm/` (melonDS ARMInterpreter*.cpp copied, built by our Makefile).
+  - the melonDS interpreter as the oracle (ARMInterpreter*.cpp, built by our Makefile). It was in `tests/oracle/melonds_arm/`; since #115 it lies outside the tree: `tools/oracles.sh` fetches it, `NDSPIRE_MELONDS` names its folder.
 - **Steps:**
   1. Port the re-encoder, including the S-bit rules, the aux PC-alignment flag, and BL prefix/suffix fusion (analyze.c:828-833, 930-954).
   2. Write the sandbox: map a 64 KB RAM window; load registers and CPSR; execute one Thumb instruction natively (BX into Thumb, then back); capture the state. Do the same for the re-encoded ARM word. Base registers of memory forms are clamped into the window.

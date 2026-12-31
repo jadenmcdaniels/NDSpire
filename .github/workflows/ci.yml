@@ -92,6 +92,10 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           tools/oracles.sh "$RUNNER_TEMP/oracles" | sed 's/^export //' >> "$GITHUB_ENV"
 
+      # The experiment index, the origin of every file (#115: tools/cc0_audit.py check) and the generated fonts
+      - name: make docs-check
+        run: make docs-check
+
       - name: make tns
         shell: bash
         run: |
