@@ -186,6 +186,8 @@ them with environment variables:
 | `NDSPIRE_TESTROMS` | folder of the freely published homebrew test ROMs (`rockwrestler.nds`, `delve.nds`, `jamclown.nds`, `spirits_ds.nds`, `traffic_escape.nds`, `nmap.nds`, `speedtrap.nds`, `minecraftds.nds`; sources in `docs/BASELINE.md` section 7.2) | the suites that need them are skipped, each with one line |
 | `NDSPIRE_GAMES` | folder of your own dumps `mkds.nds`, `nsmb.nds`, `platinum.nds`, and for the held-out check (`tools/speed/heldout_check.sh`) `cvdos.nds`, `zeldaph.nds`, `mph.nds`, `sm64ds.nds`, `acww.nds` (`docs/BASELINE.md` section 7.1) | `make test-games` skips; the held-out check fails |
 | `NDSPIRE_REF` | folder holding a clone of the NooDS reference tree (`nds-nspire`, the speed-baseline fork; not public) | `noods_memmap` is skipped |
+| `NDSPIRE_GEOM_REF` | folder holding NooDS's geometry oracle (`geom_ref.cpp`, `geom_ref.h`) | `GEOM=check` and `tools/geombench` are unavailable; `geom` runs the kernel tests and skips the `GEOM_CHECK` oracle scenarios |
+| `NDSPIRE_MELONDS` | folder holding the external melonDS ARM interpreter test oracle (`ARMInterpreter*.cpp/.h`, `ARM_InstrTable.h`, `shim/`, `mel_oracle.cpp/.h`) | `thumb2arm` is skipped; `block_interp` runs its NooDS lockstep tests and skips the melonDS sub-test |
 | `QEMU_PLUGIN_DIR`, `PT_QEMU` | the build folder of a qemu 10.2.1 built with TCG plugins, and its `qemu-arm` (default `$QEMU_PLUGIN_DIR/qemu-arm`), for the ARM926 cache-model plugin (`make plugin`, `tools/calc_speed/arm926.c`) | `kernels`, `plugin_self` and `plugin_sram` are skipped |
 
 The development tools under `tools/` (the speed model and bench, lockstep checks, screenshots) read the same

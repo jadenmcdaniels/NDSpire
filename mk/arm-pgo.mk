@@ -29,6 +29,11 @@ $(ARMP_OBJ)/%.o: %.c
 $(ARMP_OBJ)/%.o: %.cpp
 	@mkdir -p $(dir $@)
 	$(PGO_CC) $(ARM_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
+ifneq ($(GEOM_REF_SRC),)
+$(ARMP_OBJ)/ext/geom_ref.o: $(GEOM_REF_SRC) $(GEOM_REF_DIR)/geom_ref.h
+	@mkdir -p $(dir $@)
+	$(ARM_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
+endif
 $(ARMP_OBJ)/src/core/jit/jit_stubs.o $(ARMP_OBJ)/src/core/jit/jit_tpl_arm.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h src/core/jit/jit_tpl.h
 $(ARMP_OBJ)/%.o: %.S
 	@mkdir -p $(dir $@)

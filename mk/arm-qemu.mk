@@ -17,7 +17,8 @@ ARM_LDFLAGS := $(ARCH) -specs=rdimon.specs -Wl,--gc-sections -Wl,--wrap=time,--w
 SHIM_DIR := src/platform/arm_qemu
 ARM_OBJS := $(patsubst %.c,$(ARM_OBJ)/%.o,$(filter %.c,$(APP_SRCS))) \
             $(patsubst %.cpp,$(ARM_OBJ)/%.o,$(filter %.cpp,$(APP_SRCS))) \
-            $(patsubst %.S,$(ARM_OBJ)/%.o,$(filter %.S,$(APP_SRCS)))
+            $(patsubst %.S,$(ARM_OBJ)/%.o,$(filter %.S,$(APP_SRCS))) \
+            $(if $(filter stub,$(CORE)),,$(if $(GEOM_REF_SRC),$(ARM_OBJ)/ext/geom_ref.o))
 ARM_LINK := $(if $(filter %.cpp,$(APP_SRCS)),$(ARM_CXX),$(ARM_CC))
 # The heap: the program build gets 448 MB (Platinum's ROM is 128 MB); unit tests 16 MB (qemu maps .bss lazily)
 SHIMS      := $(BUILD)/arm-qemu/shim/newlib_shim.o $(BUILD)/arm-qemu/shim/atomic_shim.o $(BUILD)/arm-qemu/shim/arena_shim.o
@@ -40,6 +41,11 @@ $(ARM_OBJ)/src/core/jit/jit_stubs.o $(ARM_OBJ)/src/core/jit/jit_tpl_arm.o: $(BUI
 $(ARM_OBJ)/%.o: %.cpp
 	@mkdir -p $(dir $@)
 	$(ARM_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
+ifneq ($(GEOM_REF_SRC),)
+$(ARM_OBJ)/ext/geom_ref.o: $(GEOM_REF_SRC) $(GEOM_REF_DIR)/geom_ref.h
+	@mkdir -p $(dir $@)
+	$(ARM_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
+endif
 # malloc and friends for newlib under qemu (Ndless provides them on the calculator): no builtins
 $(BUILD)/arm-qemu/shim/newlib_shim.o: $(SHIM_DIR)/newlib_shim.c
 	@mkdir -p $(dir $@)

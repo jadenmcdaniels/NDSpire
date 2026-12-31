@@ -28,7 +28,7 @@
 #include "../../../prof/prof.h" // fe/prof1: the geometry bucket
 #include "../../../video/geom/geom_kernels.h"
 #ifdef GEOM_CHECK
-#include "../../../video/geom/geom_ref.h"
+#include "geom_ref.h"
 #include "../../../video/geom/geom_check.h"
 #endif
 #include "../../../video/geom/geom_arm.h" // W1.2: the kernels that replace whole handlers

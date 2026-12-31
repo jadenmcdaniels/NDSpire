@@ -54,13 +54,29 @@ R3D_DEFS := -DR3DF_WALK_CHECK=1
 else
 R3D_DEFS :=
 endif
-# GEOM=check: the geometry engine (Gpu3D) with NooDS's original beside it as the oracle (src/video/geom/geom_ref.cpp),
-# compared after every call (TESTING.md "geometry check build"), under build/geomcheck
+# External reference paths (not part of the tree):
+#   NDSPIRE_GEOM_REF: folder holding NooDS's geometry oracle (geom_ref.cpp, geom_ref.h)
+#   NDSPIRE_MELONDS:  folder holding the melonDS ARM interpreter test oracle (ARMInterpreter*.cpp/.h,
+#                     ARM_InstrTable.h, shim/, mel_oracle.cpp/.h)
+NDSPIRE_GEOM_REF ?=
+NDSPIRE_MELONDS  ?=
+HAVE_geom_ref := $(if $(strip $(NDSPIRE_GEOM_REF)),$(if $(wildcard $(NDSPIRE_GEOM_REF)/geom_ref.cpp),$(if $(wildcard $(NDSPIRE_GEOM_REF)/geom_ref.h),1)))
+HAVE_melonds  := $(if $(strip $(NDSPIRE_MELONDS)),$(if $(wildcard $(NDSPIRE_MELONDS)/ARMInterpreter.cpp),$(if $(wildcard $(NDSPIRE_MELONDS)/mel_oracle.cpp),1)))
+GEOM_REF_DIR  := $(if $(HAVE_geom_ref),$(abspath $(NDSPIRE_GEOM_REF)))
+MELONDS_DIR   := $(if $(HAVE_melonds),$(abspath $(NDSPIRE_MELONDS)))
+# GEOM=check: the geometry engine (Gpu3D) with NooDS's original beside it as the oracle
+# (NDSPIRE_GEOM_REF/geom_ref.cpp), compared after every call (TESTING.md "geometry check build"),
+# under build/geomcheck
 ifeq ($(GEOM),check)
+ifeq ($(HAVE_geom_ref),)
+$(error GEOM=check needs NDSPIRE_GEOM_REF pointing to a folder with geom_ref.cpp and geom_ref.h)
+endif
 BUILD := build/geomcheck
-GEOM_DEFS := -DGEOM_CHECK=1
+GEOM_DEFS := -DGEOM_CHECK=1 -I$(GEOM_REF_DIR) -Isrc/video/geom
+GEOM_REF_SRC := $(GEOM_REF_DIR)/geom_ref.cpp
 else
 GEOM_DEFS :=
+GEOM_REF_SRC :=
 endif
 # JITPROF=1: the JIT's profiling counters (src/core/jit/jit_prof.h: per-frame slices, slice ends, dispatcher turns,
 # lookaside misses, I/O accesses by register, C cases, block entries and the per-frame working set), printed at exit
@@ -198,7 +214,8 @@ R3D_SRCS += src/video/r3d/v35_codec.c
 VIEW_DEFS := -DV35_POOL -DV35_VIDEO_POOL -DV35_LIVE
 endif
 NOODS_SRCS += $(R3D_SRCS)
-# the geometry engine's helpers and oracle (src/video/geom, M6; the oracle and checker compile to nothing outside GEOM=check)
+# the geometry engine's helpers and checker (src/video/geom, M6; the checker compiles to nothing outside GEOM=check;
+# the oracle geom_ref.cpp lives outside the tree in NDSPIRE_GEOM_REF)
 GEOM_SRCS  := $(sort $(wildcard src/video/geom/geom_*.c src/video/geom/geom_*.cpp))
 NOODS_SRCS += $(GEOM_SRCS)
 # fe/prof1: the time buckets (src/prof; off unless the frontend sets a clock)
@@ -211,8 +228,8 @@ NOODS_SRCS += $(JIT_TPL_SRCS)
 R3DX_SRCS    := $(sort $(wildcard src/video/r3d/r3dx_*.c src/video/r3d/r3dx_*.cpp))
 R3DX_ARM_ASM := $(sort $(wildcard src/video/r3d/r3dx_*.S))
 NOODS_SRCS   += $(R3DX_SRCS)
-NOODS_PC_OBJS  := $(patsubst %,$(PC_OBJ)/%.o,$(basename $(NOODS_SRCS)))
-NOODS_ARM_OBJS := $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(patsubst %.S,$(ARM_OBJ)/%.o,$(G2D_ARM_ASM) $(JIT_ARM_ASM) $(R3DX_ARM_ASM))
+NOODS_PC_OBJS  := $(patsubst %,$(PC_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(if $(GEOM_REF_SRC),$(PC_OBJ)/ext/geom_ref.o)
+NOODS_ARM_OBJS := $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(patsubst %.S,$(ARM_OBJ)/%.o,$(G2D_ARM_ASM) $(JIT_ARM_ASM) $(R3DX_ARM_ASM)) $(if $(GEOM_REF_SRC),$(ARM_OBJ)/ext/geom_ref.o)
 $(shell mkdir -p $(BUILD)/pc $(BUILD)/arm-qemu $(BUILD)/tns; echo $(PC_VARIANT) | cmp -s - $(BUILD)/pc/cpu.txt || echo $(PC_VARIANT) > $(BUILD)/pc/cpu.txt; \
         echo $(CPU)$(if $(LOCKSTEP),-ls) | cmp -s - $(BUILD)/arm-qemu/cpu.txt || echo $(CPU)$(if $(LOCKSTEP),-ls) > $(BUILD)/arm-qemu/cpu.txt; \
         echo $(CPU) | cmp -s - $(BUILD)/tns/cpu.txt || echo $(CPU) > $(BUILD)/tns/cpu.txt)
@@ -326,12 +343,23 @@ $(BUILD)/sim/layout_sim: tools/speed/layout_sim.c
 #   SUITE_<name>_PROBES  optional, arm only: "arg:exit" pairs, extra runs of the binary that must exit so
 #   SUITE_<name>_GAMES   1 = needs your own game dumps (NDSPIRE_GAMES): run by make test-games, not make test
 #   SUITE_<name>_ROMS    what else it reads: testroms (NDSPIRE_TESTROMS), games (NDSPIRE_GAMES), ref (REF_REPO),
-#                        plugin (PT_QEMU and QEMU_INC);
+#                        plugin (PT_QEMU and QEMU_INC), melonds (NDSPIRE_MELONDS), geom_ref (NDSPIRE_GEOM_REF);
 #                        a suite whose folders are not set is skipped with a message (tests/run_all.sh)
 #   SUITE_<name>_HOSTOBJS / _ARMOBJS  prebuilt objects to link (WI-2: NOODS_PC_OBJS / NOODS_ARM_OBJS), _LIBS e.g. -lstdc++
 #   SUITE_<name>_RESOURCE  optional, shared writable fixture: suites with the same resource run one at a time
 #   SUITE_<name>_BIGHEAP 1 = arm: the program's 448 MB arena instead of the unit tests' 16 MB
 #   SUITE_<name>_SPLIT   1 = host and arm write different files (or none): tests/run_all.sh runs them at the same time
+# Stamps for optional external oracle paths so toggling them rebuilds affected suites cleanly.
+GEOM_REF_STAMP := $(BUILD)/tests/.geom_ref
+$(GEOM_REF_STAMP): FORCE
+	@mkdir -p $(dir $@)
+	@echo '$(HAVE_geom_ref)|$(GEOM_REF_DIR)' > $@.new
+	@cmp -s $@.new $@ && rm -f $@.new || mv -f $@.new $@
+MELONDS_STAMP := $(BUILD)/tests/.melonds
+$(MELONDS_STAMP): FORCE
+	@mkdir -p $(dir $@)
+	@echo '$(HAVE_melonds)|$(MELONDS_DIR)' > $@.new
+	@cmp -s $@.new $@ && rm -f $@.new || mv -f $@.new $@
 SUITE_MKS  := $(wildcard tests/suites/*/*.mk)
 ALL_SUITES := $(sort $(basename $(notdir $(SUITE_MKS))))
 -include $(SUITE_MKS)

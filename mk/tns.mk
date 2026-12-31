@@ -15,7 +15,8 @@ TNS_CFLAGS  := $(ARCH) -O3 -fomit-frame-pointer -fno-strict-aliasing -ffunction-
 # clock1: the core's fixed date (src/noods/rtc_fixed.cpp) is the PC's and qemu's; the calculator keeps the real time()
 TNS_CORE    := $(filter-out src/noods/rtc_fixed.cpp,$(filter %.cpp,$(CORE_SRCS)))   # the .c core files (CPU=block: src/core/cpu/*.c) go through the %.c rule
 TNS_OBJS    := $(patsubst %.c,$(TNS_OBJ)/%.o,$(TNS_SRCS) $(filter %.c,$(CORE_SRCS))) \
-               $(patsubst %.cpp,$(TNS_OBJ)/%.o,$(TNS_CORE))
+               $(patsubst %.cpp,$(TNS_OBJ)/%.o,$(TNS_CORE)) \
+               $(if $(filter stub,$(CORE)),,$(if $(GEOM_REF_SRC),$(TNS_OBJ)/ext/geom_ref.o))
 TNS_OBJS    += $(patsubst %.S,$(TNS_OBJ)/%.o,$(filter %.S,$(CORE_SRCS)))   # the 2D renderer's ARM kernels (src/video/*.S)
 TNS_OBJS    += $(patsubst %.S,$(TNS_OBJ)/%.o,$(APP_CLOCK_TNS))   # clock1: gpSP's clock switch (runs from on-chip SRAM)
 TNS_LDFLAGS := -Wl,--gc-sections $(APP_DEV_LD) -Wl,--wrap=abort   # review-fe-hw 1: abort() restores the LCD and timer (platform_nspire.c)
@@ -63,6 +64,11 @@ $(TNS_OBJ)/src/core/jit/jit_stubs.o $(TNS_OBJ)/src/core/jit/jit_tpl_arm.o: $(BUI
 $(TNS_OBJ)/%.o: %.cpp
 	@mkdir -p $(dir $@)
 	$(PGO_CC) $(TNS_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
+ifneq ($(GEOM_REF_SRC),)
+$(TNS_OBJ)/ext/geom_ref.o: $(GEOM_REF_SRC) $(GEOM_REF_DIR)/geom_ref.h
+	@mkdir -p $(dir $@)
+	$(TNS_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
+endif
 $(TNS_OBJ)/$(BUILD)/gen/%.o: $(BUILD)/gen/%.c
 	@mkdir -p $(dir $@)
 	$(TNS_CC) -std=gnu11 $(ARCH) -O2 -c $< -o $@
@@ -86,7 +92,8 @@ AUTOTEST_OBJS := $(TNS_OBJ)/src/fe/tns_autotest.o $(TNS_OBJ)/src/fe/autotest_clo
                  $(TNS_OBJ)/src/app/dev/nspire_os.o $(TNS_OBJ)/src/app/ptimer.o $(TNS_OBJ)/src/app/draw.o $(TNS_OBJ)/src/platform/arm_qemu/atomic_shim.o \
                  $(TNS_OBJ)/autotest/core_stack_wrap.o $(TNS_OBJ)/src/fe/heap_track.o \
                  $(patsubst %.c,$(TNS_OBJ)/%.o,$(filter %.c,$(CORE_SRCS))) $(patsubst %.cpp,$(TNS_OBJ)/%.o,$(TNS_CORE)) \
-                 $(patsubst %.S,$(TNS_OBJ)/%.o,$(filter %.S,$(CORE_SRCS))) $(TNS_OBJ)/src/noods/rtc_fixed.o
+                 $(patsubst %.S,$(TNS_OBJ)/%.o,$(filter %.S,$(CORE_SRCS))) $(TNS_OBJ)/src/noods/rtc_fixed.o \
+                 $(if $(filter stub,$(CORE)),,$(if $(GEOM_REF_SRC),$(TNS_OBJ)/ext/geom_ref.o))
 # SRAM_PROBE=1: the hardware check of the SRAM's level 3 as a job (tools/sram_probe/sram3_probe.c, calc_sram3.sh). One
 # object: the probe with a mover of its own that may use all 13 pages, every name in it local but the job's, and the
 # places of the program that the mover looks for (weak) renamed so that it finds none: neither sees the server's own

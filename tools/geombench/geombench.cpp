@@ -1,6 +1,6 @@
 /* tools/geombench: replays GX call streams dumped by the check build (GEOM_DUMP=FROM:N:PATH, geom_check.h) through
  * the geometry engine alone (src/noods/core/gpu/gpu_3d.cpp built GEOM_STANDALONE: no machine around it), between
- * plugin marks, and checks the result against the oracle (src/video/geom/geom_ref.cpp) replayed on the same stream:
+ * plugin marks, and checks the result against the oracle (NDSPIRE_GEOM_REF/geom_ref.cpp) replayed on the same stream:
  *   - every register read in the dump returns what the game got (both engines);
  *   - at every swap, the polygon and vertex lists handed to the rasteriser, their counts and GXSTAT (FNV-1a);
  *   - at the end, the whole state file of both engines, byte for byte.
@@ -17,7 +17,7 @@
 #include <new>
 #include <vector>
 #include "../../src/noods/core/gpu/gpu_3d.h"
-#include "../../src/video/geom/geom_ref.h"
+#include "geom_ref.h"
 #include "../../src/video/geom/geom_check.h"
 #include "../../src/noods/core/settings.h"
 

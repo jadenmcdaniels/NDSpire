@@ -16,7 +16,9 @@
 #include "rom_flat.h"
 #include "bi_api.h"
 #ifndef BI_JIT
+#ifdef HAVE_MELONDS_ORACLE
 #include "mel_oracle.h"
+#endif
 #else
 /* jit_fuzz (ARM, tests/suites/jit_fuzz): the same generator with the JIT as the block side: every instruction is
  * compiled as a one-record block and run as translated code (qemu-arm -cpu arm926) against NooDS's interpreter */
@@ -644,7 +646,7 @@ static void irq(int cpu, int n)
     }
 }
 
-#ifndef BI_JIT
+#if !defined(BI_JIT) && defined(HAVE_MELONDS_ORACLE)
 /* register-only ARM classes against melonDS (ARMv5TE); NooDS's own behaviour where it differs is counted apart */
 static void melon(int n)
 {
@@ -2675,7 +2677,11 @@ void suite_run(void)
     cp15(500);
 #endif
 #ifndef BI_JIT
+#ifdef HAVE_MELONDS_ORACLE
     melon(30000);
+#else
+    printf("  melonDS register-only classes: skipped (set NDSPIRE_MELONDS for the melonDS ARM oracle)\n");
+#endif
 #else
     blk_test_jit_summary(B);
     printf("  hot zone: %u counts, %u with the case promoted and run again from the zone\n", zone_counts, zone_promoted);

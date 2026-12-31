@@ -10,7 +10,8 @@ PC_CPUDEFS  = $(if $(CPU_DEFS),-DNDS_LOCKSTEP $(if $(STATS),-DIP_STATS))
 PC_CFLAGS   = $(PC_OPT) $(PC_SAN) -Wall -Wextra -Wno-unused-parameter $(INCLUDES) $(PC_CPUDEFS) -MMD -MP
 PC_CXXFLAGS = $(PC_OPT) $(PC_SAN) -std=c++11 -w $(INCLUDES) $(PC_CPUDEFS) -MMD -MP
 PC_OBJS := $(patsubst %.c,$(PC_OBJ)/%.o,$(filter %.c,$(APP_SRCS))) \
-           $(patsubst %.cpp,$(PC_OBJ)/%.o,$(filter %.cpp,$(APP_SRCS)))
+           $(patsubst %.cpp,$(PC_OBJ)/%.o,$(filter %.cpp,$(APP_SRCS))) \
+           $(if $(filter stub,$(CORE)),,$(if $(GEOM_REF_SRC),$(PC_OBJ)/ext/geom_ref.o))
 PC_LINK := $(if $(filter %.cpp,$(APP_SRCS)),$(PC_CXX),$(PC_CC))
 
 pc: $(BUILD)/pc/nds4nspire-headless $(BUILD)/pc/nds4nspire
@@ -20,6 +21,11 @@ $(PC_OBJ)/%.o: %.c
 $(PC_OBJ)/%.o: %.cpp
 	@mkdir -p $(dir $@)
 	$(PC_CXX) $(PC_CXXFLAGS) -c $< -o $@
+ifneq ($(GEOM_REF_SRC),)
+$(PC_OBJ)/ext/geom_ref.o: $(GEOM_REF_SRC) $(GEOM_REF_DIR)/geom_ref.h
+	@mkdir -p $(dir $@)
+	$(PC_CXX) $(PC_CXXFLAGS) -c $< -o $@
+endif
 $(BUILD)/pc/nds4nspire-headless: $(PC_OBJS) $(BUILD)/pc/cpu.txt
 	$(PC_LINK) $(PC_SAN) $(PC_OBJS) $(PC_LDEXTRA) -o $@
 # The frontend program (mk/app.mk): the app objects + the core's objects (not the headless runner's)
