@@ -90,7 +90,9 @@ jobs:
         shell: bash
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          eval "$(tools/oracles.sh "$RUNNER_TEMP/oracles")"
+          refs=$(tools/oracles.sh "$RUNNER_TEMP/oracles")
+          eval "$refs"
+          test -n "${NDSPIRE_GEOM_REF:-}" && test -n "${NDSPIRE_MELONDS:-}"
           printf 'NDSPIRE_GEOM_REF=%s\nNDSPIRE_MELONDS=%s\n' "$NDSPIRE_GEOM_REF" "$NDSPIRE_MELONDS" >> "$GITHUB_ENV"
 
       # The experiment index, the origin of every file (#115: tools/cc0_audit.py check) and the generated fonts
@@ -110,7 +112,9 @@ jobs:
 
       # Issue #115, stage 2: src/app reaches the core through src/fe/fe_api.h alone
       - name: fe_api.h is the only way into the core
-        run: tests/check_fe_api.sh
+        run: |
+          tests/check_fe_api.sh
+          tests/check_fe_api.sh --selftest
 
       - name: make test
         run: make -j"$(nproc)" test
@@ -161,7 +165,9 @@ jobs:
         shell: bash
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          eval "$(tools/oracles.sh "$RUNNER_TEMP/oracles")"
+          refs=$(tools/oracles.sh "$RUNNER_TEMP/oracles")
+          eval "$refs"
+          test -n "${NDSPIRE_GEOM_REF:-}" && test -n "${NDSPIRE_MELONDS:-}"
           printf 'NDSPIRE_GEOM_REF=%s\nNDSPIRE_MELONDS=%s\n' "$NDSPIRE_GEOM_REF" "$NDSPIRE_MELONDS" >> "$GITHUB_ENV"
 
       - name: make test with the sanitizers
