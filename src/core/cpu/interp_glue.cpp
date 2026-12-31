@@ -1562,6 +1562,12 @@ JIO7 static int jit_io7_read(Core &core, uint32_t a, int size, uint32_t *out)
         if (r == 0x1C0 && size == 2) { *out = core.spi.readSpiCnt(); return 1; }
         if (r == 0x1C2 && size != 4) { *out = core.spi.readSpiData(); return 1; }
     }
+    /* issue #79: the card's save chip, AUXSPICNT (0x1A0, DEF_IO16: readAuxSpiCnt(1)) as a halfword, AUXSPIDATA (0x1A2,
+     * DEF_IO08: readAuxSpiData(1)) as a byte or a halfword (0x1A3 is no register: ioRead7 ignores that byte) */
+    if (nds_jit_io7 & JIO7_AUX) {
+        if (r == 0x1A0 && size == 2) { *out = core.cartridgeNds.readAuxSpiCnt(1); return 1; }
+        if (r == 0x1A2 && size != 4) { *out = core.cartridgeNds.readAuxSpiData(1); return 1; }
+    }
     /* stage 5: RCNT (0x134: no register in DS mode, ioRead7's unknown first byte: the whole access reads 0, a
      * word too), EXTKEYIN (0x136, DEF_IO16: readExtKeyIn, a byte its half), RTC (0x138, DEF_IO08: readRtc; 0x139-0x13B
      * are no registers, ignored by a wider access) */
@@ -1574,6 +1580,7 @@ JIO7 static int jit_io7_read(Core &core, uint32_t a, int size, uint32_t *out)
     if ((nds_jit_io7 & JIO7_FIFO_R) && r == 0x100000 && size == 4) { *out = core.ipc.readIpcFifoRecv(1); return 1; }
     return 0;
 }
+#line 1578 // (issue #115: the line pgo/ knows what follows by)
 /* arm7-io stage 2: a store of `size` bytes (v cut to them) at an aligned address a of the sound channels' registers
  * [0x400, 0x500) (a channel's 16 bytes: CNT 32, SAD 32, TMR 16, PNT 16, LEN 32 bits), done as Memory::ioWrite7's loop
  * does it: each register the store touches in address order, mask = the store's bytes from there on and data = the
@@ -1646,6 +1653,12 @@ JIO7 static int jit_io7_write(Core &core, uint32_t a, int size, uint32_t v)
         if (r == 0x1C0 && size == 2) { core.spi.writeSpiCnt(0xFFFF, (uint16_t) v); return 1; }
         if (r == 0x1C2 && size != 4) { core.spi.writeSpiData((uint8_t) v); return 1; }
     }
+    /* issue #79: AUXSPICNT as a halfword (writeAuxSpiCnt(1, 0xFFFF, v)); AUXSPIDATA as a byte or a halfword
+     * (writeAuxSpiData(1, data): the save chip's next byte; 0x1A3 is no register: ignored) */
+    if (nds_jit_io7 & JIO7_AUX) {
+        if (r == 0x1A0 && size == 2) { core.cartridgeNds.writeAuxSpiCnt(1, 0xFFFF, (uint16_t) v); return 1; }
+        if (r == 0x1A2 && size != 4) { core.cartridgeNds.writeAuxSpiData(1, (uint8_t) v); return 1; }
+    }
     /* stage 5: RCNT and EXTKEYIN have no write handler (ioWrite7's unknown first byte: nothing, a word at 0x134 too);
      * RTC (0x138, DEF_IO08: writeRtc(data), the bit-bang step; 0x139-0x13B ignored) */
     if (nds_jit_io7 & JIO7_KEYRTC) {
@@ -1661,6 +1674,7 @@ JIO7 static int jit_io7_write(Core &core, uint32_t a, int size, uint32_t v)
     }
     return 0;
 }
+#line 1665 // (issue #115: the line pgo/ knows what follows by)
 static inline int jit_io_direct(interp_cpu_t *st, Core &core, int arm7, uint32_t a)
 {
     if (!st->jit_iod) return 0;
@@ -1985,6 +1999,14 @@ JTK7 jit_io7_r_spicnt(interp_cpu_t *st, uint32_t) { return JC(st).spi.readSpiCnt
 JTK7 jit_io7_r_spidata(interp_cpu_t *st, uint32_t) { return JC(st).spi.readSpiData(); }
 JTK7 jit_io7_w_spicnt(interp_cpu_t *st, uint32_t v) { JC(st).spi.writeSpiCnt(0xFFFF, (uint16_t) v); return 0; }
 JTK7 jit_io7_w_spidata(interp_cpu_t *st, uint32_t v) { JC(st).spi.writeSpiData((uint8_t) v); return 0; }
+/* issue #79, the card's save chip (single registers), class 0: the reads and writeAuxSpiCnt are a field (mask 0xE043);
+ * writeAuxSpiData steps the chip's command: the cartridge's fields and the save memory (a game that is in no list may
+ * get a larger one). Nothing schedules or interrupts: the busy bit never shows, the byte is there at once */
+JTK7 jit_io7_r_auxcnt(interp_cpu_t *st, uint32_t) { return JC(st).cartridgeNds.readAuxSpiCnt(1); }
+JTK7 jit_io7_r_auxdata(interp_cpu_t *st, uint32_t) { return JC(st).cartridgeNds.readAuxSpiData(1); }
+JTK7 jit_io7_w_auxcnt(interp_cpu_t *st, uint32_t v) { JC(st).cartridgeNds.writeAuxSpiCnt(1, 0xFFFF, (uint16_t) v); return 0; }
+JTK7 jit_io7_w_auxdata(interp_cpu_t *st, uint32_t v) { JC(st).cartridgeNds.writeAuxSpiData(1, (uint8_t) v); return 0; }
+#line 1989 // (issue #115: the line pgo/ knows what follows by)
 /* stage 5, class 0 (single registers). RCNT: no register (loads 0, stores nothing; EXTKEYIN's stores too).
  * Input::readExtKeyIn is a field. Rtc::readRtc reads fields; Rtc::writeRtc sets the register and steps the bit-bang
  * (updateRtc: the command's bits, readRegister / writeRegister on the RTC's fields, updateDateTime from the host's
@@ -2036,6 +2058,10 @@ static __attribute__((noinline)) uint32_t jit_io7_thunk(interp_cpu_t *st, uint32
         *cls = r == 0x1C2;
         return (uint32_t) (uintptr_t) (r == 0x1C0 ? jit_io7_w_spicnt : jit_io7_w_spidata);
     }
+    if ((nds_jit_io7 & JIO7_AUX) && (r == 0x1A0 ? size == 2 : r == 0x1A2 && size != 4)) {   /* issue #79 */
+        if (!store) return (uint32_t) (uintptr_t) (r == 0x1A0 ? jit_io7_r_auxcnt : jit_io7_r_auxdata);
+        return (uint32_t) (uintptr_t) (r == 0x1A0 ? jit_io7_w_auxcnt : jit_io7_w_auxdata);
+    }
     if ((nds_jit_io7 & JIO7_KEYRTC) && r - 0x134u < 5u) {   /* stage 5 (jit_io7_read / jit_io7_write's forms) */
         if (store) return (uint32_t) (uintptr_t) (r == 0x138 ? jit_io7_w_rtc : jit_io7_w_none);
         if (r == 0x138) return (uint32_t) (uintptr_t) jit_io7_r_rtc;
@@ -2051,6 +2077,7 @@ static __attribute__((noinline)) uint32_t jit_io7_thunk(interp_cpu_t *st, uint32
     }
     return 0;
 }
+#line 2055 // (issue #115: the line pgo/ knows what follows by)
 /* jit_io_family's ARM7 part: the 16 sound channels' SOUNDxCNT reads at the site's width, [0x400, 0x500) with the
  * thunk's `tst r0, #amask` taking only the CNT word's bytes of each channel (bits 3:2 clear) at the width's alignment;
  * any other address of the range (SAD, TMR, PNT, LEN: write-only) takes the miss path, the site's memory stub.

@@ -1111,6 +1111,7 @@ static int io7_w_served(uint32_t addr, int size)
         return 1;
     if ((nds_jit_io7 & JIO7_TMR_W) && r - 0x100u < 0x10u && size != 1) return 1;
     if ((nds_jit_io7 & JIO7_SPI) && (r == 0x1C0 ? size == 2 : r == 0x1C2 && size != 4)) return 1;
+    if ((nds_jit_io7 & JIO7_AUX) && (r == 0x1A0 ? size == 2 : r == 0x1A2 && size != 4)) return 1;
     if ((nds_jit_io7 & JIO7_KEYRTC) && r - 0x134u < 5u) return 1;
     if ((nds_jit_io7 & JIO7_DISP_W) && (r == 0x004 || r == 0x005)) return 1;
     return 0;
@@ -1125,6 +1126,7 @@ static int io7_r_served(uint32_t addr, int size)
     if (size == 4 && (r == 0x208 || r == 0x210 || r == 0x214 || r == 0x1A4 || r == 0x100010 || r - 0xB0u < 0x30u)) return 1;
     if (size == 1 && r == 0x208) return 1;
     if ((nds_jit_io7 & JIO7_SPI) && (r == 0x1C0 ? size == 2 : r == 0x1C2 && size != 4)) return 1;
+    if ((nds_jit_io7 & JIO7_AUX) && (r == 0x1A0 ? size == 2 : r == 0x1A2 && size != 4)) return 1;
     if ((nds_jit_io7 & JIO7_KEYRTC) && (r == 0x134 || r == 0x135 || r == 0x138 || r == 0x136 || r == 0x137)) return 1;
     if ((nds_jit_io7 & JIO7_FIFO_R) && r == 0x100000 && size == 4) return 1;
     return 0;
@@ -1647,6 +1649,70 @@ static void io_spi7(void)
     io7_sites("SPI", JIO7_SPI, s, 6, CODE7 + 0x1400, io7_val_spi, 6, 0);
     blk_test_write(A, 1, 0x40001C0, 2, 0);
     blk_test_write(B, 1, 0x40001C0, 2, 0);
+}
+
+/* issue #79: the card's save chip, AUXSPICNT and AUXSPIDATA. Whole commands (read and write, status, write enable, any
+ * byte), an address and up to 40 data bytes, the chip held or let go before the last one, polls of AUXSPICNT and both
+ * widths of AUXSPIDATA between, and the C-path forms (AUXSPICNT's bytes, words, unaligned). The first command of a run
+ * decides the chip, as in NooDS: 0.5 KB, 64 KB or 512 KB. The state files hold the save memory, so what was written to
+ * it is compared too. Nothing may schedule an event */
+static uint32_t io7_aux_first;
+static void io7_aux_cmd(void *a, void *b, uint32_t cmd)
+{
+    uint32_t n = 1 + rnd() % 44, hold = rnd() % 8 != 0;
+    io7_acc(a, b, 0x40001A0, 2, 1, 0xA040u | (rnd() & 0x4003));   /* on, the save chip's bus, held (the IRQ bit now and then) */
+    io7_acc(a, b, 0x40001A2, 1 + (rnd() & 1), 1, cmd);
+    for (uint32_t i = 0; i < n; i++) {
+        if (i + 1 == n && hold) io7_acc(a, b, 0x40001A0, 2, 1, 0xA000u);   /* let go behind the last byte */
+        io7_acc(a, b, 0x40001A2, 1 + (rnd() & 1), 1, i < 2 && rnd() % 4 ? rnd() & 1 : rnd() & 0xFFFF);
+        if (rnd() % 3 == 0) io7_acc(a, b, 0x40001A0, 2, 0, 0);
+        if (rnd() % 3) io7_acc(a, b, 0x40001A2, 1 + (rnd() & 1), 0, 0);
+    }
+}
+static void io7_init_aux(void *a, void *b) { io7_aux_cmd(a, b, io7_aux_first); }
+static uint32_t io7_auxcnt(void) { return 0xA000u | 0x40u * (rnd() % 4 != 0) | (rnd() & 0x4003) | (rnd() % 16 ? 0 : rnd() & 0xFFFF); }
+static uint32_t io7_auxdata(void)
+{
+    static const uint8_t cmd[8] = { 0x03, 0x03, 0x02, 0x0A, 0x0B, 0x05, 0x06, 0x9F };
+    return (rnd() & 1) ? cmd[rnd() % 8] : rnd() & 0xFF;
+}
+static void io7_step_aux(void *a, void *b)
+{
+    switch (rnd() % 12) {
+    case 0: case 1: case 2: io7_aux_cmd(a, b, io7_auxdata()); break;
+    case 3: io7_acc(a, b, 0x40001A0, 2, 1, io7_auxcnt()); break;
+    case 4: io7_acc(a, b, 0x40001A2, 2, 1, io7_auxdata() | (rnd() & 0xFF00)); break;
+    case 5: io7_acc(a, b, 0x40001A2, 1, 1, io7_auxdata()); break;
+    case 6: io7_acc(a, b, 0x40001A0, 2, 0, 0); break;
+    case 7: io7_acc(a, b, 0x40001A2, 1 + (rnd() & 1), 0, 0); break;
+    case 8: io7_acc(a, b, 0x40001A0 + (rnd() & 1), 1, (int) (rnd() & 1), io7_auxcnt() >> (8 * (rnd() & 1))); break;   /* the C path */
+    case 9: io7_acc(a, b, 0x40001A0, 4, 1, io7_auxcnt() | io7_auxdata() << 16); break;                   /* both registers */
+    case 10: io7_acc(a, b, 0x40001A0, 4, 0, 0); break;
+    default: io7_acc(a, b, 0x40001A1 + (rnd() & 2), 1 + (rnd() & 1), (int) (rnd() & 1), io7_auxdata()); break;   /* 0x1A1 / 0x1A3 */
+    }
+}
+static uint32_t io7_val_aux(uint32_t addr, int size)
+{
+    (void) size;
+    return (addr & 2) ? io7_auxdata() : io7_auxcnt();
+}
+static void io_aux7(void)
+{
+    static const io7site_t s[] = {
+        { STRH, 2, { 0x40001A0, 0 } }, { STRH, 2, { 0x40001A2, 0 } }, { STRB, 1, { 0x40001A2, 0 } },
+        { LDRH, 2, { 0x40001A0, 0 } }, { LDRH, 2, { 0x40001A2, 0 } }, { LDRB, 1, { 0x40001A2, 0 } } };
+    static const uint8_t first[3] = { 0x0B, 0x02, 0x0A };   /* 0.5 KB, 64 KB, 512 KB */
+    static const char *const chip[3] = { "save chip, 0.5 KB", "save chip, 64 KB", "save chip, 512 KB" };
+    uint32_t seed = rs;   /* (what follows keeps its random numbers) */
+    for (int k = 0; k < 3; k++) {
+        io7_aux_first = first[k];
+        io7_both(chip[k], JIO7_AUX, io7_init_aux, io7_step_aux, 1000, 0);
+        CHECK_EQ_U32(io7_sched, 0);
+    }
+    io7_sites("save chip", JIO7_AUX, s, 6, CODE7 + 0x2800, io7_val_aux, 6, 0);
+    blk_test_write(A, 1, 0x40001A0, 2, 0);
+    blk_test_write(B, 1, 0x40001A0, 2, 0);
+    rs = seed;
 }
 
 /* stage 5: RCNT, EXTKEYIN and the RTC. Every form of the three (RCNT and EXTKEYIN stores do nothing), the RTC's
@@ -2631,6 +2697,7 @@ void suite_run(void)
     io_sound7();
     io_tmr7();
     io_spi7();
+    io_aux7();
     io_keyrtc7();
     io_disp7();
     io_fifo7();

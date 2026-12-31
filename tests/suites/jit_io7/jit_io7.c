@@ -63,7 +63,7 @@ static void make_rom(const uint32_t *arm9, uint32_t n9, const uint32_t *arm7, ui
     for (uint32_t k = 0; k < n9; k++) put32(0x200 + 4 * k, arm9[k]);
     for (uint32_t k = 0; k < n7; k++) put32(0x800 + 4 * k, arm7[k]);
 }
-#define NDATA 16   /* (+60: the ARM9's wakes / words sent, guest.S) */
+#define NDATA 17   /* (+60: the ARM9's wakes / words sent; +64: the save chip, guest.S) */
 typedef struct {
     uint32_t hash[FRAMES][2], pcm, pcm_n;
     uint32_t data[NDATA];
@@ -170,14 +170,14 @@ static void same(const char *name, uint32_t mode, const char *what, const result
 /* the lane's families built so far (cpu_select.h JIO7_*), and the guest's data word counting each one's accesses of
  * the forms served (guest.S: +8 / +12 sound reads, +28 sound stores, +32 timer stores, +36 SPI, +40 RCNT / EXTKEYIN /
  * RTC, +44 DISPSTAT stores, +48 IPCFIFORECV reads; dec05 io7t: +52 the words of the LDM / STM runs a run thunk serves,
- * +56 those of the runs that keep jit_c_block) */
+ * +56 those of the runs that keep jit_c_block; issue #79: +64 the save chip) */
 #define BUILT JIO7_ALL
 #define RUN_BITS (JIO7_SND_R | JIO7_SND_W | JIO7_KEYRTC | JIO7_DISP_W | JIO7_FIFO_R)   /* (the guest's run thunks' families) */
 #define RUN_SITES 17   /* the guest's LDM / STM sites with a run thunk: 14 ARM, 3 Thumb (guest.S) */
 static uint32_t served_forms(const result_t *r)
 {
     static const struct { int bit, word; } fam[] = { { JIO7_SND_W, 7 }, { JIO7_TMR_W, 8 }, { JIO7_SPI, 9 }, { JIO7_KEYRTC, 10 },
-                                                     { JIO7_DISP_W, 11 }, { JIO7_FIFO_R, 12 } };
+                                                     { JIO7_DISP_W, 11 }, { JIO7_FIFO_R, 12 }, { JIO7_AUX, 16 } };
     uint32_t n = r->data[2] + r->data[3];   /* (stage 1: the loop's sound reads, and one in each interrupt entry) */
     for (unsigned k = 0; k < sizeof fam / sizeof fam[0]; k++) if (BUILT & fam[k].bit) n += r->data[fam[k].word];
     if ((BUILT & RUN_BITS) == RUN_BITS) n += r->data[13];
@@ -201,10 +201,10 @@ void suite_run(void)
             same(c->name, mode, "lockstep / on", &l, &b, ST("l", "mid"), ST("l", "end"));
             uint32_t reads = served_forms(&b);
             printf("  %s, spusilent %u: iterations %u (%u saw the busy bit fall), served-form accesses %u (sound reads %u, "
-                   "stores %u, timers %u, SPI %u, RCNT/EXTKEYIN/RTC %u, DISPSTAT %u, IPCFIFORECV %u), interrupt entries %u, "
+                   "stores %u, timers %u, SPI %u, RCNT/EXTKEYIN/RTC %u, DISPSTAT %u, IPCFIFORECV %u, save chip %u), interrupt entries %u, "
                    "hash %08x, pcm %u frames; ARM7 slow accesses off %llu on %llu; LDM / STM run words: by run thunks %u, "
                    "through jit_c_block %u; ARM7 run thunks off %u on %u lockstep %u\n", c->name, mode, b.data[1], b.data[6], reads,
-                   b.data[2] + b.data[3], b.data[7], b.data[8], b.data[9], b.data[10], b.data[11], b.data[12], b.data[3],
+                   b.data[2] + b.data[3], b.data[7], b.data[8], b.data[9], b.data[10], b.data[11], b.data[12], b.data[16], b.data[3],
                    b.data[0], b.pcm_n, (unsigned long long) a.slow7, (unsigned long long) b.slow7, b.data[13], b.data[14],
                    a.ioblk7, b.ioblk7, l.ioblk7);
             /* the guest did what the case is for */
@@ -212,7 +212,7 @@ void suite_run(void)
             CHECK(reads > 1000);
             CHECK(b.data[6] > 20);                       /* waits that ended on a busy bit's fall */
             CHECK(b.data[3] > 100 * (FRAMES - 1));       /* timer 1's entries */
-            CHECK(b.data[7] > 20 && b.data[8] > 300 && b.data[9] > 160 && b.data[10] > 160 && b.data[11] > 20 && b.data[12] > 20);
+            CHECK(b.data[7] > 20 && b.data[8] > 300 && b.data[9] > 160 && b.data[10] > 160 && b.data[11] > 20 && b.data[12] > 20 && b.data[16] > 220);
             CHECK(b.data[13] > 23 * 20 && b.data[14] > 15 * 20);   /* (dec05 io7t: the runs ran) */
             if (!mode) CHECK(b.pcm_n > 0);
 #ifdef __arm__
