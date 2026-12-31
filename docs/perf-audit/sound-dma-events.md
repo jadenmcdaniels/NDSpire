@@ -430,7 +430,8 @@ A second version of the same idea (`Dma::runFast`) is in [`stores-capture.md`](s
 
 Issue: [#79] (2.5).
 
-Kind: NOT ADDRESSED.
+Kind: DONE after the audit, as 6.3 says (`JIO7_AUX`): platinum-boot 13.00 to 11.03 ms, mkds-boot 16.81 to 16.21. The tests of 6.5 are in `block_interp` and `jit_io7`; saved in Platinum, reset and
+loaded again, with the family on and off: the same pictures, sound and state files.
 
 ### 6.1 What is wrong today
 

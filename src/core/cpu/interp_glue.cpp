@@ -1558,15 +1558,13 @@ JIO7 static int jit_io7_read(Core &core, uint32_t a, int size, uint32_t *out)
     if (a & (uint32_t) (size - 1)) return 0;   /* (stages 4-5: aligned forms only; Memory aligns the others) */
     /* stage 4: SPICNT (0x1C0, DEF_IO16: readSpiCnt) as a halfword; SPIDATA (0x1C2, DEF_IO08: readSpiData) as a byte or
      * a halfword (0x1C3 is no register: ioRead7 ignores that byte) */
-    if (nds_jit_io7 & JIO7_SPI) {
-        if (r == 0x1C0 && size == 2) { *out = core.spi.readSpiCnt(); return 1; }
-        if (r == 0x1C2 && size != 4) { *out = core.spi.readSpiData(); return 1; }
-    }
     /* issue #79: the card's save chip, AUXSPICNT (0x1A0, DEF_IO16: readAuxSpiCnt(1)) as a halfword, AUXSPIDATA (0x1A2,
      * DEF_IO08: readAuxSpiData(1)) as a byte or a halfword (0x1A3 is no register: ioRead7 ignores that byte) */
-    if (nds_jit_io7 & JIO7_AUX) {
-        if (r == 0x1A0 && size == 2) { *out = core.cartridgeNds.readAuxSpiCnt(1); return 1; }
-        if (r == 0x1A2 && size != 4) { *out = core.cartridgeNds.readAuxSpiData(1); return 1; }
+    if (r - 0x1A0u < 0x24u) {   /* (one compare for an address of neither) */
+        if ((nds_jit_io7 & JIO7_SPI) && r == 0x1C0 && size == 2) { *out = core.spi.readSpiCnt(); return 1; }
+        if ((nds_jit_io7 & JIO7_SPI) && r == 0x1C2 && size != 4) { *out = core.spi.readSpiData(); return 1; }
+        if ((nds_jit_io7 & JIO7_AUX) && r == 0x1A0 && size == 2) { *out = core.cartridgeNds.readAuxSpiCnt(1); return 1; }
+        if ((nds_jit_io7 & JIO7_AUX) && r == 0x1A2 && size != 4) { *out = core.cartridgeNds.readAuxSpiData(1); return 1; }
     }
     /* stage 5: RCNT (0x134: no register in DS mode, ioRead7's unknown first byte: the whole access reads 0, a
      * word too), EXTKEYIN (0x136, DEF_IO16: readExtKeyIn, a byte its half), RTC (0x138, DEF_IO08: readRtc; 0x139-0x13B
@@ -1649,15 +1647,13 @@ JIO7 static int jit_io7_write(Core &core, uint32_t a, int size, uint32_t v)
     }
     /* stage 4: SPICNT as a halfword (writeSpiCnt(0xFFFF, v)); SPIDATA as a byte or a halfword (writeSpiData(data):
      * the transfer; 0x1C3 is no register: ignored) */
-    if (nds_jit_io7 & JIO7_SPI) {
-        if (r == 0x1C0 && size == 2) { core.spi.writeSpiCnt(0xFFFF, (uint16_t) v); return 1; }
-        if (r == 0x1C2 && size != 4) { core.spi.writeSpiData((uint8_t) v); return 1; }
-    }
     /* issue #79: AUXSPICNT as a halfword (writeAuxSpiCnt(1, 0xFFFF, v)); AUXSPIDATA as a byte or a halfword
      * (writeAuxSpiData(1, data): the save chip's next byte; 0x1A3 is no register: ignored) */
-    if (nds_jit_io7 & JIO7_AUX) {
-        if (r == 0x1A0 && size == 2) { core.cartridgeNds.writeAuxSpiCnt(1, 0xFFFF, (uint16_t) v); return 1; }
-        if (r == 0x1A2 && size != 4) { core.cartridgeNds.writeAuxSpiData(1, (uint8_t) v); return 1; }
+    if (r - 0x1A0u < 0x24u) {   /* (one compare for an address of neither) */
+        if ((nds_jit_io7 & JIO7_SPI) && r == 0x1C0 && size == 2) { core.spi.writeSpiCnt(0xFFFF, (uint16_t) v); return 1; }
+        if ((nds_jit_io7 & JIO7_SPI) && r == 0x1C2 && size != 4) { core.spi.writeSpiData((uint8_t) v); return 1; }
+        if ((nds_jit_io7 & JIO7_AUX) && r == 0x1A0 && size == 2) { core.cartridgeNds.writeAuxSpiCnt(1, 0xFFFF, (uint16_t) v); return 1; }
+        if ((nds_jit_io7 & JIO7_AUX) && r == 0x1A2 && size != 4) { core.cartridgeNds.writeAuxSpiData(1, (uint8_t) v); return 1; }
     }
     /* stage 5: RCNT and EXTKEYIN have no write handler (ioWrite7's unknown first byte: nothing, a word at 0x134 too);
      * RTC (0x138, DEF_IO08: writeRtc(data), the bit-bang step; 0x139-0x13B ignored) */
