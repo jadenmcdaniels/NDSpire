@@ -7,6 +7,7 @@ SAN_FLAGS := -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-fr
 PC_SAN := $(if $(SAN),$(SAN_FLAGS))
 # CPU=block: the PC build also has the lockstep store log (NDS_LOCKSTEP); STATS=1 adds the M3 report counters
 PC_CPUDEFS  = $(if $(CPU_DEFS),-DNDS_LOCKSTEP $(if $(STATS),-DIP_STATS))
+PC_APP_CFLAGS = $(PC_OPT) $(PC_SAN) -Wall -Wextra -Wno-unused-parameter $(FE_INCLUDES) -MMD -MP
 PC_CFLAGS   = $(PC_OPT) $(PC_SAN) -Wall -Wextra -Wno-unused-parameter $(INCLUDES) $(PC_CPUDEFS) -MMD -MP
 PC_CXXFLAGS = $(PC_OPT) $(PC_SAN) -std=c++11 -w $(INCLUDES) $(PC_CPUDEFS) -MMD -MP
 PC_OBJS := $(patsubst %.c,$(PC_OBJ)/%.o,$(filter %.c,$(APP_SRCS))) \

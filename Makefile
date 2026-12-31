@@ -251,15 +251,16 @@ R3DX_ARM_ASM := $(sort $(wildcard src/video/r3d/r3dx_*.S))
 NOODS_SRCS   += $(R3DX_SRCS)
 NOODS_PC_OBJS  := $(patsubst %,$(PC_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(if $(GEOM_REF_SRC),$(PC_OBJ)/ext/geom_ref.o)
 NOODS_ARM_OBJS := $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(patsubst %.S,$(ARM_OBJ)/%.o,$(G2D_ARM_ASM) $(JIT_ARM_ASM) $(R3DX_ARM_ASM)) $(if $(GEOM_REF_SRC),$(ARM_OBJ)/ext/geom_ref.o)
+FE_INCLUDES := -Isrc/fe -Isrc/common
 ifeq ($(CORE),stub)
 CORE_SRCS ?= src/core_stub/core_stub.c src/core/sram/sram.c src/core/sram/core_stack.c src/prof/prof.c
 PC_LDEXTRA := -Wl,--wrap=fwrite,--wrap=fread
-INCLUDES  := -Isrc/fe -Isrc/common
+INCLUDES  := $(FE_INCLUDES)
 else
 CORE_SRCS ?= $(NOODS_SRCS) $(G2D_ARM_ASM) $(JIT_ARM_ASM) $(R3DX_ARM_ASM)
 PC_LDEXTRA := -Wl,--wrap=time,--wrap=localtime,--wrap=fwrite,--wrap=fread   # (M7 L2-1: sram_io_check)
 # nothreads.h: no-op std::mutex/condition_variable for the single-thread libstdc++ (src/noods/PROVENANCE.md)
-INCLUDES  := -Isrc/fe -Isrc/common -Isrc/noods -DNO_THREADS -DLOG_LEVEL=0 -include src/noods/nothreads.h $(CPU_DEFS) $(G2D_DEFS) $(SPU_DEFS) $(R3D_DEFS) $(GEOM_DEFS) $(JIT_DEFS) $(EV_DEFS)
+INCLUDES  := $(FE_INCLUDES) -Isrc/noods -DNO_THREADS -DLOG_LEVEL=0 -include src/noods/nothreads.h $(CPU_DEFS) $(G2D_DEFS) $(SPU_DEFS) $(R3D_DEFS) $(GEOM_DEFS) $(JIT_DEFS) $(EV_DEFS)
 endif
 APP_SRCS  := $(FE_SRCS) $(CORE_SRCS)
 

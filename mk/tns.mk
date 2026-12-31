@@ -10,6 +10,8 @@ TNS_LD      ?= nspire-g++
 # atomic_shim.c: __atomic_exchange_N for the core's std::atomic (ARMv5, no libatomic; one thread, as under qemu)
 TNS_SRCS    := src/fe/tns_main.c src/app/platform_nspire.c src/app/platform_nspire_ui.c $(APP_COMMON) $(APP_DEV_TNS) src/platform/arm_qemu/atomic_shim.c \
                src/core/sram/core_stack_wrap.c   # perf/core-stack: with CS_WRAP_LD and fwrite/fread (below)
+TNS_APP_CFLAGS = $(ARCH) $(ARM_OPT) $(INT32) \
+                 -Wall -Wextra -Wno-unused-parameter $(FE_INCLUDES) $(APP_INCLUDES)
 TNS_CFLAGS   = $(ARCH) $(ARM_OPT) $(INT32) \
                -Wall -Wextra -Wno-unused-parameter $(INCLUDES) $(APP_INCLUDES)
 # clock1: the core's fixed date (src/noods/rtc_fixed.cpp) is the PC's and qemu's; the calculator keeps the real time()
@@ -48,6 +50,7 @@ TNS_L3_OBJS := $(TNS_OBJ)/src/core/sram/sram.o
 $(TNS_L3_OBJS): private TNS_CFLAGS += -DSRAM_L3_PROVEN=0x$(SRAM_L3)u $(L3_DEF)
 $(TNS_L3_OBJS): $(BUILD)/gen/sram_l3.txt
 tns: $(TNS_OUT)
+$(TNS_OBJ)/src/app/%.o $(TNS_OBJ)/src/rom/%.o $(TNS_OBJ)/third_party/%.o: TNS_CFLAGS = $(TNS_APP_CFLAGS)
 $(TNS_OBJ)/src/app/dev/%.o $(TNS_OBJ)/third_party/%.o: XFLAGS = $(DEV_XFLAGS)
 # nspire-usbms at -Os (gpSP Makefile:290-301, PocketSNES Makefile.nspire: its retry loops are not inlined into every
 # command; each command waits on the drive, milliseconds)

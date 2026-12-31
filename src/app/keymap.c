@@ -95,6 +95,8 @@ const char *keymap_action_name(int act) { return act >= 0 && act < ACT_COUNT ? a
 
 const char *keymap_key_name(int key) { return key > 0 && key <= NUM_KEYS ? key_names[key] : NULL; }
 
+const char *keymap_key_display(int key) { return key == KEY_COMMA ? "," : keymap_key_name(key); }
+
 /* What builds up to December 2026 called the keys that have another name above. Settings they saved hold these names, so
  * they are read for good; nothing writes them. */
 static const struct { const char *name; uint8_t key; } old_names[] = {

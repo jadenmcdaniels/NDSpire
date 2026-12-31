@@ -1,4 +1,5 @@
-/* Raw DEFLATE decoder (own code; table-driven: a 10-bit first-level table, canonical decode beyond). */
+/* Raw DEFLATE decoder (table-driven: a 10-bit first-level table, canonical decode beyond; slow decode() loop follows
+ * Mark Adler's zlib contrib/puff/puff.c, zlib licence, see LICENSING.md). */
 #include "inflate.h"
 #include <string.h>
 
