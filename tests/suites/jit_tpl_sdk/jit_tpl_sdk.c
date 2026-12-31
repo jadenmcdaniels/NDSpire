@@ -93,9 +93,11 @@ static uint32_t look(uint32_t from, uint32_t to)
         for (const uint32_t *p = jit_tpl_index; p[0]; p += 2)
             if (jit_tpl_index + (int32_t) p[1] / 4 == kind[k].entry) first[k] = p[0];
     for (uint32_t a = from; a + 96 * 4 <= to; a += 4) {
-        uint32_t w = noods_dbg_read(0, a, 4, 1), fh, g[96];
+        uint32_t w = noods_dbg_read(0, a, 4, 1), fh, g[96];   /* (g[0], g[1] first: the table goes by both) */
         if (!(JIT_TPL_HASH >> (w * JIT_TPL_MUL >> 27) & 1u)) continue;   /* (the emitter's own test of a first word) */
-        fh = code_hash_first(w);
+        g[0] = w;
+        g[1] = noods_dbg_read(0, a + 4, 4, 1);
+        fh = code_hash_head(g);
         for (int k = 0; k < K_N; k++) {
             const jit_tpl_t *t = entry_of(k);
             uint32_t h[4];

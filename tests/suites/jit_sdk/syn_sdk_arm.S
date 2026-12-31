@@ -112,7 +112,7 @@ syn_sdk_h0_end:
 @ ---- 1: syn_if_ack (9 code + 1 lit = 10 words, shares first word 0xE59F301C with syn_ie_set!) ----
     .global syn_sdk_g1, syn_sdk_g1_end
 syn_sdk_g1:
-    ldr   r3, .Lg1_ime             @ 0: 0xE59F301C (same first_hash as syn_ie_set!)
+    ldr   r3, .Lg1_ime             @ 0: 0xE59F301C (same head_hash as syn_ie_set!)
     ldrh  r2, [r3]                 @ 1: old IME
     mov   r1, #0                   @ 2
     strh  r1, [r3]                 @ 3: IME = 0

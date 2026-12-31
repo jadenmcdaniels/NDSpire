@@ -43,8 +43,8 @@ typedef struct {
     uint32_t host[];                                     /* nhost host ARM template words */
 } jit_tpl_t;
 #if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)
-typedef struct { uint32_t first_hash; const jit_tpl_t *tpl; } jit_tpl_extra_t;
-uint32_t jit_tpl_hash_first(uint32_t w0);
+typedef struct { uint32_t head_hash; const jit_tpl_t *tpl; } jit_tpl_extra_t;
+uint32_t jit_tpl_hash_head(const uint32_t g[2]);
 void jit_tpl_hash128(const uint32_t *g, uint32_t nguest, uint64_t any_mask, uint32_t dis_pos, uint32_t out[4]);
 extern const jit_tpl_extra_t *jit_tpl_test_extra(void) __attribute__((weak));
 extern const jit_tpl_t *jit_tpl_test_callee(void) __attribute__((weak));

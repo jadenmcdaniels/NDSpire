@@ -2,7 +2,7 @@
  * Tests the hashed template engine (src/core/jit/jit_tpl.c, jit_tpl_arm.S):
  *   1. index_table: structural audit of all 17 hashed production entries in jit_tpl_index (unique non-zero 128-bit
  *      hashes, valid counts, masks, dis_pos, and host markers).
- *   2. hash_engine: jit_tpl_hash_first and jit_tpl_hash128 determinism, single-bit flip sensitivity across every
+ *   2. hash_engine: jit_tpl_hash_head and jit_tpl_hash128 determinism, single-bit flip sensitivity across every
  *      non-wildcard word, any_lo/any_hi wildcard invariance, dis_pos invariance, swap and length sensitivity.
  *   3. Clean-room synthetic templates (syn_tpl_arm.S, registered via jit_tpl_test_extra / jit_tpl_test_callee)
  *      exercising every feature on 3 cores (NooDS interpreter A, JIT with templates B, JIT without templates C):
@@ -110,7 +110,7 @@ static void index_table_checks(void)
         CHECK((t->flags & ~(TF_DEV | TF_ALL)) == 0);
 
         uint64_t any = ((uint64_t) t->any_hi << 32) | t->any_lo;
-        CHECK((any & 1ull) == 0);
+        CHECK((any & 3ull) == 0 && t->dis_pos > 1 && t->nguest >= 2);   /* (the first two words are the key) */
         if (t->nguest < 64) CHECK((any >> t->nguest) == 0);
 
         if (t->dis_pos != TPL_DIS_NONE) {
@@ -168,20 +168,25 @@ static void index_table_checks(void)
 /* ---- 2. Hash engine unit checks ---- */
 static void hash_engine_checks(void)
 {
-    /* jit_tpl_hash_first: deterministic, non-zero, single-bit flip sensitive */
+    /* jit_tpl_hash_head: deterministic, non-zero, a flipped bit of either word shows */
     static const uint32_t edge[] = { 0u, 1u, 0xFFFFFFFFu, 0xE12FFF1Eu, 0xE2801018u, 0xE92D4070u };
-    for (unsigned k = 0; k < sizeof edge / sizeof edge[0]; k++) {
-        uint32_t h = jit_tpl_hash_first(edge[k]);
+    enum { NE = sizeof edge / sizeof edge[0] };
+    for (unsigned k = 0; k < NE; k++) {
+        uint32_t w[2] = { edge[k], edge[(k + 1) % NE] }, h = jit_tpl_hash_head(w);
         CHECK(h != 0);
-        CHECK_EQ_U32(h, jit_tpl_hash_first(edge[k]));
-        for (uint32_t b = 0; b < 32; b++) CHECK(jit_tpl_hash_first(edge[k] ^ (1u << b)) != h);
+        CHECK_EQ_U32(h, jit_tpl_hash_head(w));
+        for (uint32_t b = 0; b < 64; b++) {
+            w[b / 32] ^= 1u << (b % 32);
+            CHECK(jit_tpl_hash_head(w) != h);
+            w[b / 32] ^= 1u << (b % 32);
+        }
     }
-    for (uint32_t i = 0; i < 512; i++) CHECK(jit_tpl_hash_first(rnd()) != 0);
+    for (uint32_t i = 0; i < 512; i++) { uint32_t w[2] = { rnd(), rnd() }; CHECK(jit_tpl_hash_head(w) != 0); }
 
     /* a made-up routine's numbers, the same as tools/code_hash.py --check has */
     static const uint32_t made_up[4] = { 0xE2800001u, 0xE2811002u, 0x12345678u, 0xE12FFF1Eu }, known[4] = { 0xEA9A99C2u, 0xDBF0D4E8u, 0xFF578420u, 0x4819307Fu };
     uint32_t got[4];
-    CHECK_EQ_U32(jit_tpl_hash_first(made_up[0]), 0x8C3D6A27u);
+    CHECK_EQ_U32(jit_tpl_hash_head(made_up), 0x13D1D294u);
     jit_tpl_hash128(made_up, 4, 1u << 2, TPL_DIS_NONE, got);
     CHECK_MEM(got, known, sizeof known);
 
@@ -262,10 +267,10 @@ static void build_syn_templates(void)
         t->h0 = dig[0]; t->h1 = dig[1]; t->h2 = dig[2]; t->h3 = dig[3];
         memcpy(t->host, sp->h_src, 4u * nhost);
         syn_tpls[k] = t;
-        syn_extra[k].first_hash = jit_tpl_hash_first(syn_guest[k][0]);
+        syn_extra[k].head_hash = jit_tpl_hash_head(syn_guest[k]);
         syn_extra[k].tpl = t;
     }
-    syn_extra[S_N].first_hash = 0;
+    syn_extra[S_N].head_hash = 0;
     syn_extra[S_N].tpl = NULL;
 }
 

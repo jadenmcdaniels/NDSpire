@@ -63,10 +63,10 @@ static void init_syn_leaves(void)
         t->h0 = dig[0]; t->h1 = dig[1]; t->h2 = dig[2]; t->h3 = dig[3];
         memcpy(t->host, leaf[k].h, 4u * nh);
         syn_tpls[k] = t;
-        syn_extra[k].first_hash = jit_tpl_hash_first(leaf[k].g[0]);
+        syn_extra[k].head_hash = jit_tpl_hash_head(leaf[k].g);
         syn_extra[k].tpl = t;
     }
-    syn_extra[2].first_hash = 0;
+    syn_extra[2].head_hash = 0;
     syn_extra[2].tpl = NULL;
 }
 /* 1 = the live block at x starts with a template (leaf k's: its words are there), 0 = not, -1 = no block */

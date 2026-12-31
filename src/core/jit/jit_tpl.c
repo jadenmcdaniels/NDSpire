@@ -87,7 +87,8 @@ static TPL_FN const jit_tpl_t *tpl_find(interp_cpu_t *st, const interp_blk_t *b,
     uint32_t off = (uint32_t) (b->host - st->membase), room = 0x1000u - (off & 0xFFFu), page = off >> 12;
     if (count != b->count || page - st->ctx->cpu[1].jit_cwp0 < 16u) return 0;   /* (not in the WRAM the ARM7 can have) */
     const uint32_t *g = (const uint32_t *) (const void *) b->host;
-    uint32_t fh = code_hash_first(g[0]);
+    if (room < 8) return 0;
+    uint32_t fh = code_hash_head(g);   /* (two words: hardly a block that starts no routine gets past the table) */
     for (const uint32_t *x = jit_tpl_index; x[0]; x += 2) {
         if (x[0] != fh) continue;
         const jit_tpl_t *t = (const jit_tpl_t *) (const void *) (jit_tpl_index + (int32_t) x[1] / 4);
@@ -99,8 +100,8 @@ static TPL_FN const jit_tpl_t *tpl_find(interp_cpu_t *st, const interp_blk_t *b,
 #if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)
     if (jit_tpl_test_extra) {
         const jit_tpl_extra_t *ex = jit_tpl_test_extra();
-        for (int k = 0; ex && ex[k].first_hash; k++) {
-            if (ex[k].first_hash != fh) continue;
+        for (int k = 0; ex && ex[k].head_hash; k++) {
+            if (ex[k].head_hash != fh) continue;
             if (tpl_match_entry(st, b, g, room, ex[k].tpl)) {
                 if (idx_out) *idx_out = 100 + k;
                 return ex[k].tpl;
@@ -174,7 +175,7 @@ TPL_FN int jit_tpl_io_ok(interp_cpu_t *st, uint32_t a) { return jit_io_thunk_ok(
 
 /* tests: hash helpers and the index of the template that the live block at pc starts with (its body's first words), -1 = none */
 #if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)
-uint32_t jit_tpl_hash_first(uint32_t w0) { return code_hash_first(w0); }
+uint32_t jit_tpl_hash_head(const uint32_t g[2]) { return code_hash_head(g); }
 void jit_tpl_hash128(const uint32_t *g, uint32_t nguest, uint64_t any_mask, uint32_t dis_pos, uint32_t out[4])
 {
     code_hash128(g, nguest, any_mask, dis_pos, out);
@@ -194,7 +195,7 @@ int jit_tpl_test(const uint32_t *body, uint32_t n)
     }
     if (jit_tpl_test_extra) {
         const jit_tpl_extra_t *ex = jit_tpl_test_extra();
-        for (int k = 0; ex && ex[k].first_hash; k++)
+        for (int k = 0; ex && ex[k].head_hash; k++)
             if (tpl_body_match(ex[k].tpl, body, n)) return 100 + k;
     }
     return -1;
@@ -205,7 +206,7 @@ int jit_tpl_emit(interp_cpu_t *st, interp_blk_t *b, uint32_t count, jit_out_t *o
 int jit_tpl_io_ok(interp_cpu_t *st, uint32_t a) { return jit_io_thunk_ok(st, a); }
 int jit_tpl_test(const uint32_t *body, uint32_t n) { (void) body; (void) n; return -1; }
 #if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)
-uint32_t jit_tpl_hash_first(uint32_t w0) { (void) w0; return 0; }
+uint32_t jit_tpl_hash_head(const uint32_t g[2]) { (void) g; return 0; }
 void jit_tpl_hash128(const uint32_t *g, uint32_t nguest, uint64_t any_mask, uint32_t dis_pos, uint32_t out[4])
 {
     (void) g; (void) nguest; (void) any_mask; (void) dis_pos;
