@@ -1,3 +1,4 @@
+@ Written for NDSpire (#115) from the ARMv5TE manual (ARM DDI 0100) and src/core/jit/jit_tpl.h.
 @ Clean-room synthetic CPSR disable/restore leaves and host templates for tests/suites/jit_cpsr
 @ (zero NitroSDK instruction words). Tests TF_ALL, TH_IOX + TK_IRQ_CHECK, JO_CPSR / JO_NOODS_CPSR,
 @ decline path on non-I bits in r0, near misses, SMC (host + guest STR + ITCM + granule/page ends),

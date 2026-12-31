@@ -233,7 +233,7 @@ bool same_state(Pair &p) {
     return same;
 }
 
-// The model's state loaded into the fast mixer
+// Both directions of state transfer: SpuRef -> Spu and Spu -> SpuRef
 void cross_load(Pair &p) {
     static uint8_t x[SpuRef::STATE_BYTES];
     FILE *f = fopen("build/tests/" TGT "spu_mix_x.state", "w+b");
@@ -243,6 +243,17 @@ void cross_load(Pair &p) {
     rewind(f);
     p.b->loadState(f);
     fclose(f);
+}
+
+void reverse_cross_load(Pair &p) {
+    static uint8_t x[SpuRef::STATE_BYTES];
+    FILE *f = fopen("build/tests/" TGT "spu_mix_r.state", "w+b");
+    if (!f) return;
+    p.b->saveState(f);
+    rewind(f);
+    CHECK(fread(x, 1, sizeof x, f) == sizeof x);
+    fclose(f);
+    p.a->load(x);
 }
 
 void check_end(Pair &p) {
@@ -439,6 +450,32 @@ void test_master_bias(Pair &p) {
             }
     }
     Settings::audio16Bit = 1;
+    // Directed check for SOUNDCNT byte-lane writes (mask=0x00FF must not trigger bit 15, mask=0xFF00 must toggle bit 15
+    // on/off cleanly) and Spu::saveState() -> SpuRef::load() round-trip on active non-zero state.
+    pair_new(p, 3900);
+    p.label = "soundcnt byte lanes + ref load";
+    w(p, 0x104, 0xFFFF, 0x200);
+    w(p, 0x100, 0xFFFF, 0x0040); // master off, vol 64
+    chan(p, 0, cnt(127, 0, 64, 0, 1, 2, 1), 0x100, 0xFE80, 4, 32); // busy set while master off
+    chan(p, 9, cnt(100, 1, 32, 3, 1, 3, 1), 0, 0xFF00, 0, 16);
+    chan(p, 14, cnt(90, 2, 96, 0, 1, 3, 1), 0, 0xFF40, 0, 16);
+    run(p, 10);
+    // Low-byte write whose value carries bit 15 outside mask=0x00FF: must NOT start channels
+    w(p, 0x100, 0x00FF, 0x807F);
+    run(p, 16);
+    // High-byte write turning master ON: channels with busy bit start
+    w(p, 0x100, 0xFF00, 0x8000);
+    run(p, 40);
+    // Round-trip active non-zero state from Spu -> SpuRef::load() and keep running
+    reverse_cross_load(p);
+    run(p, 40);
+    // High-byte write turning master OFF: channels stop playing while busy stays set
+    w(p, 0x100, 0xFF00, 0x0000);
+    run(p, 20);
+    // Another low-byte write with stray bit 15 while master is off again
+    w(p, 0x100, 0x00FF, 0x8055);
+    run(p, 10);
+    check_end(p);
 }
 
 void test_start_stop(Pair &p) {
@@ -609,6 +646,32 @@ void test_silence(Pair &p) {
         check_end(p);
     }
     Settings::audio16Bit = 1;
+    // Directed check for SOUNDCNT byte-lane writes (mask=0x00FF must not trigger bit 15, mask=0xFF00 must toggle bit 15
+    // on/off cleanly) and Spu::saveState() -> SpuRef::load() round-trip on active non-zero state.
+    pair_new(p, 3900);
+    p.label = "soundcnt byte lanes + ref load";
+    w(p, 0x104, 0xFFFF, 0x200);
+    w(p, 0x100, 0xFFFF, 0x0040); // master off, vol 64
+    chan(p, 0, cnt(127, 0, 64, 0, 1, 2, 1), 0x100, 0xFE80, 4, 32); // busy set while master off
+    chan(p, 9, cnt(100, 1, 32, 3, 1, 3, 1), 0, 0xFF00, 0, 16);
+    chan(p, 14, cnt(90, 2, 96, 0, 1, 3, 1), 0, 0xFF40, 0, 16);
+    run(p, 10);
+    // Low-byte write whose value carries bit 15 outside mask=0x00FF: must NOT start channels
+    w(p, 0x100, 0x00FF, 0x807F);
+    run(p, 16);
+    // High-byte write turning master ON: channels with busy bit start
+    w(p, 0x100, 0xFF00, 0x8000);
+    run(p, 40);
+    // Round-trip active non-zero state from Spu -> SpuRef::load() and keep running
+    reverse_cross_load(p);
+    run(p, 40);
+    // High-byte write turning master OFF: channels stop playing while busy stays set
+    w(p, 0x100, 0xFF00, 0x0000);
+    run(p, 20);
+    // Another low-byte write with stray bit 15 while master is off again
+    w(p, 0x100, 0x00FF, 0x8055);
+    run(p, 10);
+    check_end(p);
 }
 
 } // namespace
@@ -894,7 +957,7 @@ static void test_defer(Pair &p) {
 
 // p60/A3 (spu.cpp startWindow, spuHleWindow): windows bounded by the audible SND HLE's next event (the stub's
 // hleEventAt on the suite's clock: 192 Hz, 170.5 samples apart) and, at full length, up to nds_spu_batch_hle samples.
-// Against NooDS's mixer at every sample as everywhere (outputs, readable registers, capture stores; RAM and the states
+// Against SpuRef at every sample as everywhere (outputs, readable registers, capture stores; RAM and the states
 // at the end), with the driver's writes at each event's time, writes at other times (rewinds) and the reverb set-up on
 // half the runs. Each window must be closed after the last sample at or before the event's time (the driver's writes
 // then rewind nothing); without the bound (spubatchhle=0) windows are open there.

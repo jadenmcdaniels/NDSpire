@@ -14,7 +14,8 @@ Usage:
 
         D=~/src; python3 tools/cc0_audit.py compare --fail-on-ours --ref noods=$D/NooDS/src \\
             --ref melonds=$D/melonDS/src --ref desmume=$D/desmume --ref seedless=$D/SeedlessDS-Core \\
-            --ref gpsp=$D/lr-gpsp-nspire --ref psnes=$D/pocketsnes-nspire --ref ndless=$D/Ndless
+            --ref gpsp=$D/lr-gpsp-nspire --ref psnes=$D/pocketsnes-nspire --ref ndless=$D/Ndless \\
+            [--ref ndscreen=$D/nd-screen-mirror]
 
 Two passes are run against every reference tree:
   1. verbatim - the tokens with comments and includes stripped and the names kept
@@ -39,8 +40,8 @@ from collections import defaultdict
 from pathlib import Path
 
 SOURCE_EXTS = {
-    ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx",
-    ".s", ".S", ".py", ".sh", ".mk", ".ld", ".sed",
+    ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc",
+    ".s", ".S", ".py", ".sh", ".mk", ".ld", ".sed", ".awk",
 }
 
 C_KEYWORDS = frozenset({
@@ -156,8 +157,11 @@ ALLOW_FILE = Path(__file__).resolve().parent / "cc0_allow.txt"
 # A notice that gives a file to somebody else: a copyright line or the head of a licence. (Files that only talk about
 # licences, this one among them, are named in NOTICE_OK.)
 NOTICE_RE = re.compile(
-    r"copyright\s*(?:\(c\)|\u00a9)?\s*[0-9]{4}|SPDX-License-Identifier|GNU (?:Lesser )?General Public License|"
-    r"Redistribution and use in source and binary|Permission is hereby granted|SIL Open Font License",
+    r"copyright\s*(?:\(c\)|\u00a9)?\s*(?:[0-9]{4}|by\b)|SPDX-License-Identifier|GNU (?:Lesser )?General Public License|"
+    r"Redistribution and use in source and binary|Permission is hereby granted|SIL Open Font License|"
+    r"This software is provided ['\"]as-is['\"]|THE SOFTWARE IS PROVIDED \"AS IS\"|"
+    r"Licensed under the (?:Apache|MIT|BSD|GPL|LGPL)|"
+    r"(?:^|[/*#]\s*)(?:GPLv[23]|BSD-[23]-Clause|MIT Licen[cs]e)\b",
     re.IGNORECASE,
 )
 NOTICE_OK = frozenset({
@@ -220,7 +224,7 @@ def strip_comments_preserve_lines(text: str, ext: str) -> str:
     def keep_newlines(m):
         return "\n" * m.group(0).count("\n")
 
-    if ext in {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".ld"}:
+    if ext in {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc", ".ld"}:
         text = INCLUDE_LINE_RE.sub("", text)
         text = BLOCK_COMMENT_RE.sub(keep_newlines, text)
         text = LINE_COMMENT_C_RE.sub("", text)
@@ -229,7 +233,7 @@ def strip_comments_preserve_lines(text: str, ext: str) -> str:
         text = BLOCK_COMMENT_RE.sub(keep_newlines, text)
         text = LINE_COMMENT_C_RE.sub("", text)
         text = LINE_COMMENT_ASM_RE.sub("", text)
-    elif ext in {".py", ".sh", ".mk"}:
+    elif ext in {".py", ".sh", ".mk", ".awk"}:
         text = LINE_COMMENT_HASH_RE.sub("", text)
     return text
 
@@ -344,10 +348,10 @@ def scan_comments(text: str, ext: str):
     hits = []
     for lineno, line in enumerate(text.splitlines(), start=1):
         # Quick filter: line should look like it has a comment or markdown/doc note
-        if ext in {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".ld", ".s", ".S"}:
+        if ext in {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc", ".ld", ".s", ".S"}:
             if not any(m in line for m in ("//", "/*", "*", "@")):
                 continue
-        elif ext in {".py", ".sh", ".mk"}:
+        elif ext in {".py", ".sh", ".mk", ".awk"}:
             if "#" not in line:
                 continue
         m = SOURCE_ATTRIBUTION_RE.search(line)
@@ -366,6 +370,8 @@ def build_ref_index(ref_dirs, k_raw: int, k_norm: int, win: int):
         root = Path(ref_path)
         if not root.is_dir():
             raise FileNotFoundError(f"reference directory not found: {ref_path}")
+        raw_seen = defaultdict(int)   # cap per (ref_name, hash) so early repos never starve later ones
+        norm_seen = defaultdict(int)
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = sorted(d for d in dirnames if d not in {".git", "build", "__pycache__"})
             for name in sorted(filenames):
@@ -385,10 +391,12 @@ def build_ref_index(ref_dirs, k_raw: int, k_norm: int, win: int):
                 ref_files.append((ref_name, rel, tlines))
 
                 for pos, h in winnow(kgram_hashes(raw_t, k_raw), win):
-                    if len(raw_idx[h]) < 16:  # cap ultra-common boilerplate hashes
+                    if raw_seen[h] < 16:  # cap ultra-common boilerplate hashes within one ref tree
+                        raw_seen[h] += 1
                         raw_idx[h].append((ref_id, pos))
                 for pos, h in winnow(kgram_hashes(norm_t, k_norm), win):
-                    if len(norm_idx[h]) < 16:
+                    if norm_seen[h] < 16:
+                        norm_seen[h] += 1
                         norm_idx[h].append((ref_id, pos))
 
     return raw_idx, norm_idx, ref_files

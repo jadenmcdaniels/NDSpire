@@ -304,8 +304,8 @@ static void kp_draw(int picked, int basic_only)
 
 static void keys_text(int act, char *out, size_t n)
 {
-    const char *a = keymap[act][0] ? keymap_key_name(keymap[act][0]) : NULL;
-    const char *b = keymap[act][1] ? keymap_key_name(keymap[act][1]) : NULL;
+    const char *a = keymap[act][0] ? keymap_key_display(keymap[act][0]) : NULL;
+    const char *b = keymap[act][1] ? keymap_key_display(keymap[act][1]) : NULL;
     if (a && b) snprintf(out, n, "%s / %s", a, b);
     else if (a || b) snprintf(out, n, "%s", a ? a : b);
     else snprintf(out, n, "No key");
@@ -335,7 +335,7 @@ void menu_help(int first_run)
             uk_fill(UK_BG);
             uk_path(first_run ? "HOW TO PLAY" : "SETTINGS/MORE/HOW TO PLAY", NULL);
             int y = UK_TOP;
-#define NAME(a) (keymap[a][0] ? keymap_key_name(keymap[a][0]) : "-")
+#define NAME(a) (keymap[a][0] ? keymap_key_display(keymap[a][0]) : "-")
             snprintf(k, sizeof k, "%s %s %s %s", NAME(ACT_UP), NAME(ACT_LEFT), NAME(ACT_DOWN), NAME(ACT_RIGHT));
             keys_line("D-pad", k, y, KL_W, 0, 0); y += UK_LINE_H;
             snprintf(k, sizeof k, "%s %s", NAME(ACT_A), NAME(ACT_B));
@@ -377,13 +377,13 @@ static void bind(int act, int slot, int key)
     if (other >= 0) {
         char q[64], t[128], yes[48];
         const char *on = keymap_action_name(other), *me = keymap_action_name(act);
-        snprintf(q, sizeof q, "%s is %s.", keymap_key_name(key), on);
+        snprintf(q, sizeof q, "%s is %s.", keymap_key_display(key), on);
         int keeps = keymap[other][other_slot ^ 1];
-        if (keeps) snprintf(t, sizeof t, "Use it for %s? %s keeps %s.", me, on, keymap_key_name(keeps));
+        if (keeps) snprintf(t, sizeof t, "Use it for %s? %s keeps %s.", me, on, keymap_key_display(keeps));
         else snprintf(t, sizeof t, "Use it for %s? %s will have no key.", me, on);
         snprintf(yes, sizeof yes, "Use for %s", me);
         platform_log("keys: %s clashes with %s", keymap_key_name(key), on);
-        if (!menu_ask(q, t, "Keep", yes)) { set_status("%s STAYS ON %s.", keymap_key_name(key), on); return; }
+        if (!menu_ask(q, t, "Keep", yes)) { set_status("%s STAYS ON %s.", keymap_key_display(key), on); return; }
         keymap[other][other_slot] = 0;
         if (!keymap[other][0] && keymap[other][1]) { keymap[other][0] = keymap[other][1]; keymap[other][1] = 0; }
     }
@@ -391,7 +391,7 @@ static void bind(int act, int slot, int key)
     keymap[act][slot] = (uint8_t) key;
     if (!keymap[act][0] && keymap[act][1]) { keymap[act][0] = keymap[act][1]; keymap[act][1] = 0; }
     platform_log("keys: %s on %s", keymap_action_name(act), keymap_key_name(key));
-    set_status("%s IS ON %s.", keymap_action_name(act), keymap_key_name(key));
+    set_status("%s IS ON %s.", keymap_action_name(act), keymap_key_display(key));
     apply(APPLY_KEYS);
 }
 

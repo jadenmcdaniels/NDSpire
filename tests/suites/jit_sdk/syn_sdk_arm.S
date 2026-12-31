@@ -1,3 +1,4 @@
+@ Written for NDSpire (#115) from the ARMv5TE manual (ARM DDI 0100) and src/core/jit/jit_tpl.h.
 @ Clean-room synthetic interrupt-mask leaf routines and host templates for tests/suites/jit_sdk
 @ (zero NitroSDK instruction words). Tests TH_IOX / TK_W_IE / TK_W_IF / TK_W_IME timing, interrupt
 @ scheduling points, near-miss rejection, SMC on code and literals, jit_iod decline, DTCM I/O map

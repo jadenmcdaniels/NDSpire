@@ -1249,22 +1249,33 @@ __attribute__((cold)) bool sndResumeScan(SndRd32 rdf, void *ctx, uint32_t shared
            out->panVar != out->surroundVar;
 }
 
+// ARMv5 instruction encodings from ARM DDI 0100 (A3.4 data processing, A3.11 load/store, A3.14 branch)
+static constexpr uint32_t armCond(uint32_t c) { return c << 28; }
+static constexpr uint32_t armMovReg(uint32_t rd, uint32_t rm) { return armCond(14u) | 13u << 21 | rd << 12 | rm; }
+static constexpr uint32_t armMovImm(uint32_t rd, uint32_t rot, uint32_t imm8) { return armCond(14u) | 1u << 25 | 13u << 21 | rd << 12 | rot << 8 | imm8; }
+static constexpr uint32_t armAddImm(uint32_t rd, uint32_t rn, uint32_t rot, uint32_t imm8) { return armCond(14u) | 1u << 25 | 4u << 21 | rn << 16 | rd << 12 | rot << 8 | imm8; }
+static constexpr uint32_t armAddLsl(uint32_t rd, uint32_t rn, uint32_t rm, uint32_t sh) { return armCond(14u) | 4u << 21 | rn << 16 | rd << 12 | sh << 7 | rm; }
+static constexpr uint32_t armCmpImm(uint32_t rn, uint32_t imm8) { return armCond(14u) | 1u << 25 | 10u << 21 | 1u << 20 | rn << 16 | imm8; }
+static constexpr uint32_t armStrImm(uint32_t rd, uint32_t rn, uint32_t imm12) { return armCond(14u) | 1u << 26 | 1u << 24 | 1u << 23 | rn << 16 | rd << 12 | imm12; }
+static constexpr uint32_t armLdrPc(uint32_t cond, uint32_t rd) { return armCond(cond) | 1u << 26 | 1u << 24 | 1u << 23 | 1u << 20 | 15u << 16 | rd << 12; }
+static constexpr uint32_t armBranch(uint32_t cond, int32_t words) { return armCond(cond) | 5u << 25 | ((uint32_t) words & 0xFFFFFFu); }
+
 // The handler's body at c, the destination in rD (a register the calls keep: r4-r11): the copy, the address, the 16
 // channel words, the lock mask (hle_arm7.h sndInfoScan). SNDi_Work in *work, the three functions it calls in fn.
 __attribute__((cold)) static bool infoBody(const InfoRd &rd, uint32_t c, uint32_t d, uint32_t *work, uint32_t fn[3]) {
     uint32_t r0, w0, rB, w1;
-    if (d < 4u || d > 11u || !rd.lit(c, &r0, &w0) || r0 != 0 || rd(c + 4) != (0xE1A01000u | d) || rd(c + 8) != 0xE3A02D46u ||
+    if (d < 4u || d > 11u || !rd.lit(c, &r0, &w0) || r0 != 0 || rd(c + 4) != armMovReg(1u, d) || rd(c + 8) != armMovImm(2u, 13u, 0x46u) ||
         !(fn[0] = rd.bl(c + 12)) || !rd.lit(c + 16, &rB, &w1) || w1 != w0)
         return false;
     uint32_t x = rd(c + 20), rC = (x >> 12) & 15u, i = rd(c + 28) >> 12 & 15u;
-    if (x != (0xE2800A01u | d << 16 | rC << 12) || rd(c + 24) != (0xE58001C0u | rC << 16 | rB << 12) ||
-        rd(c + 28) != (0xE3A00000u | i << 12) || i < 4u || i > 11u || i == d ||           // mov rI, #0
-        rd(c + 32) != (0xE1A00000u | i) || !(fn[1] = rd.bl(c + 36)) ||                     // mov r0, rI; bl ctrl
-        rd(c + 40) != (0xE0801100u | d << 16 | 1u << 12 | i) || rd(c + 44) != 0xE2811A01u || // add r1, rD, rI, lsl #2; +0x1000
-        rd(c + 48) != 0xE5810180u || rd(c + 52) != (0xE2800001u | i << 16 | i << 12) ||    // str r0, [r1, #0x180]; rI++
-        rd(c + 56) != (0xE3500010u | i << 16) || rd(c + 60) != 0xBAFFFFF7u ||               // cmp rI, #16; blt
-        rd(c + 64) != 0xE3A00000u || !(fn[2] = rd.bl(c + 68)) ||                             // mov r0, #0; bl lock
-        rd(c + 72) != (0xE2801A01u | d << 16) || rd(c + 76) != 0xE58101C4u)                 // str r0, [rD + 0x11C4]
+    if (x != armAddImm(rC, d, 10u, 1u) || rd(c + 24) != armStrImm(rB, rC, 0x1C0u) ||
+        rd(c + 28) != armMovImm(i, 0u, 0u) || i < 4u || i > 11u || i == d ||           // mov rI, #0
+        rd(c + 32) != armMovReg(0u, i) || !(fn[1] = rd.bl(c + 36)) ||                  // mov r0, rI; bl ctrl
+        rd(c + 40) != armAddLsl(1u, d, i, 2u) || rd(c + 44) != armAddImm(1u, 1u, 10u, 1u) || // add r1, rD, rI, lsl #2; +0x1000
+        rd(c + 48) != armStrImm(0u, 1u, 0x180u) || rd(c + 52) != armAddImm(i, i, 0u, 1u) ||  // str r0, [r1, #0x180]; rI++
+        rd(c + 56) != armCmpImm(i, 16u) || rd(c + 60) != armBranch(11u, -9) ||         // cmp rI, #16; blt
+        rd(c + 64) != armMovImm(0u, 0u, 0u) || !(fn[2] = rd.bl(c + 68)) ||             // mov r0, #0; bl lock
+        rd(c + 72) != armAddImm(1u, d, 10u, 1u) || rd(c + 76) != armStrImm(0u, 1u, 0x1C4u)) // str r0, [rD + 0x11C4]
         return false;
     *work = w0;
     return true;
@@ -1349,12 +1360,12 @@ __attribute__((cold)) static uint32_t infoCallback(const InfoRd &rd, uint32_t se
     return found;
 }
 
-// The n words from a are the routine whose hash is want (src/common/code_hash.h, tools/code_hash.py)
-__attribute__((noinline, cold)) static bool isRoutine(const InfoRd &rd, uint32_t a, uint32_t n, const uint32_t want[4]) {
+// The n words from a are the routine whose hash is want (anyMask leaves literal-pool loads out; src/common/code_hash.h)
+__attribute__((noinline, cold)) static bool isRoutine(const InfoRd &rd, uint32_t a, uint32_t n, const uint32_t want[4], uint64_t anyMask = 0) {
     uint32_t w[10], h[4];
     if (n > sizeof(w) / 4) return false;
     for (uint32_t i = 0; i < n; i++) w[i] = rd(a + 4u * i);
-    code_hash128(w, n, 0, CODE_HASH_NO_POS, h);
+    code_hash128(w, n, anyMask, CODE_HASH_NO_POS, h);
     return h[0] == want[0] && h[1] == want[1] && h[2] == want[2] && h[3] == want[3];
 }
 
@@ -1382,14 +1393,16 @@ __attribute__((cold)) bool sndInfoScan(SndRd32 rdf, void *ctx, uint32_t cmdProc,
     static const uint32_t ctrl[4] = { 0x40CBDDA0u, 0x0F21F07Eu, 0x8CD7081Cu, 0x161467FAu };
     if (!isRoutine(rd, fn[0], 6, copy) && !isRoutine(rd, fn[0], 10, copy2)) return false;
     if (!isRoutine(rd, fn[1], 4, ctrl)) return false;
-    // SND_GetLockedChannel(flags): flags & 1 ? sWeakLockChannel : sLockChannel. (a) ands r0, r0, #1; ldrne r0, =weak;
-    // ldrne r0, [r0]; ldreq r0, =lock; ldreq r0, [r0]; bx lr. (b) tst r0, #1; the same, the eq load =weak, [r0, #4]
+    // SND_GetLockedChannel(flags): flags & 1 ? sWeakLockChannel : sLockChannel (two SDK builds, hashed with the two
+    // PC-relative literal loads wildcarded and their targets checked against weakAddr / lockAddr).
+    static const uint32_t lockA[4] = { 0x3EF5FD0Eu, 0xFE224391u, 0x357FCB91u, 0x3ADFE555u };
+    static const uint32_t lockB[4] = { 0x20299208u, 0xDCC6BAC6u, 0x698DD297u, 0x644B7C00u };
     uint32_t g = fn[2], y = rd(g + 4), z = rd(g + 12);
-    bool la = (y & 0xFFFFF000u) == 0x159F0000u && (z & 0xFFFFF000u) == 0x059F0000u;
+    bool la = (y & 0xFFFFF000u) == armLdrPc(1u, 0u) && (z & 0xFFFFF000u) == armLdrPc(0u, 0u);
     uint32_t va = rd(g + 12u + (y & 0xFFFu)), vb = rd(g + 20u + (z & 0xFFFu));
-    if (!la || rd(g + 8) != 0x15900000u || rd(g + 20) != 0xE12FFF1Eu || va != weakAddr) return false;
-    if (rd(g) == 0xE2100001u) { if (rd(g + 16) != 0x05900000u || vb != lockAddr) return false; }
-    else if (rd(g) == 0xE3100001u) { if (rd(g + 16) != 0x05900004u || vb != weakAddr || lockAddr != weakAddr + 4u) return false; }
+    if (!la || va != weakAddr) return false;
+    if (isRoutine(rd, g, 6, lockA, (1u << 1) | (1u << 3))) { if (vb != lockAddr) return false; }
+    else if (isRoutine(rd, g, 6, lockB, (1u << 1) | (1u << 3))) { if (vb != weakAddr || lockAddr != weakAddr + 4u) return false; }
     else return false;
     *workOut = work;
     if (!infoAlarms(rd, lo, hi, work)) return false;

@@ -1,3 +1,4 @@
+# Written for NDSpire (#115) from Makefile suite conventions.
 # EXP-0117 game verification (make test-games): runs mkds, nsmb, platinum under arm-qemu JIT with hashed SDK templates
 # on (JSDK_ALL) vs off (sdkleaf=0), checking bit-for-bit frame-hash parity and per-template hash matches in live RAM.
 SUITE_jit_tpl_games_SRCS     := tests/suites/jit_tpl_games/jit_tpl_games.c src/fe/rom_flat.c

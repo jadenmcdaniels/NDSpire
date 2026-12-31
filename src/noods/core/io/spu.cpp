@@ -23,7 +23,7 @@
 #include <new>
 
 #ifdef SPU_UNIT_CORE
-#include SPU_UNIT_CORE // tests/suites/spu_mix: a stand-in Core (flat memory) to drive two Spu objects side by side
+#include SPU_UNIT_CORE // tests/suites/spu_mix: a stand-in Core (flat memory) to drive Spu beside SpuRef
 #else
 #include "../core.h"
 #endif
@@ -634,10 +634,6 @@ void Spu::mixSample() {
 #endif
 }
 
-//
-// The lines of this file: pgo/spu.gcda, the profile, knows each function by the line it began at when it was trained. So lines
-// are only added or taken away where a #line puts the count right again, or spu is trained again (tools/calib/pgo.py
-// --export spu; that also gives the hot functions other sizes, and moves the code behind them: bench it).
 // ev1 spuev (spu.h): every sample whose time is <= now, each as its own event would have mixed it (at most a
 // frame's worth: a bound, not a case that happens)
 void Spu::setLate(uint32_t n, const uint32_t *clock) {
@@ -1814,7 +1810,6 @@ uint32_t Spu::chanBatch(int i, uint32_t k, int32_t *out) {
 #define SPU_CAP_LOG(addr, size, value) do {} while (0)
 #endif
 
-#line 2085 // (NooDS's mixer stood here: see "The lines of this file")
 // ---- nds4nspire: the fast mixer (DEVNOTES "SPU mixer speed") ----
 // Same results as the plain way (tests/suites/spu_mix/SPEC.md), bit for bit: the PCM, every register, every internal value it saves, every capture
 // store (address, size, value, order). How:
@@ -2369,6 +2364,10 @@ void Spu::refStore(void *spu, uint32_t address, uint32_t value, int bytes) { // 
 void Spu::checkSample() { checkSample(false); }
 void Spu::checkWindowSample() { checkSample(true); }
 void Spu::checkSample(bool window) {
+    if (!Settings::emulateAudio) {
+        if (window) windowSample(); else runSampleFast();
+        return;
+    }
     int16_t want[2];
     uint8_t state[SpuRef::STATE_BYTES];
     capLogCount = refLogCount = 0;
@@ -2399,15 +2398,19 @@ void Spu::checkSample(bool window) {
         memcpy(&on, &state[62], 2); memcpy(&cnt, &state[383 + 4 * i], 4); memcpy(&cur, &state[250 + 4 * i], 4);
         memcpy(&timer, &state[314 + 2 * i], 2); memcpy(&value, &state[64 + 4 * i], 4);
         if (!((enabled | on) & BIT(i)) && soundCnt[i] == cnt) continue;
+        uint32_t fCur = hotOwner ? hot[i].cur : soundCurrent[i];
+        uint16_t fTimer = hotOwner ? hot[i].timer : soundTimers[i];
+        int32_t fVal = hotOwner ? hot[i].value : adpcmValue[i];
+        uint8_t fIdx = hotOwner ? hot[i].index : adpcmIndex[i];
+        uint8_t fTog = hotOwner ? hot[i].toggle : adpcmToggle[i];
         fprintf(stderr, "  ch%-2d cnt %08X/%08X sad %07X tmr %04X pnt %04X len %06X cur %07X/%07X timer %04X/%04X "
             "adpcm %d,%d,%d/%d,%d,%d\n", i, soundCnt[i], cnt, soundSad[i], soundTmr[i], soundPnt[i], soundLen[i],
-            soundCurrent[i], cur, soundTimers[i], timer, adpcmValue[i], adpcmIndex[i], adpcmToggle[i], value, state[192 + i],
+            fCur, cur, fTimer, timer, fVal, fIdx, fTog, value, state[192 + i],
             state[224 + i]);
     }
 }
 #endif
 
-#line 2680 // (the check above is another length than the one the profile was trained with)
 void Spu::pushSample(int16_t sampleLeft, int16_t sampleRight) {
     // Write the samples to the buffer
     if (!bufferSize) return;
@@ -2621,7 +2624,7 @@ void Spu::writeSoundCnt(int channel, uint32_t mask, uint32_t value) {
     SND_TAP_W(0, channel, mask, value);
     if (winLen) { // the same value: no start (bit 31 was set already), nothing to stop (it is set), the same decoding
         uint32_t v = Settings::emulateAudio ? value : value & ~BIT(31), m = mask & 0xFF7F837F;
-        if (((soundCnt[channel] & ~m) | (v & m)) == soundCnt[channel]) { SPU_SHADOW(channel * 16, mask, value); return; }
+        if (((soundCnt[channel] & ~m) | (v & m)) == soundCnt[channel]) { SPU_SHADOW(channel * 16, mask, v); return; }
     }
     if (silent) { // spu3: the channel to now; a change of format or loop mode while it plays: its decoder too
         silChanSync(channel, silNow());

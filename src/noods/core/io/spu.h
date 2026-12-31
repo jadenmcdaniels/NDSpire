@@ -60,12 +60,12 @@ public:
     // runSampleFast (or a window, below). What it has to make is in tests/suites/spu_mix/SPEC.md, and spu_ref.cpp there is
     // a plain model of it, written from that page and GBATEK. Suite spu_mix compares the two through register writes, and
     // SPU=check (PC) in a running game, at every sample. Public for that suite.
-    // (Take care with lines above the inline functions: the profile in pgo/ of every module that uses them goes by their
-    // line numbers.)
+    // (Keep the line count above the inline methods below stable when not retraining gpu/interp_glue, since
+    // GCC's PGO checks inline method line numbers in callers that include spu.h.)
     void runSampleFast();
     void rebuildDerived(); // the fast path's derived per-channel values, from the registers (load, construction)
 
-    // The fast path's 32-bit arithmetic (range proofs in spu.cpp; spu_mix checks them against NooDS's 64-bit forms)
+    // The fast path's 32-bit arithmetic (range proofs in spu.cpp; spu_mix checks them against SpuRef's 64-bit forms)
     // Volume: NooDS's ((x << (4 - d) << 7) * m / 128 * q / 128) >> 3 = trunc(x * M / 2^k) >> 3, M = m * q, k = 3 + d
     int32_t chanSample(int channel, uint32_t timer); // one channel's data and steps (C loop; spu_arm.S's fallback)
     void stepAdpcmPublic(int channel, uint32_t timer) { stepAdpcm(channel, timer); } // spu_arm.S's ADPCM fallback

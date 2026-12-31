@@ -393,26 +393,26 @@ static void snd_why_line(void)
     else snprintf(at, sizeof at, "frame %u", (unsigned) w[1]);
     snprintf(d, sizeof d, "driver %08x, key sndhle %d", (unsigned) w[2], key);
     switch (w[0]) {
-    case 1: add_line("D sound %s: the new driver (sound HLE) plays, from the game's SND_Init (%s)", at, d); break;
-    case 2: add_line("D sound %s: the new driver plays from here: the state loaded had no A7S3 trailer and the game's own "
+    case NDS_SOUND_WHY_INIT: add_line("D sound %s: the new driver (sound HLE) plays, from the game's SND_Init (%s)", at, d); break;
+    case NDS_SOUND_WHY_RESUMED: add_line("D sound %s: the new driver plays from here: the state loaded had no A7S3 trailer and the game's own "
                      "driver was idle here (no player, track or channel on, every list run) (%s)", at, d); break;
-    case 3: add_line("D sound %s: the new driver plays: taken from the state's A7S3 trailer (%s)", at, d); break;
-    case 4: add_line("D sound %s: the game's own driver plays until its sound is idle (no player, track or channel on): "
+    case NDS_SOUND_WHY_TRAILER: add_line("D sound %s: the new driver plays: taken from the state's A7S3 trailer (%s)", at, d); break;
+    case NDS_SOUND_WHY_WAIT: add_line("D sound %s: the game's own driver plays until its sound is idle (no player, track or channel on): "
                      "the state has no A7S3 trailer of the new driver (key sndhle %d)", at, key); break;
-    case 5:
+    case NDS_SOUND_WHY_UNKNOWN:
         if (w[2]) add_line("D sound %s: the game's own driver plays: the new driver does not take this one (%s)", at, d);
         else add_line("D sound %s: the game's own driver plays: no SDK sound driver in the ARM7's memory (a state before "
                       "it: the game's SND_Init decides) (key sndhle %d)", at, key);
         break;
-    case 6: add_line("D sound %s: the game's own driver plays for this session: %s (%u, %d; key sndhle %d)", at,
+    case NDS_SOUND_WHY_NO_RESUME: add_line("D sound %s: the game's own driver plays for this session: %s (%u, %d; key sndhle %d)", at,
                      w[2] == 1 ? "the state's silent HLE was answering (handed back)" : w[2] == 2 ?
                      "its shared work was not found" : "a master pan out of range at the idle point", (unsigned) w[2],
                      (int) w[3], key); break;
-    case 7: add_line("D sound %s: the new driver stopped (fail %u, %08x): the game's own driver plays", at, (unsigned) w[2],
+    case NDS_SOUND_WHY_FAIL: add_line("D sound %s: the new driver stopped (fail %u, %08x): the game's own driver plays", at, (unsigned) w[2],
                      (unsigned) w[3]); break;
-    case 8: add_line("D sound %s: the new driver handed the sound back to the game's own driver (%u, %08x)", at,
+    case NDS_SOUND_WHY_HANDOFF: add_line("D sound %s: the new driver handed the sound back to the game's own driver (%u, %08x)", at,
                      (unsigned) w[2], (unsigned) w[3]); break;
-    case 9: add_line("D sound %s: the game's own driver plays: the ARM7 fast path is off (key sndhle %d)", at, key); break;
+    case NDS_SOUND_WHY_NO_FAST: add_line("D sound %s: the game's own driver plays: the ARM7 fast path is off (key sndhle %d)", at, key); break;
     default: add_line("D sound %s: kind %u (%u, %u; key sndhle %d)", at, (unsigned) w[0], (unsigned) w[2], (unsigned) w[3], key);
     }
 }
