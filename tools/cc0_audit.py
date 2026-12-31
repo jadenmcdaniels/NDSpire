@@ -107,7 +107,6 @@ ORIGIN_RULES = [
     ("src/video/g2d_bg.c", "noods_in_ours", "NooDS affine BG setup passage"),
     ("src/core/cpu/interp_glue.cpp", "noods_in_ours", "NooDS run loops"),
     ("src/core/cpu/noods_tables.h", "noods_in_ours", "Generated from NooDS decode tables"),
-    ("tests/suites/spu_mix/*", "noods_in_ours", "NooDS SPU reference in test"),
     ("tools/r3dbench/r3dbench.c", "noods_in_ours", "NooDS polygon bounds loop"),
 
     # Other third-party parts (#115 part 3)
