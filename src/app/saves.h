@@ -31,6 +31,8 @@ int  saves_flush_wait(void);
 void saves_close(void);
 /* The dirty sampler behind saves_tick, for tests: frames since the backup last changed while dirty. */
 uint32_t saves_quiet_frames(void);
+/* 1 when the open game still has unsaved battery data (dirty, failed retry, or in-flight step job). */
+int saves_unsaved(void);
 
 /* Branch fe/usbdrive: a game on the USB drive ("usb:/..."): its save and states on the drive in
  * usb:/zNDS4NSPIRE_files (saves.c says how). hold_now: the pulled drive's "leave": the core's save kept on the
@@ -39,6 +41,8 @@ uint32_t saves_quiet_frames(void);
 int saves_hold_now(void);
 /* the open game's code (cartridge header 0x0C), before saves_open: a drive game's name guard (gpSP's ".id") */
 void saves_set_code(const uint8_t code[4]);
+/* 1 when gamedb says the open game has no save chip (GAMEDB_NONE), before saves_open */
+void saves_set_no_save(int no_save);
 void saves_drop(void);
 int saves_held(void);
 /* why the last state save of a drive game failed (vfs.h VFS_DRIVE_*; 0 for a calculator game); after a load that

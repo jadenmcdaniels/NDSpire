@@ -95,7 +95,8 @@ on the drive are read from it while they play; their battery saves and states ar
 
 ## Saves and states
 
-- **Battery saves** (the game's own save) are kept in `znds4nspire_files/<game>.sav.tns` on the calculator. The save type comes from a built-in game database (`data/gamedb.bin`).
+- **Battery saves** (the game's own save) are kept in `znds4nspire_files/<game>.sav.tns` on the calculator. The save type comes from a built-in game database (`data/gamedb.bin`); for a game that is not in it, from how the game uses its save chip.
+  A save from another emulator or a flash card can be put there under that name: padded files, DeSmuME's `.dsv` and files cut short work as they are. A file that is no save is left alone: the game then saves to `<game> (other 1).sav.tns` beside it and loads that one next time.
 - **Save states:** five slots per game (S saves, L loads, ( and ) pick the slot), with a picture of each in the SAVES
   screen; `znds4nspire_files/<game>.st<N>.tns`.
 - The settings are stored in the program file itself (`_NDSpire.tns`), so a new copy of the program starts with the
