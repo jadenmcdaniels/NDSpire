@@ -50,6 +50,16 @@ SCENES = [
     # than none: GCC takes the code for cold (jamclown lost 4.5 ms a frame so, EXP-0118).
     ('jamclown-t0', 'jamclown', None, 400, 300, None, 0),
 ]
+# jamclown-t0 is for the C 3D band walker (EXP-0118): its polygon-heavy, silent workload raises gcov's sum_max by ~48%
+# (6.0M -> 8.9M), skewing GCC's hotness threshold in sound/CPU/GPU modules. Include it only when training those
+# rasteriser modules (or a full export).
+RASTER_SCENES = {'r3df_raster', 'r3df_span', 'r3df_tex'}
+
+
+def scenes_for(only):
+    if only and only.isdisjoint(RASTER_SCENES):
+        return [s for s in SCENES if s[0] != 'jamclown-t0']
+    return list(SCENES)
 
 
 def require(ok, message):
@@ -185,10 +195,10 @@ def scene_words(game):
     sys.exit(f'No scene {game} in tools/speed/scenes.txt')
 
 
-def train(out, elf, modules=MODULES):
+def train(out, elf, modules=MODULES, scenes=SCENES):
     qemu = Path.home() / 'nspire/build/tools/qemu-plugins/qemu-10.2.1/build/qemu-arm'
     # Serial runs accumulate in the same counters. No concurrent writers or profile filtering.
-    for label, game, key, start, count, keys, turn in SCENES:
+    for label, game, key, start, count, keys, turn in scenes:
         args = out / f'{label}.args'
         rom = scene_rom(game, key)
         if not key:
@@ -212,7 +222,7 @@ def train(out, elf, modules=MODULES):
     profiles = [out / f'{name}.gcda' for name in sorted(modules)]
     dump = sp.check_output(['arm-none-eabi-gcov-dump', *profiles], text=True)
     runs = re.findall(r'OBJECT_SUMMARY runs=(\d+)', dump)
-    require(runs == [str(len(SCENES))] * len(profiles), 'Incomplete gcov training runs')
+    require(runs == [str(len(scenes))] * len(profiles), 'Incomplete gcov training runs')
 
 
 def check(elf, link, tns=False):
@@ -392,7 +402,8 @@ def main():
     require(only <= PAIRED, f'Not a profiled module: {" ".join(sorted(only - PAIRED))}')
     Path('build/tmp').mkdir(parents=True, exist_ok=True)
     os.environ['TMPDIR'] = str(Path('build/tmp').resolve())
-    for _, game, key, *_ in SCENES:
+    scenes = scenes_for(only)
+    for _, game, key, *_ in scenes:
         for path in (scene_rom(game, key), *([f'build/ckpt/on-{key}.state'] if key else [])):
             require(Path(path).is_file(), f'Missing local fixture {path}')
     feed = BUILD / ('paired' if paired else 'feed')
@@ -413,7 +424,7 @@ def main():
     base = out if paired else BUILD
     sp.check_call(['make', '-s', '-j4', 'PGO=0', f'BUILD={base}', 'calib-model'])
     commands, link = recipes(out, paired)
-    train(out, build(out, commands, link, True, base, dumpdir), commands)
+    train(out, build(out, commands, link, True, base, dumpdir), commands, scenes)
     if only:
         keep_counters(out, only)
     elf = build(out, commands, link, False, base, dumpdir)

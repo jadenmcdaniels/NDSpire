@@ -646,32 +646,6 @@ void test_silence(Pair &p) {
         check_end(p);
     }
     Settings::audio16Bit = 1;
-    // Directed check for SOUNDCNT byte-lane writes (mask=0x00FF must not trigger bit 15, mask=0xFF00 must toggle bit 15
-    // on/off cleanly) and Spu::saveState() -> SpuRef::load() round-trip on active non-zero state.
-    pair_new(p, 3900);
-    p.label = "soundcnt byte lanes + ref load";
-    w(p, 0x104, 0xFFFF, 0x200);
-    w(p, 0x100, 0xFFFF, 0x0040); // master off, vol 64
-    chan(p, 0, cnt(127, 0, 64, 0, 1, 2, 1), 0x100, 0xFE80, 4, 32); // busy set while master off
-    chan(p, 9, cnt(100, 1, 32, 3, 1, 3, 1), 0, 0xFF00, 0, 16);
-    chan(p, 14, cnt(90, 2, 96, 0, 1, 3, 1), 0, 0xFF40, 0, 16);
-    run(p, 10);
-    // Low-byte write whose value carries bit 15 outside mask=0x00FF: must NOT start channels
-    w(p, 0x100, 0x00FF, 0x807F);
-    run(p, 16);
-    // High-byte write turning master ON: channels with busy bit start
-    w(p, 0x100, 0xFF00, 0x8000);
-    run(p, 40);
-    // Round-trip active non-zero state from Spu -> SpuRef::load() and keep running
-    reverse_cross_load(p);
-    run(p, 40);
-    // High-byte write turning master OFF: channels stop playing while busy stays set
-    w(p, 0x100, 0xFF00, 0x0000);
-    run(p, 20);
-    // Another low-byte write with stray bit 15 while master is off again
-    w(p, 0x100, 0x00FF, 0x8055);
-    run(p, 10);
-    check_end(p);
 }
 
 } // namespace

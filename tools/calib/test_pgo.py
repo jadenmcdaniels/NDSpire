@@ -166,8 +166,9 @@ class Partial(unittest.TestCase):
                 seen.setdefault('build', []).append((out, training, dumpdir))
                 return out / ('train.elf' if training else 'nds4nspire.elf')
 
-            def fake_train(out, elf, mods=pgo.MODULES):
+            def fake_train(out, elf, mods=pgo.MODULES, scenes=pgo.SCENES):
                 seen['train_out'] = out
+                seen['scenes'] = scenes
                 for name in sorted(mods):
                     (out / f'{name}.gcda').write_bytes(f'new-{name}'.encode())
                 if fail_in == 'train':
@@ -232,6 +233,12 @@ class Partial(unittest.TestCase):
             self.assertEqual((kept / 'gpu_3d.gcda').read_bytes(), b'old-gpu_3d')
             self.assertIn(f'PGO_DUMPDIR := {kept_rel}/\n', (root / 'pgo/profile.mk').read_text())
             self.assertEqual(os.readlink(root / 'build/paired'), out.name)
+
+    def test_scenes_for(self):
+        self.assertEqual([s[0] for s in pgo.scenes_for({'spu'})],
+                         ['platinum-t1', 'plat-walk-t0', 'nsmb-t0', 'mkds-t1'])
+        self.assertEqual(len(pgo.scenes_for({'r3df_span'})), 5)
+        self.assertEqual(len(pgo.scenes_for(set())), 5)
 
     def test_profile_path_flags_and_verify_staging(self):
         with tempfile.TemporaryDirectory() as td:
