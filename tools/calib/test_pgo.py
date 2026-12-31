@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -232,6 +233,27 @@ class Partial(unittest.TestCase):
             self.assertEqual((kept / 'gpu_3d.gcda').read_bytes(), b'old-gpu_3d')
             self.assertIn(f'PGO_DUMPDIR := {kept_rel}/\n', (root / 'pgo/profile.mk').read_text())
             self.assertEqual(os.readlink(root / 'build/paired'), out.name)
+
+    @staticmethod
+    def _gcda(stamp, sum_max, functions):
+        """functions: (ident, line, control flow, [arc counters])"""
+        out = [struct.pack('<4I', 0x67636461, 0x42342a42, stamp, 0), struct.pack('<IiII', 0xa1000000, 8, 5, sum_max)]
+        for ident, line, cfg, arcs in functions:
+            out.append(struct.pack('<Ii3I', 0x01000000, 12, ident, line, cfg))
+            out.append(struct.pack(f'<Ii{len(arcs)}q', 0x01a10000, 8 * len(arcs), *arcs) if any(arcs) else
+                       struct.pack('<Ii', 0x01a10000, -8 * len(arcs)))
+        return b''.join(out) + bytes(4)
+
+    def test_changed_functions_only(self):
+        """--changed: old counters where the control flow is the same, whatever the line; the rest and the lines are new"""
+        old = self._gcda(1, 900, [(10, 5, 77, [1, 2, 3]), (11, 6, 78, [0, 0]), (12, 7, 79, [4, 5]), (13, 8, 80, [6])])
+        new = self._gcda(2, 800, [(10, 4, 77, [10, 20, 30]), (11, 6, 78, [7, 7]), (12, 7, 99, [40]), (14, 9, 81, [50])])
+        want = self._gcda(2, 900, [(10, 4, 77, [1, 2, 3]), (11, 6, 78, [0, 0]), (12, 7, 99, [40]), (14, 9, 81, [50])])
+        self.assertEqual(pgo.merge_counters(old, new), (want, 2))
+        self.assertEqual(pgo.merge_counters(new, new), (new, 0))
+        for name in ('spu', 'memory'):   # (the committed ones are read whole)
+            data = (Path('pgo') / f'{name}.gcda').read_bytes()
+            self.assertEqual(pgo.merge_counters(data, data), (data, 0))
 
     def test_profile_path_flags_and_verify_staging(self):
         with tempfile.TemporaryDirectory() as td:

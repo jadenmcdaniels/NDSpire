@@ -4,9 +4,13 @@
     tools/calib/pgo.py --paired  # calibration + calculator, build/paired
     tools/calib/pgo.py --export  # --paired, then the calculator profile into pgo/ (mk/pgo.mk: make tns uses it)
     tools/calib/pgo.py --export r3df_raster r3df_span   # the same, but only these modules' counters are new
+    tools/calib/pgo.py --export --changed memory core   # and in these only those of the functions that changed
 With modules named, every other one keeps the counters in pgo/, so its code stays the same to the byte: a change of
 one part of the program retrains that part. (A full retrain after a change of the rasteriser alone also moved 2,325 of
 the 3,277 other functions to other sets of the instruction cache, and speedtrap, acww and mph lost 0.2 to 0.7 ms.)
+--changed does the same inside a module: a function whose control flow is the one pgo/ knows keeps its counters too, so
+GCC inlines there as before. For a module that lost or got a few branches. GCC knows a function by its name and its
+control flow, and a static one by its line as well: where lines went, a #line puts the count right (issue #115).
 Requires the existing build/ndz-usb/{platinum,nsmb,mkds}.ndz and
 build/ckpt/on-{p,n,m}.state fixtures, and jamclown.nds in $NDSPIRE_TESTROMS. Each run trains afresh under build/
 and publishes only after the requested links pass the layout checks.
@@ -19,6 +23,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import struct
 import subprocess as sp
 import sys
 import tempfile
@@ -336,10 +341,50 @@ def kept_profile(dest=Path('pgo')):
     return Path(re.search(r'^PGO_DUMPDIR := (\S+?)/?$', (dest / 'profile.mk').read_text(), re.M).group(1))
 
 
-def keep_counters(out, only, dest=Path('pgo')):
-    """After the training: the modules that are not retrained get the counters of pgo/ back."""
+def read_gcda(data):
+    """A .gcda file of GCC 12 or later (gcov-io.h): its first 16 bytes, its summary record and its functions, each as
+    {(ident, control flow checksum): (function record, counter records)}, in the file's order"""
+    magic, = struct.unpack_from('<I', data)
+    require(magic == 0x67636461, 'Not a .gcda file')
+    pos, summary, functions, counters = 16, b'', {}, None
+    while struct.unpack_from('<I', data, pos)[0]:
+        tag, length = struct.unpack_from('<Ii', data, pos)   # (bytes; below 0: that many bytes of zeros, left out)
+        record = data[pos:pos + 8 + max(length, 0)]
+        pos += len(record)
+        if tag == 0xa1000000:
+            summary = record
+        elif tag == 0x01000000:
+            require(length == 12, 'A function record without its checksums')
+            ident, _, cfg = struct.unpack_from('<3I', record, 8)
+            counters = []
+            functions[ident, cfg] = record, counters
+        else:
+            counters.append(record)
+    return data[:16], summary, functions
+
+
+def merge_counters(old, new):
+    """new with old's counters where a function's control flow is the same, and old's summary (what counts as hot).
+    The function records are new's: they hold the line, which the compile checks. -> (data, the functions that changed)"""
+    head, _, functions = read_gcda(new)
+    _, summary, known = read_gcda(old)
+    out, changed = [head, summary], 0
+    for key, (record, counters) in functions.items():
+        changed += key not in known
+        out += [record, *known.get(key, (record, counters))[1]]
+    return b''.join(out) + bytes(4), changed
+
+
+def keep_counters(out, only, dest=Path('pgo'), changed=False):
+    """After the training: the modules that are not retrained get the counters of pgo/ back; with changed, so do the
+    functions of the others that pgo/ knows."""
     for name in sorted(PAIRED - only):
         shutil.copyfile(dest / f'{name}.gcda', out / f'{name}.gcda')
+    for name in sorted(only) if changed else ():
+        path = out / f'{name}.gcda'
+        data, count = merge_counters((dest / path.name).read_bytes(), path.read_bytes())
+        path.write_bytes(data)
+        print(f'{name}: new counters for {count} functions')
 
 
 def publish_counters(out, dest):
@@ -385,7 +430,9 @@ def main():
     if not os.getenv('CAPMEM_IN'):
         os.execv('tools/capmem.sh', ['tools/capmem.sh', sys.executable, *sys.argv])
     export = sys.argv[1:2] == ['--export']
-    only = set(sys.argv[2:]) if export else set()
+    changed = export and sys.argv[2:3] == ['--changed']
+    only = set(sys.argv[3 if changed else 2:]) if export else set()
+    require(only or not changed, '--changed needs the modules')
     paired = export or sys.argv[1:] == ['--paired']
     if sys.argv[1:] and not paired:
         sys.exit(__doc__)
@@ -415,7 +462,7 @@ def main():
     commands, link = recipes(out, paired)
     train(out, build(out, commands, link, True, base, dumpdir), commands)
     if only:
-        keep_counters(out, only)
+        keep_counters(out, only, changed=changed)
     elf = build(out, commands, link, False, base, dumpdir)
     check(elf, link)
     if paired:
