@@ -146,10 +146,11 @@
 .bss : {
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o *arena_shim.o) *(.bss .bss.* .gnu.linkonce.b.*)
     EXCLUDE_FILE(*r3dx_*.o *snd_drv.o *snd_hle.o *snd_shadow.o) *(COMMON)
-    /* Issue #115: the heap (arena_shim.c). The Core is 64 KB smaller, and what is allocated behind it (the block tables, the
-     * JIT's) lies that much lower: the ARM7's tables came into the megabyte that the SRAM mover splits into pages, whose
-     * entries they then cost in the TLB (nsmb, nsmb-map and nsmb-intro2 +0.4 to +0.6% at fewer instructions). The heap
-     * begins 64 KB further on for it. Only here, as above */
+    /* Issue #115: the heap (arena_shim.c). The Core is 85,056 bytes (83 KB) smaller, and what is allocated behind it
+     * (the block tables, the JIT's) lies that much lower: the ARM7's tables came into the megabyte that the SRAM mover
+     * splits into pages, whose entries they then cost in the TLB (nsmb, nsmb-map and nsmb-intro2 +0.4 to +0.6% at fewer
+     * instructions). 0x10000 keeps all 21 scenes within noise (0x15000 was tested and regressed platinum/plat-door).
+     * Only here, as above */
     . = . + 0x10000;
     *arena_shim.o(.bss .bss.*)
     nds_cold_bss_begin = .;

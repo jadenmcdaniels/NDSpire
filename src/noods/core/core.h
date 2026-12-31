@@ -220,9 +220,9 @@ public:
     SaveStates saveStates;
     Spi spi;
     Wifi wifi;
-    // Keep Memory (and its 4 KB-aligned ram/vram/wram arrays) aligned to a 32-byte ARM926 cache line relative to
-    // page-aligned `events` (checked in noods_core.cpp).
-    uint8_t cacheLinePad[24];
+    // Keep Memory (and its 4 KB-aligned ram/vram/wram arrays) 32-byte aligned relative to page-aligned `events`
+    // (checked in noods_core.cpp), plus 64 B (two cache lines) to avoid D-cache set conflicts on nsmb-intro2.
+    uint8_t cacheLinePad[88];
 
     // perf/core-stack (after perf/sram-rank a67b2a9): the scheduler's members, then the CPU-side flags, the ARM timers
     // and the sound unit, in one run that starts at a 4 KB page boundary (noods_core.cpp new_core places g_core so that

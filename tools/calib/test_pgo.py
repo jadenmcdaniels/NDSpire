@@ -272,6 +272,29 @@ class Partial(unittest.TestCase):
         self.assertEqual(len(pgo.scenes_for({'r3df_span'})), 5)
         self.assertEqual(len(pgo.scenes_for(set())), 5)
 
+    def test_changed_fails_fast_on_run_count_mismatch(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._setup_workspace(root)
+            (root / 'pgo/interp.gcda').write_bytes(self._gcda(1, 900, [(10, 5, 77, [1])], runs=4))
+            (root / 'pgo/r3df_span.gcda').write_bytes(self._gcda(1, 900, [(10, 5, 77, [1])], runs=5))
+            old_cwd = Path.cwd()
+            os.chdir(root)
+            try:
+                pgo.check_changed_compat({'interp'}, pgo.scenes_for({'interp'}))
+                pgo.check_changed_compat({'r3df_span'}, pgo.scenes_for({'r3df_span'}))
+                # Mixing a 4-run module with a 5-run rasteriser module uses 5 scenes and fails before training.
+                with (patch.object(sys, 'argv', ['pgo.py', '--export', '--changed', 'interp', 'r3df_span']),
+                      patch.dict(os.environ, {'CAPMEM_IN': '1'}),
+                      patch.object(pgo.sp, 'check_call') as mock_call,
+                      patch.object(pgo, 'train') as mock_train):
+                    with self.assertRaisesRegex(SystemExit, 'run plain --export interp r3df_span'):
+                        pgo.main()
+                    mock_call.assert_not_called()
+                    mock_train.assert_not_called()
+            finally:
+                os.chdir(old_cwd)
+
     def test_profile_path_flags_and_verify_staging(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

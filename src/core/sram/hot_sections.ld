@@ -215,6 +215,7 @@
     *(.text.g2d_f_paint_text_strip)
     *(.text.g2d_f_paint_ext_id_strip)
     *(.text.g2d_f_obj_paint_565)
+    *(.text.g2d_layered)
     . = ALIGN(0x1000);
   /* geom */
     *(.text._ZN5Gpu3D15writeGxFifoSlowEj)

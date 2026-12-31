@@ -60,6 +60,32 @@ SCENES = [
 # rasteriser modules (or a full export).
 RASTER_SCENES = {'r3df_raster', 'r3df_span', 'r3df_tex'}
 
+# Issue #115: functions of the hot stretch are smaller without the DSi's branches and the high words of IE and IF. The one
+# behind each of them begins where it did, that many bytes into the stretch: all of it stays in the cache sets its order
+# was searched with. (The next search for an order starts without this list.)
+PLACES = """
+    _ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE8_4_FUNES6_i 0x400
+    _ZN3Dma10readDmaCntEi 0x11b0
+    _ZN5Gpu3D5wsAddEv 0x18fc
+    _ZN5Gpu3D12beginVtxsCmdEj 0x1a5c
+    _ZN6Timers11writeTmCntLEitt 0x2148
+    _ZN11Interpreter16sendInterruptActEv 0x24ac
+    jit_resume_peek 0x256c
+    interp_jit_find 0x34f4
+    _ZN5Gpu3D15processVerticesEv 0x3680
+    spu_batch_arm 0x3ea8
+    _ZN5Gpu3D9normalCmdEj 0x4e40
+    _ZN5Gpu3D10addPolygonEv 0x5160
+    jit_memo_ok 0x75e4
+    _ZN3Spu11startWindowEv 0x849c
+    _ZN5Gpu3D7lazyEndEj 0x8dd0
+    _ZN5Gpu3D11writeGxFifoEjj 0x90b0
+    _ZN7DivSqrt10squareRootEv 0xa3bc
+    _Z14spu_defer_wakeP4Core 0xb044
+    _ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE3_4_FUNES6_i 0xbe18
+    _ZN5Gpu3D11skipRunLazyEPKjS1_Pj 0xe068
+""".split()
+
 
 def scenes_for(only):
     if only and only.isdisjoint(RASTER_SCENES):
@@ -122,6 +148,9 @@ def ordering(training, order=BUILD / 'gen/hot_sections_arm.ld', paired=False):
             edit('  KEEP(*(.text.nds_hot_end))\n',
                  '  KEEP(*(.text.nds_hot_end))\n'
                  '    *(.text._ZZN5Gpu3D15clipPolygonSlowEiENKUlbiP6VertexS1_E_clEbiS1_S1_)\n')
+            for name, offset in zip(PLACES[::2], PLACES[1::2]):
+                line = f'  *(.text.{name})\n'
+                edit(line, f'  . = MAX(., nds_hot_begin + {offset});\n{line}')
         else:
             # With jit.c profiled too (not in the shipped pair) GCC folds jit_step_post into its caller.
             edit('  *(.text.jit_step_post)\n', '')
@@ -398,6 +427,22 @@ def merge_counters(old, new):
     return b''.join(out) + bytes(4), changed
 
 
+def check_changed_compat(only, scenes, dest=Path('pgo')):
+    """Fail before training if any kept .gcda has a different run count than scenes (merge_counters refuses to splice them)."""
+    bad = []
+    for name in sorted(only):
+        path = dest / f'{name}.gcda'
+        require(path.is_file(), f'Missing kept profile {path} for --changed; run plain --export {name}')
+        _, summary, _ = read_gcda(path.read_bytes())
+        require(len(summary) >= 16, f'Missing .gcda object summary record in {path}')
+        old_runs, = struct.unpack_from('<I', summary, 8)
+        if old_runs != len(scenes):
+            bad.append(f'{name} ({old_runs})')
+    require(not bad,
+            f'--changed cannot merge kept profiles with run count != {len(scenes)}: {", ".join(bad)}; '
+            f'run plain --export {" ".join(sorted(only))}')
+
+
 def keep_counters(out, only, dest=Path('pgo'), changed=False):
     """After the training: the modules that are not retrained get the counters of pgo/ back; with changed, so do the
     functions of the others that pgo/ knows."""
@@ -460,9 +505,11 @@ def main():
     if sys.argv[1:] and not paired:
         sys.exit(__doc__)
     require(only <= PAIRED, f'Not a profiled module: {" ".join(sorted(only - PAIRED))}')
+    scenes = scenes_for(only)
+    if changed:
+        check_changed_compat(only, scenes)
     Path('build/tmp').mkdir(parents=True, exist_ok=True)
     os.environ['TMPDIR'] = str(Path('build/tmp').resolve())
-    scenes = scenes_for(only)
     for _, game, key, *_ in scenes:
         for path in (scene_rom(game, key), *([f'build/ckpt/on-{key}.state'] if key else [])):
             require(Path(path).is_file(), f'Missing local fixture {path}')
