@@ -7,8 +7,22 @@
 #include "thumb2arm.h"
 
 _Static_assert(AN_PAGE == 0x1000u, "page-boundary fast path assumes 4 KB pages");
-_Static_assert(offsetof(an_rec_t, writes) == offsetof(an_rec_t, reads) + 2 && (offsetof(an_rec_t, reads) & 3) == 0,
-               "reads and writes form one aligned 32-bit word");
+_Static_assert(sizeof(an_rec_t) == 32, "an_rec_t must be 32 bytes");
+_Static_assert(offsetof(an_rec_t, word) == 0 && offsetof(an_rec_t, pc) == 4 &&
+               offsetof(an_rec_t, pc_value) == 8 && offsetof(an_rec_t, target) == 12 &&
+               offsetof(an_rec_t, reads) == 16 && offsetof(an_rec_t, writes) == 18 &&
+               offsetof(an_rec_t, flags) == 20 && offsetof(an_rec_t, nzcv_read) == 22 &&
+               offsetof(an_rec_t, nzcv_write) == 23 && offsetof(an_rec_t, hw) == 24 &&
+               offsetof(an_rec_t, kind) == 26 && offsetof(an_rec_t, live) == 28 &&
+               offsetof(an_rec_t, nzcv_live) == 30,
+               "an_rec_t layout must match analyze_arm.S");
+_Static_assert(offsetof(an_block_t, pc) == 0 && offsetof(an_block_t, next_pc) == 4 &&
+               offsetof(an_block_t, count) == 8 && offsetof(an_block_t, thumb) == 10 &&
+               offsetof(an_block_t, arm9) == 11 && offsetof(an_block_t, end) == 12 &&
+               offsetof(an_block_t, idle) == 13 && offsetof(an_block_t, rec) == 16,
+               "an_block_t layout must match analyze_arm.S");
+
+#if !defined(__arm__) || defined(__thumb__) || defined(AN_FORCE_C)
 
 /* bits of an ARM word with the same meaning in many encodings (A3.4.1, A5.2.1, A5.4.1) */
 #define S_BIT 0x00100000u       /* data processing and multiplies: update the flags */
@@ -349,10 +363,9 @@ static inline uint32_t finish_record(an_rec_t *r, uint32_t w, uint32_t state, ef
 
     r->target = e.target;
     memcpy(__builtin_assume_aligned((uint8_t *) r + offsetof(an_rec_t, reads), 4), &e.regs, 4);
-    r->flags = (uint16_t) e.flags;
+    memcpy(__builtin_assume_aligned((uint8_t *) r + offsetof(an_rec_t, flags), 4), &e.flags, 4);
     r->kind = (uint8_t) e.kind;
-    r->nzcv_read = (uint8_t) (e.flags >> 16);
-    r->nzcv_write = (uint8_t) (e.flags >> 24);
+    r->_pad0 = 0;
     return e.flags;
 }
 
@@ -591,3 +604,4 @@ int an_analyze(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm9, a
               an_is_idle_loop(buf, (int) (first - buf) + 1);
     return count;
 }
+#endif

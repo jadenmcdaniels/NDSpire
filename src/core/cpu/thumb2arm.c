@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 
+#if !defined(__arm__) || defined(__thumb__) || defined(T2A_FORCE_C)
 /*
  * The cases below follow the lines of figure A6-1 (A6.2). The ARM words are those of "Equivalent ARM syntax and encoding" on
  * the page of each instruction in A7.1. Each is written as the word with its variable fields 0, and then those fields.
@@ -155,20 +156,17 @@ uint32_t thumb_to_arm(uint32_t hw, uint32_t *pc_aligned)
 int thumb_class(uint32_t hw)
 {
     hw &= 0xFFFFu;
-    if (hw < 0xB000) return THUMB_NORMAL;
-    if (hw >= 0xF800) return THUMB_BL_SUFFIX;
-    if (hw >= 0xF000) return THUMB_BL_PREFIX;
-    if (hw >= 0xE800) return hw & 1 ? THUMB_UNDEF : THUMB_BLX_SUFFIX;
-    switch (hw >> 8) {
-    case 0xB1: case 0xB2: case 0xB3: case 0xB6: case 0xB7:      /* the lines of A6.8, and those of ARMv6 in figure A6-2 */
-    case 0xB8: case 0xB9: case 0xBA: case 0xBB: case 0xBF:
-    case 0xDE:
-        return THUMB_UNDEF;
-    case 0xBE:
-        return THUMB_BKPT;
-    case 0xDF:
-        return THUMB_SWI;
-    default:
-        return THUMB_NORMAL;
+    if (hw < 0xB000u) return THUMB_NORMAL;
+    if (hw >= 0xF800u) return THUMB_BL_SUFFIX;
+    if (hw >= 0xF000u) return THUMB_BL_PREFIX;
+    if (hw >= 0xE800u) return hw & 1u ? THUMB_UNDEF : THUMB_BLX_SUFFIX;
+    if (hw < 0xC000u) {
+        const uint32_t op = hw >> 8 & 15u;
+        if (op == 14u) return THUMB_BKPT;
+        return (0x3031u >> op) & 1u ? THUMB_NORMAL : THUMB_UNDEF;
     }
+    if ((hw & 0xFF00u) == 0xDE00u) return THUMB_UNDEF;
+    if ((hw & 0xFF00u) == 0xDF00u) return THUMB_SWI;
+    return THUMB_NORMAL;
 }
+#endif

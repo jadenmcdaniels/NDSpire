@@ -349,8 +349,8 @@
     *(.text._localeconv_r)
     nds_ras12 = .;
     *(.text.r3df_tex_get .text.r3df_tex_get.*)
-    *(.text.an_decode_word)   /* #115: in the room here */
-    *(.text.an_decode_rare)
+    *(.text.an_dec_arm_in)   /* #115: in the room here */
+    *(.text.an_dec_thumb_in)
     . = MAX(., nds_ras12 + 0x1814);
     *(.text.codes)
     *(.text._ZN10EventQueue12insertSortedERK10SchedEvent)
@@ -407,9 +407,21 @@
     *(.text._ZN3Spu12startChannelEi)
     *(.text._ZN3Spu9deferExitEj)
     nds_an1 = .;   /* #115: the analyzer's two places keep their size, so that what follows stays where it was */
+    *(.text.interp_scan_arm_hi)
+    *(.text.interp_scan_thumb_hi)
+    *(.text.interp_scan_thumb_bc)
+    *(.text.interp_scan_thumb_br)
+    *(.text.interp_scan_thumb_back)
+    *(.text.interp_scan_arm_rd15)
+    *(.text.interp_scan_arm_cls0_hot)
+    *(.text.interp_scan_arm_lse_hot)
+    *(.text.interp_scan_arm_mul_hot)
+    *(.text.interp_scan_arm_rare)
+    *(.text.interp_scan_fallback)
+    *(.text.interp_scan_join_cold)
     *(.text.an_scan_block)
+    *(.text.an_scan_block_join)
     *(.text.an_decode_arm)
-    *(.text.join_halves)
     . = MAX(., nds_an1 + 0xc00);
     *(.text.jit_ioblk)
     *(.text.rotate_block)
@@ -418,8 +430,13 @@
     . = MAX(., nds_ras16 + 0x10c);
     nds_an2 = .;
     *(.text.thumb_to_arm)
-    *(.text.thumb_to_arm_dp_rare)
-    *(.text.an_scan_block_join)
+    *(.text.t2a_shimm)
+    *(.text.t2a_ldst_imm)
+    *(.text.t2a_mov_cmp_imm)
+    *(.text.t2a_ldst_sp)
+    *(.text.t2a_ldr_lit)
+    *(.text.t2a_body)
+    *(.text.thumb_class)
     *(.text.an_decode_thumb)
     . = MAX(., nds_an2 + 0xc18);
     . = . + 0x168;   /* EXP-0118: a function of the rasteriser was here: what follows keeps its place */

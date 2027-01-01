@@ -75,14 +75,16 @@ typedef struct an_rec {
     uint32_t target;        /* with AF_DIRECT: the address it branches to, bit 0 set for Thumb state there; otherwise 0 */
     uint16_t reads;         /* registers it reads, one bit each. Bit 15: the PC as an operand, not as the base of a branch */
     uint16_t writes;        /* registers it can write. Bit 15: the PC */
-    uint16_t live;          /* an_analyze: registers that may still be read after it */
     uint16_t flags;         /* AF_* */
-    uint16_t hw;            /* the Thumb halfword; 0 in ARM state */
-    uint8_t  kind;          /* AK_* */
     uint8_t  nzcv_read;     /* AN_*: flags whose value before it matters to what it does or leaves behind; also those its
                                condition tests (A3.2.1) */
     uint8_t  nzcv_write;    /* AN_*: flags it can write */
+    uint16_t hw;            /* the Thumb halfword; 0 in ARM state */
+    uint8_t  kind;          /* AK_* */
+    uint8_t  _pad0;
+    uint16_t live;          /* an_analyze: registers that may still be read after it */
     uint8_t  nzcv_live;     /* an_analyze: flags that may still be read after it */
+    uint8_t  _pad1;
 } an_rec_t;
 
 /*

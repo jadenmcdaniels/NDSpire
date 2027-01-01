@@ -16,7 +16,7 @@ endif
 T2A_COMMON_INC := src/core/cpu $(if $(HAVE_melonds),$(ORA_DIR))
 
 SUITE_thumb2arm_SRCS   := tests/suites/thumb2arm/thumb2arm.c tests/suites/thumb2arm/sandbox.S \
-                          src/core/cpu/thumb2arm.c $(if $(HAVE_melonds),$(ORA_LIB))
+                          src/core/cpu/thumb2arm.c src/core/cpu/thumb2arm_arm.S $(if $(HAVE_melonds),$(ORA_LIB))
 SUITE_thumb2arm_TARGET := arm
 SUITE_thumb2arm_INC    := $(T2A_COMMON_INC)
 SUITE_thumb2arm_ROMS   := melonds
