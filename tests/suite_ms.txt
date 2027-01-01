@@ -23,6 +23,7 @@ jit_io7 16680
 dl_cache 16550
 jit_mem 16320
 line_quick 15180
+inflate 9000
 fe_usb 8330
 ndz 7380
 irq_memo 7310
