@@ -287,6 +287,12 @@ static void word_tests(void)
             x = (x ^ w) * 0x01000193u;
             /* LDR Rd,[PC,#] and ADD Rd,PC,# */
             bad += aligned != (h >> 11 == 9 || h >> 11 == 20) || thumb_to_arm(h, NULL) != w;
+            /* upper 16 bits of hw are ignored defensively */
+            if ((h & 63u) == 0u) {
+                uint32_t a2 = 7;
+                bad += thumb_to_arm(h | 0xCAFE0000u, &a2) != w || a2 != aligned ||
+                       thumb_class(h | 0xCAFE0000u) != thumb_class(h);
+            }
         }
         CHECK_EQ_U32(x, words_want[g]);
     }
@@ -449,10 +455,15 @@ static int ana(uint32_t pc, int thumb, int arm9)
         idle = m < n && (buf[m].flags & (AF_DIRECT | AF_LINK)) == AF_DIRECT && buf[m].target == (pc | (uint32_t) thumb);
         for (int i = 0; idle && i <= m; i++) if (buf[i].flags & (AF_MEM_W | AF_SYSTEM)) idle = 0;
         for (int reg = 0; idle && reg < 15; reg++) {
-            int rd = -1, wr = -1, lw = -1;
-            for (int i = 0; i <= m; i++) { if (rd < 0 && (buf[i].reads >> reg & 1)) rd = i;
-                if (buf[i].writes >> reg & 1) { if (wr < 0) wr = i; lw = i; } }
-            if (rd >= 0 && lw >= 0 && rd <= wr) idle = 0;            /* read in its first turn before its first write */
+            int rd = -1, uw = -1, mw = 0;
+            for (int i = 0; i <= m; i++) {
+                if (rd < 0 && (buf[i].reads >> reg & 1)) rd = i;
+                if (buf[i].writes >> reg & 1) {
+                    mw = 1;
+                    if (uw < 0 && !(buf[i].flags & AF_COND)) uw = i;
+                }
+            }
+            if (rd >= 0 && mw && (uw < 0 || rd <= uw)) idle = 0;     /* read before any unconditional write */
         }
         if (blk.idle != idle) { if (n_bad++ < 25) printf("  block %08x: idle %d, expected %d\n", (unsigned) pc, blk.idle,
             idle); }
@@ -488,6 +499,21 @@ static void hand_made_blocks(void)
     /* L: ldr r0,[r1]; cmp r0,#0; beq L; bx lr */
     a = ARM(0xe5910000, 0xe3500000, 0x0afffffc, 0xe12fff1e);
     got = ana(a, 0, 1); BLOCK(4, AN_END_BRANCH); CHECK_EQ_U32(blk.idle, 1);
+    /* conditional write does not kill a register across turns: L: moveq r1,#0; add r1,r1,#1; cmp r1,#10; bne L; bx lr */
+    a = ARM(0x03a01000, 0xe2811001, 0xe351000a, 0x1afffffb, 0xe12fff1e);
+    got = ana(a, 0, 1); BLOCK(5, AN_END_BRANCH); CHECK_EQ_U32(blk.idle, 0);
+    /* conditional write only, read later in the loop: L: moveq r1,#0; cmp r1,#10; bne L; bx lr */
+    a = ARM(0x03a01000, 0xe351000a, 0x1afffffc, 0xe12fff1e);
+    got = ana(a, 0, 1); BLOCK(4, AN_END_BRANCH); CHECK_EQ_U32(blk.idle, 0);
+    /* unconditional write kills r0 before conditional write and read -> still idle */
+    a = ARM(0xe5910000, 0x03a00001, 0xe3500002, 0x1afffffb, 0xe12fff1e);
+    got = ana(a, 0, 1); BLOCK(5, AN_END_BRANCH); CHECK_EQ_U32(blk.idle, 1);
+    /* conditional write to unread register -> still idle */
+    a = ARM(0xe5910000, 0x03a02001, 0xe3500000, 0x0afffffb, 0xe12fff1e);
+    got = ana(a, 0, 1); BLOCK(5, AN_END_BRANCH); CHECK_EQ_U32(blk.idle, 1);
+    /* mrseq pc, cpsr: conditional branch AND system -> must end as AN_END_SYSTEM */
+    a = ARM(0x010ff000, 0xe12fff1e);
+    got = ana(a, 0, 1); BLOCK(1, AN_END_SYSTEM);
     a = ARM(0xe3a00001, 0, 0, 0, 0, 0xe12fff1e);
     got = ana(a, 0, 1); BLOCK(5, AN_END_ZEROS);
     a = ARM(0xe3a00001, 0, 0, 0, 0xe1a00000, 0, 0xe12fff1e);                     /* (three zeros are not four) */

@@ -691,8 +691,8 @@ Code from SeedlessDS-Core is ported freely. Its decompiler artefacts (goto code,
 
 | Subsystem | SeedlessDS-Core (its `src/`) | gpSP (the Nspire port) | NooDS (the speed-baseline fork, upstream 4cb1439 plus build patches) | melonDS (`src/`) / DeSmuME | New |
 |---|---|---|---|---|---|
-| CPU state, exceptions, Thumb→ARM | cpu/arm.c:36-304, 485-800 | | | ARMInterpreter*.cpp (oracle) | block interpreter |
-| Analyzer, SMC, lookup | jit-arm64/analyze.c; cache.c:17-1137, 1191-1339 | | | ARMJIT.cpp:353-382 (IsIdleLoop), 703-728 (literals); ARM_InstrInfo.cpp | 32 B granule invalidation, bounded recursion, free-space check, dispatcher-only flush |
+| CPU state, exceptions, Thumb→ARM | cpu/arm.c:36-304 | | | ARMInterpreter*.cpp (oracle) | block interpreter, Thumb→ARM re-encoder (clean-room ARM DDI 0100I, #115) |
+| Analyzer, SMC, lookup | cache.c:17-1137, 1191-1339 | | | ARMJIT.cpp:703-728 (literals) | instruction analyzer & idle-loop check (clean-room ARM DDI 0100I, #115), 32 B granule invalidation, bounded recursion, free-space check, dispatcher-only flush |
 | JIT backend | design only: memhooks.S, script.c:907-1128, emit*.c | libretro-gpsp/arm/arm_codegen.h (MIT); arm_emit.h:247-339, 401-466, 733-737, 1527-1660; arm_stub.S:158-162, 167-174, 183-200, 273-284; cpu_threaded.c:269-279, 2665-2694 | | | emit_v5_*.c, stubs_v5.S, asm-offsets generator, branch-site checks, `jit_write_code()` |
 | CP15, TCM | cpu/cp15.c | | | CP15.cpp (semantics) | |
 | Memory / TLB / VRAM | bus.c:98-480, 1509-1567, 1737-1814; memory/vram.c:31-105, 412-415, 586-1000 | | memory.cpp:423-694 (VramMapping oracle) | GPU.cpp:575-1045 (MapVRAM oracle); DeSmuME MMU.h:617-634 | 32-bit TLB, SRAM window, `bus_write_block()` |
@@ -834,6 +834,7 @@ nds4nspire tests: 25 suites, 4,943,417 checks, 0 failed (6m12s)
 | layout | `offsetof` dumps of every P64-ported struct: x86-64 vs arm-none-eabi, 0 differences; rd_ptr/wr_ptr touch exactly one slot | generated |
 | mem_access | aligned/unaligned helpers; objdump check that rd32 is one LDR (byte loads cost 44.8 vs 10.5 instructions per pixel) | — |
 | thumb2arm | all 65,536 halfwords × (16 random + 2 edge-value) register/flag states. Data-processing, shift and branch-free classes run natively (original Thumb vs re-encoded ARM) under `-cpu arm926`, with base registers clamped into the 64 KB sandbox. Loads/stores (including unaligned), PC-relative forms and branches are compared on computed values against the melonDS interpreter. **SWI (0xDFxx), BKPT (0xBExx) and undefined classes are never executed** (in qemu-user an SVC is a real host syscall and `svc 0xAB` a semihosting call): their re-encoding is compared structurally and their semantics against melonDS. BL pair fusion | native + melonDS |
+| analyze_records | every ARMv5TE/ARMv4T encoding class and undefined opcode space, all 65,536 Thumb halfwords against GNU `as` digests (`words.py`), hand-made and 60k random blocks (block ends, BL/BLX fusion, loop-head cut, join callback, liveness, idle loops) | ARM DDI 0100I + GNU `as` |
 | interp_v5, interp_v4 | 2M random encodings per ISA by class: data processing (imm, reg, reg-shift by 0/1/31/32/33/255), MUL/long MUL, DSP ops with sticky Q (ARM9 only), CLZ, LDR/STR every mode including the unaligned rotate, LDRH/LDRSB/LDRSH, LDRD/STRD, LDM/STM including base-in-list and `^`, SWP, MRS/MSR, B/BL/BLX/BX. ARMv4: LDR pc does not interwork, CLZ/BLX/QADD undefined, MULS C behaviour | melonDS ARMInterpreter*.cpp, NooDS interpreter |
 | emit_alu (ARM) | 1M random ALU/MUL/DSP encodings, all conditions, pinned and memory register maps, one-instruction blocks vs native execution of the original word, Q included (ALU only: no memory classes) | native |
 | jit_equiv (ARM) | random 1-64-instruction blocks plus blocks harvested at M3: registers, NZCVQ, memory-write log, cycles, exit PC vs the block interpreter | block interpreter |
@@ -841,7 +842,7 @@ nds4nspire tests: 25 suites, 4,943,417 checks, 0 failed (6m12s)
 | jit_flow (ARM) | linking/unlinking, lookaside hit/miss/invalidate, interworking, IRQ at a checked exit, SWI → HLE, CP15 halt, coroutine switch preserves both CPUs, r12 survives slow calls, cycle counts > 255 split, free-space flush requested inside lazy linking happens in the dispatcher with no stale cross-arena link | — |
 | jit_determinism (ARM) | the same synthetic IRQ-driven programs with arena 64 KB vs 2 MB, lookaside on vs off, recursion depth 0 vs 4, state save/load at random points: identical cycle counts at every event and identical IRQ entry PCs (the game version is in `make test-games`) | default config |
 | jit_smc (ARM) | re-execution after STR/STRH/STRB/STM, DMA, LZ77 SWI and cheat writes into code; old==new causes no flush; only overlapping blocks invalidated; folded literal overwritten; ITCM variants after ≥ 9 hits; mid-block resume (pattern from gpSP tests/arm/dynarec_test.c); plugin stale-fetch count 0 | — |
-| idle_loop | VCOUNT/IPC polling loops flagged; loops with stores or loop-carried registers rejected | melonDS ARMJIT.cpp:353-382 cases |
+| idle_loop | VCOUNT/IPC polling loops flagged; loops with stores, system ops, inner branches, or loop-carried registers (including conditional writes) rejected | ARM DDI 0100I (`analyze.h`) |
 | memmap / vramcnt | about 2,000 bank × MST × OFS configurations: slot pointers and overlap flags; WRAMCNT; CP15 TCM base/size rewrite exactly the expected entries; NooDS-compatible mode (byte writes, 0xFFFFFFFF slot) vs hardware mode | NooDS memory.cpp:423-694, melonDS GPU.cpp:586-1045 |
 | sched | 10^6 random insert/remove/advance operations vs a sorted reference, including u32 wrap; equal-time ties in insertion order and duplicate tasks (adapter vs NooDS's vector); cycle sums | brute force, NooDS core.cpp:370-374 |
 | timers / divsqrt | all prescalers, cascade, reload vs a cycle-stepped model; 10^6 DIV cases including /0 and INT_MIN/−1; exact integer sqrt (32 and 64 bit); reciprocal + correction equals the truncating divide over every operand range used (vertex W, interpolation spans) | __int128, melonDS NDS.cpp:1871-1921 |
@@ -1050,25 +1051,27 @@ Nothing here deploys to a calculator, copies the game dumps, or modifies a refer
 - **Verify:** `make test SUITE=rom_cache`, plus `tools/ndz.py` on the bench game dumps writing to `build/ndz/` only.
 - **Expected result:** .ndz sizes 18.76 / 14.03 / 51.82 MiB (used 24.38 / 19.65 / 99.76 MiB); gamedb.bin = 54,200 B; 0 mismatches.
 
-### WI-6: Thumb→ARM re-encoder and analyzer port, with safe exhaustive tests (done; both written again from the ARM manual in #115)
+### WI-6: Thumb→ARM re-encoder and analyzer, with safe exhaustive tests (done; rewritten clean-room from ARM DDI 0100I in #115)
 
 - **Goal:** start the CPU track. One ARM-only semantic path, proven against native execution where qemu is faithful and against the melonDS interpreter where it is not, ready for the M3 block interpreter.
 - **Files:**
-  - `src/core/cpu/thumb2arm.c/.h`: port of SeedlessDS `cpu/arm.c:485-800` with named fields;
-  - `src/core/cpu/analyze.c/.h`: port of `jit-arm64/analyze.c` (1322 lines) with static record buffers, 32-bit record layout, the recursion bound and the 64-instruction cap;
-  - `tests/suites/thumb2arm/` with a sandbox runner in ARM asm;
-  - the melonDS interpreter as the oracle (ARMInterpreter*.cpp, built by our Makefile). It was in `tests/oracle/melonds_arm/`; since #115 it lies outside the tree: `tools/oracles.sh` fetches it, `NDSPIRE_MELONDS` names its folder.
+  - `src/core/cpu/thumb2arm.c/.h`: clean-room Thumb→ARMv5TE re-encoder written from ARM DDI 0100I chapter A6/A7 (#115; originally ported from SeedlessDS);
+  - `src/core/cpu/analyze.c/.h`: clean-room ARMv5TE/ARMv4T instruction decoder, block scanner, liveness pass, and idle-loop check written from ARM DDI 0100I chapter A3–A5/A7 (#115; originally ported from SeedlessDS), with static record buffers, 32-byte record layout, 4 KB page bound, and 64-instruction cap (`AN_MAX_INSNS`);
+  - `src/core/cpu/scan_join.c/.h`: optional block-join callback (`an_scan_block_join`) for SDK `Bcc +0; B +0; X` triples (EXP-0102);
+  - `tests/suites/thumb2arm/` with a sandbox runner in ARM asm and `words.py` (GNU `as` reference digest generator for all 65,536 halfwords);
+  - `tests/suites/analyze_records/` and `tests/suites/idle_loop/`;
+  - the melonDS interpreter as an optional external test oracle (ARMInterpreter*.cpp, built by our Makefile). It was in `tests/oracle/melonds_arm/`; since #115 it lies outside the tree: `tools/oracles.sh` fetches it, `NDSPIRE_MELONDS` names its folder.
 - **Steps:**
-  1. Port the re-encoder, including the S-bit rules, the aux PC-alignment flag, and BL prefix/suffix fusion (analyze.c:828-833, 930-954).
+  1. Implement the re-encoder from ARM DDI 0100I, including the S-bit rules, the PC-alignment flag (`pc_aligned`), and BL/BLX prefix/suffix markers and fusion.
   2. Write the sandbox: map a 64 KB RAM window; load registers and CPSR; execute one Thumb instruction natively (BX into Thumb, then back); capture the state. Do the same for the re-encoded ARM word. Base registers of memory forms are clamped into the window.
-  3. Classify every halfword first. Never execute SWI (0xDFxx), BKPT (0xBExx) or undefined classes natively; compare them structurally and against melonDS. Run loads/stores, PC-relative forms and branches against melonDS on computed values; run the rest natively.
-  4. Port the analyzer's record building and liveness, and test it on hand-written blocks.
+  3. Classify every halfword first (`thumb_class`). Never execute SWI (0xDFxx), BKPT (0xBExx) or undefined classes natively; compare them structurally and against melonDS. Run loads/stores, PC-relative forms and branches against melonDS on computed values; run the rest natively.
+  4. Implement record decoding, block scanning, backward liveness, and idle-loop detection from ARM DDI 0100I, and test them against independent forward definitions and GNU `as` encodings.
 - **Unit tests added:**
   - `thumb2arm`: all 65,536 halfwords × 18 states (16 random + 2 edge sets: 0/1/0x7FFFFFFF/0x80000000/0xFFFFFFFF and shift amounts 0/1/31/32/33) = 1,179,648 cases;
-  - `analyze_records`: block ends, cycle costs (analyze.c:165, 824-827), liveness and the loop-head cut on 30 curated blocks;
-  - `idle_loop`: the melonDS IsIdleLoop cases (ARMJIT.cpp:353-382).
-- **Verify:** `make test SUITE=thumb2arm` under plain qemu-arm `-cpu arm926`. Mismatches are listed by encoding class; a grep of the sandbox log shows no SVC or BKPT executed.
-- **Expected result:** 1,179,648 checks, 0 failed (undefined encodings counted separately); runtime under 2 minutes; the analyzer suites pass.
+  - `analyze_records`: all ARMv5TE/ARMv4T encoding classes and undefined opcode space, all 65,536 Thumb halfwords against `words.py` GNU `as` digests, hand-made blocks and 60,000 random blocks checking block ends, BL/BLX fusion, loop-head cuts, `an_scan_block_join`, liveness, and idle loops;
+  - `idle_loop`: VCOUNT/IPC polling loops, stores, counters, system instructions, inner branches, and conditional-write cases.
+- **Verify:** `make test SUITE=analyze_records,idle_loop` (always runs) and `make test SUITE=thumb2arm` with `NDSPIRE_MELONDS` set under plain qemu-arm `-cpu arm926`. Mismatches are listed by encoding class; a grep of the sandbox log shows no SVC or BKPT executed.
+- **Expected result:** 1,179,648 `thumb2arm` checks, 0 failed (undefined encodings counted separately); runtime under 2 minutes; `analyze_records` and `idle_loop` pass on host and ARM.
 
 ### WI-7 (F0): gpSP frontend modules decoupled from the GBA core
 

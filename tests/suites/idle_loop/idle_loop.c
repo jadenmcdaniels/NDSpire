@@ -39,10 +39,14 @@ void suite_run(void)
     { uint32_t w[] = { 0xe5910000, 0xe3100c01, 0x0afffffc }; CHECK(idle_arm(w, 3)); }               /* IPC poll */
     { uint32_t w[] = { 0xe3a00005, 0xe7921000, 0xe3510000, 0x0afffffb }; CHECK(idle_arm(w, 4)); }   /* r0 set before use */
     { uint32_t w[] = { 0xe8900006, 0xe1510002, 0x1afffffc }; CHECK(idle_arm(w, 3)); }               /* LDM poll */
+    { uint32_t w[] = { 0xe5910000, 0x03a00001, 0xe3500002, 0x1afffffb }; CHECK(idle_arm(w, 4)); }   /* r0 killed uncond before cond write */
+    { uint32_t w[] = { 0xe5910000, 0x03a02001, 0xe3500000, 0x0afffffb }; CHECK(idle_arm(w, 4)); }   /* cond write to unread r2 */
     { uint16_t h[] = { 0x8808, 0x4290, 0xd1fc }; CHECK(idle_thumb(h, 3)); }                          /* Thumb VCOUNT */
     /* not idle */
     { uint32_t w[] = { 0xe5810000, 0xeafffffd }; CHECK(!idle_arm(w, 2)); }                           /* store */
     { uint32_t w[] = { 0xe2500001, 0x1afffffd }; CHECK(!idle_arm(w, 2)); }                           /* counter */
+    { uint32_t w[] = { 0x03a01000, 0xe2811001, 0xe351000a, 0x1afffffb }; CHECK(!idle_arm(w, 4)); }   /* cond write then count r1 */
+    { uint32_t w[] = { 0x03a01000, 0xe351000a, 0x1afffffc }; CHECK(!idle_arm(w, 3)); }               /* cond write then read r1 */
     { uint32_t w[] = { 0xe10f0000, 0xe3100080, 0x1afffffc }; CHECK(!idle_arm(w, 3)); }               /* MRS */
     { uint32_t w[] = { 0xe5910000, 0xe3500000, 0x1a000000, 0xeafffffb, 0xe1a00000 }; CHECK(!idle_arm(w, 5)); } /* inner branch */
     { uint32_t w[] = { 0xe5921000, 0xe1a02001, 0xe3510000, 0x0afffffb }; CHECK(!idle_arm(w, 4)); }   /* r2 read, then written */

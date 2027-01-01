@@ -350,6 +350,7 @@
     nds_ras12 = .;
     *(.text.r3df_tex_get .text.r3df_tex_get.*)
     *(.text.an_decode_word)   /* #115: in the room here */
+    *(.text.an_decode_rare)
     . = MAX(., nds_ras12 + 0x1814);
     *(.text.codes)
     *(.text._ZN10EventQueue12insertSortedERK10SchedEvent)
@@ -408,6 +409,7 @@
     nds_an1 = .;   /* #115: the analyzer's two places keep their size, so that what follows stays where it was */
     *(.text.an_scan_block)
     *(.text.an_decode_arm)
+    *(.text.join_halves)
     . = MAX(., nds_an1 + 0xc00);
     *(.text.jit_ioblk)
     *(.text.rotate_block)
@@ -416,7 +418,7 @@
     . = MAX(., nds_ras16 + 0x10c);
     nds_an2 = .;
     *(.text.thumb_to_arm)
-    *(.text.an_scan_code)
+    *(.text.thumb_to_arm_dp_rare)
     *(.text.an_scan_block_join)
     *(.text.an_decode_thumb)
     . = MAX(., nds_an2 + 0xc18);

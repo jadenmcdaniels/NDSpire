@@ -2,8 +2,13 @@
 #include "analyze.h"
 
 #include <stddef.h>
+#include <string.h>
 
 #include "thumb2arm.h"
+
+_Static_assert(AN_PAGE == 0x1000u, "page-boundary fast path assumes 4 KB pages");
+_Static_assert(offsetof(an_rec_t, writes) == offsetof(an_rec_t, reads) + 2 && (offsetof(an_rec_t, reads) & 3) == 0,
+               "reads and writes form one aligned 32-bit word");
 
 /* bits of an ARM word with the same meaning in many encodings (A3.4.1, A5.2.1, A5.4.1) */
 #define S_BIT 0x00100000u       /* data processing and multiplies: update the flags */
@@ -47,43 +52,69 @@ static inline uint32_t reg(uint32_t w, int at)
  * instruction in it if the word has a meaning. They follow the lines of figure A3-1 and the extension spaces of A3.16.
  */
 
-/* A3.4 and A5.1 */
-static inline void data_processing(effect *e, uint32_t w)
+/* A3.4 and A5.1: immediate operand (I = 1). Caller ruled out bits 24:23=10 with S=0, so S=0 always writes Rd. */
+static inline void data_processing_imm(effect *e, uint32_t w)
 {
-    /* Table A3-2: N reads Rn, D writes Rd, A is arithmetic (sets C and V from the result), C uses the carry flag. */
-    enum { N = 1, D = 2, A = 4, C = 8 };
-    static const uint8_t operation[16] = {
-        N | D, N | D, N | D | A, N | D | A,                     /* AND EOR SUB RSB */
-        N | D | A, N | D | A | C, N | D | A | C, N | D | A | C, /* ADD ADC SBC RSC */
-        N, N, N | A, N | A,                                     /* TST TEQ CMP CMN */
-        N | D, D, N | D, D                                      /* ORR MOV BIC MVN */
-    };
-    const uint32_t has = operation[w >> 21 & 15];
-    uint32_t carry_out, flags = 0, regs = 0;
+    /* Table A3-2 without memory loads or literal-pool masks:
+     *   reads Rn: all ops except MOV(13) and MVN(15) => (op & 13) != 13
+     *   writes Rd: all ops except TST(8)..CMN(11)    => (op & 12) != 8
+     *   arithmetic (sets C,V): 2..7, 10..11          => (op & 12) == 4 || (op & 6) == 2
+     *   uses C: ADC(5), SBC(6), RSC(7)               => (op - 5) <= 2 */
+    const uint32_t op = w >> 21 & 15u;
+    uint32_t regs = (op & 13u) != 13u ? reg(w, 16) : 0u;
+    uint32_t flags = 0u;
 
-    if (has & N) regs = reg(w, 16);
-    if (has & C) flags = TESTS(AN_C);
-    if (w & I_BIT) {
-        carry_out = w & 0xF00;                      /* A5.1.3: rotate_imm 0 leaves C alone */
-    } else {
-        carry_out = w & 0xFF0;                      /* A5.1.4: so does LSL #0, the plain register */
-        regs |= reg(w, 0);
-        if (w & 0x10) regs |= reg(w, 8);            /* the shift amount is in a register */
-        else if (carry_out == 0x060) flags = TESTS(AN_C);       /* RRX (A5.1.13) */
-    }
+    if (__builtin_expect(op - 5u <= 2u, 0)) flags = TESTS(AN_C);
+
     if (w & S_BIT) {
-        if (has & A) {
+        if ((op & 12u) == 4u || (op & 6u) == 2u) {
             flags |= SETS(NZCV);
         } else {
-            flags |= carry_out ? SETS(NZ | AN_C) : SETS(NZ);
-            if ((w & (I_BIT | 0x10)) == 0x10) flags |= TESTS(AN_C);     /* a shift by 0 gives the old C (A5.1.6) */
+            flags |= (w & 0xF00u) ? SETS(NZ | AN_C) : SETS(NZ);         /* A5.1.3: rotate_imm 0 leaves C alone */
         }
-    }
-    if (has & D) {
+        if ((op & 12u) != 8u) {
+            regs |= WRITES(reg(w, 12));
+            if (__builtin_expect((regs & WRITES(PC)) != 0u, 0))         /* the CPSR comes from the SPSR (A2.5.2) */
+                flags |= SETS(ALL_FLAGS) | AF_SETS_PC_MODE;
+        }
+    } else {
         regs |= WRITES(reg(w, 12));
-        if ((w & S_BIT) && (regs & WRITES(PC))) {   /* the CPSR comes from the SPSR (A2.5.2) */
-            flags |= SETS(ALL_FLAGS) | AF_SETS_PC_MODE;
+    }
+    e->kind = AK_ALU;
+    e->flags = flags;
+    e->regs = regs;
+}
+
+/* A3.4 and A5.1: register operand (I = 0). Caller ruled out bits 7:4=1xx1 and bits 24:23=10 with S=0. */
+static inline void data_processing_reg(effect *e, uint32_t w)
+{
+    const uint32_t op = w >> 21 & 15u;
+    uint32_t regs = reg(w, 0);
+    uint32_t flags = 0u;
+
+    if (__builtin_expect(op - 5u <= 2u, 0)) flags = TESTS(AN_C);
+
+    if ((op & 13u) != 13u) regs |= reg(w, 16);
+    if (__builtin_expect((w & 0x10u) != 0u, 0)) {
+        regs |= reg(w, 8);                                              /* the shift amount is in a register */
+    } else if (__builtin_expect((w & 0xFF0u) == 0x060u, 0)) {
+        flags |= TESTS(AN_C);                                           /* RRX (A5.1.13) */
+    }
+    if (w & S_BIT) {
+        if ((op & 12u) == 4u || (op & 6u) == 2u) {
+            flags |= SETS(NZCV);
+        } else if (__builtin_expect((w & 0x10u) != 0u, 0)) {
+            flags |= SETS(NZ | AN_C) | TESTS(AN_C);                     /* a shift by 0 gives the old C (A5.1.6) */
+        } else {
+            flags |= (w & 0xFF0u) ? SETS(NZ | AN_C) : SETS(NZ);         /* A5.1.4: LSL #0 leaves C alone */
         }
+        if ((op & 12u) != 8u) {
+            regs |= WRITES(reg(w, 12));
+            if (__builtin_expect((regs & WRITES(PC)) != 0u, 0))
+                flags |= SETS(ALL_FLAGS) | AF_SETS_PC_MODE;
+        }
+    } else {
+        regs |= WRITES(reg(w, 12));
     }
     e->kind = AK_ALU;
     e->flags = flags;
@@ -194,7 +225,7 @@ static inline void load_store_extra(effect *e, uint32_t w, uint32_t v5)
     if ((w & (P_BIT | W_BIT)) != P_BIT) e->regs |= WRITES(base);
 }
 
-/* A3.11.2, addressing mode 2 (A5.2): words and unsigned bytes */
+/* A3.11.2, addressing mode 2 (A5.2): words and unsigned bytes (register offset handled by caller) */
 static inline void load_store(effect *e, uint32_t w)
 {
     const uint32_t rd = reg(w, 12), base = reg(w, 16);
@@ -207,10 +238,6 @@ static inline void load_store(effect *e, uint32_t w)
         e->kind = AK_STR;
         e->flags = AF_MEM_W;
         e->regs = base | rd;
-    }
-    if (w & I_BIT) {
-        e->regs |= reg(w, 0);
-        if ((w & 0xFF0) == 0x060) e->flags |= TESTS(AN_C);      /* RRX */
     }
     if ((w & (P_BIT | W_BIT)) != P_BIT) e->regs |= WRITES(base);
 }
@@ -312,6 +339,52 @@ static inline uint32_t condition_flags(uint32_t cond)
     return tested >> (cond >> 1) * 4 & 15;
 }
 
+static inline uint32_t finish_record(an_rec_t *r, uint32_t w, uint32_t state, effect e)
+{
+    /* cond < 14 iff w < 0xE0000000 (cond 14 is AL, cond 15 is unconditional). */
+    if (__builtin_expect(w < 0xE0000000u, 0)) e.flags |= AF_COND | TESTS(condition_flags(w >> 28));
+    e.flags |= state & AF_THUMB;
+    if (__builtin_expect((e.regs & WRITES(PC)) != 0u, 0))
+        e.flags |= e.flags & AF_DIRECT ? AF_BRANCH : AF_BRANCH | AF_INDIRECT;
+
+    r->target = e.target;
+    memcpy(__builtin_assume_aligned((uint8_t *) r + offsetof(an_rec_t, reads), 4), &e.regs, 4);
+    r->flags = (uint16_t) e.flags;
+    r->kind = (uint8_t) e.kind;
+    r->nzcv_read = (uint8_t) (e.flags >> 16);
+    r->nzcv_write = (uint8_t) (e.flags >> 24);
+    return e.flags;
+}
+
+/* Tail-called cold decoder so an_decode_word never takes &e, needs no stack frame, and stays a leaf function. */
+static __attribute__((noinline)) uint32_t an_decode_rare(an_rec_t *r, uint32_t w, uint32_t state)
+{
+    effect e = { .kind = AK_UNDEF, .flags = AF_SYSTEM };
+    const uint32_t v5 = state & 1u;
+
+    if (w >= 0xF0000000u) {
+        unconditional(&e, w, r->pc_value, v5);
+    } else {
+        const uint32_t cls = w & 0x0C000000u;
+        if (cls == 0u) {
+            if (!(w & I_BIT) && (w & 0x90u) == 0x90u) {
+                if (w & (P_BIT | 0x60u)) load_store_extra(&e, w, v5);
+                else multiply(&e, w);
+            } else {
+                control(&e, w, v5);
+            }
+        } else if (cls == 0x04000000u) {
+            if (state & AF_THUMB) thumb_only(&e, w, v5);
+        } else if ((w & 0x03000000u) == 0x03000000u) {          /* SWI: the DS's system functions use r0 to r3 */
+            e.kind = AK_SWI;
+            e.regs = 0xFu | WRITES(0xFu);
+        } else {
+            coprocessor(&e, w, v5);
+        }
+    }
+    return finish_record(r, w, state, e);
+}
+
 /*
  * Decodes the word w into r, all but pc and hw. state has AF_THUMB set for a word from thumb_to_arm, and bit 0 for ARMv5TE.
  * Returns the record's flags (with more above them): reading them back from r can cost a cache miss.
@@ -319,64 +392,40 @@ static inline uint32_t condition_flags(uint32_t cond)
 static uint32_t an_decode_word(an_rec_t *r, uint32_t w, uint32_t pc_value, uint32_t state)
 {
     effect e = { .kind = AK_UNDEF, .flags = AF_SYSTEM };
-    const uint32_t cond = w >> 28, v5 = state & 1;
-
-    if (cond == 15) {
-        unconditional(&e, w, pc_value, v5);
-    } else {
-        switch (w >> 25 & 7) {
-        case 0:
-            if ((w & 0x90) == 0x90) {
-                if (w & (P_BIT | 0x60)) load_store_extra(&e, w, v5);
-                else multiply(&e, w);
-                break;
-            }
-            /* fall through */
-        case 1:
-            if ((w & 0x01900000) == 0x01000000) control(&e, w, v5);
-            else data_processing(&e, w);
-            break;
-        case 3:
-            if (w & 0x10) {                         /* A3.16.1: the media instructions of ARMv6 */
-                if (state & AF_THUMB) thumb_only(&e, w, v5);
-                break;
-            }
-            /* fall through */
-        case 2:
-            load_store(&e, w);
-            break;
-        case 4:
-            load_store_multiple(&e, w);
-            break;
-        case 5:
-            branch(&e, w, pc_value, state & AF_THUMB);
-            break;
-        case 7:
-            if (w & 0x01000000) {                   /* SWI: the DS's system functions use r0 to r3 */
-                e.kind = AK_SWI;
-                e.regs = 0xF | WRITES(0xF);
-                break;
-            }
-            /* fall through */
-        case 6:
-            coprocessor(&e, w, v5);
-            break;
-        }
-        if (cond != 14) e.flags |= AF_COND | TESTS(condition_flags(cond));
-    }
-    e.flags |= state & AF_THUMB;
-    if (e.regs & WRITES(PC)) e.flags |= e.flags & AF_DIRECT ? AF_BRANCH : AF_BRANCH | AF_INDIRECT;
 
     r->word = w;
     r->pc_value = pc_value;
-    r->target = e.target;
-    r->reads = (uint16_t) e.regs;
-    r->writes = (uint16_t) (e.regs >> 16);
-    r->flags = (uint16_t) e.flags;
-    r->kind = (uint8_t) e.kind;
-    r->nzcv_read = (uint8_t) (e.flags >> 16);
-    r->nzcv_write = (uint8_t) (e.flags >> 24);
-    return e.flags;
+    if (__builtin_expect(w >= 0xF0000000u, 0))
+        return an_decode_rare(r, w, state);
+
+    const uint32_t cls = w & 0x0C000000u;
+    if (__builtin_expect(cls == 0u, 1)) {
+        if (w & I_BIT) {
+            if (__builtin_expect((w & 0x01900000u) == 0x01000000u, 0))
+                return an_decode_rare(r, w, state);
+            data_processing_imm(&e, w);
+        } else {
+            if (__builtin_expect((w & 0x90u) == 0x90u || (w & 0x01900000u) == 0x01000000u, 0))
+                return an_decode_rare(r, w, state);
+            data_processing_reg(&e, w);
+        }
+    } else if (cls == 0x04000000u) {
+        if (__builtin_expect((w & I_BIT) != 0u, 0)) {
+            if (__builtin_expect((w & 0x10u) != 0u, 0))
+                return an_decode_rare(r, w, state);
+            load_store(&e, w);
+            e.regs |= reg(w, 0);
+            if (__builtin_expect((w & 0xFF0u) == 0x060u, 0)) e.flags |= TESTS(AN_C);    /* RRX */
+        } else {
+            load_store(&e, w);
+        }
+    } else if (__builtin_expect(cls == 0x08000000u, 1)) {
+        if (w & I_BIT) branch(&e, w, pc_value, state & AF_THUMB);
+        else load_store_multiple(&e, w);
+    } else {
+        return an_decode_rare(r, w, state);
+    }
+    return finish_record(r, w, state, e);
 }
 
 static inline uint32_t decode_arm(an_rec_t *r, uint32_t word, uint32_t pc, uint32_t v5)
@@ -410,7 +459,7 @@ void an_decode_thumb(an_rec_t *r, uint32_t hw, uint32_t pc, int arm9)
  * A7.1.17: joins the suffix *r with the prefix before it. The prefix adds the high part of the offset to the PC and keeps
  * the sum in LR; the suffix adds the low part to that.
  */
-static void join_halves(an_rec_t *r)
+static __attribute__((noinline)) void join_halves(an_rec_t *r)
 {
     const uint32_t high = (uint32_t) ((int32_t) ((uint32_t) r[-1].hw << 21) >> 9);      /* offset_11, signed, << 12 */
     const uint32_t target = r[-1].pc_value + high + (r->hw & 0x7FFu) * 2;
@@ -427,51 +476,55 @@ static void join_halves(an_rec_t *r)
     r[-1].flags |= AF_FUSED_HEAD;
 }
 
-static int an_scan_code(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm9, an_fetch_fn fetch, void *ctx,
-                        an_join_fn join)
+static __attribute__((always_inline)) inline int an_scan_loop(an_block_t *b, an_rec_t *buf, uint32_t pc, const int thumb,
+                                                              uint32_t v5, an_fetch_fn fetch, void *ctx, an_join_fn join)
 {
     const int shift = thumb ? 1 : 2;                /* log2 of the size of an instruction */
+    const uint32_t step = 1u << shift;
+    const uint32_t page_rem = (AN_PAGE - (pc & (AN_PAGE - 1u))) >> shift;
+    const int hit_page = page_rem < AN_MAX_INSNS;
+    an_rec_t *const stop = buf + (hit_page ? page_rem : AN_MAX_INSNS) - 1;
     uint32_t at = pc, zeros = 0;
     uint32_t loop = UINT32_MAX;                     /* the lowest head of a loop, as an offset from pc */
 
     b->pc = pc;
-    b->thumb = thumb != 0;
-    b->arm9 = arm9 != 0;
+    b->thumb = (uint8_t) thumb;
+    b->arm9 = (uint8_t) v5;
     b->rec = buf;
     for (an_rec_t *r = buf;; r++) {
-        const uint32_t code = fetch(ctx, at, 1 << shift);
-        const uint32_t flags = thumb ? decode_thumb(r, code, at, arm9 != 0) : decode_arm(r, code, at, arm9 != 0);
+        const uint32_t code = fetch(ctx, at, (int) step);
+        const uint32_t flags = thumb ? decode_thumb(r, code, at, v5) : decode_arm(r, code, at, v5);
 
-        if (flags & AF_BRANCH) {
-            if ((flags & (AF_DIRECT | AF_LINK)) == AF_DIRECT) {
-                const uint32_t to = (r->target & ~1u) - pc;     /* huge for a target before the entry */
-
-                if (to != 0 && to < at - pc && to < loop) loop = to;
-            } else if (r->kind == AK_BL_SUFFIX && r != buf && r[-1].kind == AK_BL_PREFIX) {
-                join_halves(r);
-            }
-        }
-        at += 1u << shift;
-        zeros = code ? 0 : zeros + 1;
-        if (zeros == 4) {
+        at += step;
+        if (__builtin_expect(code != 0u, 1)) {
+            zeros = 0;
+        } else if (++zeros == 4u) {
             b->end = AN_END_ZEROS;
             break;
         }
-        if ((flags & (AF_BRANCH | AF_COND)) == AF_BRANCH) {
-            if (!join || !join(b, buf, (int) (r - buf) + 1, fetch, ctx)) {
-                b->end = AN_END_BRANCH;
+        if (__builtin_expect(flags & (AF_BRANCH | AF_SYSTEM), 0)) {
+            if (flags & AF_BRANCH) {
+                if ((flags & (AF_DIRECT | AF_LINK)) == AF_DIRECT) {
+                    const uint32_t to = (r->target & ~1u) - pc;         /* huge for a target before the entry */
+
+                    if (to != 0 && to < at - step - pc && to < loop) loop = to;
+                } else if (thumb && r->kind == AK_BL_SUFFIX && r != buf && r[-1].kind == AK_BL_PREFIX) {
+                    join_halves(r);
+                }
+                if (!(flags & AF_COND)) {
+                    if (!join || !join(b, buf, (int) (r - buf) + 1, fetch, ctx)) {
+                        b->end = AN_END_BRANCH;
+                        break;
+                    }
+                }
+            }
+            if (flags & AF_SYSTEM) {
+                b->end = AN_END_SYSTEM;
                 break;
             }
-        } else if (flags & AF_SYSTEM) {
-            b->end = AN_END_SYSTEM;
-            break;
         }
-        if (r == buf + AN_MAX_INSNS - 1) {
-            b->end = AN_END_CAP;
-            break;
-        }
-        if (at % AN_PAGE == 0) {
-            b->end = AN_END_PAGE;
+        if (__builtin_expect(r == stop, 0)) {
+            b->end = hit_page ? AN_END_PAGE : AN_END_CAP;
             break;
         }
     }
@@ -486,26 +539,29 @@ static int an_scan_code(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, in
 
 int an_scan_block(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm9, an_fetch_fn fetch, void *ctx)
 {
-    return an_scan_code(b, buf, pc, thumb, arm9, fetch, ctx, NULL);
+    const uint32_t v5 = arm9 != 0;
+    return thumb ? an_scan_loop(b, buf, pc, 1, v5, fetch, ctx, NULL)
+                 : an_scan_loop(b, buf, pc, 0, v5, fetch, ctx, NULL);
 }
 
 int an_scan_block_join(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm9, an_fetch_fn fetch, void *ctx,
                        an_join_fn join)
 {
-    return an_scan_code(b, buf, pc, thumb, arm9, fetch, ctx, join);
+    return an_scan_loop(b, buf, pc, thumb != 0, arm9 != 0, fetch, ctx, join);
 }
 
 int an_is_idle_loop(const an_rec_t *rec, int count)
 {
-    uint32_t written = 0, before = 0;               /* before: read when the loop had not written it yet */
+    uint32_t always_written = 0, may_write = 0, before = 0;     /* before: read before any unconditional write */
 
     for (int i = 0; i < count; i++) {
         if (rec[i].flags & (AF_MEM_W | AF_SYSTEM)) return 0;
         if (i < count - 1 && (rec[i].flags & AF_BRANCH)) return 0;
-        before |= rec[i].reads & ~written;
-        written |= rec[i].writes;
+        before |= rec[i].reads & ~always_written;
+        may_write |= rec[i].writes;
+        if (!(rec[i].flags & AF_COND)) always_written |= rec[i].writes;
     }
-    return !(before & written & ~PC);               /* a register in both carries a value from one turn to the next */
+    return !(before & may_write & ~PC);                         /* a register in both carries a value across turns */
 }
 
 int an_analyze(an_block_t *b, an_rec_t *buf, uint32_t pc, int thumb, int arm9, an_fetch_fn fetch, void *ctx)
