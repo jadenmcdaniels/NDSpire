@@ -1,158 +1,464 @@
-/* Raw DEFLATE decoder (table-driven: a 10-bit first-level table, canonical decode beyond; slow decode() loop follows
- * Mark Adler's zlib contrib/puff/puff.c, zlib licence, see LICENSING.md). */
+/* Written for NDSpire (#115) from RFC 1951 (DEFLATE Compressed Data Format Specification version 1.3). */
+/* Two ways lead through the data of a block. The quick one looks the next bits up in tables. It works in rounds, and starts
+ * one only if both buffers have room for the largest, so that it need not check each byte. The exact one decodes one symbol
+ * and checks everything; it does what the tables leave out, long matches, and the last symbols of a page.
+ *
+ * The RFC speaks of the length of a code and of the length of a match. Here a code has a width, a match has a length. */
 #include "inflate.h"
 #include <string.h>
 
-#define FB 10 /* first-level table bits */
+enum {
+    MAX_WIDTH = 15,                             /* of a code, in bits (3.2.7) */
+    LITLEN_SYMBOLS = 288, DIST_SYMBOLS = 32,    /* as the fixed codes have them (3.2.6) */
+    MAX_LITLENS = 286, MAX_DISTS = 30,          /* as a dynamic block may have them; symbols from here on mean nothing */
+    WIDTH_SYMBOLS = 19,                         /* the alphabet that code widths are written in (3.2.7) */
+    END_OF_BLOCK = 256, FIRST_LENGTH = 257,
+    LITLEN_INDEX = 10, DIST_INDEX = 7,          /* bits that index the quick tables; more would cost too many cache misses */
+};
 
+/* ---- input ---- */
+
+/* The window holds the next 16 + spare bits of the input, the first one lowest (3.1.1). Filled, it has 16 or more: enough
+ * for any code, or for any extra bits. It is filled by halfwords from even addresses; the target can load no others. */
 typedef struct {
-    uint16_t count[16];
-    uint16_t sym[288];
-    uint16_t fast[1u << FB]; /* len << 9 | sym, 0 = code longer than FB bits */
-} huff_t;
+    const uint8_t *next, *end;
+    uint32_t window;
+    int32_t spare;
+    int32_t made_up;                            /* zero bits in the place of input behind the end */
+} bit_reader;
 
-typedef struct {
-    const uint8_t *src; uint32_t pos, end, over;
-    uint32_t buf; int cnt;
-    uint8_t *dst; uint32_t out, dlen;
-} st_t;
-
-static void need(st_t *s, int n)
+static inline uint32_t load16(const uint8_t *even)
 {
-    while (s->cnt < n) {
-        uint32_t b = 0;
-        if (s->pos < s->end) b = s->src[s->pos++]; else s->over++;
-        s->buf |= b << s->cnt; s->cnt += 8;
-    }
-}
-static uint32_t bits(st_t *s, int n)
-{
-    uint32_t v;
-    if (!n) return 0;
-    need(s, n); v = s->buf & ((1u << n) - 1); s->buf >>= n; s->cnt -= n; return v;
+    uint16_t v;
+    memcpy(&v, __builtin_assume_aligned(even, 2), 2);
+    return v;
 }
 
-static int build(huff_t *h, const uint8_t *len, int n)
+static void open_reader(bit_reader *in, const uint8_t *at, const uint8_t *end)
 {
-    uint16_t offs[16], next[16];
-    int i, l, left = 1, code = 0;
-    memset(h->count, 0, sizeof h->count);
-    memset(h->fast, 0, sizeof h->fast);
-    for (i = 0; i < n; i++) h->count[len[i]]++;
-    h->count[0] = 0;
-    for (l = 1; l < 16; l++) { left = (left << 1) - h->count[l]; if (left < 0) return -1; }
-    offs[1] = 0; next[1] = 0;
-    for (l = 1; l < 15; l++) {
-        offs[l + 1] = offs[l] + h->count[l];
-        code = (code + h->count[l]) << 1; next[l + 1] = (uint16_t)code;
-    }
-    for (i = 0; i < n; i++) {
-        l = len[i];
-        if (!l) continue;
-        h->sym[offs[l]++] = (uint16_t)i;
-        if (l <= FB) {
-            uint32_t c = next[l]++, r = 0, k;
-            for (k = 0; k < (uint32_t)l; k++) r |= ((c >> k) & 1) << (l - 1 - k);
-            for (k = r; k < (1u << FB); k += 1u << l) h->fast[k] = (uint16_t)(l << 9 | i);
-        } else next[l]++;
-    }
-    return 0;
+    *in = (bit_reader) { at, end, 0, -16, 0 };
+    if (((uintptr_t) at & 1) && at != end) { in->window = *in->next++; in->spare = -8; }
 }
 
-static int decode(st_t *s, const huff_t *h)
+/* For when 2 more bytes are there for certain */
+static inline void fill_quick(bit_reader *in)
 {
-    int len, code = 0, first = 0, index = 0;
-    uint16_t e;
-    need(s, 15);
-    e = h->fast[s->buf & ((1u << FB) - 1)];
-    if (e) { len = e >> 9; s->buf >>= len; s->cnt -= len; return e & 511; }
-    for (len = 1; len < 16; len++) {
-        int count;
-        code |= (int)(s->buf & 1); s->buf >>= 1; s->cnt--;
-        count = h->count[len];
-        if (code - count < first) return h->sym[index + (code - first)];
-        index += count; first += count; first <<= 1; code <<= 1;
+    if (in->spare < 0) {
+        in->spare += 16;
+        in->window |= load16(in->next) << in->spare;
+        in->next += 2;
     }
-    return -1;
 }
 
-static const uint16_t lbase[29] = {3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258};
-static const uint8_t lext[29] = {0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0};
-static const uint16_t dbase[30] = {1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577};
-static const uint8_t dext[30] = {0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13};
-
-static int codes(st_t *s, const huff_t *lh, const huff_t *dh)
+static inline void fill(bit_reader *in)
 {
-    for (;;) {
-        int sym = decode(s, lh);
-        if (sym < 0) return -1;
-        if (sym < 256) {
-            if (s->out >= s->dlen) return -1;
-            s->dst[s->out++] = (uint8_t)sym;
-        } else if (sym == 256) return 0;
-        else {
-            uint32_t len, dist, i;
-            int d;
-            sym -= 257;
-            if (sym >= 29) return -1;
-            len = lbase[sym] + bits(s, lext[sym]);
-            d = decode(s, dh);
-            if (d < 0 || d >= 30) return -1;
-            dist = dbase[d] + bits(s, dext[d]);
-            if (dist > s->out || len > s->dlen - s->out) return -1;
-            for (i = 0; i < len; i++) { s->dst[s->out] = s->dst[s->out - dist]; s->out++; }
+    if (in->end - in->next >= 2) fill_quick(in);
+    else if (in->spare < 0) {
+        in->spare += 16;
+        in->made_up += 16;
+        if (in->next != in->end) {
+            in->window |= (uint32_t) *in->next++ << in->spare;
+            in->made_up -= 8;
         }
     }
 }
 
-int rom_inflate(const uint8_t *src, uint32_t srclen, uint8_t *dst, uint32_t dlen)
+static inline uint32_t peek(const bit_reader *in, uint32_t n) { return in->window & ~(~0u << n); }
+static inline void drop(bit_reader *in, uint32_t n) { in->window >>= n; in->spare -= (int32_t) n; }
+
+static inline uint32_t take(bit_reader *in, uint32_t n)
 {
-    st_t s;
-    huff_t lh, dh;
-    static const uint8_t order[19] = {16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15};
-    int last;
-    s.src = src; s.pos = 0; s.end = srclen; s.over = 0; s.buf = 0; s.cnt = 0; s.dst = dst; s.out = 0; s.dlen = dlen;
-    do {
-        uint32_t type;
-        last = (int)bits(&s, 1); type = bits(&s, 2);
-        if (type == 0) {
-            uint32_t n, nn, i;
-            bits(&s, s.cnt & 7);
-            n = bits(&s, 16); nn = bits(&s, 16);
-            if ((n ^ 0xFFFF) != nn || n > s.dlen - s.out) return -1;
-            for (i = 0; i < n; i++) s.dst[s.out++] = (uint8_t)bits(&s, 8);
-        } else if (type == 1) {
-            uint8_t l[288]; int i;
-            for (i = 0; i < 144; i++) l[i] = 8;
-            for (; i < 256; i++) l[i] = 9;
-            for (; i < 280; i++) l[i] = 7;
-            for (; i < 288; i++) l[i] = 8;
-            build(&lh, l, 288);
-            memset(l, 5, 30);
-            build(&dh, l, 30);
-            if (codes(&s, &lh, &dh)) return -1;
-        } else if (type == 2) {
-            uint8_t l[320]; int nl = (int)bits(&s, 5) + 257, nd = (int)bits(&s, 5) + 1, nc = (int)bits(&s, 4) + 4, i;
-            if (nl > 286 || nd > 30) return -1;
-            memset(l, 0, 19);
-            for (i = 0; i < nc; i++) l[order[i]] = (uint8_t)bits(&s, 3);
-            if (build(&lh, l, 19)) return -1;
-            for (i = 0; i < nl + nd;) {
-                int sym = decode(&s, &lh), rep, v = 0;
-                if (sym < 0) return -1;
-                if (sym < 16) l[i++] = (uint8_t)sym;
-                else {
-                    if (sym == 16) { if (!i) return -1; v = l[i - 1]; rep = 3 + (int)bits(&s, 2); }
-                    else if (sym == 17) rep = 3 + (int)bits(&s, 3);
-                    else rep = 11 + (int)bits(&s, 7);
-                    if (i + rep > nl + nd) return -1;
-                    while (rep--) l[i++] = (uint8_t)v;
-                }
+    uint32_t v;
+    fill(in);
+    v = peek(in, n);
+    drop(in, n);
+    return v;
+}
+
+/* Made-up bits lie behind all real ones. So some were used if fewer are left than were made up. */
+static inline int overdrawn(const bit_reader *in) { return in->made_up > in->spare + 16; }
+
+/* ---- codes ---- */
+
+/* 3.2.2 puts narrow codes before wider ones, and gives the codes of one width consecutive values in the order of their
+ * symbols. So, read as binary fractions (the first bit of a code is worth a half), the codes divide the range from 0 to 1
+ * into pieces that lie in the order (width, symbol). Read the input as such a fraction too: it begins with a code of the
+ * first width whose last piece ends above it. Its first bits then are that code, and how far this is from the first code of
+ * the same width says how many symbols lie between them. */
+typedef struct {
+    struct {
+        uint32_t end;                           /* of the last piece, in units of 1/65536 */
+        int32_t rank;                           /* what to add to a code to get its place in by_rank */
+    } of_width[MAX_WIDTH + 2];                  /* (the last one ends above any input, so that a search ends) */
+    uint16_t by_rank[LITLEN_SYMBOLS];           /* the symbols in the order of their codes */
+} code_book;
+
+static inline uint32_t reverse16(uint32_t v)
+{
+    v = (v & 0x5555) << 1 | (v >> 1 & 0x5555);
+    v = (v & 0x3333) << 2 | (v >> 2 & 0x3333);
+    v = (v & 0x0F0F) << 4 | (v >> 4 & 0x0F0F);
+    return (v & 0xFF) << 8 | v >> 8;
+}
+
+/* Assigns the codes as 3.2.2 does. codes[] gets them the way the input has them, the first bit lowest. Returns how many
+ * there are, or -1 if they are too many or too few for their widths. Too few is right in two cases (3.2.7): a single code,
+ * of one bit, and no code at all. */
+static int assign_codes(code_book *book, uint16_t *codes, const uint8_t *width, uint32_t symbols)
+{
+    uint32_t count[MAX_WIDTH + 1] = { 0 }, next_code[MAX_WIDTH + 1], code = 0, used = 0;
+    for (uint32_t s = 0; s < symbols; s++) count[width[s]]++;
+    for (uint32_t w = 1; w <= MAX_WIDTH; w++) {
+        code <<= 1;
+        next_code[w] = code;
+        book->of_width[w].rank = (int32_t) (used - code);
+        code += count[w];
+        used += count[w];
+        if (code > 1u << w) return -1;
+        book->of_width[w].end = code << (16 - w);
+    }
+    book->of_width[MAX_WIDTH + 1].end = ~0u;
+    if (code != 1u << MAX_WIDTH && used != 0 && !(used == 1 && count[1] == 1)) return -1;
+    for (uint32_t s = 0; s < symbols; s++) {
+        uint32_t w = width[s];
+        if (!w) continue;
+        code = next_code[w]++;
+        book->by_rank[(int32_t) code + book->of_width[w].rank] = (uint16_t) s;
+        codes[s] = (uint16_t) (reverse16(code) >> (16 - w));
+    }
+    return (int) used;
+}
+
+/* The symbol whose code a filled window begins with, as symbol << 4 | width of the code; 0 if there is none */
+static uint32_t find_code(const code_book *book, uint32_t window)
+{
+    uint32_t input = reverse16(window & 0xFFFF), w = input < book->of_width[8].end ? 1 : 9;
+    while (input >= book->of_width[w].end) w++;
+    if (w > MAX_WIDTH) return 0;
+    return (uint32_t) book->by_rank[(int32_t) (input >> (16 - w)) + book->of_width[w].rank] << 4 | w;
+}
+
+/* ---- tables ---- */
+
+/* What a length or distance symbol means (3.2.5): a base, to which the value of some extra bits is added. Packed as
+ * base << 16 | number of extra bits << 8, which leaves 8 bits for the width of the symbol's code. */
+static inline uint32_t base_of(uint32_t meaning) { return meaning >> 16; }
+static inline uint32_t extra_of(uint32_t meaning) { return meaning >> 8 & 255; }
+
+static inline uint32_t length_meaning(uint32_t s)
+{
+    uint32_t i = s - FIRST_LENGTH, extra = i < 8 ? 0 : i / 4 - 1;
+    if (s == MAX_LITLENS - 1) return 258u << 16;
+    return (i < 8 ? i + 3 : ((4 + i % 4) << extra) + 3) << 16 | extra << 8;
+}
+
+static inline uint32_t distance_meaning(uint32_t s)
+{
+    uint32_t extra = s < 4 ? 0 : s / 2 - 1;
+    return (s < 4 ? s + 1 : ((2 + s % 2) << extra) + 1) << 16 | extra << 8;
+}
+
+/* The quick tables have an entry for each value of the next bits.
+ * litlen: bits 8-11 tell how many bits of input the symbol takes, its extra bits included. Bits 0-7 are the literal. An
+ *         entry for a length is negative; bits 0-7 then are the length - 3, or the symbol - 257 if the index is too short
+ *         to have all its bits.
+ * dist:   the symbol's meaning | the width of its code. For the widths' own alphabet: symbol << 16 | width.
+ * NOT_HERE and 0 send the decoder the exact way: wide codes, the end of the block, and what is an error. */
+enum { IS_LENGTH = -0x8000, NOT_HERE = IS_LENGTH + 0xFFF };
+
+typedef struct {
+    int16_t litlen[1 << LITLEN_INDEX];
+    uint32_t dist[1 << DIST_INDEX];
+    code_book litlen_book, dist_book;
+    uint32_t litlens, dists;                    /* how many symbols of each alphabet have a width */
+    uint8_t width[LITLEN_SYMBOLS + DIST_SYMBOLS];       /* of the litlens, and right behind them of the dists; 0: no code */
+} tables;
+
+/* In a complete set of codes, each value of the index either begins with a code or is the beginning of wider ones. So every
+ * entry gets written, as the wide codes write theirs too. Sets of less than two codes are not complete and need a start. */
+static void index_litlen(tables *t, const uint16_t *codes, int used)
+{
+    if (used < 2) for (uint32_t i = 0; i < 1 << LITLEN_INDEX; i++) t->litlen[i] = NOT_HERE;
+    for (uint32_t s = 0; s < t->litlens; s++) {
+        uint32_t w = t->width[s], variants = 1;
+        int32_t entry = (int32_t) (w << 8 | s);
+        if (!w) continue;
+        if (w > LITLEN_INDEX) {
+            t->litlen[codes[s] & ((1 << LITLEN_INDEX) - 1)] = NOT_HERE;
+            continue;
+        }
+        if (s == END_OF_BLOCK || s >= MAX_LITLENS) entry = NOT_HERE;
+        else if (s >= FIRST_LENGTH) {
+            uint32_t meaning = length_meaning(s), bits = w + extra_of(meaning);
+            entry = IS_LENGTH + (int32_t) (bits << 8);
+            if (bits <= LITLEN_INDEX) {
+                variants = 1u << extra_of(meaning);
+                entry += (int32_t) base_of(meaning) - 3;
+            } else entry += (int32_t) s - FIRST_LENGTH;
+        }
+        /* the code with each value of its extra bits, and each of these with all that may follow it in the index */
+        for (uint32_t x = 0; x < variants; x++, entry++)
+            for (uint32_t i = codes[s] | x << w; i < 1 << LITLEN_INDEX; i += variants << w) t->litlen[i] = (int16_t) entry;
+    }
+}
+
+/* Serves two alphabets: that of the distances, and that of the widths, whose symbols stand for themselves */
+enum alphabet { DISTANCES, WIDTHS };
+static void index_dist(uint32_t *table, enum alphabet kind, const uint16_t *codes, const uint8_t *width, uint32_t symbols,
+                       int used)
+{
+    if (used < 2) for (uint32_t i = 0; i < 1 << DIST_INDEX; i++) table[i] = 0;
+    for (uint32_t s = 0; s < symbols; s++) {
+        uint32_t w = width[s], entry = (kind == WIDTHS ? s << 16 : distance_meaning(s)) | w;
+        if (!w) continue;
+        if (w > DIST_INDEX || s >= MAX_DISTS) entry = 0;
+        if (w > DIST_INDEX) w = DIST_INDEX;
+        for (uint32_t i = codes[s] & ((1 << DIST_INDEX) - 1); i < 1 << DIST_INDEX; i += 1u << w) table[i] = entry;
+    }
+}
+
+static int make_tables(tables *t)
+{
+    uint16_t codes[LITLEN_SYMBOLS];
+    int used = assign_codes(&t->litlen_book, codes, t->width, t->litlens);
+    if (used < 0 || !t->width[END_OF_BLOCK]) return -1;
+    index_litlen(t, codes, used);
+    used = assign_codes(&t->dist_book, codes, t->width + t->litlens, t->dists);
+    if (used < 0) return -1;
+    index_dist(t->dist, DISTANCES, codes, t->width + t->litlens, t->dists, used);
+    return 0;
+}
+
+/* ---- the head of a block: the widths of its codes ---- */
+
+static void fixed_widths(tables *t)             /* 3.2.6 */
+{
+    t->litlens = LITLEN_SYMBOLS;
+    t->dists = DIST_SYMBOLS;
+    memset(t->width, 8, LITLEN_SYMBOLS);
+    memset(t->width + 144, 9, 256 - 144);
+    memset(t->width + 256, 7, 280 - 256);
+    memset(t->width + LITLEN_SYMBOLS, 5, DIST_SYMBOLS);
+}
+
+static int read_widths(bit_reader *in, tables *t)       /* 3.2.7 */
+{
+    static const uint8_t as_sent[WIDTH_SYMBOLS] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
+    uint8_t width[WIDTH_SYMBOLS] = { 0 };
+    uint16_t codes[WIDTH_SYMBOLS];
+    uint32_t sent, total, n = 0;
+    int used;
+    t->litlens = take(in, 5) + 257;
+    t->dists = take(in, 5) + 1;
+    sent = take(in, 4) + 4;
+    total = t->litlens + t->dists;
+    if (t->litlens > MAX_LITLENS || t->dists > MAX_DISTS) return -1;
+    for (uint32_t i = 0; i < sent; i++) width[as_sent[i]] = (uint8_t) take(in, 3);
+    /* These codes have 7 bits at most, so the table for distances, not in use yet, holds all of them */
+    _Static_assert(DIST_INDEX >= 7, "the distance table also serves the alphabet of the widths");
+    used = assign_codes(&t->dist_book, codes, width, WIDTH_SYMBOLS);
+    if (used < 2) return -1;                    /* (this set has to be complete) */
+    index_dist(t->dist, WIDTHS, codes, width, WIDTH_SYMBOLS, used);
+    while (n < total) {
+        uint32_t entry, s, value = 0, times;
+        fill(in);
+        entry = t->dist[peek(in, DIST_INDEX)];
+        drop(in, entry & 255);
+        s = base_of(entry);
+        if (s < 16) { t->width[n++] = (uint8_t) s; continue; }
+        if (s == 16) {
+            if (!n) return -1;
+            value = t->width[n - 1];
+            times = 3 + take(in, 2);
+        } else times = s == 17 ? 3 + take(in, 3) : 11 + take(in, 7);
+        if (times > total - n) return -1;
+        do t->width[n++] = (uint8_t) value; while (--times);
+    }
+    return overdrawn(in) ? -1 : 0;
+}
+
+/* ---- matches ---- */
+
+static inline uint32_t load32(const uint8_t *aligned)
+{
+    uint32_t v;
+    memcpy(&v, __builtin_assume_aligned(aligned, 4), 4);
+    return v;
+}
+
+static inline void store32(uint8_t *aligned, uint32_t v) { memcpy(__builtin_assume_aligned(aligned, 4), &v, 4); }
+
+/* Copies 4 bytes one by one. The distance has to be 2 or more: a byte is stored before the one 2 behind it is loaded.
+ * (volatile, or the compiler tests each time whether words would do. That costs more than it gains for a few bytes.) */
+static inline void copy_four(uint8_t *to, const volatile uint8_t *from)
+{
+    uint32_t a = from[0], b = from[1];
+    to[0] = (uint8_t) a; a = from[2];
+    to[1] = (uint8_t) b; b = from[3];
+    to[2] = (uint8_t) a; to[3] = (uint8_t) b;
+}
+
+/* Any match. It may overlap what it writes, which then repeats itself (3.2.3). In ROM pages most long ones are runs of one
+ * byte or lie a multiple of 4 back. Those are stored in words: where a store misses the cache, a byte takes the target as
+ * long as a word. */
+static void copy_match(uint8_t *out, uint32_t distance, uint32_t length)
+{
+    const volatile uint8_t *from = out - distance;
+    for (; length && ((uintptr_t) out & 3); length--) *out++ = *from++;
+    if (distance == 1) {
+        uint32_t run = *from * 0x01010101u;
+        for (; length >= 4; length -= 4, out += 4) store32(out, run);
+    } else if (distance % 4 == 0) {
+        for (; length >= 4; length -= 4, out += 4) store32(out, load32(out - distance));
+    } else {
+        for (; length >= 4; length -= 4, out += 4) copy_four(out, out - distance);
+    }
+    for (from = out - distance; length; length--) *out++ = *from++;
+}
+
+/* ---- the data of a compressed block ---- */
+
+/* A quick round: some literals, then perhaps a short match. The window is filled (by 2 bytes) after each literal and three
+ * times in a match. The match is copied in fours, so up to 3 bytes too many get written. Later output covers them. */
+enum { LITERALS = 6, SHORT_MATCH = 16, IN_ROOM = 2 * (LITERALS + 3), OUT_ROOM = LITERALS + SHORT_MATCH };
+_Static_assert(SHORT_MATCH % 4 == 0, "a short match, copied in fours, has to stay within OUT_ROOM");
+
+/* A round may start at any place before the one returned, which is p itself if there is no room for one */
+static inline const uint8_t *rounds_end(const uint8_t *p, const uint8_t *end, int room)
+{
+    return end - p >= room ? end - room + 1 : p;
+}
+
+static inline int32_t litlen_entry(const tables *t, const bit_reader *in)
+{
+    /* litlen[peek(in, LITLEN_INDEX)], by its offset in bytes: one instruction less on the target */
+    return *(const int16_t *) ((const uint8_t *) t->litlen + (in->window << 1 & ((1 << LITLEN_INDEX) - 1) << 1));
+}
+
+/* Returns the new end of the output, NULL for an error */
+static uint8_t *compressed_block(bit_reader *reader, const tables *t, const uint8_t *start, uint8_t *out, const uint8_t *end)
+{
+    bit_reader in = *reader;                    /* (a copy, which can live in registers) */
+    const uint8_t *in_stop = rounds_end(in.next, in.end, IN_ROOM), *out_stop = rounds_end(out, end, OUT_ROOM);
+    for (;;) {
+        uint32_t length = 0, distance = 0, found;
+        int32_t entry;
+        fill(&in);
+        entry = litlen_entry(t, &in);           /* (always that of the present window) */
+        /* The quick way. No calls in here: they would cost the registers. It ends with length 0 if a new symbol is next,
+         * with a length and distance 0 if a distance is next, and with both if only the copy is left to do. */
+        while (in.next < in_stop && out < out_stop) {
+            uint32_t d, bits;
+            int32_t n = 0;
+            for (int i = 0; i < LITERALS; i++) {
+                int32_t literal = entry;
+                n = entry >> 8;
+                if (n < 0) break;
+                drop(&in, (uint32_t) n);
+                fill_quick(&in);
+                entry = litlen_entry(t, &in);   /* before the store, as the target has to wait for what it loads */
+                *out++ = (uint8_t) literal;
             }
-            if (build(&lh, l, nl) || build(&dh, l + nl, nd)) return -1;
-            if (codes(&s, &lh, &dh)) return -1;
-        } else return -1;
-        if (s.over * 8 > (uint32_t)s.cnt) return -1; /* read past the end of the input */
+            if (n >= 0) continue;
+            if (entry == NOT_HERE) break;
+            bits = (uint32_t) n & 15;
+            length = (uint32_t) (entry & 255) + 3;
+            if (bits > LITLEN_INDEX) {          /* 15 at most, so the window has them all */
+                uint32_t meaning = length_meaning((uint32_t) (entry & 255) + FIRST_LENGTH);
+                length = base_of(meaning) + (peek(&in, bits) >> (bits - extra_of(meaning)));
+            }
+            drop(&in, bits);
+            fill_quick(&in);
+            d = t->dist[peek(&in, DIST_INDEX)];
+            if (!d) { distance = 0; break; }
+            drop(&in, d & 255);
+            fill_quick(&in);
+            distance = base_of(d) + peek(&in, extra_of(d));
+            drop(&in, extra_of(d));
+            fill_quick(&in);
+            if (distance > (size_t) (out - start)) return NULL;
+            if (__builtin_expect(distance == 1, 0) || __builtin_expect(length > SHORT_MATCH, 0)) break;
+            entry = litlen_entry(t, &in);
+            {
+                const uint8_t *from = out - distance;
+                uint8_t *to = out;
+                out += length;
+                do { copy_four(to, from); to += 4; from += 4; } while (to < out);
+            }
+            length = 0;
+        }
+        /* The exact way: one symbol, or the rest of one */
+        if (!length) {
+            if (entry >= 0) found = (uint32_t) (entry & 255) << 4 | (uint32_t) entry >> 8;
+            else found = find_code(&t->litlen_book, in.window);
+            if (!found || found >> 4 >= MAX_LITLENS) return NULL;
+            drop(&in, found & 15);
+            if (overdrawn(&in)) return NULL;
+            if (found >> 4 == END_OF_BLOCK) break;
+            if (found >> 4 < END_OF_BLOCK) {
+                if (out == end) return NULL;
+                *out++ = (uint8_t) (found >> 4);
+                continue;
+            }
+            found = length_meaning(found >> 4);
+            length = base_of(found) + take(&in, extra_of(found));
+            distance = 0;
+            fill(&in);
+        }
+        if (!distance) {
+            found = find_code(&t->dist_book, in.window);
+            if (!found || found >> 4 >= MAX_DISTS) return NULL;
+            drop(&in, found & 15);
+            found = distance_meaning(found >> 4);
+            distance = base_of(found) + take(&in, extra_of(found));
+        }
+        if (overdrawn(&in) || distance > (size_t) (out - start) || length > (size_t) (end - out)) return NULL;
+        copy_match(out, distance, length);
+        out += length;
+    }
+    *reader = in;
+    return out;
+}
+
+/* ---- the stream ---- */
+
+static uint8_t *stored_block(bit_reader *in, uint8_t *out, const uint8_t *end)      /* 3.2.4 */
+{
+    const uint8_t *at;
+    uint32_t length, check;
+    if (overdrawn(in)) return NULL;
+    at = in->next - (in->spare + 16 - in->made_up) / 8;         /* whole bytes go back; the bits before them are skipped */
+    if (in->end - at < 4) return NULL;
+    length = at[0] | (uint32_t) at[1] << 8;
+    check = at[2] | (uint32_t) at[3] << 8;
+    at += 4;
+    if ((length ^ check) != 0xFFFF || length > (size_t) (in->end - at) || length > (size_t) (end - out)) return NULL;
+    if (length) memcpy(out, at, length);
+    open_reader(in, at + length, in->end);
+    return out + length;
+}
+
+int rom_inflate(const uint8_t *src, uint32_t srclen, uint8_t *dst, uint32_t dstlen)
+{
+    const uint8_t *end = dst + dstlen;
+    uint8_t *out = dst;
+    uint32_t last;
+    bit_reader in;
+    tables t;
+    open_reader(&in, src, src + srclen);
+    do {                                        /* 3.2.3 */
+        uint32_t type;
+        last = take(&in, 1);
+        type = take(&in, 2);
+        if (type == 3) return -1;
+        if (type == 0) out = stored_block(&in, out, end);
+        else {
+            if (type == 1) fixed_widths(&t);
+            else if (read_widths(&in, &t)) return -1;
+            if (make_tables(&t)) return -1;
+            out = compressed_block(&in, &t, dst, out, end);
+        }
+        if (!out) return -1;
     } while (!last);
-    return s.out == dlen ? 0 : -1;
+    return overdrawn(&in) || out != end ? -1 : 0;
 }

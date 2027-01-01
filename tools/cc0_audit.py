@@ -118,7 +118,6 @@ ORIGIN_RULES = [
     ("tests/suites/ndz/small.ndz", "gamedb", "Contains gamedb metadata"),
     ("src/core/cpu/thumb2arm.*", "seedlessds", "Ported from SeedlessDS-Core"),
     ("src/core/cpu/analyze.*", "seedlessds", "Ported from SeedlessDS-Core"),
-    ("src/rom/inflate.c", "puff_in_ours", "Slow path follows zlib's contrib/puff/puff.c"),
     ("tools/pgo_cc.sh", "pr18_pending", "PR #18 contributor build fix"),
     ("mk/pgo.mk", "pr18_pending", "PR #18 contributor build fix"),
     ("tools/calib/test_pgo.py", "pr18_pending", "PR #18 contributor build fix"),

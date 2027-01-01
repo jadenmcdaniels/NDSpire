@@ -1035,7 +1035,7 @@ Nothing here deploys to a calculator, copies the game dumps, or modifies a refer
   - `tools/ndz.py`: trim to header 0x80; verify the 0xE7FFDEFF secure-area marker at 0x4000 (refuse encrypted dumps); per-32 KB-page zlib-9 with an offset table; a header block with code, banner and save type; optional split into parts;
   - `tools/gamedb.py`: SeedlessDS `app/src/main/assets/game_database.xml` → `gamedb.bin`;
   - `src/rom/rom_cache.c/.h` (from gpSP gba_memory.c:2333-2428: 32 KB pages in 1 MB blocks, LRU with sticky pages, prefetch hook);
-  - `src/rom/ndz.c` (reader using the inflate gpSP's nspire_gbz.c uses);
+  - `src/rom/ndz.c` (reader) and `src/rom/inflate.c` (DEFLATE, written from RFC 1951: #115);
   - `src/rom/gamedb.c`.
 - **Steps:**
   1. Write the format spec in the experiment log.

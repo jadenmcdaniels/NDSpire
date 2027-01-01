@@ -351,7 +351,6 @@
     nds_ras12 = .;
     *(.text.r3df_tex_get .text.r3df_tex_get.*)
     . = MAX(., nds_ras12 + 0x1814);
-    *(.text.codes)
     *(.text._ZN10EventQueue12insertSortedERK10SchedEvent)
     *(.text.__sfvwrite_r)
     *(.text.memchr)
