@@ -32,6 +32,7 @@
  *                       copy), the 1:1 blit into a 320 x 240 buffer, its turn into the portrait buffer
  *     measure=N         call the timing mark (WI-3's plugin hook) from frame N on
  *     savestate=N:FILE  after frame N write a state (may repeat)
+ *     stateold=1        savestate= writes the layout of the builds before state version 13 (tests)
  *     loadstate=FILE    start from a state: the run goes on at the saved frame + 1, frame numbers absolute
  *     rom=stream cache=SIZE[K|M]   read the ROM through rom_read() with a page cache (WI-5; recorded in options)
  *     rom=ram           the ROM copied to memory (the default; after an earlier rom=stream, off again)
@@ -90,8 +91,8 @@
  *                       constant for a Thumb BL prefix whose suffix follows; jit-dense2, off by default: 16 no kind
  *                       word after an indirect branch's `bl stub_ind_*`
  *     jitio7=MASK       with jit=1: the ARM7's I/O register families served without the C path (dec05 arm7-io; cpu_select.h
- *                       JIO7_*, default 127 = all: 1 the sound registers' reads, 2 their writes, 4 the timers' writes,
- *                       8 SPI, 16 RCNT / EXTKEYIN / RTC, 32 DISPSTAT writes, 64 IPCFIFORECV); a clear bit: the C path
+ *                       JIO7_*, default 255 = all: 1 the sound registers' reads, 2 their writes, 4 the timers' writes,
+ *                       8 SPI, 16 RCNT / EXTKEYIN / RTC, 32 DISPSTAT writes, 64 IPCFIFORECV, 128 AUXSPI); a clear bit: the C path
  *     jitio7skip=A[,B,C,D]  only in the bisect build (make pc|arm-qemu IO7BISECT=1): ARM7 accesses touching these
  *                       addresses keep the C path, and a family holding one gets no family thunk (TESTING "Bisecting")
  *     spuev=N           with slices=1: one SPU event every N samples, the samples due mixed at it and before every SPU
@@ -381,6 +382,7 @@ static int arm7fast_given;
  * also sndphase=1, sndshadow=1) and its lines after the run (nds_snd_hle_report: "sndhle ...", "snd_shadow ...") */
 extern int nds_snd_hle_cli(const char *a) __attribute__((weak));
 extern void nds_snd_hle_report(void) __attribute__((weak));
+extern int nds_state_old __attribute__((weak)); /* noods_core.cpp: stateold=1, not on the calculator */
 extern int nds_ev_probe __attribute__((weak)); /* ev1 (core.cpp): evprobe=N, no-op events for measuring */
 extern int nds_r3d_watch __attribute__((weak));
 extern void r3df_stats_print(void) __attribute__((weak));
@@ -1122,6 +1124,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "shown=both")) nds_core_set_shown(NDS_SHOW_BOTH);
         else if (!strncmp(a, "render=", 7) && atoi(a + 7) >= 1) render_n = (uint32_t) atoi(a + 7);
         else if (!strncmp(a, "out565=", 7) && &nds_out565) nds_out565 = atoi(a + 7);
+        else if (!strncmp(a, "stateold=", 9) && &nds_state_old) nds_state_old = atoi(a + 9);
         else if (!strncmp(a, "gxfast=", 7) && &nds_gx_fast) nds_gx_fast = atoi(a + 7);
         else if (!strncmp(a, "geomlazy=", 9) && &nds_geom_lazy) nds_geom_lazy = atoi(a + 9);
         else if (!strncmp(a, "geomdirect=", 11) && &nds_geom_direct) nds_geom_direct = atoi(a + 11);

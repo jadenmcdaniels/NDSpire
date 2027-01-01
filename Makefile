@@ -36,15 +36,13 @@ else
 BUILD := build
 G2D_DEFS :=
 endif
-# SPU=noods: NooDS's original mixer only (the oracle, Spu::runSampleNoods), built under build/spunoods; SPU=check: the
-# fast mixer with the oracle beside it, compared every sample (PC; TESTING.md "SPU mixer"), under build/spucheck;
+# SPU=check: the fast mixer with the reference model of tests/suites/spu_mix beside it, compared every sample (PC;
+# TESTING.md "SPU mixer"), under build/spucheck;
 # SPU=stats: the SPU's register traffic against its samples on stderr (spu2), under build/spustats
-ifeq ($(SPU),noods)
-BUILD := build/spunoods
-SPU_DEFS := -DSPU_NOODS
-else ifeq ($(SPU),check)
+ifeq ($(SPU),check)
 BUILD := build/spucheck
 SPU_DEFS := -DSPU_CHECK
+SPU_REF_SRC := tests/suites/spu_mix/spu_ref.cpp
 else ifeq ($(SPU),stats)
 BUILD := build/spustats
 SPU_DEFS := -DSPU_STATS
@@ -239,6 +237,7 @@ NOODS_SRCS += $(R3D_SRCS)
 # the oracle geom_ref.cpp lives outside the tree in NDSPIRE_GEOM_REF)
 GEOM_SRCS  := $(sort $(wildcard src/video/geom/geom_*.c src/video/geom/geom_*.cpp))
 NOODS_SRCS += $(GEOM_SRCS)
+NOODS_SRCS += $(SPU_REF_SRC)
 # fe/prof1: the time buckets (src/prof; off unless the frontend sets a clock)
 NOODS_SRCS += src/prof/prof.c src/prof/prof_core.cpp
 NOODS_SRCS += $(SND_COLD_SRCS)   # (last: see SND_COLD_SRCS)

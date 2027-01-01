@@ -207,7 +207,7 @@ jit_tpl_gxsend_arm:
     beq   .Lgx_setup
     ldr   r0, [sp, #0]             @ st
     ldr   r0, [r0, #JO_IEP]
-    ldr   r0, [r0]                 @ readIe(0)
+    ldr   r0, [r0]                 @ readIe()
     tst   r0, #0x00200000          @ BIT(21)
     beq   .Lgx_setup
 .Lgx_slow:
@@ -223,7 +223,7 @@ jit_tpl_gxsend_arm:
     bge   .Lgx_top
     b     .Lgx_ret
 .Lgx_gstate_off:
-    .word 0x000F21A8
+    .word 0x000F1788
 .Lgx_prof:
     .word prof_clock
 .Lgx_pcounts:
@@ -329,7 +329,7 @@ jit_tplw_\name:
     ldrb  r0, [r11, #JO_IOD]
     ldr   r2, [r11, #JO_IEP]
     cmp   r0, #0
-    ldr   r0, [r2, #8]             @ x
+    ldr   r0, [r2, #JIT_IEP_IF]    @ x
     beq   9f
     bic   lr, r0, r4
     tst   r4, #0x200000
@@ -343,11 +343,11 @@ jit_tplw_\name:
     bcs   9f
     tst   r0, #0x06000000
     orrne lr, lr, #0x200000
-3:  MASKEND 8
+3:  MASKEND JIT_IEP_IF
 .endm
 .macro MASKEND reg                 @ the last IME store lets nothing in, or 9; then REG, r4 = x
     ldr   r1, [r11, #JO_IMEP]
-    ldr   r0, [r2, #8 - \reg]      @ the other of IE and IF
+    ldr   r0, [r2, #JIT_IEP_IF - \reg]   @ the other of IE and IF
     ldrb  r1, [r1]                 @ the old IME, 0 or 1
     tst   r0, lr
     beq   1f
@@ -443,7 +443,7 @@ jit_tplw_\name:
     mov   r5, r4
     mov   r6, r1
     IMEA  r7
-    MASKRET set, 8, 4, 7, 12
+    MASKRET set, JIT_IEP_IF, 4, 7, 12
     ENDT  if_ack_a
 @ layout B (New Super Mario Bros., Mario Kart DS and four more): REG's address in a second literal
     TPL   ie_or_b, 14, 14, 1, TF_DEV, TPL_DIS_NONE, 0x00000000, 0x00000000, 0x295BF4CE, 0x1279EDD0, 0x20A0F6FA, 0x8FEFFEF3
@@ -471,7 +471,7 @@ jit_tplw_\name:
     mov   r5, r4
     str   r0, [r11, #48]
     add   r6, r0, #12
-    MASKRET set, 8, 5, 8, 13
+    MASKRET set, JIT_IEP_IF, 5, 8, 13
     ENDT  if_ack_b
 @ layout B's OS_DisableIrqMask saves lr, though it calls nothing: the word it pushes stays in memory below sp
     TPL   ie_andn_b, 18, 18, 1, TF_DEV, TPL_DIS_NONE, 0x00000000, 0x00000000, 0x2435E668, 0x28168E22, 0x2465821C, 0xFCB321AC
@@ -544,9 +544,8 @@ jit_tplw_\name:
     ldrb  r0, [r0]
     cmp   r0, #0
     beq   1f                       @ IME off
-    ldmia r1, {r0, r1, r2, lr}     @ ie lo, hi, irf lo, hi
+    ldmia r1, {r0, r2}             @ ie, irf
     tst   r0, r2
-    tsteq r1, lr
     beq   1f
     ldr   r0, 2f                   @ an enabled request is waiting: NooDS schedules its interrupt here
     mov   r2, #3
@@ -834,7 +833,7 @@ jit_tplw_\name:
     str   r2, [r11, #JO_ARG]       @ host &(sp - 4)
     ldr   r2, [r11, #JO_IEP]
     ldr   r0, [r2]
-    ldr   r1, [r2, #8]
+    ldr   r1, [r2, #JIT_IEP_IF]
     ands  r0, r0, r1               @ the requests
     sub   r1, r0, #1
     beq   9f
@@ -857,11 +856,11 @@ jit_tplw_\name:
     str   r0, [r11, #52]
     ldr   r2, [r11, #JO_IEP]
     mov   r0, lr                   @ the lowest bit
-    ldr   r6, [r2, #8]             @ r2 = IF as it was
+    ldr   r6, [r2, #JIT_IEP_IF]    @ r2 = IF as it was
     tst   r0, #0x200000
     bic   lr, r6, r0
     bne   8f
-2:  str   lr, [r2, #8]
+2:  str   lr, [r2, #JIT_IEP_IF]
     GTIME r1, r2, 23
 4:  clz   r5, r0
     mov   r1, #0x04000000

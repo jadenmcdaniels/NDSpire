@@ -5,7 +5,7 @@
  * (PSG, noise, format 3 on 0-7, several steps a sample, the loop position, the end of the data, a read that is not
  * from a mapped 4 KB page) calls spu_arm_chan (Spu::chanSample) before changing anything, which does the channel's
  * whole sample in C; an ADPCM channel steps inline as long as each step is the plain case and hands the rest of
- * the sample's steps to spu_arm_adpcm (Spu::stepAdpcm) at the first that is not. spu_mix (arm) compares this with NooDS's mixer sample by sample.
+ * the sample's steps to spu_arm_adpcm (Spu::stepAdpcm) at the first that is not. spu_mix (arm) compares this with SpuRef sample by sample.
  * SpuMixCtx: 0 hot, 4 readMap7, 8 spu, 12 enabled, 16 bypass (bit 0 channel 1, bit 1 channel 3), 20 mixL, 24 mixR,
  * 28 ch1 L, 32 ch1 R, 36 ch3 L, 40 ch3 R. Spu::Hot (32 bytes): 0 cur, 4 end, 8 loopPos, 12 value, 16 volL (s16),
  * 18 volR, 20 timer (u16), 22 tmr, 24 rnd (u8), 25 shift, 26 kind (0 PCM8, 1 PCM16, 2 ADPCM), 27 index, 28 toggle.

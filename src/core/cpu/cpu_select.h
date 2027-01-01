@@ -58,7 +58,9 @@ extern int nds_jit_io7;
                           * stores: nothing), RTC r / w any width (single-register thunks) */
 #define JIO7_DISP_W 32   /* stage 5: DISPSTAT w8 / w16 / w32 (single-register thunks) */
 #define JIO7_FIFO_R 64   /* stage 5: IPCFIFORECV r32 (a single-register thunk, class 1) */
-#define JIO7_ALL   127
+#define JIO7_AUX   128   /* issue #79: the card's save chip, AUXSPICNT r16 / w16, AUXSPIDATA r8 / r16 / w8 / w16 (single-register
+                          * thunks) */
+#define JIO7_ALL   255
 #ifdef JIT_IO7_BISECT
 /* the bisect build only (make pc|arm-qemu IO7BISECT=1, under build/io7bisect; headless jitio7skip=A[,B,C,D]): an
  * ARM7 access of any width that touches one of these addresses is not served by the lane's cases (nor by any other

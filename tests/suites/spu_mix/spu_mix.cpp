@@ -1,6 +1,6 @@
-/* spu_mix: the fast SPU mixer (Spu::runSampleFast) against NooDS's (Spu::runSampleNoods, the oracle), driven through
- * register writes only. Two Spu objects, each on its own stand-in Core (spu_core_stub.h: flat 16 KB RAM mirrored over
- * the address space, same contents for both), get the same writes; after every sample the mixed stereo sample, every
+/* spu_mix: the fast SPU mixer (Spu::runSampleFast) against a plain model of the sound unit (spu_ref.cpp, written from
+ * SPEC.md and GBATEK: the oracle), driven through register writes only. The two, each on its own stand-in Core
+ * (spu_core_stub.h: flat 16 KB RAM mirrored over the address space, same contents for both), get the same writes; after every sample the mixed stereo sample, every
  * register a game can read (SOUNDxCNT with the busy bit, SOUNDCNT, SOUNDBIAS, SNDCAPxCNT, SNDCAPxDAD) and a running
  * hash of every capture store (address, size, value, in order) must be equal; at the end of each case the whole RAM
  * and the saved states (byte for byte) too. Directed cases: every format, loop mode and period class, loop start and
@@ -25,6 +25,7 @@ extern "C" {
 #include <cstdlib>
 #include "spu_core_stub.h"
 #include "spu.h"
+#include "spu_ref.h"
 
 int Settings::emulateAudio = 1, Settings::audio16Bit = 1, Settings::fpsLimiter = 0;
 extern uint64_t spu_locked_tests[2]; // spu.cpp (SPU_UNIT_CORE): Spu::captureLocked's answers, false / true
@@ -45,7 +46,8 @@ uint32_t rndn(uint32_t n) { return rnd() % n; }
 
 struct Pair {
     Core ca, cb;
-    Spu *a = nullptr, *b = nullptr;
+    SpuRef *a = nullptr;
+    Spu *b = nullptr;
     uint32_t hashA = 2166136261u, hashB = 2166136261u;
     uint64_t samples = 0, diffs = 0;
     const char *label = "";
@@ -67,13 +69,26 @@ void fill_ram(Pair &p, uint32_t seed, int kind) {
     }
 }
 
+// The model's memory: the pair's first Core
+uint32_t ref_read(void *core, uint32_t address, int bytes) {
+    StubMemory &m = ((Core*)core)->memory;
+    return bytes == 1 ? m.read<uint8_t>(true, address) : bytes == 2 ? m.read<uint16_t>(true, address) : m.read<uint32_t>(true, address);
+}
+void ref_store(void *core, uint32_t address, uint32_t value, int bytes) {
+    StubMemory &m = ((Core*)core)->memory;
+    if (bytes == 1) m.write<uint8_t>(true, address, (uint8_t)value); else m.write<uint16_t>(true, address, (uint16_t)value);
+}
+void ref_sample(Pair &p, int16_t out[2]) {
+    p.a->setOutput16(Settings::audio16Bit != 0);
+    p.a->sample(out);
+}
+
 void pair_new(Pair &p, uint32_t seed, int kind = 0) {
     delete p.a;
     delete p.b;
     fill_ram(p, seed, kind);
-    p.a = new Spu(&p.ca);
+    p.a = new SpuRef(SpuRef::Bus{ &p.ca, ref_read, ref_store });
     p.b = new Spu(&p.cb);
-    p.a->tapEnable();
     p.b->tapEnable();
     p.b->setLazy(g_win);
     p.ca.memory.dropWrites = p.cb.memory.dropWrites = g_sil != 0;
@@ -86,46 +101,40 @@ void pair_new(Pair &p, uint32_t seed, int kind = 0) {
 // A register write as memory.cpp makes it: offset from 0x4000400, the byte lanes in mask (value already in place)
 void w(Pair &p, uint32_t off, uint32_t mask, uint32_t value) {
     if (getenv("SPU_MIX_DEBUG")) printf("  w %03X %08X %08X at sample %llu\n", off, mask, value, (unsigned long long)p.samples);
-    Spu *s[2] = { p.a, p.b };
-    for (int k = 0; k < 2; k++) {
-        Spu *u = s[k];
-        if (off < 0x100) {
-            int ch = off >> 4;
-            switch (off & 0xC) {
-            case 0x0: u->writeSoundCnt(ch, mask, value); break;
-            case 0x4: u->writeSoundSad(ch, mask, value); break;
-            case 0x8:
-                if (mask & 0xFFFF) u->writeSoundTmr(ch, mask, value);
-                if (mask >> 16) u->writeSoundPnt(ch, mask >> 16, value >> 16);
-                break;
-            case 0xC: u->writeSoundLen(ch, mask, value); break;
-            }
+    p.a->write(off & ~3u, mask, value); // (the register; the lanes are in mask)
+    Spu *u = p.b;
+    if (off < 0x100) {
+        int ch = off >> 4;
+        switch (off & 0xC) {
+        case 0x0: u->writeSoundCnt(ch, mask, value); break;
+        case 0x4: u->writeSoundSad(ch, mask, value); break;
+        case 0x8:
+            if (mask & 0xFFFF) u->writeSoundTmr(ch, mask, value);
+            if (mask >> 16) u->writeSoundPnt(ch, mask >> 16, value >> 16);
+            break;
+        case 0xC: u->writeSoundLen(ch, mask, value); break;
         }
-        else switch (off) {
-            case 0x100: u->writeMainSoundCnt(mask, value); break;
-            case 0x104: u->writeSoundBias(mask, value); break;
-            case 0x108:
-                if (mask & 0xFF) u->writeSndCapCnt(0, value);
-                if (mask & 0xFF00) u->writeSndCapCnt(1, value >> 8);
-                break;
-            case 0x110: u->writeSndCapDad(0, mask, value); break;
-            case 0x114: u->writeSndCapLen(0, mask, value); break;
-            case 0x118: u->writeSndCapDad(1, mask, value); break;
-            case 0x11C: u->writeSndCapLen(1, mask, value); break;
-        }
+    }
+    else switch (off) {
+        case 0x100: u->writeMainSoundCnt(mask, value); break;
+        case 0x104: u->writeSoundBias(mask, value); break;
+        case 0x108:
+            if (mask & 0xFF) u->writeSndCapCnt(0, value);
+            if (mask & 0xFF00) u->writeSndCapCnt(1, value >> 8);
+            break;
+        case 0x110: u->writeSndCapDad(0, mask, value); break;
+        case 0x114: u->writeSndCapLen(0, mask, value); break;
+        case 0x118: u->writeSndCapDad(1, mask, value); break;
+        case 0x11C: u->writeSndCapLen(1, mask, value); break;
     }
 }
 
-// The 32-bit arithmetic of the fast path against NooDS's 64-bit expressions, at the extremes of the range proofs
+// The 32-bit arithmetic of the fast path against the model's rules, at the extremes of the range proofs
 void test_arith() {
     // volume / divider / pan: every x in -0x8000..0x7FFF at the extreme factors, random factors elsewhere
     const int ms[] = { 0, 1, 2, 63, 64, 126, 128 }, ps[] = { 0, 1, 64, 126, 128 }, ds[] = { 0, 1, 2, 4 };
     uint32_t bad = 0, n = 0;
-    auto ref = [](int64_t x, int m, int pan, int d, bool left) {
-        int64_t data = x * (1 << (4 - d));
-        data = (data * 128) * m / 128;
-        return (int32_t)((left ? data * (128 - pan) / 128 : data * pan / 128) >> 3);
-    };
+    auto ref = [](int32_t x, int m, int pan, int d, bool left) { return SpuRef::panned(x, m, left ? 128 - pan : pan, 4 - d); };
     for (int mi = 0; mi < 7; mi++)
         for (int pi = 0; pi < 5; pi++)
             for (int di = 0; di < 4; di++) {
@@ -149,7 +158,7 @@ void test_arith() {
     // master volume over |S| <= 2^27 (16 channels of 2^23): the ends, around 0, every residue mod 256, random
     bad = 0;
     for (int mv = 0; mv <= 128; mv++) {
-        auto chk = [&](int32_t s) { bad += Spu::spuMaster(s, mv) != (int32_t)(((int64_t)s * mv / 128) >> 8); n++; };
+        auto chk = [&](int32_t s) { bad += Spu::spuMaster(s, mv) != SpuRef::mastered(s, mv); n++; };
         for (int32_t s = -70000; s <= 70000; s++) chk(s);
         for (int32_t s = 0; s < 4096; s++) { chk((1 << 27) - s); chk(-(1 << 27) + s); chk(s * 32771); chk(-s * 32771); }
         for (int k = 0; k < 20000; k++) chk((int32_t)(rnd() % (1u << 28)) - (1 << 27));
@@ -159,14 +168,15 @@ void test_arith() {
 }
 
 bool same_regs(Pair &p, char *why) {
-    Spu *a = p.a, *b = p.b;
+    SpuRef *a = p.a;
+    Spu *b = p.b;
     for (int i = 0; i < 16; i++)
-        if (a->readSoundCnt(i) != b->readSoundCnt(i)) { sprintf(why, "SOUND%dCNT %08X vs %08X", i, a->readSoundCnt(i), b->readSoundCnt(i)); return false; }
-    if (a->readMainSoundCnt() != b->readMainSoundCnt()) { strcpy(why, "SOUNDCNT"); return false; }
-    if (a->readSoundBias() != b->readSoundBias()) { strcpy(why, "SOUNDBIAS"); return false; }
+        if (a->read(i * 16) != b->readSoundCnt(i)) { sprintf(why, "SOUND%dCNT %08X vs %08X", i, a->read(i * 16), b->readSoundCnt(i)); return false; }
+    if (a->read(0x100) != b->readMainSoundCnt()) { strcpy(why, "SOUNDCNT"); return false; }
+    if (a->read(0x104) != b->readSoundBias()) { strcpy(why, "SOUNDBIAS"); return false; }
     for (int i = 0; i < 2; i++) {
-        if (a->readSndCapCnt(i) != b->readSndCapCnt(i)) { sprintf(why, "SNDCAP%dCNT", i); return false; }
-        if (a->readSndCapDad(i) != b->readSndCapDad(i)) { sprintf(why, "SNDCAP%dDAD", i); return false; }
+        if ((a->read(0x108) >> (8 * i) & 0xFF) != b->readSndCapCnt(i)) { sprintf(why, "SNDCAP%dCNT", i); return false; }
+        if (a->read(0x110 + 8 * i) != b->readSndCapDad(i)) { sprintf(why, "SNDCAP%dDAD", i); return false; }
     }
     if (p.ca.memory.writes != p.cb.memory.writes) { sprintf(why, "capture stores %u vs %u", p.ca.memory.writes, p.cb.memory.writes); return false; }
     return true;
@@ -176,10 +186,9 @@ void run(Pair &p, int n) {
     int16_t la[2], lb[2];
     char why[96];
     for (int k = 0; k < n; k++) {
-        if (g_sil) { // spu3: silent against NooDS's mixer: every readable register at every sample (nothing is mixed)
-            p.a->runSampleNoods();
+        if (g_sil) { // spu3: silent against the model: every readable register at every sample (nothing is mixed)
+            ref_sample(p, la);
             p.b->runSample();
-            p.a->tapRead(la, 1);
             p.samples++;
             total_samples++;
             sil_samples++;
@@ -190,55 +199,61 @@ void run(Pair &p, int n) {
             }
             continue;
         }
-        p.a->runSampleNoods();
+        ref_sample(p, la);
         if (g_win) p.b->runSample(); else p.b->runSampleFast();
         if (p.b->windowOpen()) in_window++;
         p.samples++;
         total_samples++;
-        uint32_t ga = p.a->tapRead(la, 1), gb = p.b->tapRead(lb, 1);
+        uint32_t gb = p.b->tapRead(lb, 1);
         why[0] = 0;
-        bool ok = ga == 1 && gb == 1 && la[0] == lb[0] && la[1] == lb[1];
-        if (!ok) sprintf(why, "sample noods %d,%d fast %d,%d", la[0], la[1], lb[0], lb[1]);
+        bool ok = gb == 1 && la[0] == lb[0] && la[1] == lb[1];
+        if (!ok) sprintf(why, "sample model %d,%d fast %d,%d", la[0], la[1], lb[0], lb[1]);
         else ok = same_regs(p, why);
         if (!ok && p.diffs++ < 2) {
             printf("spu_mix %s: sample %llu differs: %s\n", p.label, (unsigned long long)(p.samples - 1), why);
             if (getenv("SPU_MIX_DEBUG")) {
-                printf("  SOUNDCNT %04X BIAS %03X CAP %02X %02X\n", p.a->readMainSoundCnt(), p.a->readSoundBias(),
-                    p.a->readSndCapCnt(0), p.a->readSndCapCnt(1));
+                printf("  SOUNDCNT %04X BIAS %03X CAP %02X %02X\n", p.a->read(0x100), p.a->read(0x104),
+                    p.a->read(0x108) & 0xFF, p.a->read(0x108) >> 8);
                 for (int i = 0; i < 16; i++)
-                    printf("  ch%d %08X %08X\n", i, p.a->readSoundCnt(i), p.b->readSoundCnt(i));
+                    printf("  ch%d %08X %08X\n", i, p.a->read(i * 16), p.b->readSoundCnt(i));
             }
         }
     }
 }
 
 bool same_state(Pair &p) {
-    const char *fa = "build/tests/" TGT "spu_mix_a.state", *fb = "build/tests/" TGT "spu_mix_b.state";
-    FILE *f = fopen(fa, "w+b"), *g = fopen(fb, "w+b");
-    if (!f || !g) { if (f) fclose(f); if (g) fclose(g); return false; }
-    p.a->saveState(f);
+    static uint8_t x[SpuRef::STATE_BYTES], y[SpuRef::STATE_BYTES + 1];
+    FILE *g = fopen("build/tests/" TGT "spu_mix_b.state", "w+b");
+    if (!g) return false;
+    p.a->save(x);
     p.b->saveState(g);
-    long n = ftell(f), m = ftell(g);
-    bool same = n == m && n > 0;
-    rewind(f); rewind(g);
-    static uint8_t x[4096], y[4096];
-    if (same && n <= (long)sizeof x && fread(x, 1, n, f) == (size_t)n && fread(y, 1, n, g) == (size_t)n)
-        same = !memcmp(x, y, n);
-    else
-        same = false;
-    fclose(f); fclose(g);
+    rewind(g);
+    bool same = fread(y, 1, sizeof y, g) == sizeof x && !memcmp(x, y, sizeof x);
+    fclose(g);
     return same;
 }
 
-// The oracle's state loaded into the fast mixer (and into a fresh oracle, so both start from the same bytes)
+// Both directions of state transfer: SpuRef -> Spu and Spu -> SpuRef
 void cross_load(Pair &p) {
-    const char *fa = "build/tests/" TGT "spu_mix_x.state";
-    FILE *f = fopen(fa, "w+b");
+    static uint8_t x[SpuRef::STATE_BYTES];
+    FILE *f = fopen("build/tests/" TGT "spu_mix_x.state", "w+b");
     if (!f) return;
-    p.a->saveState(f);
+    p.a->save(x);
+    fwrite(x, 1, sizeof x, f);
     rewind(f);
     p.b->loadState(f);
     fclose(f);
+}
+
+void reverse_cross_load(Pair &p) {
+    static uint8_t x[SpuRef::STATE_BYTES];
+    FILE *f = fopen("build/tests/" TGT "spu_mix_r.state", "w+b");
+    if (!f) return;
+    p.b->saveState(f);
+    rewind(f);
+    CHECK(fread(x, 1, sizeof x, f) == sizeof x);
+    fclose(f);
+    p.a->load(x);
 }
 
 void check_end(Pair &p) {
@@ -423,7 +438,7 @@ void test_master_bias(Pair &p) {
                     chan(p, ch, cnt(127 - ch, ch & 3, ch * 8, ch & 7, 1, ch < 8 ? ch % 3 : 3, 1), ch * 0x200,
                         periods[(sel + ch) % NPER] | 0xF000, 0, 64);
                 run(p, 100);
-                master(p, 127, sel, byp, 0); // master off: every channel stops (busy bits stay set, as NooDS)
+                master(p, 127, sel, byp, 0); // master off: every channel stops (busy bits stay set)
                 run(p, 20);
                 w(p, 0x104, 0xFFFF, 0x3FF);
                 run(p, 5);
@@ -435,6 +450,32 @@ void test_master_bias(Pair &p) {
             }
     }
     Settings::audio16Bit = 1;
+    // Directed check for SOUNDCNT byte-lane writes (mask=0x00FF must not trigger bit 15, mask=0xFF00 must toggle bit 15
+    // on/off cleanly) and Spu::saveState() -> SpuRef::load() round-trip on active non-zero state.
+    pair_new(p, 3900);
+    p.label = "soundcnt byte lanes + ref load";
+    w(p, 0x104, 0xFFFF, 0x200);
+    w(p, 0x100, 0xFFFF, 0x0040); // master off, vol 64
+    chan(p, 0, cnt(127, 0, 64, 0, 1, 2, 1), 0x100, 0xFE80, 4, 32); // busy set while master off
+    chan(p, 9, cnt(100, 1, 32, 3, 1, 3, 1), 0, 0xFF00, 0, 16);
+    chan(p, 14, cnt(90, 2, 96, 0, 1, 3, 1), 0, 0xFF40, 0, 16);
+    run(p, 10);
+    // Low-byte write whose value carries bit 15 outside mask=0x00FF: must NOT start channels
+    w(p, 0x100, 0x00FF, 0x807F);
+    run(p, 16);
+    // High-byte write turning master ON: channels with busy bit start
+    w(p, 0x100, 0xFF00, 0x8000);
+    run(p, 40);
+    // Round-trip active non-zero state from Spu -> SpuRef::load() and keep running
+    reverse_cross_load(p);
+    run(p, 40);
+    // High-byte write turning master OFF: channels stop playing while busy stays set
+    w(p, 0x100, 0xFF00, 0x0000);
+    run(p, 20);
+    // Another low-byte write with stray bit 15 while master is off again
+    w(p, 0x100, 0x00FF, 0x8055);
+    run(p, 10);
+    check_end(p);
 }
 
 void test_start_stop(Pair &p) {
@@ -627,9 +668,9 @@ static void bench(const char *only, int onlyMixer) {
         { "mixed16", 16, 5, 0xFD08 },    // 6 ADPCM, 4 PCM16, 2 PCM8, 2 PSG, 2 noise
     };
     const int N = 1000;
-    static const char *const mixers[3] = { "noods", "fast", "win33" }; // win33: spu2's windows of 33 samples
+    static const char *const mixers[3] = { nullptr, "fast", "win33" }; // win33: spu2's windows of 33 samples
     for (unsigned c = 0; c < sizeof cases / sizeof cases[0]; c++)
-        for (int mixer = 0; mixer < 3; mixer++) {
+        for (int mixer = 1; mixer < 3; mixer++) {
             if (only && (strcmp(only, cases[c].name) || mixer != onlyMixer)) continue; // one case, one mixer (annotation)
             g_win = mixer == 2 ? 33 : 0;
             pair_new(p, 5);
@@ -642,10 +683,10 @@ static void bench(const char *only, int onlyMixer) {
                 if (fmt == 5) { static const int f[16] = { 2,2,2,2,2,2,1,1,1,1,0,0,3,3,3,3 }; fmt = f[k]; }
                 chan(p, ch, cnt(100, 0, 64, 3, 1, fmt, 1), ch * 0x400, cases[c].tmr, 0, 0xF00 / 4);
             }
-            Spu *s = mixer ? p.b : p.a;
+            Spu *s = p.b;
             bench_mark();
             for (int k = 0; k < N; k++) {
-                if (mixer == 2) s->runSample(); else if (mixer) s->runSampleFast(); else s->runSampleNoods();
+                if (mixer == 2) s->runSample(); else s->runSampleFast();
             }
             bench_mark();
             printf("KERNEL %s %s %d\n", cases[c].name, mixers[mixer], N);
@@ -654,14 +695,14 @@ static void bench(const char *only, int onlyMixer) {
 }
 
 extern "C" int suite_probe(int argc, char **argv) {
-    // bench [CASE [MIXER]]: MIXER 0 noods, 1 fast (default), 2 win33
+    // bench [CASE [MIXER]]: MIXER 1 fast (default), 2 win33
     if (argc > 1 && !strcmp(argv[1], "bench")) { bench(argc > 2 ? argv[2] : nullptr, argc > 3 ? atoi(argv[3]) : 1); return 0; }
     return -1;
 }
 
 // spu2 (DEVNOTES "Sound mixed in batches"): every directed case and random streams again with the fast Spu in
 // windows of 2, 5, 33 and 64 samples (decoded ahead, rewound at the writes and saves that fall inside them), sample
-// by sample against NooDS's mixer
+// by sample against the model
 static void window_cases(Pair &p) {
     const uint32_t wins[] = { 2, 5, 33, 64 };
     const char *only = getenv("SPU_MIX_WIN");
@@ -697,7 +738,7 @@ static void window_cases(Pair &p) {
 
 // ev1 spuev (Spu::setLate, class S): the fast Spu with one event every N samples (runSample at every Nth sample's
 // time; a register write at a time between two samples first mixes the samples due; a register read too) against
-// NooDS's mixer at every sample, on the same writes at the same times: every output sample, every readable register
+// the model at every sample, on the same writes at the same times: every output sample, every readable register
 // at random points and at the end, RAM (capture stores) and the state. Windows (spubatch) on and off.
 static uint32_t g_clock; // the core's time (Core::globalCycles) the late Spu reads
 static void late_case(Pair &p, uint32_t n, uint32_t win, uint32_t seed, int samples, uint64_t &bad, uint64_t &catches) {
@@ -711,10 +752,13 @@ static void late_case(Pair &p, uint32_t n, uint32_t win, uint32_t seed, int samp
     for (int k = 0; k < 8; k++) random_write(p);
     int16_t la[2], lb[2];
     char why[96];
-    uint32_t pending = 0; // samples A mixed that B may not have yet
+    uint32_t pending = 0; // samples A mixed that B may not have yet: the last ones of made
+    static int16_t made[2 * 2048];
+    uint32_t nmade = 0;
+    auto next_of_a = [&]() { memcpy(la, &made[2 * ((nmade - pending) % 2048)], 4); };
     for (int s = 0; s < samples; s++) {
         uint32_t t = 1024u * (uint32_t)(s + 1); // this sample's time (Core::Core schedules the first at 1024)
-        p.a->runSampleNoods();
+        ref_sample(p, &made[2 * (nmade++ % 2048)]);
         pending++;
         if ((uint32_t)(s + 1) % n == 0) { g_clock = t; p.b->runSample(); } // B's event (every n samples)
         p.samples++;
@@ -725,8 +769,8 @@ static void late_case(Pair &p, uint32_t n, uint32_t win, uint32_t seed, int samp
             if (!look) { g_clock = t; p.b->syncLate(); }
             catches++;
             for (; pending; pending--) {
-                uint32_t ga = p.a->tapRead(la, 1), gb = p.b->tapRead(lb, 1);
-                if (ga != 1 || gb != 1 || la[0] != lb[0] || la[1] != lb[1]) {
+                next_of_a();
+                if (p.b->tapRead(lb, 1) != 1 || la[0] != lb[0] || la[1] != lb[1]) {
                     if (bad++ < 3) printf("spu_mix late %u: output differs before sample %d (%d,%d / %d,%d)\n", n, s, la[0], la[1], lb[0], lb[1]);
                     pending = 1;
                 }
@@ -741,8 +785,8 @@ static void late_case(Pair &p, uint32_t n, uint32_t win, uint32_t seed, int samp
     g_clock = 1024u * (uint32_t)(samples + 1) - 1;
     p.b->syncLate();
     for (; pending; pending--) {
-        uint32_t ga = p.a->tapRead(la, 1), gb = p.b->tapRead(lb, 1);
-        if (ga != 1 || gb != 1 || la[0] != lb[0] || la[1] != lb[1]) { if (bad++ < 3) printf("spu_mix late %u: final outputs differ\n", n); break; }
+        next_of_a();
+        if (p.b->tapRead(lb, 1) != 1 || la[0] != lb[0] || la[1] != lb[1]) { if (bad++ < 3) printf("spu_mix late %u: final outputs differ\n", n); break; }
     }
     if (memcmp(p.ca.memory.ram, p.cb.memory.ram, StubMemory::SIZE) || !same_state(p)) { if (bad++ < 3) printf("spu_mix late %u: RAM or state differs\n", n); }
     g_win = 0;
@@ -762,7 +806,7 @@ static void test_late(Pair &p) {
 }
 
 // dec13 spu-late (Spu::setDefer; DEVNOTES "SPU samples deferred while the ARM7 is halted"): the fast Spu with
-// deferral, its event on the stub's queue, against NooDS's mixer at every sample. The stub's ARM7 halt bit goes on
+// deferral, its event on the stub's queue, against the model at every sample. The stub's ARM7 halt bit goes on
 // and off at random times (on: Spu::deferAhead may defer; off: Interpreter::unhaltAct's deferWake). While the ARM7
 // runs, its writes and reads come at random times between samples and nothing may be pending; while it is halted,
 // writes and reads (its DMA's), the capture units switched on, state saves and the frontend's drains come in the
@@ -794,8 +838,8 @@ static void defer_case(Pair &p, uint32_t n, uint32_t win, uint32_t seed, int sam
     uint64_t &bad = st[0];
     for (int s = 0; s < samples; s++) {
         uint32_t t = 1024u * (uint32_t)(s + 1);
-        p.a->runSampleNoods();
-        if (p.a->tapRead(&wantA[2 * pendA], 1) != 1 || ++pendA >= 4096) { if (bad++ < 3) printf("spu_mix defer: oracle ring\n"); pendA = 0; }
+        ref_sample(p, &wantA[2 * pendA]);
+        if (++pendA >= 4096) { if (bad++ < 3) printf("spu_mix defer: nothing drained for 4,096 samples\n"); pendA = 0; }
         if (p.cb.spuEventQueued && (int32_t)(p.cb.spuEventAt - t) < 0) { if (bad++ < 3) printf("spu_mix defer: event missed at sample %d\n", s); p.cb.spuEventQueued = false; }
         if (!p.cb.spuEventQueued) { if (bad++ < 3) printf("spu_mix defer: no event queued at sample %d\n", s); }
         if (p.cb.spuEventQueued && p.cb.spuEventAt == t) { g_clock = t; p.cb.spuEventQueued = false; p.b->runSample(); st[1]++; }
@@ -887,7 +931,7 @@ static void test_defer(Pair &p) {
 
 // p60/A3 (spu.cpp startWindow, spuHleWindow): windows bounded by the audible SND HLE's next event (the stub's
 // hleEventAt on the suite's clock: 192 Hz, 170.5 samples apart) and, at full length, up to nds_spu_batch_hle samples.
-// Against NooDS's mixer at every sample as everywhere (outputs, readable registers, capture stores; RAM and the states
+// Against SpuRef at every sample as everywhere (outputs, readable registers, capture stores; RAM and the states
 // at the end), with the driver's writes at each event's time, writes at other times (rewinds) and the reverb set-up on
 // half the runs. Each window must be closed after the last sample at or before the event's time (the driver's writes
 // then rewind nothing); without the bound (spubatchhle=0) windows are open there.
@@ -971,7 +1015,7 @@ static void test_hle_window(Pair &p) {
     CHECK(open0 > st0[0] / 2 && st0[2] <= 33);
 }
 
-// spu3 (DEVNOTES "No sound device: no mixing"): silent mode 1 against NooDS's mixer, both with the capture stores
+// spu3 (DEVNOTES "No sound device: no mixing"): silent mode 1 against the model, both with the capture stores
 // dropped: every directed case and the random streams, every readable register at every sample, the saved state
 // (positions, timers, ADPCM decoders, loop values, duty and noise, the capture units: Spu::saveState brings them
 // up to date) and RAM at the end of each case and in the middle of the random runs; an oracle's state loaded in
@@ -996,7 +1040,7 @@ static void silent_cases(Pair &p) {
 }
 
 // spu3: silent modes 1 and 2 switched on and off at random times (between samples, from the suite's clock), windows on
-// and off, against NooDS's mixer at every sample with the capture stores dropped on both: the readable registers at
+// and off, against the model at every sample with the capture stores dropped on both: the readable registers at
 // every sample, the output sample at every sample the Spu mixes, the state at random points and at the end. Mode 2's
 // event (the stub's queue) must come at a sample's time, never late, and at every sample when mixing or in mode 1.
 static void silent_switch_case(Pair &p, uint32_t mode, uint32_t win, uint32_t seed, int samples, uint64_t &bad,
@@ -1027,14 +1071,13 @@ static void silent_switch_case(Pair &p, uint32_t mode, uint32_t win, uint32_t se
     char why[96];
     for (int s = 0; s < samples; s++) {
         uint32_t t = 1024u * (uint32_t)(s + 1);
-        p.a->runSampleNoods();
-        p.a->tapRead(la, 1);
+        ref_sample(p, la);
         bool due = p.cb.spuEventQueued && p.cb.spuEventAt == t;
         if (p.cb.spuEventQueued && (int32_t)(p.cb.spuEventAt - t) < 0) { if (bad++ < 3) printf("spu_mix silent switch: event missed at sample %d\n", s); p.cb.spuEventQueued = false; }
         if ((!on || mode == 1) && !due) { if (bad++ < 3) printf("spu_mix silent switch: no event at sample %d (on %d)\n", s, on); }
         if (due) { g_clock = t; p.cb.spuEventQueued = false; p.b->runSample(); events++; }
-        if (quiet > 1 && s > 300000 && s < 320000 && !(p.a->readSoundCnt(0) & BIT(31))) longEnds |= 1;
-        if (quiet > 1 && s > 300000 && s < 320000 && !(p.a->readSoundCnt(2) & BIT(31))) longEnds |= 2;
+        if (quiet > 1 && s > 300000 && s < 320000 && !(p.a->read(0x00) & BIT(31))) longEnds |= 1;
+        if (quiet > 1 && s > 300000 && s < 320000 && !(p.a->read(0x20) & BIT(31))) longEnds |= 2;
         p.samples++;
         total_samples++;
         if (on) silentSamples++;
@@ -1093,9 +1136,8 @@ static void test_tap_wrap(Pair &p) {
     for (unsigned i = 0; i < frames + overflow; ++i) {
         const uint16_t bias = (i ^ (i >> 10)) & 0x3FF;
         w(p, 0x104, 0x3FF, bias);
-        p.a->runSampleNoods();
+        ref_sample(p, expected + 2 * i);
         p.b->runSampleFast();
-        CHECK_EQ_U32(p.a->tapRead(expected + 2 * i, 1), 1);
     }
     CHECK_EQ_U32(p.b->tapAvail(), frames);
     CHECK_EQ_U32(p.b->tapRead(actual, 0), 0);
@@ -1116,10 +1158,9 @@ static void test_memo_window(Pair &p) {
     CHECK(p.b->memoDecodedSamples() == 0);
     run(p, 1);
     CHECK_EQ_U32(p.b->memoDecodedSamples(), 3);
-    for (int i = 0; i < 3; ++i) p.a->runSampleNoods();
-    p.b->memoMixDecoded(3);
     int16_t expected[6], actual[6];
-    CHECK_EQ_U32(p.a->tapRead(expected, 3), 3);
+    for (int i = 0; i < 3; ++i) ref_sample(p, expected + 2 * i);
+    p.b->memoMixDecoded(3);
     CHECK_EQ_U32(p.b->tapRead(actual, 3), 3);
     CHECK(memcmp(expected, actual, sizeof actual) == 0);
     CHECK_EQ_U32(p.b->memoDecodedSamples(), 0);

@@ -81,6 +81,8 @@ ORIGIN_RULES = [
     ("src/noods/core/gpu/exact_div.cpp", "ours", "NDSpire exact divider"),
     ("src/noods/core/gpu/exact_div.h", "ours", "NDSpire exact divider"),
     ("src/noods/core/gpu/gpu_2d_g2d.cpp", "ours", "NDSpire 2D bridge"),
+    ("src/noods/core/gpu/gpu_emit.cpp", "ours", "NDSpire geometry replay emitter"),
+    ("src/noods/core/gpu/v35_*.inc", "ours", "NDSpire 3D view-cache helpers"),
     ("src/noods/core/io/spu_arm.S", "ours", "NDSpire ARM SPU mixer"),
     ("src/noods/core/hle/snd_drv.cpp", "sound_drv", "Sound driver model (#115 part 3) + BIOS tables"),
     ("src/noods/core/hle/snd_drv.h", "sound_drv", "Sound driver model (#115 part 3)"),
@@ -89,12 +91,6 @@ ORIGIN_RULES = [
     ("src/noods/core/hle/snd_shadow.cpp", "sound_drv", "Sound driver shadow (#115 part 3)"),
 
     ("tests/suites/snd_drv/*", "sound_drv", "Builds pieces of the games' sound driver (#115 part 3)"),
-
-    # DSi-only NooDS files (#115 part 1, difficulty 1)
-    ("src/noods/core/memory/sd_mmc.*", "noods_dsi", "NooDS DSi-only SD/MMC"),
-    ("src/noods/core/memory/ndma.*", "noods_dsi", "NooDS DSi-only NDMA"),
-    ("src/noods/core/io/aes.*", "noods_dsi", "NooDS DSi-only AES"),
-    ("src/noods/core/io/i2c.*", "noods_dsi", "NooDS DSi-only I2C"),
 
     # Remaining NooDS core files (#115 part 1)
     ("src/noods/core/*", "noods_core", "NooDS emulation core"),
@@ -114,7 +110,6 @@ ORIGIN_RULES = [
     ("src/video/g2d_bg.c", "noods_in_ours", "NooDS affine BG setup passage"),
     ("src/core/cpu/interp_glue.cpp", "noods_in_ours", "NooDS run loops"),
     ("src/core/cpu/noods_tables.h", "noods_in_ours", "Generated from NooDS decode tables"),
-    ("tests/suites/spu_mix/*", "noods_in_ours", "NooDS SPU reference in test"),
     ("tools/r3dbench/r3dbench.c", "noods_in_ours", "NooDS polygon bounds loop"),
 
     # Other third-party parts (#115 part 3)

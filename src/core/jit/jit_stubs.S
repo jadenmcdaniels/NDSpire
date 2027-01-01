@@ -967,14 +967,9 @@ FN stub_msrcf
     beq   5f                       @ IME off: nothing pending
     ldr   r2, [r11, #JO_IEP]
     ldr   r3, [r2]
-    ldr   r2, [r2, #8]
-    tst   r3, r2                   @ ie & irf, low words
+    ldr   r2, [r2, #JIT_IEP_IF]
+    tst   r3, r2                   @ ie & irf
     bne   2f                       @ an enabled interrupt pending: the C case schedules it
-    ldr   r2, [r11, #JO_IEP]
-    ldr   r3, [r2, #4]
-    ldr   r2, [r2, #12]
-    tst   r3, r2                   @ high words
-    bne   2f
 5:  ldr   r2, [r11, #JO_CPSR]
     eor   r3, r2, r1               @ (what changes, again)
     tst   r3, #0x1F
@@ -1099,12 +1094,8 @@ FN stub_eret
     beq   5f                       @ IME off
     ldr   r3, [r11, #JO_IEP]
     ldr   r8, [r3]
-    ldr   r9, [r3, #8]
-    tst   r8, r9                   @ ie & irf, low words
-    bne   7f
-    ldr   r8, [r3, #4]
-    ldr   r9, [r3, #12]
-    tst   r8, r9                   @ high words
+    ldr   r9, [r3, #JIT_IEP_IF]
+    tst   r8, r9                   @ ie & irf
     bne   7f
 5:  ldr   r3, [r11, #JO_CPSR]
     eor   r3, r3, r1
@@ -1276,10 +1267,8 @@ FN stub_hleret
     cmp   r3, #0
     beq   2f                       @ IME off
     ldr   r3, [r11, #JO_IEP]
-    ldmia r3, {r0, r2, r12, lr}    @ ie (low, high), irf (low, high)
-    and   r0, r0, r12
-    and   r2, r2, lr
-    orrs  r0, r0, r2
+    ldmia r3, {r0, r12}            @ ie, irf
+    tst   r0, r12
     beq   2f
     stmia r11, {r4-r7}             @ dec05 irq step 2: guest r0-r3 and r14 into the state block (the entry reads them
     str   r10, [r11, #56]          @ there; stub_leave stores the same again)
@@ -1409,7 +1398,7 @@ FN stub_run
     beq   .Lrun_out
     ldrb  r0, [r1]
     cmp   r0, #0
-    bne   .Lrun_out                     @ endFrame / stop / GBA / DSi: return to C
+    bne   .Lrun_out                     @ endFrame / stop / GBA: return to C
     ldr   r1, [r8, #JO_MODEP]
     ldrb  r10, [r1]
     cmp   r10, #4

@@ -1820,7 +1820,7 @@ static void ctx_resolve(int k)
 	uint32_t iep = ctx_rd(st + o_iep, 4);
 	if (cand_on[k])
 	    cand_commit(k, irqfn_halt[k] != 0);
-	uint32_t m = ctx_rd(iep, 4) & ctx_rd(iep + 8, 4);
+	uint32_t m = ctx_rd(iep, 4) & ctx_rd(iep + 4, 4);
 	gc[k].cls = m ? (uint32_t) __builtin_ctz(m) : 61;
 	gc[k].wake = irqfn_halt[k] != 0;
 	if (gc[k].wake)

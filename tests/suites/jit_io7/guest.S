@@ -10,7 +10,8 @@
 @ +28 sound stores, +32 timer stores, +36 SPI, +40 RCNT / EXTKEYIN / RTC, +44 DISPSTAT stores, +48 IPCFIFORECV reads):
 @ a channel's volume through one moving strh, timer 2 reprogrammed by word, a touchscreen / firmware SPI exchange
 @ (SPICNT, SPIDATA; the transfer IRQ now and then), RCNT and EXTKEYIN, a bit-banged RTC step, DISPSTAT's VCount
-@ setting, and one IPCFIFORECV pop an iteration. The ARM9 keeps 4 words in the IPC FIFO and halts until the ARM7's
+@ setting, the card's save chip (+64: a page read or written by turns, the control register polled between), and one
+@ IPCFIFORECV pop an iteration. The ARM9 keeps 4 words in the IPC FIFO and halts until the ARM7's
 @ pops empty it (the send-empty IRQ unhalts it: IME, IE, I set), or spins sending (OTHER_SPIN: both CPUs run).
 @ dec05 io7t: LDM / STM runs over the lane's registers, ARM (IA / IB, with and without writeback) and Thumb: run thunks
 @ (+52: their words) and runs that keep jit_c_block (+56); five IPCFIFORECV pops an iteration in all.
@@ -222,6 +223,27 @@ loop:
     ldrb  r0, [r3, #0xC2]          @ (byte load)
     MIX   r0
     COUNT 36, 8
+    ldr   r0, =0xA040              @ issue #79: the card's save chip, held
+    strh  r0, [r3, #0xA0]          @ AUXSPICNT
+    tst   r10, #1
+    moveq r0, #0x03
+    movne r0, #0x02
+    strh  r0, [r3, #0xA2]          @ AUXSPIDATA: read or write
+    ldrh  r0, [r3, #0xA0]          @ (the SDK polls the busy bit)
+    MIX   r0
+    mov   r0, #0
+    strb  r0, [r3, #0xA2]          @ the address: a byte store, a halfword
+    and   r0, r10, #0x3E
+    strh  r0, [r3, #0xA2]
+    strh  r10, [r3, #0xA2]         @ a data byte
+    ldrh  r0, [r3, #0xA2]
+    MIX   r0
+    mov   r0, #0xA000
+    strh  r0, [r3, #0xA0]          @ let go behind the next byte
+    strb  r10, [r3, #0xA2]
+    ldrb  r0, [r3, #0xA2]
+    MIX   r0
+    COUNT 64, 10
     strh  r10, [r3, #0x34]         @ stage 5: RCNT store (no register: nothing)
     ldrb  r0, [r3, #0x37]          @ EXTKEYIN's high byte
     MIX   r0

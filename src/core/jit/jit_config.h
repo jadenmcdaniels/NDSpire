@@ -33,6 +33,8 @@
  * the ones the on-chip SRAM mover takes (src/core/jit/jit.c jit_arena_start), never cross a megabyte: the frontend's
  * memory check (src/app/heapneed.c) probes these exact sizes */
 #define JIT_ARENA_EXTRA (2u * 4096u)
+/* st->jit_iep points at Interpreter::ie; irf lies this many bytes behind it (interp_glue.cpp irq_ptrs checks) */
+#define JIT_IEP_IF 4
 /* the largest block the emitter can make (bytes): the free-space check before every compile */
 #define JIT_WORST_BLOCK 0x3000
 #endif

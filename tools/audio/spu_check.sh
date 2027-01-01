@@ -1,13 +1,13 @@
 #!/bin/bash
 if [ -z "$CAPMEM_IN" ]; then d=$(cd "$(dirname "$0")" && pwd); while [ ! -x "$d/tools/capmem.sh" ] && [ "$d" != / ]; do d=$(dirname "$d"); done; exec "$d/tools/capmem.sh" "$0" "$@"; fi   # memory cap: tools/capmem.sh
 # The SPU dual-run check (TESTING.md "SPU mixer"): the SPU=check build mixes every sample with the fast path and with
-# NooDS's original mixer side by side and compares the output sample, every register and internal value and every
+# the reference model of tests/suites/spu_mix side by side and compares the output sample, every register and internal value and every
 # capture store; this runs it over the three games (boot through their bench windows, the noods_games key scripts)
 # and FRAMES (default 1500) frames of every homebrew ROM, 4 at a time, and prints one line per ROM:
 #   NAME done ... all=FRAMEHASH audio=PCMHASH frames=N | spu check: S samples compared, D differing
 # with the first differing samples (channel states) after it. The PCM and frame hashes must also equal
 # tests/suites/spu_mix/pcm_ref.txt (the hashes NooDS's mixer gives). Usage: tools/audio/spu_check.sh [FRAMES]
-# ARGS="slices=1 jit=1 [spubatch=N]" runs every ROM in slice mode (spu2: the windows against NooDS's mixer at every
+# ARGS="slices=1 jit=1 [spubatch=N]" runs every ROM in slice mode (spu2: the windows against the model at every
 # sample, "spu check: windows of N samples, W samples of them"); the refs are exact mode's, so they are not compared.
 cd "$(dirname "$0")/../.."
 FRAMES=${1:-1500}

@@ -290,12 +290,12 @@ static void testGxFast(uint32_t R) {
     // mode 0 and an acknowledge clear it
     B->memory.write<uint32_t>(0, 0x4000214, BIT(21));
     B->memory.write<uint32_t>(0, 0x4000600, 2u << 30);
-    uint32_t if1 = B->interpreter[0].readIrf(0) & BIT(21);
+    uint32_t if1 = B->interpreter[0].readIrf() & BIT(21);
     B->memory.write<uint32_t>(0, 0x4000214, BIT(21));
-    uint32_t if2 = B->interpreter[0].readIrf(0) & BIT(21);
+    uint32_t if2 = B->interpreter[0].readIrf() & BIT(21);
     B->memory.write<uint32_t>(0, 0x4000600, 0);
     B->memory.write<uint32_t>(0, 0x4000214, BIT(21));
-    uint32_t if3 = B->interpreter[0].readIrf(0) & BIT(21);
+    uint32_t if3 = B->interpreter[0].readIrf() & BIT(21);
     CHECK(if1 && if2 && !if3);
     printf("gx_dma: gxfast: %d of 4 DMAs left an empty FIFO, %d of 4 geometry states equal; IRQ level %u %u %u\n",
            emptyAfter, same, !!if1, !!if2, !!if3);
@@ -323,12 +323,12 @@ static void testGxFast(uint32_t R) {
     CHECK_EQ_U32(same2, 4);
     B->memory.write<uint32_t>(0, 0x4000214, BIT(21));
     B->memory.write<uint32_t>(0, 0x4000600, 2u << 30);
-    uint32_t if2_1 = B->interpreter[0].readIrf(0) & BIT(21);
+    uint32_t if2_1 = B->interpreter[0].readIrf() & BIT(21);
     B->memory.write<uint32_t>(0, 0x4000214, BIT(21));
-    uint32_t if2_2 = B->interpreter[0].readIrf(0) & BIT(21);
+    uint32_t if2_2 = B->interpreter[0].readIrf() & BIT(21);
     B->memory.write<uint32_t>(0, 0x4000600, 0);
     B->memory.write<uint32_t>(0, 0x4000214, BIT(21));
-    uint32_t if2_3 = B->interpreter[0].readIrf(0) & BIT(21);
+    uint32_t if2_3 = B->interpreter[0].readIrf() & BIT(21);
     CHECK(if2_1 && if2_2 && !if2_3);
     printf("gx_dma: gxfast=2: %d of 4 DMAs scheduled 0 events, %d empty after readGxStat, %d equal; IRQ level %u %u %u\n",
            noEv2, empty2, same2, !!if2_1, !!if2_2, !!if2_3);

@@ -49,7 +49,6 @@ void Interpreter::saveState(FILE *file) {
     fwrite(&spsrUnd, sizeof(spsrUnd), 1, file);
     fwrite(&cycles, sizeof(cycles), 1, file);
     fwrite(&halted, sizeof(halted), 1, file);
-    fwrite(&dsiCycle, sizeof(dsiCycle), 1, file);
     fwrite(&ime, sizeof(ime), 1, file);
     fwrite(&ie, sizeof(ie), 1, file);
     fwrite(&irf, sizeof(irf), 1, file);
@@ -73,10 +72,14 @@ void Interpreter::loadState(FILE *file) {
     fread(&spsrUnd, sizeof(spsrUnd), 1, file);
     fread(&cycles, sizeof(cycles), 1, file);
     fread(&halted, sizeof(halted), 1, file);
-    fread(&dsiCycle, sizeof(dsiCycle), 1, file);
+    const bool dsi = core->saveStates.dsiFields(); // (a state from before version 13)
+    uint32_t skipped;
+    if (dsi) fread(&skipped, 1, 1, file); // dsiCycle
     fread(&ime, sizeof(ime), 1, file);
     fread(&ie, sizeof(ie), 1, file);
+    if (dsi) fread(&skipped, 4, 1, file); // IE2
     fread(&irf, sizeof(irf), 1, file);
+    if (dsi) fread(&skipped, 4, 1, file); // IF2
     fread(&postFlg, sizeof(postFlg), 1, file);
 
     // Update mapped registers
@@ -171,35 +174,6 @@ void Interpreter::runCoreNds(Core &core) {
         while (core.events[0].cycles > core.globalCycles) {
             if (core.globalCycles >= arm9.cycles)
                 arm9.cycles = core.globalCycles + arm9.runOpcode();
-            if (core.globalCycles >= arm7.cycles)
-                arm7.cycles = core.globalCycles + (arm7.runOpcode() << 1);
-            core.globalCycles = std::min<uint32_t>(arm9.cycles, arm7.cycles);
-        }
-
-        // Jump to the next task and run all that are scheduled now
-        core.globalCycles = core.events[0].cycles;
-        while (core.events[0].cycles <= core.globalCycles) {
-            core.tasks[core.events[0].task]();
-            core.events.erase(core.events.begin());
-        }
-    }
-}
-
-void Interpreter::runCoreDsi(Core &core) {
-    // Run the core in DSi mode
-    Interpreter &arm9 = core.interpreter[0];
-    Interpreter &arm7 = core.interpreter[1];
-    while (core.running.exchange(true)) {
-        // Run both CPUs until the next scheduled task
-        while (core.events[0].cycles > core.globalCycles) {
-            // Run the ARM9 twice as fast as usual
-            if (core.globalCycles >= arm9.cycles) {
-                int cycles = arm9.runOpcode() + arm9.dsiCycle;
-                arm9.cycles = core.globalCycles + (cycles >> 1);
-                arm9.dsiCycle = (cycles & 0x1);
-            }
-
-            // Run the ARM7 at half speed and advance to the next opcode cycle
             if (core.globalCycles >= arm7.cycles)
                 arm7.cycles = core.globalCycles + (arm7.runOpcode() << 1);
             core.globalCycles = std::min<uint32_t>(arm9.cycles, arm7.cycles);
@@ -502,13 +476,13 @@ void Interpreter::writeIme(uint8_t value) {
         core->schedule(SchedTask(ARM9_INTERRUPT + arm7), (arm7 && !core->gbaMode) + 1);
 }
 
-void Interpreter::writeIe(int i, uint32_t mask, uint32_t value) {
-    // Write to one of the IE registers
-    uint64_t mask2 = (uint64_t(mask) << (i * 32)) & (arm7 ? (core->gbaMode ? 0x3FFF : 0x7FF7FFFFFFFF) : 0xFFFFFF7F);
-    ie = (ie & ~mask2) | ((uint64_t(value) << (i * 32)) & mask2);
+void Interpreter::writeIe(uint32_t mask, uint32_t value) {
+    // Write to the IE register
+    mask &= (arm7 ? (core->gbaMode ? 0x3FFF : 0xFFFFFFFF) : 0xFFFFFF7F);
+    ie = (ie & ~mask) | (value & mask);
 
     // gxfast=2: if ARM9 enables GXFIFO IRQ while commands are batched, drain so IF bit 21 is up to date
-    if (!arm7 && i == 0 && (ie & BIT(21)) && core->gpu3D.gxPending)
+    if (!arm7 && (ie & BIT(21)) && core->gpu3D.gxPending)
         core->gpu3D.gxDrain();
 
     // Trigger an interrupt if the conditions are met
@@ -516,12 +490,12 @@ void Interpreter::writeIe(int i, uint32_t mask, uint32_t value) {
         core->schedule(SchedTask(ARM9_INTERRUPT + arm7), (arm7 && !core->gbaMode) + 1);
 }
 
-void Interpreter::writeIrf(int i, uint32_t mask, uint32_t value) {
-    // Clear bits in one of the IF registers
-    irf &= ~(uint64_t(value & mask) << (i * 32));
+void Interpreter::writeIrf(uint32_t mask, uint32_t value) {
+    // Clear bits in the IF register
+    irf &= ~(value & mask);
 
     // gx1 phase 2, gxfast: the GXFIFO IRQ is level-triggered against an always-empty FIFO
-    if (!arm7 && i == 0 && (value & mask & BIT(21)) && core->gpu3D.gxFast)
+    if (!arm7 && (value & mask & BIT(21)) && core->gpu3D.gxFast)
         core->gpu3D.gxIrqLevel();
 }
 

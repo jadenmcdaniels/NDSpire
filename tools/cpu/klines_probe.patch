@@ -74,8 +74,8 @@ index 217430d..eaa63a8 100644
 +            if (st->c != m.tok_c9 || i.cycles != m.tok_c9) f |= 2;
 +            if (!o.halted) f |= 4;
 +            if (o.cycles != m.tok_c7) f |= 8;
-+            if (!(i.ime == r.io_e[0] && (uint32_t) i.ie == r.io_e[1] && (uint32_t) (i.ie >> 32) == r.io_e[2] &&
-+                  (uint32_t) i.irf == r.io_e[3] && (uint32_t) (i.irf >> 32) == r.io_e[4])) f |= 16;
++            if (!(i.ime == r.io_e[0] && i.ie == r.io_e[1] &&
++                  i.irf == r.io_e[2])) f |= 16;
 +            if (!core->spu.memoApart(0, 0)) f |= 32;
 +            if (!memo_live(r, st)) f |= 64;
 +            if (r.iew && core->gpu3D.gxPending) f |= 128;
@@ -101,8 +101,8 @@ index 217430d..eaa63a8 100644
          /* what a response depends on besides its key: the HLE BIOS takes the interrupt and is in no IntrWait, DS mode,
           * no store log, no lockstep shadow, no heat count (and geometry batched, for a record that writes IE: memo_try) */
          if (!i.bios || !core->cp15.exceptionAddr || i.bios->shouldCheck() || st->bank == 0x11 ||
--            core->gbaMode || core->dsiMode || x->lockstep_log || core->memory.blkLog || !jit_memo_ok(st)) { m.stat.rej_state++; return 0; }
-+            core->gbaMode || core->dsiMode || x->lockstep_log || core->memory.blkLog || !jit_memo_ok(st)) { KL_OUT(6); m.stat.rej_state++; return 0; }
+-            core->gbaMode || x->lockstep_log || core->memory.blkLog || !jit_memo_ok(st)) { m.stat.rej_state++; return 0; }
++            core->gbaMode || x->lockstep_log || core->memory.blkLog || !jit_memo_ok(st)) { KL_OUT(6); m.stat.rej_state++; return 0; }
          uint32_t t0 = core->globalCycles, io[MEMO_IOW], eq = 0, ne = 0;
          bool have_io = false, rec_ok = true;
          for (uint32_t k = 0; k < MEMO_NREC; k++) {
