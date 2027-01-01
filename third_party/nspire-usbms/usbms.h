@@ -90,8 +90,8 @@ void usbms_info(usbms_info_t *info);
  * usbms_poll, given back when it is pulled out, can't be used, or at
  * usbms_stop; the write buffer (64 KB) from a writing call to usbms_tick
  * or usbms_trim (below); each open file
- * or folder its handle (a file ~4.4 KB: FatFs's FIL with its 4 KB sector
- * buffer, and its map of cluster runs). Not
+ * or folder its handle (a file ~0.3–4.3 KB: msfs handle, extent map, and
+ * sector buffer on write handles). Not
  * enough memory at a drive's opening: USBMS_ERROR, usbms_status() says so,
  * and usbms_retry() or a replug tries again. A transfer the OS could not be
  * made to give up keeps its 64 KB for good (the OS may still write it). */

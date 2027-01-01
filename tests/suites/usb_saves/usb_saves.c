@@ -555,7 +555,10 @@ void suite_run(void)
     saves_close();
     /* review-usbdrive2 N4: a passing "can't tell" at the open (a stall): not read yet, said; the game's saves kept on the
      * calculator; the drive tried again at the next safe point: told then, the drive's own save stays the game's and
-     * this session's is kept beside it as "(other N)", both named */
+     * this session's is kept beside it as "(other N)", both named. Re-mount cleanly so the read cache is cold before
+     * stalling (with msfs's tighter allocation the whole save set otherwise stays hot in usbms's 4x64 KB cache). */
+    pull(); plug();
+    CHECK(usbfile_drive_live());
     fake.stall = 1;
     said[0] = 0; loads = 0;
     saves_open(GAME);

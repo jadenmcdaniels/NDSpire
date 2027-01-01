@@ -1,13 +1,14 @@
 #!/bin/bash
 if [ -z "$CAPMEM_IN" ]; then d=$(cd "$(dirname "$0")" && pwd); while [ ! -x "$d/tools/capmem.sh" ] && [ "$d" != / ]; do d=$(dirname "$d"); done; exec "$d/tools/capmem.sh" "$0" "$@"; fi   # memory cap: tools/capmem.sh
 # nspire-usbms's own tests (third_party/nspire-usbms/tests, vendored with the library at 3dc1de2) in this tree, as the
-# library's tests/run.sh runs them: usbms_test (msc.c, usbms.c, FatFs over tests/fake_drive.c, AddressSanitizer and
+# library's tests/run.sh runs them: usbms_test (msc.c, usbms.c, msfs over tests/fake_drive.c, AddressSanitizer and
 # UBSan) on FAT16, FAT32 and FAT32 with 4 KB sectors (the exFAT image needs sudo for its loop mount: left out, as
 # run.sh does without sudo; exfat-empty when mkfs.exfat is there), then fsck.vfat on the copies it wrote; os_test
 # (usbms_nspire.c's TI layer against its fake OS). The images are made as tests/make_images.sh makes them (that
 # script's own `rm -rf` is not run here: a fresh folder each time, under build/tests/usbms_lib), once, then reused.
 # The calculator build of the demo is not repeated (make tns builds usbms_nspire.c). Prints the library's lines.
 set -eu
+exec </dev/null
 cd "$(dirname "$0")/../../.."
 L=third_party/nspire-usbms
 W=build/tests/usbms_lib
@@ -66,7 +67,7 @@ PY
     touch build/images.done
 fi
 mkdir -p build/w
-SRC="msc.c usbms.c fatfs/ff.c fatfs/ffunicode.c tests/fake_drive.c tests/usbms_test.c"
+SRC="msc.c usbms.c msfs/msfs_utf.c msfs/msfs_part.c msfs/msfs_fat.c msfs/msfs_exfat.c msfs/msfs_vol.c tests/fake_drive.c tests/usbms_test.c"
 gcc -std=c11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all \
     -Wl,--wrap=malloc -Wl,--wrap=time -I$TOP/$L $(for s in $SRC; do echo $TOP/$L/$s; done) -o build/usbms_test
 imgs="build/fat16.img 512 build/fat32.img 512 build/fat32-4k.img 4096"

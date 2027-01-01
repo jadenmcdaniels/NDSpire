@@ -1,13 +1,13 @@
 # third_party: the USB libraries, vendored (plain copies, never edited here)
 
 The author's own TI-Nspire USB libraries, dedicated here under CC0 1.0 Universal (`LICENSES/CC0-1.0.txt`, also
-published separately under the Unlicense); FatFs inside nspire-usbms is ChaN's (`fatfs/LICENSE.txt`). See LICENSING.md.
+published separately under the Unlicense), with NDSpire's clean-room FAT12/FAT16/FAT32 + exFAT filesystem (`msfs/`). See LICENSING.md.
 
 | Folder | Library (branch) | Commit | Files taken |
 |---|---|---|---|
 | nspire-usbaudio | nspire-usbaudio (ua18) | c6d48ed945c077ecdf072f4d635adfbc2e425e41 | src/ua_os.c, ua_os.h, pcm.c, pcm.h, uac.c, uac.h; NOTES.txt |
 | nspire-usbshim | nspire-usbshim (hub17) | 37941afc44d87658ffe732f281411edf731cac86 | usbshim.c, usbshim.h, usbshim_awake.h, usbshim_explore.h, usbshim_hub.h, usbshim_usb.h, usbshim_xfer.h |
-| nspire-usbms | nspire-usbms (pocketsnes) | 3dc1de26284383f63d8e015c5859f7967b39fa95 | msc.c, msc.h, usbms.c, usbms.h, usbms_nspire.c, usbms_platform.h, fatfs/{ff.c, ff.h, ffconf.h, ffunicode.c, diskio.h, LICENSE.txt}, tests/{fake_drive.c, fake_drive.h, usbms_test.c, os_test.c, make_images.sh, corrupt_image.py, run.sh} (branch fe/usbdrive) |
+| nspire-usbms | nspire-usbms (pocketsnes) + NDSpire clean-room `msfs/` | 3dc1de26284383f63d8e015c5859f7967b39fa95 | msc.c, msc.h, usbms.c, usbms.h, usbms_nspire.c, usbms_platform.h, msfs/{msfs.h, msfs_internal.h, msfs_utf.c, msfs_part.c, msfs_fat.c, msfs_exfat.c, msfs_vol.c}, tests/{fake_drive.c, fake_drive.h, usbms_test.c, os_test.c, make_images.sh, corrupt_image.py, run.sh} (branch fe/usbdrive; FatFs replaced by clean-room `msfs/` in #115 stage 3.5) |
 
 Taken with `git show <commit>:<file>`, byte for byte. These are the library commits of the gpSP Nspire port's
 build r19 492b4be, the newest build that ran clean on two CX II calculators (nspire-usbshim 37941af, nspire-usbaudio
@@ -31,8 +31,8 @@ drive review (504cb53, fca5c46, 3dc1de2: no usbd_abort_pipe from the main task w
 the pretend drive holding a stalled command), which PocketSNES's nspire_drive.c's marked lines and devices_nspire.c
 require (USBMS_PAD3_ABORTS). Kept after review-usbdrive's question (DEVNOTES "After the hostile review"): 504cb53 and
 fca5c46 change calculator code this build runs (a drive that stops answering during a game's ROM read; the stalled
-word read by vfs.c, usbfile.c, devices.c, dev_usbwatch.c), 3dc1de2 changes a test file only. FatFs is ChaN's (fatfs/LICENSE.txt, a BSD-style licence). How it is built (mk/app.mk,
-SOUND=1 only): msc.c, usbms.c, fatfs/ff.c and ffunicode.c on both targets, at -Os on the calculator (gpSP
+word read by vfs.c, usbfile.c, devices.c, dev_usbwatch.c), 3dc1de2 changes a test file only. In #115 stage 3.5, FatFs was replaced by NDSpire's own clean-room FAT12/FAT16/FAT32 + exFAT implementation (`msfs/`). How it is built (mk/app.mk,
+SOUND=1 only): msc.c, usbms.c, and msfs/{msfs_utf.c, msfs_part.c, msfs_fat.c, msfs_exfat.c, msfs_vol.c} on both targets, at -Os on the calculator (gpSP
 Makefile:290-301); usbms_nspire.c only through gpSP's wrapper src/app/dev/nspire_drive_os.c; on the PC
 tests/fake_drive.c is the drive (src/app/dev/dev_host.c plugs it; -Wl,--wrap=usbms_platform_transport gives each
 transfer the OS's time). The library's tests run in this tree: tests/suites/usbms_lib (run_lib.sh: usbms_test and

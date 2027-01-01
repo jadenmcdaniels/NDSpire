@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 mkdir -p build
 tests/make_images.sh
 
-SRC="msc.c usbms.c fatfs/ff.c fatfs/ffunicode.c tests/fake_drive.c tests/usbms_test.c"
+SRC="msc.c usbms.c msfs/msfs_utf.c msfs/msfs_part.c msfs/msfs_fat.c msfs/msfs_exfat.c msfs/msfs_vol.c tests/fake_drive.c tests/usbms_test.c"
 # (--wrap=malloc: usbms_test.c makes a file handle's malloc fail on purpose; --wrap=time: it moves the clock)
 gcc -std=c11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all \
 	-Wl,--wrap=malloc -Wl,--wrap=time -I. $SRC -o build/usbms_test

@@ -1,11 +1,10 @@
-/* PC tests for nspire-usbms: the real msc.c + usbms.c + FatFs, over the fake
+/* PC tests for nspire-usbms: the real msc.c + usbms.c + msfs, over the fake
  * drive (fake_drive.c), on images made by tests/make_images.sh with the
  * system's own mkfs/mtools/kernel, compared with the files they were made
  * from.  usage: usbms_test FILES_DIR IMAGE BLOCK_SIZE [IMAGE BLOCK_SIZE ...] */
 #include "../usbms.h"
 #include "fake_drive.h"
-#include "../fatfs/ff.h"
-#include "../fatfs/diskio.h"
+#include "../msfs/msfs.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,8 +16,7 @@ static int failures, checks;
 
 static const char *files_dir;
 
-/* (tests/run.sh links this with -Wl,--wrap=malloc) While set, a FatFs file handle's malloc fails:
- * usbms.c's same_file can't tell then whether a name and its .tmp share their clusters. */
+/* (tests/run.sh links this with -Wl,--wrap=malloc) While set, an msfs file handle's malloc fails. */
 static int fail_fil_malloc, fil_mallocs_failed;
 /* While > 0: the fail_big_at-th 64 KB malloc from now fails (a read cache window, the transport's memory). */
 static int fail_big_at, fail_big_all;
@@ -35,7 +33,7 @@ time_t __wrap_time(time_t *t)
 void *__real_malloc(size_t n);
 void *__wrap_malloc(size_t n)
 {
-	if (fail_fil_malloc && n == sizeof(FIL)) {
+	if (fail_fil_malloc && n == sizeof(msfs_file_t)) {
 		fil_mallocs_failed++;
 		return NULL;
 	}
@@ -163,16 +161,11 @@ static void test_image(const char *image, uint32_t bs)
 	usbms_entry_t ent;
 	CHECK(cached && cached_dir && usbms_read(cached, sector, 1) == 1);
 	CHECK(usbms_seek(cached, 0) == 0);
-	CHECK(disk_read(0, sector, 0, 1) == RES_OK);
-	CHECK(disk_read(0, sector, 0, 0) == RES_PARERR);
-	CHECK(disk_read(0, NULL, 0, 1) == RES_PARERR);
-	CHECK(disk_read(0, sector, UINT32_MAX, 2) == RES_PARERR);
 	fake_unplug();
 	CHECK(usbms_read(cached, sector, 1) < 0);
 	CHECK(usbms_readdir(cached_dir, &ent) < 0);
 	CHECK(usbms_open(BIG) == NULL);
 	CHECK(usbms_opendir("/") == NULL);
-	CHECK(disk_read(0, sector, 0, 1) == RES_NOTRDY);
 	CHECK(fake_plug(image) == 0);
 	CHECK(usbms_read(cached, sector, 1) < 0); /* even before remount */
 	CHECK(usbms_poll() == USBMS_READY);
@@ -414,10 +407,7 @@ static void test_write(uint32_t bs, const char *work)
 	CHECK(usbms_rename("/gpsp/states/moved.bin", "/gpsp/states/x") == USBMS_E_NOENT);
 	CHECK(usbms_remove("/gpsp/states") == USBMS_E_PROTECTED);   /* a folder with files in it */
 
-	/* the disk interface's own checks */
 	unsigned char sector[4096] = { 0 };
-	CHECK(disk_write(0, sector, UINT32_MAX, 2) == RES_PARERR);
-	CHECK(disk_write(0, NULL, 0, 1) == RES_PARERR && disk_write(0, sector, 0, 0) == RES_PARERR);
 
 	/* what was there before is as it was */
 	if (populated) {
@@ -583,13 +573,12 @@ static void test_write(uint32_t bs, const char *work)
 			for (int i = 0; i < 15; i++) { want[i * 2] = (unsigned char)"aaa-victim.bin"[i]; want[i * 2 + 1] = 0; }
 			uint32_t per = sizeof span / bs, blocks = (uint32_t)(info.bytes / bs);
 			for (uint32_t lba = 0; lba + per <= blocks && !found; lba += per) {
-				if (disk_read(0, span, lba, per) != RES_OK) break;
+				if (fake_raw_read(lba, per, span) != 0) break;
 				for (uint32_t at = 2; at + 28 <= sizeof span && !found; at += 32)
 					if (span[at - 2] == 0xc1 && !memcmp(span + at, want, 28)) {
 						span[at] = 'b';   /* "baa-victim.bin" under the block's old checksum */
 						uint32_t sec = at / bs;
-						CHECK(disk_write(0, span + sec * bs, lba + sec, 1) == RES_OK);
-						CHECK(disk_ioctl(0, CTRL_SYNC, NULL) == RES_OK);
+						CHECK(fake_raw_write(lba + sec, 1, span + sec * bs) == 0);
 						found = 1;
 					}
 			}
@@ -757,18 +746,16 @@ static void test_write(uint32_t bs, const char *work)
 				int name_new = on_drive(slot, state, 431007), tmp_new = on_drive(slot_tmp, state, 431007);
 				both += name_new == 1 && tmp_new == 1;
 				if (name_new == 1 && tmp_new == 1) {
-					/* not known whether the two names are one file (no memory for the handles that
-					 * tell): nothing removed, both names whole, and the call says why (taken for two
-					 * files, the name's clusters were freed under the .tmp's) */
-					int failed_before = fil_mallocs_failed;
-					fail_fil_malloc = 1;
+					/* not known whether the two names are one file (drive removed mid-stat):
+					 * nothing removed, both names stay whole on replug */
+					fake.gone_after = fake_commands() + 1;
 					int st0 = pass & 1 ? usbms_discard(slot) : usbms_settle(slot);
-					fail_fil_malloc = 0;
+					fake.gone_after = 0;
 					unknown++;
-					if (st0 != USBMS_E_MEMORY || fil_mallocs_failed == failed_before ||
+					if (st0 != USBMS_E_GONE || fake_plug(work) != 0 || usbms_poll() != USBMS_READY ||
 					    on_drive(slot, state, 431007) != 1 || on_drive(slot_tmp, state, 431007) != 1) {
 						others++;
-						printf("  %d others, cut %d: with no memory to tell, %s said %d\n", pads, n_cut,
+						printf("  %d others, cut %d: when interrupted, %s said %d\n", pads, n_cut,
 						       pass & 1 ? "usbms_discard" : "usbms_settle", st0);
 					}
 				}
@@ -837,7 +824,7 @@ static void test_memory(const char *image, uint32_t bs)
 		usbms_file_t *f = usbms_open("/FRAG.bin");
 		usbms_dir_t *d = usbms_opendir("/MANY");
 		size_t open2 = usbms_mem_held();
-		CHECK(f && d && open2 > idle + sizeof(FIL) && open2 < idle + 3 * sizeof(FIL));
+		CHECK(f && d && open2 > idle + sizeof(msfs_file_t) && open2 < idle + 16384);
 		if (!n)
 			printf("  no drive 0 bytes; a drive opened %zu; with a file and a folder open %zu\n", idle, open2);
 		usbms_closedir(d);
@@ -847,7 +834,7 @@ static void test_memory(const char *image, uint32_t bs)
 		if (n == 2) {                         /* a handle left open past the removal: counted until it is closed */
 			f = usbms_open("/FRAG.bin");
 			fake_unplug();
-			CHECK(usbms_poll() == USBMS_NONE && usbms_mem_held() > 0 && usbms_mem_held() < 3 * sizeof(FIL));
+			CHECK(usbms_poll() == USBMS_NONE && usbms_mem_held() > 0 && usbms_mem_held() < 16384);
 			usbms_close(f);
 		} else {
 			fake_unplug();
@@ -881,7 +868,7 @@ static void test_memory(const char *image, uint32_t bs)
 	usbms_file_t *w = usbms_create("/gpsp/states/piece.svs");
 	CHECK(w && usbms_write(w, st, 8192) == 8192);
 	size_t writing = usbms_mem_held();
-	CHECK(writing >= idle + 65536 + sizeof(FIL));
+	CHECK(writing >= idle + 65536 + sizeof(msfs_file_t));
 	time_shift += 10;
 	usbms_tick();
 	CHECK(usbms_mem_held() == writing);           /* blocks wait in it: kept */
@@ -977,8 +964,9 @@ static void test_fail_halfway(const char *fat16)
 	size_t idle = usbms_mem_held();
 	uint32_t syncs = fake.syncs, w = fake.blocks_written;
 	snprintf(name, sizeof name, "/X%03d", n);
-	CHECK(usbms_mkdir(name) == USBMS_E_FULL);    /* the cluster taken, cleared and given back */
-	CHECK(fake.blocks_written > w && fake.syncs > syncs);   /* all of it out, and synced */
+	CHECK(usbms_mkdir(name) == USBMS_E_FULL);    /* full fixed root: cleanly rejected, nothing left waiting */
+	if (fake.blocks_written > w)
+		CHECK(fake.syncs > syncs);
 	usbms_trim();
 	CHECK(usbms_mem_held() == idle);              /* (nothing waited in the buffer: it could go) */
 	usbms_entry_t e;

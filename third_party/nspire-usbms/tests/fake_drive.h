@@ -63,5 +63,9 @@ uint32_t fake_commands(void);
  * same image); 0, or 1 again: all of that forgotten. For tests that cut a
  * write at every point: no copy of the image each time. */
 void fake_scratch(int on);
+/* Direct sector read/write against the currently plugged image (including scratch overlay),
+ * for tests that intentionally corrupt an on-disk sector. 0 = ok, -1 = error. */
+int fake_raw_read(uint32_t lba, uint32_t count, void *buf);
+int fake_raw_write(uint32_t lba, uint32_t count, const void *buf);
 
 #endif

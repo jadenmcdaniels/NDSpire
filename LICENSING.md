@@ -12,7 +12,7 @@ files written for NDSpire itself are **in addition** dedicated to the public dom
 dedication covers only what NDSpire's author wrote; it never extends to a third-party part, even where such a part
 sits inside an NDSpire file (each such case is named below).
 
-Licence texts: `LICENSE` (GPL-3.0), `LICENSES/CC0-1.0.txt`, `LICENSES/FatFs.txt`, `LICENSES/zlib.txt`.
+Licence texts: `LICENSE` (GPL-3.0), `LICENSES/CC0-1.0.txt`, `LICENSES/zlib.txt`.
 
 ## Third-party parts
 
@@ -24,7 +24,6 @@ Licence texts: `LICENSE` (GPL-3.0), `LICENSES/CC0-1.0.txt`, `LICENSES/FatFs.txt`
 | zlib's puff: one loop | `src/rom/inflate.c` (`decode`: the codes longer than its table) | Mark Adler (`contrib/puff/puff.c`); NDSpire's author | zlib licence (`LICENSES/zlib.txt`); the rest of the file GPL-3.0-or-later | https://github.com/madler/zlib. The loop follows puff's `decode`. Not covered by the CC0 dedication until replaced. |
 | Game database | `data/gamedb.bin` (built by `tools/gamedb.py`, embedded in the program; also inside `tests/suites/ndz/small.ndz`) | melonDS team; SeedlessDS's additions | GPL-3.0-or-later | SeedlessDS's `game_database.xml`, generated from melonDS's game list (ROMList); only game codes, save types and sizes, and flash chip IDs are kept |
 | Build fix from PR #18 | `tools/pgo_cc.sh`, `mk/pgo.mk`, `tools/calib/test_pgo.py` | yongha-h; NDSpire's author | GPL-3.0-or-later | PR #18 stale-PGO fallback; excluded from CC0 pending written confirmation on #18. |
-| FatFs | `third_party/nspire-usbms/fatfs/` | ChaN | FatFs licence, BSD-style 1-clause (`fatfs/LICENSE.txt`, `LICENSES/FatFs.txt`) | http://elm-chan.org/fsw/ff/ |
 | SeedlessDS-Core (a reconstruction of DraStic r2.6.0.4a) | `src/core/cpu/thumb2arm.c/.h` (a port of its `cpu/arm.c:485-800`, rewritten), `src/core/cpu/analyze.c/.h` (a rewrite from the rules of its `cpu/jit-arm64/analyze.c`) | SapphireRhodonite and the respective authors; DraStic-derived code retains the attribution to its original authors, including Exophase | GPL-3.0-or-later per SeedlessDS-Core's LICENSING.md, for its "original or authorized project code" | SeedlessDS-Core `src/`. Not covered by the CC0 dedication. |
 
 Speed-model and test material that is not code: the bench input scripts (`tests/suites/noods_games/*.keys`,
@@ -49,9 +48,9 @@ offered under both licences (GPL-3.0-or-later as part of NDSpire, and CC0 1.0 Un
 - `src/app/` (including the author's own frontend, UI kit, clean-room generated fonts `fonts.h` and `ui_font.h`,
   clean-room keypad definitions in `platform.h` and `keymap.c`, USB device layer, and clock-switch commits originally
   developed in the author's gpSP r19 and PocketSNES ports; see `src/app/PROVENANCE.md`);
-- `third_party/nspire-usbaudio/`, `third_party/nspire-usbshim/`, `third_party/nspire-usbms/` (excluding `fatfs/`):
-  NDSpire's author's own TI-Nspire USB libraries (also published separately under the Unlicense; dedicated here under
-  CC0 1.0 as well; see `third_party/README.md`);
+- `third_party/nspire-usbaudio/`, `third_party/nspire-usbshim/`, `third_party/nspire-usbms/` (including clean-room
+  `msfs/`): NDSpire's author's own TI-Nspire USB libraries and clean-room FAT12/FAT16/FAT32 + exFAT filesystem (also
+  published separately under the Unlicense; dedicated here under CC0 1.0 as well; see `third_party/README.md`);
 - `src/noods/`: `noods_core.cpp`, `rtc_fixed.cpp`, `devices.h`, `nothreads.h`, and the new core files
   `core/gpu/exact_div.cpp/.h`, `core/gpu/gpu_2d_g2d.cpp`, `core/gpu/gpu_emit.cpp`, `core/gpu/v35_*.inc`,
   `core/io/spu_arm.S`. They extend NooDS's classes; as part of

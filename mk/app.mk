@@ -7,14 +7,14 @@ APP_UI_SRCS  := $(filter-out src/app/platform_host.c src/app/platform_nspire.c s
 # (PocketSNES Makefile.nspire: UA_NX 4, UA_NF 14, UA_START_ONE, RING_FRAMES 16384: every file that includes pcm.h
 # must see the same RING_FRAMES).
 # The USB drive (branch fe/usbdrive, DEVNOTES "Frontend: the USB drive"): nspire-usbms (third_party, its SCSI layer and
-# FatFs) through gpSP r19's nspire_drive.c (PocketSNES's copy) in the same SOUND=1 device build; on the calculator
+# clean-room msfs filesystem) through gpSP r19's nspire_drive.c (PocketSNES's copy) in the same SOUND=1 device build; on the calculator
 # usbms_nspire.c through gpSP's wrapper nspire_drive_os.c, on the PC the library's own pretend drive
 # (tests/fake_drive.c over a disk image, dev_host.c plugs it). The library at -Os as gpSP and PocketSNES build it.
 SOUND        ?= 1
 UA_DIR       := third_party/nspire-usbaudio/src
 SHIM_DIR     := third_party/nspire-usbshim
 MS_DIR       := third_party/nspire-usbms
-MS_SRCS      := $(MS_DIR)/msc.c $(MS_DIR)/usbms.c $(MS_DIR)/fatfs/ff.c $(MS_DIR)/fatfs/ffunicode.c
+MS_SRCS      := $(MS_DIR)/msc.c $(MS_DIR)/usbms.c $(addprefix $(MS_DIR)/msfs/,msfs_utf.c msfs_part.c msfs_fat.c msfs_exfat.c msfs_vol.c)
 ifeq ($(SOUND),1)
 APP_DEFS     := -DAPP_SOUND -DUA_NX=4 -DUA_NF=14 -DUA_START_ONE -DRING_FRAMES=16384 -I$(MS_DIR)
 APP_DEV_SRCS := $(addprefix src/app/dev/,devices.c usbsound.c dev_quiet.c dev_log.c dev_compat.c nspire_usbport.c nspire_drive.c \

@@ -15,5 +15,4 @@ tests/suites/geom/geom_test.cpp 6 the same table of parameter counts
 tests/suites/geom_sa/geom_sa.cpp 6 the same table of parameter counts
 tests/suites/gx_direct/gx_direct.cpp 6 the same table of parameter counts
 tests/suites/gx_dma/gx_dma.cpp 6 the same table of parameter counts
-third_party/nspire-usbms/usbms.c 3 the head of disk_write, a function whose name and parameters FatFs asks for (diskio.h)
 tools/calib/rom_fixture.c 6 the same printf to stderr
