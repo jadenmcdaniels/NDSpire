@@ -24,6 +24,7 @@
 #include "platform.h"
 #include "saves.h"
 #include "usbfile.h"
+#include "gamelist.h"
 #include "vfs.h"
 #include "dev_quiet.h"
 #include "nspire_drive.h"
@@ -816,6 +817,36 @@ void suite_run(void)
         dev_quiet_done(QW_STATE);
         saves_close();
     }
+    /* The longest name the list shows (gamelist.h GAME_FILE_MAX): its battery save, kept copy, states and .id, over a
+     * replug. Nothing it is made into is cut to another game's name. */
+    {
+        static uint8_t back[SAVE_N];
+        char game[300] = "usb:/nds/", near_[300];
+        for (int i = 0; i < 73; i++) strcat(game, "\xE6\xBC\xA2");
+        strcat(game, "A.ndz");
+        CHECK(strlen(game) - 9 == GAME_FILE_MAX);
+        strcpy(near_, game);
+        near_[strlen(near_) - 5] = 'B';           /* (the same but for its last letter) */
+        for (int k = 0; k < 2; k++) {
+            saves_open(k ? near_ : game);
+            fill(back, 90 + k); memcpy(save_mem, back, SAVE_N); dirty = 1;
+            CHECK(saves_flush() == 0);
+            state_frame = 700 + k;
+            CHECK(saves_state_save(k ? near_ : game, 2, NULL) == 0);
+            saves_close();
+        }
+        pull();
+        plug();
+        for (int k = 0; k < 2; k++) {
+            memset(loaded, 0, SAVE_N);
+            saves_open(k ? near_ : game);
+            fill(back, 90 + k);
+            CHECK(!memcmp(loaded, back, SAVE_N));
+            CHECK(saves_state_load(k ? near_ : game, 2, NULL) == 0 && state_loaded_frame == 700u + k);
+            saves_close();
+        }
+    }
+
     /* review-usbdrive3 R5: a state saved under a new name claims it (its .id) as a battery save does */
     {
         (void) vfs_remove("usb:/zNDS4NSPIRE_files/Stately.ndz.id");

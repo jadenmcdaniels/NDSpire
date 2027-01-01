@@ -9,8 +9,12 @@
 #define APP_GAMELIST_H
 #include <stdint.h>
 
+/* The longest file name listed, in bytes: 74 letters of a script that takes three each (the list held 42). What is made
+ * of it must fit a name of 255 on the calculator and the drive: "<name>.CODE.sav.usb.tns.rollback" is the longest. */
+#define GAME_FILE_MAX 224
+
 typedef struct {
-    char file[128];          /* file name in the games folder */
+    char file[GAME_FILE_MAX + 1];   /* file name in the games folder */
     char title[96];          /* English banner title, or the file name without extensions */
     char code[5];            /* game code (header 0x0C) */
     char author[64];         /* the title's last line (publisher), "" when it has one line */

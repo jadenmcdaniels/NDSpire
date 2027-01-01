@@ -1721,6 +1721,26 @@ static void test_gamelist(void)
     CHECK_EQ_U32(n, 4);
     free(list);
     remove(DIR "/games/packed.ndz.1.tns");
+    /* the longest name listed, whole, its title cut at a letter of three bytes; one byte more is left out */
+    for (int more = 0; more < 2; more++) {
+        char name[GAME_FILE_MAX + 2] = "", path[600];
+        for (int i = 0; i < 72; i++) strcat(name, "\xE6\xBC\xA2");
+        strcat(name, more ? "+.nds.tns" : ".nds.tns");
+        CHECK(strlen(name) == (size_t) (GAME_FILE_MAX + more));
+        snprintf(path, sizeof path, DIR "/games/%s", name);
+        make_rom(path, "LONG", "", 0, 0);
+        n = gamelist_scan(g, &list, 0);
+        CHECK_EQ_U32(n, more ? 4 : 5);
+        int found = 0;
+        for (int i = 0; i < n; i++)
+            if (!strcmp(list[i].file, name)) {
+                found = 1;
+                CHECK(strlen(list[i].title) == 93 && !strncmp(list[i].title, name, 93));
+            }
+        CHECK(found == !more);
+        free(list);
+        remove(path);
+    }
     CHECK(romsrc_is_ndz_part("a.ndz.1.tns") && romsrc_is_ndz_part("a.ndz.12") && !romsrc_is_ndz_part("a.ndz.tns"));
 
     /* rom_read through the cache equals the file, raw and .ndz */

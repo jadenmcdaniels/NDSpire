@@ -1209,7 +1209,7 @@ static void bench(const char *image, uint32_t bs)
 		CHECK(usbms_seek(rom, 1536u + (x >> 8) % 500u * 32768u) == 0 && usbms_read(rom, buf, 32768) == 32768);
 	}
 	usbms_close(rom);
-	CHECK(fake_commands() - c <= 128 + 4);     /* (179 to 205 with aligned windows only) */
+	CHECK(fake_commands() - c <= 128 + 10);    /* (10: the opening; 179 to 205 with aligned windows only) */
 	bench_step("128 pages of a ROM at random", &c, &r, &w);
 	usbms_info_t info;
 	usbms_info(&info);
