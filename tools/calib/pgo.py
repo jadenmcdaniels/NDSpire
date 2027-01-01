@@ -69,7 +69,8 @@ def scenes_of(name):
 
 # Issue #115: functions of the hot stretch are smaller without the DSi's branches and the high words of IE and IF. The one
 # behind each of them begins where it did, that many bytes into the stretch: all of it stays in the cache sets its order
-# was searched with. (The next search for an order starts without this list.)
+# was searched with. (The next search for an order starts without this list.) runCommands: behind an_scan_block, which is no
+# longer there, as GCC puts the analyzer's whole scan into it under the profile.
 PLACES = """
     _ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE8_4_FUNES6_i 0x400
     _ZN3Dma10readDmaCntEi 0x11b0
@@ -88,6 +89,7 @@ PLACES = """
     _ZN5Gpu3D7lazyEndEj 0x8dd0
     _ZN5Gpu3D11writeGxFifoEjj 0x90b0
     _ZN7DivSqrt10squareRootEv 0xa3bc
+    _ZN5Gpu3D11runCommandsEv 0xa54c
     _Z14spu_defer_wakeP4Core 0xb044
     _ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE3_4_FUNES6_i 0xbe18
     _ZN5Gpu3D11skipRunLazyEPKjS1_Pj 0xe068

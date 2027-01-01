@@ -1,5 +1,5 @@
-/* idle_loop: the analyzer's idle-loop flag on polling loops (VCOUNT, IPC) and the loops melonDS IsIdleLoop rejects
- * (ARMJIT.cpp:353-382): stores, MRS/MSR in ARM code, a branch before the back edge, loop-carried registers.
+/* idle_loop: the analyzer's idle-loop flag on loops that wait (VCOUNT, IPC) and on loops that do something: a store, MRS or MSR,
+ * SWI, a branch before the back edge, a register that one turn hands to the next (analyze.h an_is_idle_loop).
  * Encodings from arm-none-eabi-as -march=armv5te. */
 #include <string.h>
 #include "check.h"
@@ -55,10 +55,10 @@ void suite_run(void)
         an_decode_arm(&r[0], 0xe5910000, BASE, 1);     /* ldr r0,[r1] */
         an_decode_arm(&r[1], 0xe3500000, BASE + 4, 1); /* cmp r0,#0 */
         an_decode_arm(&r[2], 0x0afffffc, BASE + 8, 1); /* beq */
-        CHECK(an_is_idle_loop(r, 3, 0));
+        CHECK(an_is_idle_loop(r, 3));
         an_decode_arm(&r[1], 0xe2811004, BASE + 4, 1); /* add r1,r1,#4: base advances: not idle */
-        CHECK(!an_is_idle_loop(r, 3, 0));
-        an_decode_arm(&r[1], 0xe321f01f, BASE + 4, 1); /* msr: not idle in ARM code */
-        CHECK(!an_is_idle_loop(r, 3, 0));
+        CHECK(!an_is_idle_loop(r, 3));
+        an_decode_arm(&r[1], 0xe321f01f, BASE + 4, 1); /* msr: not idle */
+        CHECK(!an_is_idle_loop(r, 3));
     }
 }

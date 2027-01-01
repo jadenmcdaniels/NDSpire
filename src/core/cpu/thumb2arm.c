@@ -1,136 +1,166 @@
-/* Thumb -> ARM re-encoder. Port of SeedlessDS-Core cpu/arm.c:485-800 (arm_thumb_to_arm), rewritten with named
- * fields and one decode step per Thumb format; the output words are identical to the original for all 65,536
- * halfwords (checked once with a differential run, see DEVNOTES.md WI-6). Conventions: thumb2arm.h. */
+/* Written for NDSpire (#115) from the ARM Architecture Reference Manual, ARM DDI 0100I. */
 #include "thumb2arm.h"
 
-#define ARM_AL 0xE0000000u
+#include <stddef.h>
 
-static inline uint32_t bits(uint32_t v, int lo, int n) { return (v >> lo) & ((1u << n) - 1u); }
+/*
+ * The cases below follow the lines of figure A6-1 (A6.2). The ARM words are those of "Equivalent ARM syntax and encoding" on
+ * the page of each instruction in A7.1. Each is written as the word with its variable fields 0, and then those fields.
+ */
 
-int thumb_class(uint32_t hw)
+/* where an ARM word has its registers (A3.4.1, A5.1.1) */
+enum { RN = 16, RD = 12, RS = 8, RM = 0 };
+
+/* the low register (r0 to r7) in the three bits of hw from bit `from` on, moved to bit `to` */
+static inline uint32_t low(uint32_t hw, int from, int to)
 {
-    hw &= 0xFFFFu;
-    uint32_t hi = hw >> 8;
-    if (hi == 0xDF) return THUMB_SWI;
-    if (hi == 0xBE) return THUMB_BKPT;
-    if (hi == 0xDE || hi == 0xBF) return THUMB_UNDEF;   /* 0xBFxx: undefined before ARMv6T2 (IT/hints); NooDS unkThumb */
-    if (hi >= 0xB1 && hi <= 0xB3) return THUMB_UNDEF;
-    if (hi >= 0xB6 && hi <= 0xBB) return THUMB_UNDEF;
-    if (hw >= 0xF000) return hw < 0xF800 ? THUMB_BL_PREFIX : THUMB_BL_SUFFIX;
-    if (hw >= 0xE800) return (hw & 1) ? THUMB_UNDEF : THUMB_BLX_SUFFIX;   /* BLX suffix needs bit 0 = 0 */
-    return THUMB_NORMAL;
+    return (hw >> from & 7) << to;
+}
+
+static inline uint32_t undefined(uint32_t hw)
+{
+    return T2A_UDF_BASE | (hw & 0xFFF) << 8 | hw >> 12;
+}
+
+/* 0x4000 to 0x43FF: <op> Rd, Rm */
+static inline uint32_t data_processing_register(uint32_t hw)
+{
+    /* the values of op (A6.4.3, format 5) that are not an ARM opcode, or one without Rn or Rd */
+    enum { LSL = 2, LSR, ASR, ROR = 7, TST, NEG, CMP, CMN, MUL = 13, MVN = 15 };
+    const uint32_t op = hw >> 6 & 15;
+    const uint32_t word = 0xE0100000 | op << 21 | low(hw, 3, RM);       /* the others are the ARM opcode (table A3-2) */
+
+    switch (op) {
+    case LSL: case LSR: case ASR: case ROR:                     /* MOVS Rd, Rd, shift Rs */
+        return 0xE1B00010 | low(hw, 0, RD) | low(hw, 3, RS) | (op == ROR ? 3 : op - LSL) << 5 | low(hw, 0, RM);
+    case NEG:                                                   /* RSBS Rd, Rm, #0 */
+        return 0xE2700000 | low(hw, 3, RN) | low(hw, 0, RD);
+    case MUL:                                                   /* Rd of a multiply is in bits 19 to 16 (A7.1.45) */
+        return 0xE0100090 | low(hw, 0, 16) | low(hw, 0, RS) | low(hw, 3, RM);
+    case TST: case CMP: case CMN:
+        return word | low(hw, 0, RN);
+    case MVN:
+        return word | low(hw, 0, RD);
+    default:                                                    /* AND EOR ADC SBC ORR BIC */
+        return word | low(hw, 0, RN) | low(hw, 0, RD);
+    }
+}
+
+/* 0x4400 to 0x47FF: the instructions that reach r8 to r15 */
+static inline uint32_t special_data_processing(uint32_t hw)
+{
+    const uint32_t rm = hw >> 3 & 15, rd = (hw & 7) | (hw >> 4 & 8);
+
+    switch (hw >> 8 & 3) {
+    case 0:  return 0xE0800000 | rd << RN | rd << RD | rm;      /* ADD */
+    case 1:  return 0xE1500000 | rd << RN | rm;                 /* CMP */
+    case 2:  return 0xE1A00000 | rd << RD | rm;                 /* MOV */
+    default: return 0xE12FFF10 | (hw & 0x80) >> 2 | rm;         /* BX; BLX with bit 7 set */
+    }
+}
+
+/* 0x5000 to 0x5FFF: <op> Rd, [Rn, Rm] */
+static inline uint32_t load_store_register(uint32_t hw)
+{
+    static const uint32_t op_word[8] = {
+        0xE7800000, 0xE18000B0, 0xE7C00000, 0xE19000D0,         /* STR STRH STRB LDRSB */
+        0xE7900000, 0xE19000B0, 0xE7D00000, 0xE19000F0          /* LDR LDRH LDRB LDRSH */
+    };
+
+    return op_word[hw >> 9 & 7] | low(hw, 3, RN) | low(hw, 0, RD) | low(hw, 6, RM);
+}
+
+/* 0xB000 to 0xBFFF, figure A6-2 */
+static inline uint32_t miscellaneous(uint32_t hw)
+{
+    switch (hw >> 8 & 15) {
+    case 0x0:                                                   /* ADD and SUB SP, SP, #imm7 * 4; 0xF00: rotate_imm 15 */
+        return (hw & 0x80 ? 0xE24DDF00 : 0xE28DDF00) | (hw & 0x7F);
+    case 0x4: case 0x5:                                         /* PUSH; bit 8 is LR */
+        return 0xE92D0000 | (hw & 0x100) << 6 | (hw & 0xFF);
+    case 0xC: case 0xD:                                         /* POP; bit 8 is the PC */
+        return 0xE8BD0000 | (hw & 0x100) << 7 | (hw & 0xFF);
+    default:
+        return undefined(hw);
+    }
 }
 
 uint32_t thumb_to_arm(uint32_t hw, uint32_t *pc_aligned)
 {
-    hw &= 0xFFFFu;
-    if (pc_aligned) *pc_aligned = 0;
-    { int c = thumb_class(hw);
-      if (c == THUMB_BKPT || c == THUMB_UNDEF)      /* deviation from SeedlessDS: it re-encoded these as PUSH/POP or */
-          return T2A_UDF_BASE | (hw & 0xFFFu) << 8 | hw >> 12;    /* a branch; a permanently undefined word is safe */
+    /* the ARM words by the upper five bits of the halfword; 0 where those do not decide it */
+    static const uint32_t line_word[32] = {
+        0xE1B00000, 0xE1B00020, 0xE1B00040, 0,                  /* MOVS Rd, Rm, LSL LSR ASR #; ADD SUB Rd, Rn, Rm or # */
+        0xE3B00000, 0xE3500000, 0xE2900000, 0xE2500000,         /* MOVS CMP ADDS SUBS #imm8 */
+        0,          0xE59F0000, 0,          0,                  /* registers; LDR Rd, [PC, #]; loads and stores [Rn, Rm] */
+        0xE5800000, 0xE5900000, 0xE5C00000, 0xE5D00000,         /* STR LDR STRB LDRB Rd, [Rn, #] */
+        0xE1C000B0, 0xE1D000B0, 0xE58D0000, 0xE59D0000,         /* STRH LDRH Rd, [Rn, #]; STR LDR Rd, [SP, #] */
+        0xE28F0F00, 0xE28D0F00, 0,          0,                  /* ADD Rd, PC and SP, # (0xF00: rotate_imm 15); 0xBxxx */
+        0xE8A00000, 0xE8B00000, 0x0A000000, 0x0A000000,         /* STMIA LDMIA Rn!; B<cond> */
+        0xEA000000, T2A_MARKER_BASE, T2A_MARKER_BASE, T2A_MARKER_BASE   /* B; halves of BL and BLX(1) */
+    };
+    const uint32_t line = hw >> 11, imm5 = hw >> 6 & 31, imm8 = hw & 0xFF;
+    uint32_t word = line_word[line];
+
+    if (pc_aligned) *pc_aligned = line == 0x09 || line == 0x14;
+    switch (line) {
+    case 0x00: case 0x01: case 0x02:
+        return word | low(hw, 0, RD) | imm5 << 7 | low(hw, 3, RM);
+    case 0x03:                                                  /* ADDS SUBS; bit 10: the third operand is an immediate */
+        word = (hw & 0x200 ? 0xE0500000 : 0xE0900000) | (hw & 0x400) << 15;
+        return word | low(hw, 3, RN) | low(hw, 0, RD) | low(hw, 6, RM);
+    case 0x04: case 0x14: case 0x15:
+        return word | low(hw, 8, RD) | imm8;
+    case 0x06: case 0x07:
+        return word | low(hw, 8, RN) | low(hw, 8, RD) | imm8;
+    case 0x08:
+        return hw & 0x400 ? special_data_processing(hw) : data_processing_register(hw);
+    case 0x09: case 0x12: case 0x13:
+        return word | low(hw, 8, RD) | imm8 << 2;
+    case 0x0A: case 0x0B:
+        return load_store_register(hw);
+    case 0x0C: case 0x0D:
+        return word | low(hw, 3, RN) | low(hw, 0, RD) | imm5 << 2;
+    case 0x0E: case 0x0F:
+        return word | low(hw, 3, RN) | low(hw, 0, RD) | imm5;
+    case 0x10: case 0x11:                                       /* imm5 * 2, in two halves (A5.3.1) */
+        return word | low(hw, 3, RN) | low(hw, 0, RD) | (imm5 & 0x18) << 5 | (imm5 & 7) << 1;
+    case 0x16: case 0x17:
+        return miscellaneous(hw);
+    case 0x19:                                                  /* no writeback onto a loaded register (A7.1.27) */
+        if (imm8 >> low(hw, 8, 0) & 1) word &= ~0x00200000u;
+        /* fall through */
+    case 0x05: case 0x18:
+        return word | low(hw, 8, RN) | imm8;
+    case 0x1A: case 0x1B:
+        if (hw >= 0xDF00) return 0xEF000000 | imm8 << 16;       /* SWI */
+        if (hw >= 0xDE00) return undefined(hw);
+        return word | (hw & 0xF00) << 20 | (((imm8 ^ 0x80) - 0x80) & 0xFFFFFF);         /* the sign of bit 7 extended */
+    case 0x1C:
+        return word | ((((hw & 0x7FF) ^ 0x400) - 0x400) & 0xFFFFFF);                    /* of bit 10 */
+    case 0x1D:
+        if (hw & 1) return undefined(hw);                       /* not a BLX suffix (A7.1.17, note on bit 0) */
+        /* fall through */
+    default:
+        return word | hw << 5;
     }
-    uint32_t rd3 = bits(hw, 0, 3), rs3 = bits(hw, 3, 3), rn3 = bits(hw, 6, 3), rd8 = bits(hw, 8, 3);
-    uint32_t imm8 = hw & 0xFF;
+}
 
-    switch (hw >> 13) {
-    case 0:                                         /* 000: shift by immediate, add/sub 3-bit */
-        if (bits(hw, 11, 2) == 3) {                 /* ADDS/SUBS Rd,Rs,Rn|#imm3 */
-            uint32_t op = (hw & 0x200) ? 0x400000u : 0x800000u;           /* SUB : ADD */
-            return (hw & 0x400 ? 0xE2100000u : 0xE0100000u) | op | rd3 << 12 | rs3 << 16 | rn3;
-        }
-        /* MOVS Rd,Rs,<lsl|lsr|asr> #imm5 */
-        return 0xE1B00000u | bits(hw, 11, 2) << 5 | bits(hw, 6, 5) << 7 | rd3 << 12 | rs3;
-
-    case 1: {                                       /* 001: MOV/CMP/ADD/SUB Rd,#imm8 */
-        uint32_t op = bits(hw, 11, 2);
-        if (op == 0) return 0xE3B00000u | rd8 << 12 | imm8;               /* MOVS */
-        static const uint32_t opcode[4] = { 13u, 10u, 4u, 2u };           /* -, CMP, ADD, SUB */
-        /* deviation from SeedlessDS: CMP gets Rd = 0 (SBZ); qemu-arm -cpu arm926 rejects CMP with Rd != 0 as
-         * undefined, and the ARMv5 ARM calls the non-zero form UNPREDICTABLE, so the JIT must not emit it */
-        return 0xE2100000u | opcode[op] << 21 | rd8 << 16 | (op == 1 ? 0u : rd8 << 12) | imm8;
-    }
-
-    case 2:
-        switch (bits(hw, 10, 3)) {
-        case 0: {                                   /* 010000: ALU operations */
-            uint32_t op = bits(hw, 6, 4);
-            uint32_t rd = rd3, rs = rs3;
-            switch (op) {
-            case 2: case 3: case 4: case 7: {       /* LSL LSR ASR ROR by register: MOVS Rd,Rd,<sh> Rs */
-                static const uint32_t type[8] = { 0, 0, 0, 1, 2, 0, 0, 3 };
-                return 0xE1B00010u | type[op] << 5 | rd << 12 | rd | rs << 8;
-            }
-            case 8: case 10: case 11:               /* TST CMP CMN Rd,Rs */
-                return 0xE0100000u | (op == 8 ? 8u : op) << 21 | rd << 16 | rs;
-            case 9:  return 0xE2700000u | rs << 16 | rd << 12;            /* NEG: RSBS Rd,Rs,#0 */
-            case 13: return 0xE0100090u | rd << 16 | rs | rd << 8;        /* MUL: MULS Rd,Rs,Rd (deviation: SDS Rm=Rd) */
-            case 15: return 0xE1F00000u | rd << 12 | rs;                 /* MVN: MVNS Rd,Rs */
-            default: {                              /* AND EOR ADC SBC ORR BIC: <op>S Rd,Rd,Rs */
-                static const uint32_t opc[16] = { 0, 1, 0, 0, 0, 5, 6, 0, 0, 0, 0, 0, 12, 0, 14, 0 };
-                return 0xE0100000u | opc[op] << 21 | rd << 16 | rd << 12 | rs;
-            }
-            }
-        }
-        case 1: {                                   /* 010001: hi-register ops, BX/BLX */
-            uint32_t rd = rd3 | bits(hw, 7, 1) << 3, rm = bits(hw, 3, 4);
-            switch (bits(hw, 8, 2)) {
-            case 0:  return 0xE0800000u | rd << 16 | rd << 12 | rm;      /* ADD Rd,Rm (no flags) */
-            case 1:  return 0xE1500000u | rd << 16 | rm;                 /* CMP Rd,Rm */
-            case 2:  return 0xE1A00000u | rd << 12 | rm;                 /* MOV Rd,Rm (no flags) */
-            default: return 0xE12FFF10u | (hw & 0x80 ? 0x20u : 0u) | rm; /* BX / BLX Rm */
-            }
-        }
-        case 2: case 3:                             /* 01001: LDR Rd,[PC,#imm8*4] */
-            if (pc_aligned) *pc_aligned = 1;
-            return 0xE59F0000u | rd8 << 12 | imm8 << 2;
-        default: {                                  /* 0101: load/store register offset */
-            if (hw & 0x200) {                       /* STRH LDSB LDRH LDSH */
-                static const uint32_t sh[4] = { 1, 2, 1, 3 };
-                uint32_t sel = bits(hw, 10, 2);
-                return 0xE1800090u | sh[sel] << 5 | (sel != 0) << 20 | rn3 | rd3 << 12 | rs3 << 16;
-            }                                       /* STR STRB LDR LDRB */
-            return 0xE7800000u | bits(hw, 11, 1) << 20 | bits(hw, 10, 1) << 22 | rn3 | rd3 << 12 | rs3 << 16;
-        }
-        }
-
-    case 3: {                                       /* 011: LDR/STR/LDRB/STRB imm5 */
-        uint32_t byte = bits(hw, 12, 1), imm5 = bits(hw, 6, 5);
-        return 0xE5800000u | bits(hw, 11, 1) << 20 | byte << 22 | (byte ? imm5 : imm5 << 2) | rd3 << 12 | rs3 << 16;
-    }
-
-    case 4:
-        if (hw & 0x1000)                            /* 1001: LDR/STR Rd,[SP,#imm8*4] */
-            return 0xE58D0000u | bits(hw, 11, 1) << 20 | rd8 << 12 | imm8 << 2;
-        {                                           /* 1000: LDRH/STRH imm5*2 */
-            uint32_t off = bits(hw, 6, 5) << 1;
-            return 0xE1C000B0u | bits(hw, 11, 1) << 20 | (off >> 4) << 8 | (off & 0xF) | rd3 << 12 | rs3 << 16;
-        }
-
-    case 5:
-        if (hw & 0x1000) {                          /* 1011: misc */
-            if ((hw & 0xF00) == 0)                  /* ADD/SUB SP,#imm7*4 */
-                return (hw & 0x80 ? 0xE24DDF00u : 0xE28DDF00u) | (hw & 0x7F);
-            if (hw & 0x800)                         /* POP {rlist[,PC]} = LDMIA sp!, */
-                return 0xE8BD0000u | imm8 | (hw & 0x100) << 7;
-            return 0xE92D0000u | imm8 | (hw & 0x100) << 6;                /* PUSH {rlist[,LR]} = STMDB sp!, */
-        }                                           /* 1010: ADD Rd,SP|PC,#imm8*4 */
-        if (hw & 0x800) return 0xE28D0F00u | rd8 << 12 | imm8;
-        if (pc_aligned) *pc_aligned = 1;
-        return 0xE28F0F00u | rd8 << 12 | imm8;
-
-    case 6:
-        if (hw & 0x1000) {                          /* 1101: Bcond / SWI */
-            uint32_t cond = bits(hw, 8, 4);
-            if (cond != 0xF) return cond << 28 | 0x0A000000u | ((uint32_t) (int32_t) (int8_t) imm8 & 0xFFFFFFu);
-            return 0xEF000000u | imm8 << 16;
-        }                                           /* 1100: STMIA/LDMIA Rn!,{rlist} */
-        /* deviation from SeedlessDS: LDMIA with the base in the list gets W = 0. Thumb LDMIA never writes the base
-         * back over a loaded base (NooDS ldmiaT, melonDS T_LDMIA); ARMv5 ARM LDM with W = 1 would (melonDS A_LDM) */
-        if ((hw & 0x800) && (imm8 >> rd8 & 1)) return 0xE8900000u | rd8 << 16 | imm8;
-        return 0xE8A00000u | bits(hw, 11, 1) << 20 | rd8 << 16 | imm8;
-
-    default:                                        /* 111: B, BL/BLX halves */
-        if (hw & 0x1800) return T2A_MARKER_BASE | hw << 5;
-        return 0xEA000000u | ((uint32_t) ((int32_t) (hw << 21) >> 21) & 0xFFFFFFu);
+int thumb_class(uint32_t hw)
+{
+    if (hw < 0xB000) return THUMB_NORMAL;
+    if (hw >= 0xF800) return THUMB_BL_SUFFIX;
+    if (hw >= 0xF000) return THUMB_BL_PREFIX;
+    if (hw >= 0xE800) return hw & 1 ? THUMB_UNDEF : THUMB_BLX_SUFFIX;
+    switch (hw >> 8) {
+    case 0xB1: case 0xB2: case 0xB3: case 0xB6: case 0xB7:      /* the lines of A6.8, and those of ARMv6 in figure A6-2 */
+    case 0xB8: case 0xB9: case 0xBA: case 0xBB: case 0xBF:
+    case 0xDE:
+        return THUMB_UNDEF;
+    case 0xBE:
+        return THUMB_BKPT;
+    case 0xDF:
+        return THUMB_SWI;
+    default:
+        return THUMB_NORMAL;
     }
 }

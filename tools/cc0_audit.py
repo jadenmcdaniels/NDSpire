@@ -116,8 +116,6 @@ ORIGIN_RULES = [
     ("third_party/nspire-usbms/fatfs/*", "fatfs", "ChaN FatFs (BSD-style)"),
     ("data/gamedb.bin", "gamedb", "Save-type list from melonDS/SeedlessDS"),
     ("tests/suites/ndz/small.ndz", "gamedb", "Contains gamedb metadata"),
-    ("src/core/cpu/thumb2arm.*", "seedlessds", "Ported from SeedlessDS-Core"),
-    ("src/core/cpu/analyze.*", "seedlessds", "Ported from SeedlessDS-Core"),
     ("src/rom/inflate.c", "puff_in_ours", "Slow path follows zlib's contrib/puff/puff.c"),
     ("tools/pgo_cc.sh", "pr18_pending", "PR #18 contributor build fix"),
     ("mk/pgo.mk", "pr18_pending", "PR #18 contributor build fix"),

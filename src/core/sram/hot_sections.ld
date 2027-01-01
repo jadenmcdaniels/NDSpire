@@ -89,7 +89,6 @@
   *(.text.interp_g_write)
   *(.text._ZN3Dma8transferEi)
   *(.text._ZN7DivSqrt10squareRootEv)
-  *(.text.an_scan_block)
   *(.text._ZN5Gpu3D11runCommandsEv)
   *(.text._Z14spu_defer_wakeP4Core)
   *(.text._ZN5Gpu3D12writeMtxModeEjj)
@@ -350,6 +349,7 @@
     *(.text._localeconv_r)
     nds_ras12 = .;
     *(.text.r3df_tex_get .text.r3df_tex_get.*)
+    *(.text.an_decode_word)   /* #115: in the room here */
     . = MAX(., nds_ras12 + 0x1814);
     *(.text.codes)
     *(.text._ZN10EventQueue12insertSortedERK10SchedEvent)
@@ -405,17 +405,21 @@
     *(.text._ZN3Spu13updateFastCntEi)
     *(.text._ZN3Spu12startChannelEi)
     *(.text._ZN3Spu9deferExitEj)
+    nds_an1 = .;   /* #115: the analyzer's two places keep their size, so that what follows stays where it was */
+    *(.text.an_scan_block)
     *(.text.an_decode_arm)
-    *(.text.dp)
+    . = MAX(., nds_an1 + 0xc00);
     *(.text.jit_ioblk)
     *(.text.rotate_block)
     nds_ras16 = .;
     *(.text.r3df_p2_white8_arm)
     . = MAX(., nds_ras16 + 0x10c);
-    *(.text.an_scan)
-    *(.text.an_decode_thumb)
-    *(.text.thumb_class)
+    nds_an2 = .;
     *(.text.thumb_to_arm)
+    *(.text.an_scan_code)
+    *(.text.an_scan_block_join)
+    *(.text.an_decode_thumb)
+    . = MAX(., nds_an2 + 0xc18);
     . = . + 0x168;   /* EXP-0118: a function of the rasteriser was here: what follows keeps its place */
     *(.text.jit_heat_end)
     *(.text.jit_kill_copy)

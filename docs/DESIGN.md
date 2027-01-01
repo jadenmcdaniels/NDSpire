@@ -125,16 +125,15 @@ SeedlessDS-Core code is ported freely. Sixteen of its files use NEON or AArch64 
 
 **Shape.** Both CPUs run JIT-only on the calculator. Rare instructions (complex MSR, LDM/STM with `^`, undefined, CP15 writes) fall back to the C block interpreter, one record per call, the same way melonDS does (ARMJIT.cpp:397-468). The block interpreter itself is new C. It executes the analyzer's records, so it uses the same block boundaries, cycle charges and check points as the JIT. That makes it a bit-exact oracle for the JIT, and it is also the CPU of the x86-64 PC build.
 
-**Front end** (ported from SeedlessDS-Core):
-- Thumb is re-encoded as ARM (`cpu/arm.c:485-800`, `arm_thumb_to_arm`), so there is one ARM emitter. A BL pair fuses into one BL/BLX (`jit-arm64/analyze.c:828-833, 930-954`).
-- The analyzer is `analyze.c` (1322 lines) with these changes:
-  - static record buffers instead of malloc/realloc (analyze.c:89, 918, 1064);
-  - record sizes and strides fixed for 32-bit (JIT_RECORD_SIZE 40 and ENTRY_STRIDE 96 are 64-bit layouts; jit.h:24, cache.c:32);
-  - recursive target compilation (cache.c:1071) limited to depth 4, then lazy patching, because Ndless gives a 128 KB stack;
-  - a superblock cap of 64 guest instructions instead of 0x7ff (analyze.c:920). M6 tunes it between 32 and 128 against measured I-cache misses;
-  - block contents depend only on the entry PC and the guest code, never on IRQ state (melonDS's do, ARMJIT.cpp:822).
-- Kept as is: the loop-head cut (analyze.c:1004-1057), idle-loop detection (1071-1139, cross-checked against melonDS IsIdleLoop, ARMJIT.cpp:353-382), and backward register and NZCV liveness (1258-1312).
-- Decoding is cross-checked against melonDS `ARM_InstrInfo.cpp`.
+**Front end** (`src/core/cpu/thumb2arm.*`, `analyze.*`; written from the ARM Architecture Reference Manual, ARM DDI 0100I, since #115; the first versions were ports of SeedlessDS-Core's):
+- Thumb is re-encoded as ARM, so there is one ARM emitter. The two halves of a BL stay two records; the second one carries the whole target.
+- The analyzer makes one record an instruction (kind, registers and flags read and written) and cuts the code into blocks:
+  - static record buffers of the caller's, no heap;
+  - at most 64 guest instructions, inside one 4 KB page;
+  - a block ends at an unconditional branch, at a system or undefined instruction, and before the head of a loop inside it;
+  - block contents depend only on the entry PC, the CPU kind and the guest code, never on IRQ state.
+- Liveness and the idle-loop flag (`an_analyze`) have no user in the program yet; the tests hold them.
+- Records are checked against instructions built from the manual's diagrams (`analyze_records`), the Thumb words against GNU as and an independent interpreter (`thumb2arm`).
 
 **Ported struct layouts.** The hot structs are new, natively 32-bit and compact: CPU state, TLB, scheduler, block headers. Cold SeedlessDS code is converted to named fields as it is ported. Where a file has to stay close to verbatim, two things apply:
 - it keeps its raw `rd*`/`wr*` constant offsets and its struct uses P64 pointer slots;
@@ -198,7 +197,7 @@ ld32:  mov   r2, r0, lsr #14          @ 16 KB page index
 - M6 runs an A/B in the model per site class: a 7-instruction inline path against the shared stub.
 
 **Cycles and checks.**
-- Timing follows DraStic: the ARM9 is charged 1 cycle per instruction plus extras for loads, LDM registers and load-use interlocks (analyze.c:165, 686-699, 824-827), plus a per-game ARM9 `extra_cycles` (emit.c:360-370). The ARM7 is charged ×2, in 67 MHz units. Each instruction's charge depends only on that instruction and the one before it in memory, never on where a block starts.
+- Timing follows DraStic: the ARM9 is charged 1 cycle per instruction plus extras for loads, LDM registers and load-use interlocks (SeedlessDS-Core's analyze.c:165, 686-699, 824-827), plus a per-game ARM9 `extra_cycles` (emit.c:360-370). The ARM7 is charged ×2, in 67 MHz units. Each instruction's charge depends only on that instruction and the one before it in memory, never on where a block starts.
 - Costs are summed at compile time. Every exit subtracts the cycles since block entry with one `sub r12,r12,#n`, or two SUBs when n > 255 or is not an ARM immediate.
 - Each block has **one entry**. The deadline check sits at the exits of backward direct branches, calls (BL/BLX), indirect branches (BX, POP/LDM {pc}, LDR pc, MOV pc), SWI, and I/O writes that set wake_flags. There the subtraction becomes the check:
   - flags dead: `subs r12,r12,#n; blmi switch` (2 instructions);
@@ -243,7 +242,7 @@ ld32:  mov   r2, r0, lsr #14          @ 16 KB page index
 - **Lazy ARM7** is a per-game option: no tick at all, and the ARM7 catches up only at events or when the ARM9 writes IPCSYNC, IPCFIFO, IE/IF or WRAMCNT. Those writes set the "shorten slice" wake flag.
 
 **ARM7 (ARMv4T mode).**
-- CLZ, BLX, QADD, SMULxy and LDRD decode as undefined (analyze.c:467, 538, 548, 559).
+- CLZ, BLX, BKPT, QADD, SMULxy and LDRD decode as undefined (ARM DDI 0100I: ARMv5T and ARMv5TE added them).
 - LDR to PC and LDM with PC do not interwork; the mode is forced (DraStic emit.c around 1325-1360).
 - MULS leaves C undefined (the ARMv5 ARM9 leaves it unchanged).
 
@@ -1051,7 +1050,7 @@ Nothing here deploys to a calculator, copies the game dumps, or modifies a refer
 - **Verify:** `make test SUITE=rom_cache`, plus `tools/ndz.py` on the bench game dumps writing to `build/ndz/` only.
 - **Expected result:** .ndz sizes 18.76 / 14.03 / 51.82 MiB (used 24.38 / 19.65 / 99.76 MiB); gamedb.bin = 54,200 B; 0 mismatches.
 
-### WI-6: Thumb→ARM re-encoder and analyzer port, with safe exhaustive tests
+### WI-6: Thumb→ARM re-encoder and analyzer port, with safe exhaustive tests (done; both written again from the ARM manual in #115)
 
 - **Goal:** start the CPU track. One ARM-only semantic path, proven against native execution where qemu is faithful and against the melonDS interpreter where it is not, ready for the M3 block interpreter.
 - **Files:**
