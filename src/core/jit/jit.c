@@ -1,4 +1,4 @@
-/* M4 JIT: arenas, jit_write_code, the block table, the dispatcher, the slice loops, the C paths the stubs call,
+/* M4 JIT: arenas, the block table, the dispatcher, the slice loops, the C paths the stubs call,
  * invalidation, lockstep, counters and the start-up self-test. See jit.h for the shape and DEVNOTES "CPU track:
  * M4 JIT" for the decisions. The oracle is the slice-mode interpreter (interp.c IPD_SNDS / IPD_SSINGLE*): the loops
  * below are copies of its loops, and everything a slice does to the machine must match it bit for bit. */
@@ -32,44 +32,7 @@ int jit_log_stores;
 #define MIN2(a, b) ((a) < (b) ? (a) : (b))
 
 /* ---------------------------------------------------------------- code writes ------------------------------- */
-#if defined(_TINSPIRE)
-/* The calculator. Copied from gpSP r19, which runs its dynarec on this hardware: nspire/nspire.c:1493-1549
- * (warm_cache_op_range WOP_D_CLEAN, then WOP_I_INVALIDATE, as nspire_jit_cache_sync calls them) with the operations
- * of nspire/nspire_hw.h:65-74: clean the D-cache lines of the range, drain the write buffer, invalidate the I-cache
- * lines of the range. No variations. Out of line (review-jit2-hw finding 2): the self-test runs the same instructions
- * the compiler and the patches run, not an unrolled copy of its own (about 20 calls a frame after the first ones). */
-__attribute__((noinline, noclone)) void jit_write_code(void *start, unsigned len)
-{
-    char *addr = (char *) ((uintptr_t) start & ~(uintptr_t) 0x1F), *end = (char *) start + len, *a;
-    /* (each loop's asm has a "memory" clobber, so GCC cannot sink a code store below the clean once this is inlined:
-     * review-jit-hw finding 4) */
-    for (a = addr; a < end; a += 32) __asm__ volatile ("mcr p15, 0, %0, c7, c10, 1" : : "r" (a) : "memory");
-    __asm__ volatile ("mcr p15, 0, %0, c7, c10, 4" : : "r" (0) : "memory");
-    for (a = addr; a < end; a += 32) __asm__ volatile ("mcr p15, 0, %0, c7, c5, 1" : : "r" (a) : "memory");
-}
-/* gpSP r19 nspire_sync_written_code (nspire/nspire.c:1530-1534): clean_dcache (nspire_stack_glue.S:19-25: the
- * test-and-clean loop, then the write buffer drained) and the whole I-cache invalidated (nspire_hw.h:73-74) */
-void jit_flush_caches(void)
-{
-    __asm__ volatile ("1: mrc p15, 0, r15, c7, c10, 3\n\t"
-                      "bne 1b\n\t"
-                      "mov r0, #0\n\t"
-                      "mcr p15, 0, r0, c7, c10, 4" : : : "r0", "cc", "memory");
-    __asm__ volatile ("mcr p15, 0, %0, c7, c5, 0" : : "r" (0));
-}
-#elif JIT_NATIVE
-/* qemu-arm cannot execute MCR p15 (SIGILL in user mode) and keeps its own translations coherent: a plain function
- * the ARM926 plugin watches (inval=ADDR: r0 = start, r1 = length at its first instruction), so a fetch from a line
- * written and not passed through here counts as stale (tools/calc_speed/arm926.c) */
-__attribute__((noinline, noclone, noipa)) void jit_write_code(void *start, unsigned len)
-{
-    __asm__ volatile ("" : : "r" (start), "r" (len) : "memory");
-}
-void jit_flush_caches(void) { }
-#else
-void jit_write_code(void *start, unsigned len) { (void) start; (void) len; }
-void jit_flush_caches(void) { }
-#endif
+/* jit_write_code and jit_flush_caches live in jit_cache.c */
 
 /* ---------------------------------------------------------------- arenas and tables ------------------------- */
 /* The arenas are heap memory, allocated by jit_attach only when the JIT is on (review-jit-hw finding 2: a .jit
@@ -3436,6 +3399,18 @@ uint32_t jit_selftest_mask(void)
             f[0] = JST_GUARD; f[1] = JST_BXLR; f[2] = JST_GUARD; f[3] = JST_BXLR;
             if (round) { jit_flush_caches(); JST_PLUGIN(f, 16); } else jit_write_code((void *) (uintptr_t) f, 16);
         }
+    }
+    /* multi-line (>2 cache lines) jit_write_code-only check and unaligned len==0 no-op check */
+    jit_write_code((void *) ((uintptr_t) w + 4), 0);
+    {
+        for (uint32_t i = 0; i < 24; i++) sink += w[i];
+        for (uint32_t i = 0; i < 23; i++) w[i] = 0xE2800001u;   /* add r0, r0, #1 (across 3 cache lines) */
+        w[23] = JST_BXLR;
+        jit_write_code((void *) (uintptr_t) w, 96);
+        uint32_t r = ((fn_t) (uintptr_t) w)(7);
+        if (r == JST_GV) mask |= JST_LINE_STALE; else if (r != 30) mask |= JST_LINE;
+        jst_fill(w, 24, JST_BXLR);
+        jit_write_code((void *) (uintptr_t) w, 96);
     }
     /* review-jit2-hw finding 1: part 3 runs code whose freshness only working cache maintenance makes sure of */
     if (mask) { free(raw); return mask; }

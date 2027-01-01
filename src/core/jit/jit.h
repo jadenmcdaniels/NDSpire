@@ -2,8 +2,9 @@
  * same analyzer, same records, same cycle charges and check points as slice mode, which is its oracle) into host ARM
  * code in a per-CPU arena, and runs the slices of `slices=1` with it when `jit=1`.
  *
- *  - jit.c        arenas, jit_write_code, block table, dispatcher, the slice loops, slow paths, invalidation,
+ *  - jit.c        arenas, block table, dispatcher, the slice loops, slow paths, invalidation,
  *                 lockstep, counters, the start-up self-test
+ *  - jit_cache.c  ARM926EJ-S cache maintenance (jit_write_code, jit_flush_caches)
  *  - jit_emit.c   records -> ARM words (runs on every build; on the PC build the words are never executed)
  *  - jit_stubs.S  entry/exit, memory stubs, the lookaside probe (copied into each arena at attach); ARM builds only
  *
@@ -160,8 +161,8 @@ enum { JIO_NONE, JIO_R_IME, JIO_R_IE, JIO_R_IF, JIO_W_IME, JIO_W_IE, JIO_W_IF,
 void jit_flags_update(interp_ctx_t *x);   /* (interp_glue.cpp interp_g_jit_iod) st->jit_irqok of both CPUs */
 
 /* THE way translated code is written (project rule): after storing into [start, start + len) of an arena,
- * before anything may execute it. Calculator: gpSP r19's cache maintenance; qemu-arm: a plain function the ARM926
- * plugin watches (inval=); PC: nothing. */
+ * before anything may execute it. Calculator: ARM926EJ-S CP15 c7 cache maintenance (jit_cache.c); qemu-arm:
+ * a plain function the ARM926 plugin watches (inval=); PC: nothing. */
 void jit_write_code(void *start, unsigned len);
 void jit_flush_caches(void);            /* whole-cache variant, after an arena flush */
 

@@ -206,7 +206,7 @@ ifeq ($(CPU),block)
 CPU_SRCS   := src/core/cpu/interp.c src/core/cpu/analyze.c src/core/cpu/scan_join.c src/core/cpu/thumb2arm.c src/core/cpu/interp_glue.cpp
 # M4: the JIT (src/core/jit): C on every build (the PC build emits and links but never runs the code), the stubs and
 # the arenas only on the ARM builds; LOCKSTEP=1 (arm-qemu) adds the store log for jitlock=1 (own objects)
-CPU_SRCS   += src/core/jit/jit.c src/core/jit/jit_emit.c
+CPU_SRCS   += src/core/jit/jit.c src/core/jit/jit_cache.c src/core/jit/jit_emit.c
 JIT_ARM_ASM := src/core/jit/jit_stubs.S src/core/jit/jit_tpl_arm.S
 # EXP-0117: the NitroSDK templates' code, all in section .coldend (the cold tail's last pages): last in the object lists
 # and outside LAYOUT_SEED's shuffle, so that every other object keeps its place in both

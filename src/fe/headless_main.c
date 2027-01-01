@@ -161,6 +161,8 @@
  *     (the speed harness times the core, not the hash)
  *   Exit: 0 ok, 2 bad arguments, 3 ROM or core open failure. */
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -991,6 +993,21 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(strrchr(argv[1], '/') ? strrchr(argv[1], '/') + 1 : argv[1], "memprobe")) {
         timing_frame_mark(0);   /* (the model counts from the first mark) */
         return autotest_probe();
+    }
+    /* "jitselftest N": the program's start-up self-test of the JIT's cache maintenance (jit.c jit_selftest_mask), N times.
+     * The core must not be open: a job of its own */
+    if (argc > 2 && !strcmp(strrchr(argv[1], '/') ? strrchr(argv[1], '/') + 1 : argv[1], "jitselftest")) {
+        uint32_t mask = 0;
+        char *end = NULL;
+        errno = 0;
+        long v = strtol(argv[2], &end, 10);
+        int n = (errno == 0 && end && end != argv[2] && *end == '\0' && v >= 1 && v <= INT_MAX) ? (int) v : 0;
+        for (int i = 0; i < n; i++) {
+            if (headless_frame_hook) headless_frame_hook((uint32_t) i);
+            mask |= nds_jit_selftest_mask();
+        }
+        printf("jitselftest runs=%d mask=%08x\n", n, (unsigned) mask);
+        return mask || n < 1 ? 5 : 0;
     }
 #endif
     if (argc < 3) {

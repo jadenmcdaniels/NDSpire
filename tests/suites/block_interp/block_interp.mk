@@ -6,7 +6,7 @@ BI_ORA_DIR := $(MELONDS_DIR)
 BI_ORA_CPP := ARMInterpreter ARMInterpreter_ALU ARMInterpreter_Branch ARMInterpreter_LoadStore mel_oracle
 BI_ORA_LIB := $(BUILD)/tests/host/oracle/melonds_arm.a
 BI_CPU_SRCS := src/core/cpu/interp.c src/core/cpu/analyze.c src/core/cpu/scan_join.c src/core/cpu/thumb2arm.c \
-               src/core/cpu/interp_glue.cpp src/core/jit/jit.c src/core/jit/jit_emit.c \
+               src/core/cpu/interp_glue.cpp src/core/jit/jit.c src/core/jit/jit_cache.c src/core/jit/jit_emit.c \
                src/core/jit/jit_tpl.c src/core/jit/jit_tpl_dev.cpp
 BI_SRCS := $(filter-out $(BI_CPU_SRCS),$(NOODS_SRCS)) $(BI_CPU_SRCS)
 BI_BLOCK_OBJS := $(patsubst %,$(BUILD)/pc/obj-block/%.o,$(basename $(BI_SRCS)))
