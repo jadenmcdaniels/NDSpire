@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -234,6 +235,37 @@ class Partial(unittest.TestCase):
             self.assertIn(f'PGO_DUMPDIR := {kept_rel}/\n', (root / 'pgo/profile.mk').read_text())
             self.assertEqual(os.readlink(root / 'build/paired'), out.name)
 
+    @staticmethod
+    def _gcda(stamp, sum_max, functions, version=0x42342a42, runs=5, counter_tag=0x01a10000):
+        """functions: (ident, line, control flow, [arc counters])"""
+        out = [struct.pack('<4I', 0x67636461, version, stamp, 0), struct.pack('<IiII', 0xa1000000, 8, runs, sum_max)]
+        for ident, line, cfg, arcs in functions:
+            out.append(struct.pack('<Ii3I', 0x01000000, 12, ident, line, cfg))
+            out.append(struct.pack(f'<Ii{len(arcs)}q', counter_tag, 8 * len(arcs), *arcs) if any(arcs) else
+                       struct.pack('<Ii', counter_tag, -8 * len(arcs)))
+        return b''.join(out) + bytes(4)
+
+    def test_changed_functions_only(self):
+        """--changed: old counters where the control flow is the same, whatever the line; the rest and the lines are new"""
+        old = self._gcda(1, 900, [(10, 5, 77, [1, 2, 3]), (11, 6, 78, [0, 0]), (12, 7, 79, [4, 5]), (13, 8, 80, [6])])
+        new = self._gcda(2, 800, [(10, 4, 77, [10, 20, 30]), (11, 6, 78, [7, 7]), (12, 7, 99, [40]), (14, 9, 81, [50])])
+        want = self._gcda(2, 900, [(10, 4, 77, [1, 2, 3]), (11, 6, 78, [0, 0]), (12, 7, 99, [40]), (14, 9, 81, [50])])
+        self.assertEqual(pgo.merge_counters(old, new), (want, 2))
+        self.assertEqual(pgo.merge_counters(new, new), (new, 0))
+        # Reject gcov version mismatch, run-count mismatch, counter tag-set mismatch, and counter-before-function records
+        with self.assertRaisesRegex(SystemExit, 'different gcov versions'):
+            pgo.merge_counters(self._gcda(1, 900, [(10, 5, 77, [1])], version=0x42332a42), new)
+        with self.assertRaisesRegex(SystemExit, 'different run counts'):
+            pgo.merge_counters(self._gcda(1, 900, [(10, 5, 77, [1])], runs=4), new)
+        with self.assertRaisesRegex(SystemExit, 'Counter tag-set mismatch'):
+            pgo.merge_counters(self._gcda(1, 900, [(10, 5, 77, [1, 2, 3])], counter_tag=0x01a30000), new)
+        bad_order = struct.pack('<4I', 0x67636461, 0x42342a42, 1, 0) + struct.pack('<Ii', 0x01a10000, -8) + bytes(4)
+        with self.assertRaisesRegex(SystemExit, 'before first function'):
+            pgo.read_gcda(bad_order)
+        for name in ('spu', 'memory'):   # (the committed ones are read whole)
+            data = (Path('pgo') / f'{name}.gcda').read_bytes()
+            self.assertEqual(pgo.merge_counters(data, data), (data, 0))
+
     def test_scenes_for(self):
         games = ['platinum-t1', 'plat-walk-t0', 'nsmb-t0', 'mkds-t1']
         self.assertEqual([s[0] for s in pgo.scenes_for({'spu'})], games)
@@ -281,6 +313,31 @@ class Partial(unittest.TestCase):
                 self._train(set(), pgo.MODULES, lose=lose)
         with self.assertRaisesRegex(SystemExit, 'must run last'):
             self._train(set(), pgo.MODULES, scenes=pgo.SCENES[::-1])
+
+    def test_changed_fails_fast_on_run_count_mismatch(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._setup_workspace(root)
+            (root / 'pgo/interp.gcda').write_bytes(self._gcda(1, 900, [(10, 5, 77, [1])], runs=4))
+            (root / 'pgo/r3df_span.gcda').write_bytes(self._gcda(1, 900, [(10, 5, 77, [1])], runs=5))
+            old_cwd = Path.cwd()
+            os.chdir(root)
+            try:
+                # Each module is asked for its own training's count, also when a rasteriser module is named with another.
+                for only in ({'interp'}, {'r3df_span'}, {'interp', 'r3df_span'}):
+                    pgo.check_changed_compat(only)
+                # A profile of an older training (jamclown counted in every module) fails before training.
+                (root / 'pgo/interp.gcda').write_bytes(self._gcda(1, 900, [(10, 5, 77, [1])], runs=5))
+                with (patch.object(sys, 'argv', ['pgo.py', '--export', '--changed', 'interp', 'r3df_span']),
+                      patch.dict(os.environ, {'CAPMEM_IN': '1'}),
+                      patch.object(pgo.sp, 'check_call') as mock_call,
+                      patch.object(pgo, 'train') as mock_train):
+                    with self.assertRaisesRegex(SystemExit, r'interp \(5, not 4\); run plain --export interp r3df_span'):
+                        pgo.main()
+                    mock_call.assert_not_called()
+                    mock_train.assert_not_called()
+            finally:
+                os.chdir(old_cwd)
 
     def test_profile_path_flags_and_verify_staging(self):
         with tempfile.TemporaryDirectory() as td:

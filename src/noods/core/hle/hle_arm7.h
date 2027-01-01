@@ -121,9 +121,9 @@ struct Arm7FastStats {
 extern "C" Arm7FastStats nds_arm7_fast_stats;
 static_assert(sizeof(Arm7SndTrack) == 36 && sizeof(Arm7SndState) == 2136, "Arm7SndState is the A7S2 trailer: fixed layout");
 
-// The audible layer's state beside SndDrvState: with it the 'A7S3' state trailer (state version 12), written before
+// The audible layer's state beside SndDrvState: with it the 'A7S3' state trailer (state version 14), written before
 // the 'A7S2' one whenever the audible driver answers. Times are cycles of the scheduler (33.51 MHz). Kept in SndHle
-// (snd_hle.h), which exists only while the key is on or a version-12 state is loaded: not a member of the Core.
+// (snd_hle.h), which exists only while the key is on or a version-14 state (or 12) is loaded: not a member of the Core.
 struct Arm7SndAud {
     uint32_t magic;            // 'A7S3' (0x33533741) in the trailer
     uint32_t size;             // sizeof(Arm7SndAud) + sizeof(SndDrvState) in the trailer
@@ -254,7 +254,7 @@ public:
     void fastLoadTrailer(FILE *file);
 
     static void fastArm7IrqTask(void *obj, int arg);
-    uint32_t stateVersion() const;                // 12 while the audible driver answers (its trailer follows), else 11
+    uint32_t stateVersion() const;                // 14 while the audible driver answers (its trailer follows), else 13
 
 private:
     friend class SndHle;                          // the audible layer (snd_hle.cpp) hands back through this class

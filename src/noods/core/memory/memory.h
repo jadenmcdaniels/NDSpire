@@ -67,11 +67,11 @@ class Memory {
     // holds the end of one array and the start of the next; alignas(8): the TLB keeps flags in the low 3 bits of
     // host - guest. (Moved from the private section below; state files write each array by name, so the order of
     // the members changes nothing else.)
-    alignas(8) uint8_t bios9[0x10000] = {}; // 64KB ARM9 BIOS
-    uint8_t bios7[0x10000] = {}; // 64KB ARM7 BIOS
+    alignas(8) uint8_t bios9[0x8000] = {}; // 32KB ARM9 BIOS
+    uint8_t bios7[0x4000] = {}; // 16KB ARM7 BIOS
     uint8_t gbaBios[0x4000] = {}; // 16KB GBA BIOS
 
-    uint8_t ram[0x400000] = {}; // 4MB main RAM (DS; DSi's 16MB is dropped)
+    uint8_t ram[0x400000] = {}; // 4MB main RAM
     uint8_t wram[0x8000] = {}; // 32KB shared WRAM
     uint8_t instrTcm[0x8000] = {}; // 32KB instruction TCM
     uint8_t dataTcm[0x4000] = {}; // 16KB data TCM
@@ -166,25 +166,11 @@ public:
     uint8_t readWramCnt() { return wramCnt; }
     uint8_t readHaltCnt() { return haltCnt; }
 
-    uint8_t readMbk1(int i) { return mbk1[i]; }
-    uint8_t readMbk23(int i) { return mbk23[i]; }
-    uint8_t readMbk45(int i) { return mbk45[i]; }
-    uint32_t readMbk6(bool arm7) { return mbk6[arm7]; }
-    uint32_t readMbk7(bool arm7) { return mbk7[arm7]; }
-    uint32_t readMbk8(bool arm7) { return mbk8[arm7]; }
-
     void writeDmaFill(int channel, uint32_t mask, uint32_t value);
     void writeVramCnt(int index, uint8_t value);
     void writeWramCnt(uint8_t value);
     void writeHaltCnt(uint8_t value);
     void writeGbaHaltCnt(uint8_t value);
-
-    void writeMbk1(int i, uint8_t value);
-    void writeMbk23(int i, uint8_t value);
-    void writeMbk45(int i, uint8_t value);
-    void writeMbk6(bool arm7, uint32_t mask, uint32_t value);
-    void writeMbk7(bool arm7, uint32_t mask, uint32_t value);
-    void writeMbk8(bool arm7, uint32_t mask, uint32_t value);
 
 private:
     void updateVramLcdc(int bank);
@@ -210,13 +196,6 @@ private:
     uint8_t vramStat = 0;
     uint8_t wramCnt = 0;
     uint8_t haltCnt = 0;
-
-    uint8_t mbk1[4] = {};
-    uint8_t mbk23[8] = {};
-    uint8_t mbk45[8] = {};
-    uint32_t mbk6[2] = {};
-    uint32_t mbk7[2] = {};
-    uint32_t mbk8[2] = {};
 
     template <typename T> T readHigh9(uint32_t address, bool tcm);
     template <typename T> void writeHigh9(uint32_t address, T value, bool tcm);

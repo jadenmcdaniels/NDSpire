@@ -14,10 +14,10 @@
  *   mode3    integ/r3: sndhle=3 (the calculator's default) on NSMB and MKDS: every frame's pictures and the PCM are
  *            mode 1's (these known drivers, no handoff in mode 1)
  *   setup    integ/r3: the shadow runs' census of SETUP_CHANNEL_PCM (formats, loop modes): what strict mode lets through
- *   v12      a state saved while the HLE plays carries version 12; loaded, the PCM to the end is sample for sample
+ *   v14      a state saved while the HLE plays carries version 14; loaded, the PCM to the end is sample for sample
  *            the unbroken run's
  *   keyoff   that state loaded with the key off: the real driver takes over (one handoff), sound goes on
- *   v11      a state saved with the key off (version 11) loaded with the key on: the real driver goes on, sample
+ *   v13      a state saved with the key off (version 13) loaded with the key on: the real driver goes on, sample
  *            for sample the unbroken key-off run (the HLE does not take a running driver over)
  *   unknown  sndforget=1 (a driver k_snd_known does not list): the HLE never engages, the real driver plays; the
  *            PCM, every frame's pictures and the state are the key-off run's (integ/r2 review 4)
@@ -294,7 +294,7 @@ void suite_run(void)
         { "mkds", "tools/speed/games/mkds.keys", 2460, 0x89E715AAu, 7000, 0 },
         { "platinum", "tools/speed/games/plat-walk.keys", 19460, 0xA48B281Cu, 60000, 0 },
     };
-    char args[1024], wa[256], wb[256], wr[256], s12[256], s11[256], fa[256], fb[256];
+    char args[1024], wa[256], wb[256], wr[256], s14[256], s13[256], fa[256], fb[256];
     struct result r, real, hle;
     if (system("mkdir -p " OUT) != 0) { CHECK(0); return; }
     for (int g = 0; g < 3; g++) {
@@ -329,13 +329,13 @@ void suite_run(void)
         /* play: the real driver, the HLE, the Sound Off HLE's pictures */
         unsigned at = frames - 700;
         snprintf(wr, sizeof wr, OUT "%s_real.wav", n);
-        snprintf(s11, sizeof s11, OUT "%s_v11.state", n);
-        snprintf(args, sizeof args, ROMS "%s.nds %u args=%s " BASE " sndhle=0 hash=all savestate=%u:%s wav=%s", n, frames, games[g].keys, at, s11, wr);
+        snprintf(s13, sizeof s13, OUT "%s_v13.state", n);
+        snprintf(args, sizeof args, ROMS "%s.nds %u args=%s " BASE " sndhle=0 hash=all savestate=%u:%s wav=%s", n, frames, games[g].keys, at, s13, wr);
         snprintf(fa, sizeof fa, OUT "%s_real.frames", n);
         CHECK(run_to(args, frames, &real, fa));
         snprintf(wa, sizeof wa, OUT "%s_hle.wav", n);
-        snprintf(s12, sizeof s12, OUT "%s_v12.state", n);
-        snprintf(args, sizeof args, ROMS "%s.nds %u args=%s " BASE " sndhle=1 hash=all savestate=%u:%s wav=%s", n, frames, games[g].keys, at, s12, wa);
+        snprintf(s14, sizeof s14, OUT "%s_v14.state", n);
+        snprintf(args, sizeof args, ROMS "%s.nds %u args=%s " BASE " sndhle=1 hash=all savestate=%u:%s wav=%s", n, frames, games[g].keys, at, s14, wa);
         snprintf(fb, sizeof fb, OUT "%s_hle.frames", n);
         CHECK(run_to(args, frames, &hle, fb));
         unsigned lr = wav_level(wr, 0), lh = wav_level(wa, 0);
@@ -394,13 +394,13 @@ void suite_run(void)
 
         /* v12 */
         unsigned long same_n;
-        CHECK_EQ_U32(state_version(s12), 12);
-        CHECK_EQ_U32(state_version(s11), 11);
+        CHECK_EQ_U32(state_version(s14), 14);
+        CHECK_EQ_U32(state_version(s13), 13);
         snprintf(wb, sizeof wb, OUT "%s_v12.wav", n);
-        snprintf(args, sizeof args, ROMS "%s.nds %u args=%s " BASE " sndhle=1 loadstate=%s wav=%s", n, frames, games[g].keys, s12, wb);
+        snprintf(args, sizeof args, ROMS "%s.nds %u args=%s " BASE " sndhle=1 loadstate=%s wav=%s", n, frames, games[g].keys, s14, wb);
         CHECK(run(args, frames, &r));
         int same = wav_tail_same(wa, wb, &same_n);
-        printf("snd_shadow_games %s v12: %lu samples after the load %s the unbroken run's; %u periodic iterations, handoffs %u\n",
+        printf("snd_shadow_games %s v14: %lu samples after the load %s the unbroken run's; %u periodic iterations, handoffs %u\n",
                n, same_n, same ? "are" : "ARE NOT", r.periodic, r.handoffs);
         CHECK(same && same_n > 300000);
         CHECK(r.periodic > 2000);
@@ -409,7 +409,7 @@ void suite_run(void)
 
         /* keyoff */
         snprintf(wb, sizeof wb, OUT "%s_keyoff.wav", n);
-        snprintf(args, sizeof args, ROMS "%s.nds %u args=%s " BASE " sndhle=0 loadstate=%s wav=%s", n, frames, games[g].keys, s12, wb);
+        snprintf(args, sizeof args, ROMS "%s.nds %u args=%s " BASE " sndhle=0 loadstate=%s wav=%s", n, frames, games[g].keys, s14, wb);
         CHECK(run(args, frames, &r));
         unsigned lk = wav_level(wb, 5), lr5 = wav_level(wr, 5);
         printf("snd_shadow_games %s keyoff: handoffs %u, periodic %u; last 5 s mean |sample| %u (real driver unbroken: %u)\n",
@@ -421,7 +421,7 @@ void suite_run(void)
 
         /* v11 */
         snprintf(wb, sizeof wb, OUT "%s_v11.wav", n);
-        snprintf(args, sizeof args, ROMS "%s.nds %u args=%s " BASE " sndhle=1 loadstate=%s wav=%s", n, frames, games[g].keys, s11, wb);
+        snprintf(args, sizeof args, ROMS "%s.nds %u args=%s " BASE " sndhle=1 loadstate=%s wav=%s", n, frames, games[g].keys, s13, wb);
         CHECK(run(args, frames, &r));
         same = wav_tail_same(wr, wb, &same_n);
         /* (sound/resume) the real driver plays (the fast path off: the key-off run's samples) until it is idle, then
@@ -429,7 +429,7 @@ void suite_run(void)
          * driver's, no second of silence, no handoff (before, the real driver kept the sound for the session) */
         unsigned long lead = wav_tail_lead(wr, wb);
         unsigned lv = wav_level(wb, 5), gaps = wav_gaps(wr, wb);
-        printf("snd_shadow_games %s v11: %lu samples after the load %s the unbroken key-off run's, the first %lu the same; "
+        printf("snd_shadow_games %s v13: %lu samples after the load %s the unbroken key-off run's, the first %lu the same; "
                "waited %u, engaged %u (resumed %u at frame %u, %u after the load), periodic %u, handoffs %u; last 5 s mean "
                "|sample| %u (key off: %u), %u silent seconds\n", n, same_n, same ? "are" : "ARE NOT", lead, r.resume_wait,
                r.engaged, r.resumed, r.resume_at, r.resume_at - at, r.periodic, r.handoffs, lv, lr5, gaps);
@@ -461,7 +461,7 @@ void suite_run(void)
             unsigned ut, ud;
             int uf;
             ud = frame_diffs(fa, fu, &ut, &uf);
-            int uw = same_file(wr, wb), us = same_file(s11, su);
+            int uw = same_file(wr, wb), us = same_file(s13, su);
             printf("snd_shadow_games %s unknown: against the key off: PCM %s, %u of %u frames differ (first %d), state at %u %s\n",
                    n, uw ? "identical" : "DIFFERS", ud, ut, uf, at, us ? "identical" : "DIFFERS");
             CHECK(uw);

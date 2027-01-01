@@ -120,7 +120,7 @@ static void run_chain(Core *c, const uint32_t *alarms, int n, int start, int loa
                 if (r->firstDown[press] < 0) r->firstDown[press] = f * 263 + (int) line;
                 r->downSamples[press]++;
             }
-            c->interpreter[1].writeIrf(0, BIT(2), BIT(2));
+            c->interpreter[1].writeIrf(BIT(2), BIT(2));
             int k = 0;
             while (alarms[k] != cmp) k++;
             cmp = alarms[(k + 1) % n];
@@ -224,13 +224,13 @@ void suite_run(void) {
     c->interpreter[1].stepOpcode();
     c->interpreter[1].halt(0);
     c->interpreter[1].writeIme(1);
-    c->interpreter[1].writeIe(0, 0xFFFFFFFFu, BIT(0) | BIT(2) | BIT(18));
-    c->interpreter[1].writeIrf(0, 0xFFFFFFFFu, 0xFFFFFFFFu);
+    c->interpreter[1].writeIe(0xFFFFFFFFu, BIT(0) | BIT(2) | BIT(18));
+    c->interpreter[1].writeIrf(0xFFFFFFFFu, 0xFFFFFFFFu);
     // (fix/touch) Nothing is known of the chain (no compare set before a frame edge): the VCount IRQ runs
     c->interpreter[1].sendInterrupt(2);
     c->tasks[ARM7_INTERRUPT]();
     CHECK(c->interpreter[1].halted == 0);
-    c->interpreter[1].writeIrf(0, BIT(2), BIT(2));
+    c->interpreter[1].writeIrf(BIT(2), BIT(2));
     c->interpreter[1].directBoot();
     c->interpreter[1].stepOpcode();
     c->interpreter[1].halt(0);
@@ -238,21 +238,21 @@ void suite_run(void) {
     set_compare(c, 197);
     c->hleArm7.fastFrame();
     c->interpreter[1].sendInterrupt(2);
-    CHECK(c->interpreter[1].readIrf(0) & BIT(2));
+    CHECK(c->interpreter[1].readIrf() & BIT(2));
     c->tasks[ARM7_INTERRUPT]();
     CHECK(c->interpreter[1].halted != 0);
-    CHECK(!(c->interpreter[1].readIrf(0) & BIT(2)));
+    CHECK(!(c->interpreter[1].readIrf() & BIT(2)));
     c->interpreter[1].sendInterrupt(0);
     c->tasks[ARM7_INTERRUPT]();
     CHECK(c->interpreter[1].halted != 0);
-    CHECK(!(c->interpreter[1].readIrf(0) & BIT(0)));
+    CHECK(!(c->interpreter[1].readIrf() & BIT(0)));
     c->input.pressScreen();
     c->interpreter[1].sendInterrupt(2);
     c->tasks[ARM7_INTERRUPT]();
     CHECK(c->interpreter[1].halted == 0);
     c->input.releaseScreen();
     c->interpreter[1].halt(0);
-    c->interpreter[1].writeIrf(0, 0xFFFFFFFFu, 0xFFFFFFFFu);
+    c->interpreter[1].writeIrf(0xFFFFFFFFu, 0xFFFFFFFFu);
     for (int i = 0; i < 10; i++) c->hleArm7.fastFrame();
 
     // 4b. fix/touch: the touch-sampling chain across frame edges, against the game's own ARM7 (it samples at every
@@ -264,7 +264,7 @@ void suite_run(void) {
         static const uint32_t A0[4] = { 0, 65, 131, 197 }, A1[4] = { 10, 75, 141, 207 }, A2[2] = { 0, 100 };
         static const uint32_t *alarms[3] = { A0, A1, A2 };
         static const int nal[3] = { 4, 4, 2 }, start[3] = { 1, 1, 1 };
-        c->interpreter[1].writeIrf(0, 0xFFFFFFFFu, 0xFFFFFFFFu);
+        c->interpreter[1].writeIrf(0xFFFFFFFFu, 0xFFFFFFFFu);
         arm7_wait(c);
         for (int a = 0; a < 3; a++) {
             ChainRun r;
@@ -292,7 +292,7 @@ void suite_run(void) {
                 CHECK_EQ_U32(r.cmp, (uint32_t) (first_after_edge(alarms[a], nal[a], 47) % 263));
             }
         }
-        c->interpreter[1].writeIrf(0, 0xFFFFFFFFu, 0xFFFFFFFFu);
+        c->interpreter[1].writeIrf(0xFFFFFFFFu, 0xFFFFFFFFu);
         c->gpu.writeDispStat(1, 0xFFFF, 0);
         c->input.releaseScreen();
         for (int i = 0; i < 10; i++) c->hleArm7.fastFrame();

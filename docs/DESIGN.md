@@ -976,7 +976,7 @@ Nothing here deploys to a calculator, copies the game dumps, or modifies a refer
 - **Unit tests added:**
   - `noods_memmap`: 10^5 random addresses per CPU through the shrunk maps vs the original map logic compiled side by side;
   - `noods_sizes`: sizeof(Core) ≤ 12 MB on arm;
-  - `noods_state`: save/load round trip hash-identical over 300 frames on rockwrestler.
+  - `noods_state`: save/load round trip hash-identical over 300 frames on rockwrestler, for the state layouts before and after version 13 (issue #115 took the DSi's fields out: `src/noods/core/save_states.cpp`).
 - **Verify:** WI-1's headless runner on the `speed/games.txt` scenes (key scripts `speed/games/{mkds,nsmb,platinum}.keys`). The internal RGB6 frames at MEASURE-1 and FRAMES-1 must be byte-identical to unmodified NooDS's `pc_f*.ppm` frames in the baseline fork's `build/speed-arm/runs/{mkds,nsmb,platinum}/`, compared via the RGB6 dump of a reference build. The heap high-water mark is logged by the shim (an M2 entry condition, ≤ 18 MB with Platinum and a 4 MB cache).
 - **Expected result:**
   - sizeof(Core) about 10.5 MB on ARM (49.49 − 22.5 maps − 12 RAM − 0.75 NWRAM − 3.70 3D buffers);

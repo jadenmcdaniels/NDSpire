@@ -12,7 +12,7 @@
   KEEP(*(.text.nds_hot_begin))
   *(.text._ZN3Dma11writeDmaSadEijj)
   *(.text._ZN3Gpu11scanline355Ev)
-  *(.text._ZN11Interpreter8writeIrfEijj)
+  *(.text._ZN11Interpreter8writeIrfEjj)
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE8_4_FUNES6_i)
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE7_4_FUNES6_i)
   *(.text._ZN4Core8scheduleE9SchedTaskj)
@@ -30,7 +30,7 @@
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE14_4_FUNES6_i)
   *(.text.memcpy)
   *(.text._ZN3Spu11deferSampleEv)
-  *(.text._ZN11Interpreter7writeIeEijj)
+  *(.text._ZN11Interpreter7writeIeEjj)
   *(.text._ZN6Timers11writeTmCntLEitt)
   *(.text._Z17blk_dl_mark_pagesP4Corejj)
   *(.text.memset)
@@ -215,6 +215,7 @@
     *(.text.g2d_f_paint_text_strip)
     *(.text.g2d_f_paint_ext_id_strip)
     *(.text.g2d_f_obj_paint_565)
+    *(.text.g2d_layered)
     . = ALIGN(0x1000);
   /* geom */
     *(.text._ZN5Gpu3D15writeGxFifoSlowEj)

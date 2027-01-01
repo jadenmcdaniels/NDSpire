@@ -1,6 +1,6 @@
 /* snd_hle: the audible ARM7 SND HLE's layer between HleArm7 (hle_arm7.cpp, the silent HLE's gate, engage point,
  * handoff) and SndDrv (snd_drv.cpp, NitroSDK's driver as host code). One SndHle exists per Core only while the key
- * (nds_snd_hle) is on or a version-12 state was loaded; it is allocated apart from the Core, so with the key off the
+ * (nds_snd_hle) is on or a version-14 state (or 12) was loaded; it is allocated apart from the Core, so with the key off the
  * Core, HleArm7 and their code keep the base's layout (DEVNOTES "perf/snd-hle2"). This object and snd_drv.o are linked
  * after everything else (Makefile SND_COLD_SRCS, src/core/sram/cold_tail_*.ld). */
 #pragma once
@@ -98,7 +98,7 @@ private:
     void engaged();                       // engage's note (and a resume's frame)
 };
 
-// This Core's audible layer (Core::sndHle: null until the key or a version-12 state needs one). One SndHle exists, in
+// This Core's audible layer (Core::sndHle: null until the key or a version-14 state (or 12) needs one). One SndHle exists, in
 // static memory (snd_hle.cpp): a Core whose pointer names it while another Core owns it sees none.
 static inline SndHle *sndHleOf(Core *c) { SndHle *h = c->sndHle; return (h && h->core == c) ? h : nullptr; }
 SndHle *sndHleGet(Core *c);               // ... made for this Core if it has none

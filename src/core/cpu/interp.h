@@ -190,7 +190,7 @@ typedef uint32_t interp_tlbe_t;
     const void *jit_tasks; \
     uint8_t *jit_runp; \
     uint8_t *jit_modep;        /* &Core::runMode: in-place mode switch inside stub_run across UPDATE_RUN */ \
-    uint8_t *jit_exitp;        /* &Core::drvExit (0 = disabled): 1 on endFrame/stop/GBA/DSi -> exit stub_run */ \
+    uint8_t *jit_exitp;        /* &Core::drvExit (0 = disabled): 1 on endFrame/stop/GBA -> exit stub_run */ \
     uint32_t jit_cfn[11]; \
     const uint32_t *jit_hlewait; \
     uint32_t jit_irqv, jit_irqc; \

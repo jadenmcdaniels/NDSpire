@@ -39,6 +39,8 @@ public:
     void setFd(int fd, bool gba);
 
     StateResult checkState();
+    StateResult checkHeader(FILE *file); // the tag and version of an open file, which it leaves behind them
+    bool dsiFields() const { return fileVersion < 13; } // the state being loaded has the DSi's fields (save_states.cpp)
     bool saveState();
     bool loadState();
 
@@ -49,6 +51,7 @@ private:
     Core *core;
     std::string ndsPath, gbaPath;
     int ndsFd = -1, gbaFd = -1;
+    uint32_t fileVersion = stateVersion; // of the state checkHeader saw last (defaults to current)
 
     static const char *stateTag;
     static const uint32_t stateVersion;
@@ -67,10 +70,10 @@ template <typename T> void SaveStates::writeFifo(std::deque<T> &fifo, FILE *file
 template <typename T> void SaveStates::readFifo(std::deque<T> &fifo, FILE *file) {
     // Reset and reload a FIFO with saved values
     fifo.clear();
-    uint32_t count; T value;
+    uint32_t count = 0; T value; // (0: a file cut short before the count)
     fread(&count, sizeof(count), 1, file);
     for (uint32_t i = 0; i < count; i++) {
-        fread(&value, sizeof(value), 1, file);
+        if (fread(&value, sizeof(value), 1, file) != 1) break;
         fifo.push_back(value);
     }
 }

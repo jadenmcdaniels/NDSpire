@@ -42,16 +42,16 @@ static void wlog_add(uint32_t fn, uint32_t value)
     if (wn[k] < 8) { wrec_t r = { fn, cur_step, value, g }; wlog[k][wn[k]] = r; }
     wn[k]++;
 }
-void __real__ZN11Interpreter7writeIeEijj(void *self, int i, uint32_t mask, uint32_t value);
-void __real__ZN11Interpreter8writeIrfEijj(void *self, int i, uint32_t mask, uint32_t value);
+void __real__ZN11Interpreter7writeIeEjj(void *self, uint32_t mask, uint32_t value);
+void __real__ZN11Interpreter8writeIrfEjj(void *self, uint32_t mask, uint32_t value);
 void __real__ZN11Interpreter8writeImeEh(void *self, uint8_t value);
-void __wrap__ZN11Interpreter7writeIeEijj(void *self, int i, uint32_t mask, uint32_t value)
+void __wrap__ZN11Interpreter7writeIeEjj(void *self, uint32_t mask, uint32_t value)
 {
-    wlog_add(1, value & mask); __real__ZN11Interpreter7writeIeEijj(self, i, mask, value);
+    wlog_add(1, value & mask); __real__ZN11Interpreter7writeIeEjj(self, mask, value);
 }
-void __wrap__ZN11Interpreter8writeIrfEijj(void *self, int i, uint32_t mask, uint32_t value)
+void __wrap__ZN11Interpreter8writeIrfEjj(void *self, uint32_t mask, uint32_t value)
 {
-    wlog_add(2, value & mask); __real__ZN11Interpreter8writeIrfEijj(self, i, mask, value);
+    wlog_add(2, value & mask); __real__ZN11Interpreter8writeIrfEjj(self, mask, value);
 }
 void __wrap__ZN11Interpreter8writeImeEh(void *self, uint8_t value) { wlog_add(3, value); __real__ZN11Interpreter8writeImeEh(self, value); }
 /* the core's first IE / IF store function call of the run, or 0 */

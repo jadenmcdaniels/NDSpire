@@ -22,7 +22,7 @@ enum {
     MEMO_NPG = 12,        /* 16 KB pages its data may lie in, the DTCM window apart (Platinum: 4) */
     MEMO_NCLS = 4,        /* linear mappings (host - guest) its data may lie in */
     MEMO_CPUW = 54,       /* the key's registers: r0-r14, CPSR, the pc, the banks and SPSRs (36 words), the bank loaded */
-    MEMO_IOW = 13,        /* IME, IE, IF (two words each of the two), DIVCNT, DIV_NUMER, DIV_DENOM, SQRTCNT, SQRT_PARAM */
+    MEMO_IOW = 11,        /* IME, IE, IF, DIVCNT, DIV_NUMER, DIV_DENOM, SQRTCNT, SQRT_PARAM */
     MEMO_DMAX = 2000,     /* the longest response recorded, in cycles: less than a scanline (2130), so that no event a
                            * harmless event queues for one line on can land inside a response's time */
     MEMO_DROP = 64        /* a record whose registers matched but whose memory, I/O or pages did not this many times in a
@@ -143,13 +143,13 @@ static uint32_t g_memo_nfull;
         Interpreter &i = core.interpreter[0];
         DivSqrt &d = core.divSqrt;
         o[0] = i.ime;
-        o[1] = (uint32_t) i.ie; o[2] = (uint32_t) (i.ie >> 32);
-        o[3] = (uint32_t) i.irf; o[4] = (uint32_t) (i.irf >> 32);
-        o[5] = d.readDivCnt();
-        o[6] = d.readDivNumerL(); o[7] = d.readDivNumerH();
-        o[8] = d.readDivDenomL(); o[9] = d.readDivDenomH();
-        o[10] = d.readSqrtCnt();
-        o[11] = d.readSqrtParamL(); o[12] = d.readSqrtParamH();
+        o[1] = i.ie;
+        o[2] = i.irf;
+        o[3] = d.readDivCnt();
+        o[4] = d.readDivNumerL(); o[5] = d.readDivNumerH();
+        o[6] = d.readDivDenomL(); o[7] = d.readDivDenomH();
+        o[8] = d.readSqrtCnt();
+        o[9] = d.readSqrtParamL(); o[10] = d.readSqrtParamH();
     }
     /* from the values cur to the values to: IME, IE and IF are plain fields (what their writes do besides, an interrupt
      * scheduled, a geometry drain or the GXFIFO level, a recorded response never did: memo_access, memo_finish, the
@@ -160,16 +160,16 @@ static uint32_t g_memo_nfull;
         Interpreter &i = core.interpreter[0];
         DivSqrt &d = core.divSqrt;
         i.ime = (uint8_t) to[0];
-        i.ie = to[1] | (uint64_t) to[2] << 32;
-        i.irf = to[3] | (uint64_t) to[4] << 32;
-        if ((cur[5] ^ to[5]) & 3) d.writeDivCnt(0xFFFF, (uint16_t) to[5]);
-        if (cur[6] != to[6]) d.writeDivNumerL(0xFFFFFFFFu, to[6]);
-        if (cur[7] != to[7]) d.writeDivNumerH(0xFFFFFFFFu, to[7]);
-        if (cur[8] != to[8]) d.writeDivDenomL(0xFFFFFFFFu, to[8]);
-        if (cur[9] != to[9]) d.writeDivDenomH(0xFFFFFFFFu, to[9]);
-        if ((cur[10] ^ to[10]) & 1) d.writeSqrtCnt(0xFFFF, (uint16_t) to[10]);
-        if (cur[11] != to[11]) d.writeSqrtParamL(0xFFFFFFFFu, to[11]);
-        if (cur[12] != to[12]) d.writeSqrtParamH(0xFFFFFFFFu, to[12]);
+        i.ie = to[1];
+        i.irf = to[2];
+        if ((cur[3] ^ to[3]) & 3) d.writeDivCnt(0xFFFF, (uint16_t) to[3]);
+        if (cur[4] != to[4]) d.writeDivNumerL(0xFFFFFFFFu, to[4]);
+        if (cur[5] != to[5]) d.writeDivNumerH(0xFFFFFFFFu, to[5]);
+        if (cur[6] != to[6]) d.writeDivDenomL(0xFFFFFFFFu, to[6]);
+        if (cur[7] != to[7]) d.writeDivDenomH(0xFFFFFFFFu, to[7]);
+        if ((cur[8] ^ to[8]) & 1) d.writeSqrtCnt(0xFFFF, (uint16_t) to[8]);
+        if (cur[9] != to[9]) d.writeSqrtParamL(0xFFFFFFFFu, to[9]);
+        if (cur[10] != to[10]) d.writeSqrtParamH(0xFFFFFFFFu, to[10]);
     }
     /* where the JIT's inline path would load (w = 0) or store (1) the word at a, or null when it would call out:
      * the DTCM window (*win = true), then the map entry (interp.h) */
@@ -340,7 +340,7 @@ static uint32_t g_memo_nfull;
     {
         if (!r.self) {
             bool ok = !r.n_xc && memo_loads_eq(r);
-            for (uint32_t k = 0; ok && k < MEMO_IOW; k++) if (k != 3 && k != 4 && r.io_x[k] != r.io_e[k]) ok = false;
+            for (uint32_t k = 0; ok && k < MEMO_IOW; k++) if (k != 2 && r.io_x[k] != r.io_e[k]) ok = false;
             r.self = ok ? 1 : 2;
         }
         return r.self == 1;
@@ -373,8 +373,8 @@ static uint32_t g_memo_nfull;
         const Interpreter &i = core->interpreter[0], &o = core->interpreter[1];
         return st->memo_ev - core->gpu.quickLines == m.tok_ev + 1 && st->c == m.tok_c9 && i.cycles == m.tok_c9 &&
                o.halted && o.cycles == m.tok_c7 &&
-               i.ime == r.io_e[0] && (uint32_t) i.ie == r.io_e[1] && (uint32_t) (i.ie >> 32) == r.io_e[2] &&
-               (uint32_t) i.irf == r.io_e[3] && (uint32_t) (i.irf >> 32) == r.io_e[4] &&
+               i.ime == r.io_e[0] && i.ie == r.io_e[1] &&
+               i.irf == r.io_e[2] &&
                core->spu.memoApart(0, 0) && memo_live(r, st) && !(r.iew && core->gpu3D.gxPending) &&
                jit_memo_ok(st) && memo_window(core, t0, r.c_end, r);
     }
@@ -389,7 +389,7 @@ static uint32_t g_memo_nfull;
         if (nds_memo == 2 || g_evlog) return;
 #endif
         if (m.tok != &r || !core->interpreter[1].halted) return;
-        if (r.io_e[3] != (r.io_x[3] | BIT(1)) || (r.io_x[3] & BIT(1)) || r.io_e[4] != r.io_x[4]) return;
+        if (r.io_e[2] != (r.io_x[2] | BIT(1)) || (r.io_x[2] & BIT(1))) return;
         uint32_t last_t0 = t0;
         uint32_t K = (nds_memo_x & 4) && core->spu.deferPending()
             ? core->gpu.rangeIdleLines(t0, r.c_end, last_t0, r.pg, r.pgw)
@@ -417,7 +417,7 @@ static uint32_t g_memo_nfull;
         Memo &m = g_memo;
         Interpreter &i = core->interpreter[0];
         uint32_t c = t0 + r.c_end;
-        i.irf = r.io_x[3] | (uint64_t) r.io_x[4] << 32;
+        i.irf = r.io_x[2];
         i.cycles = c;
         st->c = c;
 #ifdef IP_COUNT_INSNS
@@ -774,7 +774,7 @@ static uint32_t g_memo_nfull;
         interp_ctx_t *x = ctx(core);
         uint32_t io[MEMO_IOW];
         memo_io(*core, io);
-        if (!i.bios || !core->cp15.exceptionAddr || i.bios->shouldCheck() || st->bank == 0x11 || core->gbaMode || core->dsiMode ||
+        if (!i.bios || !core->cp15.exceptionAddr || i.bios->shouldCheck() || st->bank == 0x11 || core->gbaMode ||
             x->lockstep_log || core->memory.blkLog) memo_die(r, "token: a condition of the path does not hold", 0, 0);
         if (!memo_cpu_eq(st, r.cpu_e)) memo_die(r, "token: the registers do not match the record's key", 0, 0);
         for (uint32_t k = 0; k < MEMO_IOW; k++) if (io[k] != r.io_e[k]) memo_die(r, "token: an I/O register does not match the record's key", k, io[k]);
@@ -788,7 +788,7 @@ static uint32_t g_memo_nfull;
             for (uint32_t j = 0; j < r.cnt[k]; j++) if (h[j] != *b++) memo_die(r, "token: a store would change memory", r.addr[k] + 4 * j, h[j]);
         }
         if (r.n_xc) memo_die(r, "token: the record changes a register", r.n_xc, 0);
-        for (uint32_t k = 0; k < MEMO_IOW; k++) if (k != 3 && k != 4 && r.io_x[k] != io[k]) memo_die(r, "token: the record changes an I/O register besides IF", k, r.io_x[k]);
+        for (uint32_t k = 0; k < MEMO_IOW; k++) if (k != 2 && r.io_x[k] != io[k]) memo_die(r, "token: the record changes an I/O register besides IF", k, r.io_x[k]);
     }
     static void memo_check_begin(Core *core, interp_cpu_t *st, MemoRec &r)
     {
@@ -906,7 +906,7 @@ static uint32_t g_memo_nfull;
         /* what a response depends on besides its key: the HLE BIOS takes the interrupt and is in no IntrWait, DS mode,
          * no store log, no lockstep shadow, no heat count (and geometry batched, for a record that writes IE: memo_try) */
         if (!i.bios || !core->cp15.exceptionAddr || i.bios->shouldCheck() || st->bank == 0x11 ||
-            core->gbaMode || core->dsiMode || x->lockstep_log || core->memory.blkLog || !jit_memo_ok(st)) { m.stat.rej_state++; return 0; }
+            core->gbaMode || x->lockstep_log || core->memory.blkLog || !jit_memo_ok(st)) { m.stat.rej_state++; return 0; }
         uint32_t t0 = core->globalCycles, io[MEMO_IOW], eq = 0, ne = 0;
         bool have_io = false, rec_ok = true;
         for (uint32_t k = 0; k < MEMO_NREC; k++) {
@@ -965,7 +965,7 @@ static uint32_t g_memo_nfull;
     {
         Memo &m = g_memo;
         interp_ctx_t *x = ctx(core);
-        if (m.core || !nds_memo || !x->jit || !x->slices || core->gbaMode || core->dsiMode) return;
+        if (m.core || !nds_memo || !x->jit || !x->slices || core->gbaMode) return;
         memset(m.rec, 0, sizeof m.rec);
         for (uint32_t k = 0; k < MEMO_NREC; k++) m.order[k] = (uint8_t) k;
         g_run_irq.gen = g_run_irq.cool = g_run_irq.miss = 0;

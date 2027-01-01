@@ -42,7 +42,7 @@ struct JitTplDev {
         static_assert(offsetof(Gpu3D, gxPending) == offsetof(Gpu3D, state) - 135, "gxsend_arm gxPending");
         static_assert(offsetof(Gpu3D, gxqOpen) == offsetof(Gpu3D, state) - 134, "gxsend_arm gxqOpen");
         static_assert(sizeof(Entry) == 8 && offsetof(Entry, command) == 0 && offsetof(Entry, param) == 4, "gxsend_arm Entry");
-        static_assert(offsetof(Core, gpu3D) + offsetof(Gpu3D, state) == 0x000F21A8u, "gxsend_arm Core::gpu3D.state");
+        static_assert(offsetof(Core, gpu3D) + offsetof(Gpu3D, state) == 0x000F1788u, "gxsend_arm Core::gpu3D.state");
 #endif
         return 0;
     }

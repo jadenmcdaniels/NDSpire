@@ -55,7 +55,7 @@ ROWS = [
     ('I/O', 'interrupt registers (Interpreter::write/read IE/IF/IME...)', r'^Interpreter::(write|read)'),
     ('I/O', 'VRAM bank maps (Memory::updateVram*, blk_on_vram_slot)', r'^Memory::updateVram|^blk_on_vram'),
     ('I/O', 'devices: IPC, timers, divider, input, SPI, RTC, card, wifi',
-     r'^(Ipc|Timers|DivSqrt|Input|Spi|Rtc|Cartridge\w*|Wifi|Dldi|Aes|I2c|SdMmc|Ndma)::'),
+     r'^(Ipc|Timers|DivSqrt|Input|Spi|Rtc|Cartridge\w*|Wifi|Dldi)::'),
     ('dispatch', 'indirect branches + lookaside (stub_ind_*, jit_c_hle_la, interp_find*, jit_block_at)',
      r'^stub_ind_|^jit_c_hle_la|^interp_find|^jit_block_at|^interp_jit_find|^jit_la_'),
     ('dispatch', 'exits to the dispatcher, slice machinery (stub_run/hit/leave/enter, jit_step, peeks, drivers)',

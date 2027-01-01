@@ -41,8 +41,7 @@ int prof_task_bucket(int t)
     switch (t) {
     case CART9_WORD_READY: case CART7_WORD_READY: return PB_CART;
     case DMA9_TRANSFER0: case DMA9_TRANSFER1: case DMA9_TRANSFER2: case DMA9_TRANSFER3:
-    case DMA7_TRANSFER0: case DMA7_TRANSFER1: case DMA7_TRANSFER2: case DMA7_TRANSFER3:
-    case NDMA9_UPDATE: case NDMA7_UPDATE: return PB_DMA;
+    case DMA7_TRANSFER0: case DMA7_TRANSFER1: case DMA7_TRANSFER2: case DMA7_TRANSFER3: return PB_DMA;
     case NDS_SCANLINE256: case NDS_SCANLINE355: case GBA_SCANLINE240: case GBA_SCANLINE308: return PB_VLINE;
     case GPU3D_COMMANDS: return PB_GEOM;
     case NDS_SPU_SAMPLE: case GBA_SPU_SAMPLE: return PB_SPU;

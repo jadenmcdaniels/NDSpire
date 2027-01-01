@@ -2342,10 +2342,10 @@ static __attribute__((noinline)) int jit_heat_tick(interp_ctx_t *x, uint32_t f)
  * whose zone is moved again counts again on its schedule. A zone moved in part (level 2 refused: level 1's 2 of the 10
  * pages) still counts, as at level 1: the hottest blocks go into its first pages. */
 /* ---------------------------------------------------------------- lent zone pages (zone14) ---------------- */
-/* While the audible sound HLE answers (snd_hle.cpp: SndHle::engage, a version-12 state's trailer), the ARM7 runs ~219
+/* While the audible sound HLE answers (snd_hle.cpp: SndHle::engage, a version-14 / legacy version-12 state's trailer), the ARM7 runs ~219
  * guest instructions a frame and its zone holds little. Its zone's bytes (the ARM7 arena's first pages after its stubs'
  * copy, if it has one: on the on-chip SRAM at level 2) then become the ARM9 zone's second segment; at a handoff to the
- * real driver, a version-11 state, the HLE's disable (a reset) or the key off they go back.
+ * real driver, a version-13 (or legacy version-11) state, the HLE's disable (a reset) or the key off they go back.
  * The SRAM mapping is not touched: nothing here writes a page table, a TLB entry or the SRAM, nor calls the mover; the
  * mover is given the same regions (jit_sram_regions reads zone_mapped, which nothing here changes) and maps the same
  * pages at the same opens. Only which CPU's blocks the already-mapped bytes hold changes, and only in the ways a count

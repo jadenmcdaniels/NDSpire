@@ -69,7 +69,6 @@
 
 // Simple bit macros
 #define BIT(i) (1U << (i))
-#define BITL(i) (1ULL << (i))
 
 // Macro to swap two values
 #define SWAP(a, b) { \
@@ -95,8 +94,3 @@
 #else
 #define U32TO8(data, index, value) (*(uint32_t*)&(data)[index] = (value))
 #endif
-
-// Macros that perform bit rotations
-#define ROL8(v, s) ((v << s) | (v >> (8 - s)))
-#define ROL32(v, s) ((v << s) | (v >> (32 - s)))
-#define ROR32(v, s) ((v >> s) | (v << (32 - s)))
