@@ -62,7 +62,7 @@ void     usbms_close(usbms_file_t *f);
 
 /* Folders. */
 typedef struct {
-	char name[256];        /* UTF-8 */
+	char name[768];        /* UTF-8 (full 255 UTF-16 code units) */
 	uint64_t size;
 	int is_dir;
 	uint32_t mtime;        /* last written: seconds since 1970, the FAT time taken as it is (0: none) */

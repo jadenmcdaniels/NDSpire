@@ -1,7 +1,10 @@
-# third_party: the USB libraries, vendored (plain copies, never edited here)
+# third_party: the USB libraries, vendored
 
-The author's own TI-Nspire USB libraries, dedicated here under CC0 1.0 Universal (`LICENSES/CC0-1.0.txt`, also
-published separately under the Unlicense), with NDSpire's clean-room FAT12/FAT16/FAT32 + exFAT filesystem (`msfs/`). See LICENSING.md.
+The author's own TI-Nspire USB libraries (`nspire-usbaudio` and `nspire-usbshim` are plain copies never edited here;
+`nspire-usbms` started as a plain copy at `3dc1de2` and is now maintained in-tree with FatFs replaced by NDSpire's
+clean-room FAT12/FAT16/FAT32 + exFAT filesystem `msfs/`). The three USB libraries are dedicated here under CC0 1.0
+Universal (`LICENSES/CC0-1.0.txt`, and published separately under the Unlicense); `msfs/` is NDSpire's own clean-room
+code dedicated under CC0 1.0 Universal (and GPL-3.0-or-later as part of NDSpire). See LICENSING.md.
 
 | Folder | Library (branch) | Commit | Files taken |
 |---|---|---|---|
@@ -9,14 +12,17 @@ published separately under the Unlicense), with NDSpire's clean-room FAT12/FAT16
 | nspire-usbshim | nspire-usbshim (hub17) | 37941afc44d87658ffe732f281411edf731cac86 | usbshim.c, usbshim.h, usbshim_awake.h, usbshim_explore.h, usbshim_hub.h, usbshim_usb.h, usbshim_xfer.h |
 | nspire-usbms | nspire-usbms (pocketsnes) + NDSpire clean-room `msfs/` | 3dc1de26284383f63d8e015c5859f7967b39fa95 | msc.c, msc.h, usbms.c, usbms.h, usbms_nspire.c, usbms_platform.h, msfs/{msfs.h, msfs_internal.h, msfs_utf.c, msfs_part.c, msfs_fat.c, msfs_exfat.c, msfs_vol.c}, tests/{fake_drive.c, fake_drive.h, usbms_test.c, os_test.c, make_images.sh, corrupt_image.py, run.sh} (branch fe/usbdrive; FatFs replaced by clean-room `msfs/` in #115 stage 3.5) |
 
-Taken with `git show <commit>:<file>`, byte for byte. These are the library commits of the gpSP Nspire port's
+`nspire-usbaudio` and `nspire-usbshim` were taken with `git show <commit>:<file>`, byte for byte (`nspire-usbms` was
+originally taken the same way from `3dc1de2`, then updated in-tree in #115 stage 3.5 to replace FatFs with `msfs/`).
+These are the library commits of the gpSP Nspire port's
 build r19 492b4be, the newest build that ran clean on two CX II calculators (nspire-usbshim 37941af, nspire-usbaudio
 c6d48ed (ua18)), and the ones the PocketSNES port's frontend f166d34 builds against (its Makefile.nspire:
 USB_AUDIO_DIR ../nspire-usbaudio, USBSHIM ../nspire-usbshim). c6d48ed's src/ is byte-identical to the copy gpSP
 builds.
 
-Licence: the copies carry no licence file of their own; they are NDSpire's author's own code, relabeled here under
-CC0 1.0 Universal (`LICENSES/CC0-1.0.txt`; also published separately under the Unlicense).
+Licence: the vendored USB libraries carry no licence file of their own; they are NDSpire's author's own code, relabeled
+here under CC0 1.0 Universal (`LICENSES/CC0-1.0.txt`; also published separately under the Unlicense). `msfs/` was
+written from scratch for NDSpire and is dedicated under CC0 1.0 Universal (and GPL-3.0-or-later as part of NDSpire).
 
 How they are built (mk/app.mk, SOUND=1 only): pcm.c on both targets; on the calculator uac.c, usbshim.c (exactly one
 copy in the link, as Makefile.nspire's rule) and ua_os.c through gpSP's wrapper src/app/dev/nspire_audio_os.c (it

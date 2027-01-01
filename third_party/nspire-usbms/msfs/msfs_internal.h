@@ -26,9 +26,21 @@ static inline void msfs_wr16(uint8_t *p, uint16_t v)
 	p[1] = (uint8_t)((v >> 8) & 0xFFu);
 }
 
-uint32_t msfs_rd32(const uint8_t *p);
+static inline uint32_t msfs_rd32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static inline void msfs_wr32(uint8_t *p, uint32_t v)
+{
+	p[0] = (uint8_t)(v & 0xFFu);
+	p[1] = (uint8_t)((v >> 8) & 0xFFu);
+	p[2] = (uint8_t)((v >> 16) & 0xFFu);
+	p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
 uint64_t msfs_rd64(const uint8_t *p);
-void     msfs_wr32(uint8_t *p, uint32_t v);
 void     msfs_wr64(uint8_t *p, uint64_t v);
 
 /* ---- Overflow-safe arithmetic & cluster helpers ---- */
@@ -51,8 +63,40 @@ static inline uint32_t msfs_epc_shift(const msfs_vol_t *vol)
 	return msfs_clus_shift(vol) - 5u;
 }
 
-uint64_t msfs_bytes_to_clusters(const msfs_vol_t *vol, uint64_t bytes);
-uint64_t msfs_clus_to_lba(const msfs_vol_t *vol, uint32_t c);
+static inline int msfs_clus_valid(const msfs_vol_t *vol, uint32_t c)
+{
+	return c >= 2u && (c - 2u) < vol->cluster_count;
+}
+
+static inline uint64_t msfs_bytes_to_clusters(const msfs_vol_t *vol, uint64_t bytes)
+{
+	if (bytes == 0)
+		return 0u;
+	return ((bytes - 1u) >> msfs_clus_shift(vol)) + 1u;
+}
+
+static inline uint64_t msfs_clus_to_lba(const msfs_vol_t *vol, uint32_t c)
+{
+	return vol->data_lba + ((uint64_t)(c - 2u) << vol->spc_shift);
+}
+
+static inline uint32_t msfs_fat_eoc_min(const msfs_vol_t *vol)
+{
+	static const uint32_t eoc_min[5] = {
+		0u, 0x0FF8u, 0xFFF8u, 0x0FFFFFF8u, 0xFFFFFFF8u
+	};
+	return eoc_min[vol->fs_type];
+}
+
+static inline int msfs_fat_is_eoc(const msfs_vol_t *vol, uint32_t val)
+{
+	return val >= msfs_fat_eoc_min(vol);
+}
+
+static inline uint32_t msfs_fat_eoc_val(const msfs_vol_t *vol)
+{
+	return msfs_fat_eoc_min(vol) | 7u;
+}
 
 static inline uint32_t msfs_exfat_csum32_byte(uint32_t sum, uint8_t b)
 {
@@ -63,8 +107,6 @@ static inline uint16_t msfs_exfat_csum16_byte(uint16_t sum, uint8_t b)
 {
 	return (uint16_t)(((sum & 1u) ? 0x8000u : 0u) + (sum >> 1) + (uint16_t)b);
 }
-
-int msfs_clus_valid(const msfs_vol_t *vol, uint32_t c);
 
 /* ---- Brent's cycle detector ---- */
 
@@ -81,7 +123,18 @@ static inline void msfs_brent_init(msfs_brent_t *b, uint32_t start)
 	b->step = 0u;
 }
 
-int msfs_brent_step(msfs_brent_t *b, uint32_t next);
+static inline int msfs_brent_step(msfs_brent_t *b, uint32_t next)
+{
+	if (next == b->tortoise)
+		return 1;
+	if (++b->step == b->power) {
+		b->tortoise = next;
+		if (b->power <= 0x40000000u)
+			b->power <<= 1;
+		b->step = 0u;
+	}
+	return 0;
+}
 
 /* ---- Unified directory reference, cursor, entry location & creation args ---- */
 
@@ -108,6 +161,7 @@ typedef struct {
 	uint32_t     cur_cluster;
 	uint32_t     cur_clus_idx;
 	uint32_t     entry_index;
+	uint32_t     slot_sec_idx;     /* entry_index >> (sector_shift - 5), valid when slot_lba != 0 */
 	uint64_t     slot_lba;
 	uint32_t     slot_off;
 	msfs_brent_t brent;
@@ -130,7 +184,8 @@ typedef struct {
 	uint32_t entry_index;          /* Primary entry slot index */
 	uint32_t lfn_start_index;      /* FAT LFN start index (== entry_index if no LFN) */
 	uint8_t  lfn_count;            /* FAT LFN count (0..20) */
-	uint8_t  sec_count;            /* exFAT SecondaryCount (2..18) */
+	uint8_t  sec_count;            /* exFAT SecondaryCount (2..255) */
+	uint8_t  exact_name;           /* 1 if matched entry had bit-exact UTF-16 name */
 } msfs_entry_loc_t;
 
 typedef struct {
@@ -155,13 +210,26 @@ typedef struct {
 
 /* ---- Shared volume window, directory cursor, chain & allocation helpers (msfs_vol.c) ---- */
 
+static inline void msfs_win_mark_dirty(msfs_vol_t *vol, int is_fat)
+{
+	vol->win_dirty = 1;
+	if (is_fat)
+		vol->win_is_fat = 1;
+}
+
+static inline void msfs_win_invalidate(msfs_vol_t *vol)
+{
+	vol->win_valid = 0;
+	vol->win_dirty = 0;
+	vol->win_is_fat = 0;
+}
+
 msfs_err_t msfs_win_flush(msfs_vol_t *vol);
 msfs_err_t msfs_win_read(msfs_vol_t *vol, uint64_t lba);
-void       msfs_win_mark_dirty(msfs_vol_t *vol, int is_fat);
-void       msfs_win_invalidate(msfs_vol_t *vol);
 msfs_err_t msfs_raw_read_sectors(msfs_vol_t *vol, uint64_t lba, uint32_t count, void *buf);
 msfs_err_t msfs_raw_write_sectors(msfs_vol_t *vol, uint64_t lba, uint32_t count, const void *buf);
 msfs_err_t msfs_zero_cluster(msfs_vol_t *vol, uint32_t clus);
+msfs_err_t msfs_zero_sectors(msfs_vol_t *vol, uint64_t lba, uint32_t count);
 msfs_err_t msfs_chain_advance(msfs_vol_t *vol, uint32_t *cur, msfs_brent_t *brent,
                               uint32_t steps, int *out_eoc);
 msfs_err_t msfs_free_clusters(msfs_vol_t *vol, uint32_t first_clus,
@@ -206,12 +274,13 @@ msfs_err_t msfs_part_mount(msfs_vol_t *vol);
 
 /* ---- FAT12/16/32 (and shared FAT table I/O) backend (msfs_fat.c) ---- */
 
-int        msfs_fat_is_eoc(const msfs_vol_t *vol, uint32_t val);
-uint32_t   msfs_fat_eoc_val(const msfs_vol_t *vol);
 msfs_err_t msfs_fat_get(msfs_vol_t *vol, uint32_t clus, uint32_t *out_val);
 msfs_err_t msfs_fat_set(msfs_vol_t *vol, uint32_t clus, uint32_t val);
 msfs_err_t msfs_fat_link_run(msfs_vol_t *vol, uint32_t prev_clus,
-                             uint32_t run_start, uint32_t run_len);
+                             uint32_t run_start, uint32_t run_len, int defer_tail);
+msfs_err_t msfs_fat_free_run(msfs_vol_t *vol, uint32_t run_start, uint32_t run_len);
+msfs_err_t msfs_fat_find_free_run(msfs_vol_t *vol, uint32_t start_hint, uint32_t max_clusters,
+                                  uint32_t *out_start, uint32_t *out_len);
 msfs_err_t msfs_fat_count_free(msfs_vol_t *vol, uint32_t *out_free);
 msfs_err_t msfs_fat_dir_next_stat(msfs_vol_t *vol, msfs_dir_cur_t *cur,
                                   msfs_stat_t *out, int *has_entry);
@@ -221,8 +290,8 @@ msfs_err_t msfs_fat_dir_lookup(msfs_vol_t *vol, const msfs_dir_ref_t *dir,
 msfs_err_t msfs_fat_create_entry(msfs_vol_t *vol, msfs_dir_ref_t *dir,
                                  const msfs_create_args_t *args, msfs_entry_loc_t *out_loc);
 msfs_err_t msfs_fat_update_entry(msfs_vol_t *vol, const msfs_entry_loc_t *loc);
-msfs_err_t msfs_fat_init_dir_dots(msfs_vol_t *vol, uint32_t new_clus, uint32_t dotdot_clus,
-                                  uint8_t out_raw_times[12]);
+msfs_err_t msfs_fat_init_dir_cluster(msfs_vol_t *vol, uint32_t new_clus, uint32_t dotdot_clus,
+                                     uint8_t out_raw_times[12]);
 msfs_err_t msfs_fat_try_inplace_case_rename(msfs_vol_t *vol, const msfs_entry_loc_t *from_loc,
                                             const uint8_t orig_sfn[11],
                                             const uint16_t *to_u16, size_t to_len, int *handled);
@@ -231,7 +300,9 @@ msfs_err_t msfs_fat_update_dotdot(msfs_vol_t *vol, uint32_t dir_clus, uint32_t n
 /* ---- exFAT backend (msfs_exfat.c) ---- */
 
 msfs_err_t msfs_exfat_bmp_get(msfs_vol_t *vol, uint32_t clus, int *out_used);
-msfs_err_t msfs_exfat_bmp_set(msfs_vol_t *vol, uint32_t clus, int used);
+msfs_err_t msfs_exfat_bmp_set_run(msfs_vol_t *vol, uint32_t start_clus, uint32_t count, int used);
+msfs_err_t msfs_exfat_find_free_run(msfs_vol_t *vol, uint32_t start_hint, uint32_t max_clusters,
+                                    uint32_t *out_start, uint32_t *out_len);
 msfs_err_t msfs_exfat_count_free(msfs_vol_t *vol, uint32_t *out_free);
 msfs_err_t msfs_exfat_dir_next_stat(msfs_vol_t *vol, msfs_dir_cur_t *cur,
                                     msfs_stat_t *out, int *has_entry);

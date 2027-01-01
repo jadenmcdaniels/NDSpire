@@ -178,31 +178,59 @@ static int cached_write(uint32_t lba, uint32_t count, const uint8_t *data)
 	if (g.werr)
 		return g.werr;         /* a write failed: nothing more until the drive is read again (remount) */
 	cache_written(lba, count, data);
-	/* (Only blocks that follow the ones waiting join them. A block that waits and is written again,
-	 * a folder's sector, goes out a second time, after the first: put into its place among the
-	 * waiting ones it would reach the drive before blocks written earlier, and a drive pulled
-	 * out then had a file's old name removed and its new name not yet whole.) */
-	if (g.wblocks && lba == g.wlba + g.wblocks && g.wblocks + count <= per) {
-		memcpy(g.wbuf + g.wblocks * bs, data, count * bs);
-		g.wblocks += count;
-		return MSC_OK;
+	/* Only blocks that follow the ones waiting join them. A block that waits and is written again
+	 * (such as a folder's sector) flushes the waiting run first so writes reach the drive in exact
+	 * order. Contiguous runs larger than CACHE_BYTES fill and flush wbuf, send whole CACHE_BYTES
+	 * chunks directly from data, and hold any trailing remainder in wbuf for the next write. */
+	if (g.wblocks && lba != g.wlba + g.wblocks) {
+		int r = wb_flush();
+		if (r != MSC_OK)
+			return r;
 	}
-	int r = wb_flush();
-	if (r != MSC_OK)
-		return r;
-	if (!g.wbuf && count < per && !(g.wbuf = malloc(CACHE_BYTES)))
+	if (!g.wbuf && (g.wblocks || (count % per) != 0) && !(g.wbuf = malloc(CACHE_BYTES)))
 		g.unbuffered++;            /* (counted for the program's log: usbms_info) */
 	/* (no memory for it: each write goes out by itself, slower, the same bytes) */
-	if (count >= per || !g.wbuf) {
+	if (!g.wbuf) {
 		g.unsynced = 1;
-		r = msc_write(d, lba, count, data);
+		int r = msc_write(d, lba, count, data);
 		if (r != MSC_OK && !g.werr)
 			g.werr = r;
 		return r;
 	}
-	memcpy(g.wbuf, data, count * bs);
-	g.wlba = lba;
-	g.wblocks = count;
+	if (g.wblocks) {
+		uint32_t room = per - g.wblocks;
+		uint32_t take = count < room ? count : room;
+		memcpy(g.wbuf + g.wblocks * bs, data, take * bs);
+		g.wblocks += take;
+		lba += take;
+		data += take * bs;
+		count -= take;
+		if (g.wblocks == per) {
+			int r = wb_flush();
+			if (r != MSC_OK)
+				return r;
+		}
+		if (!count)
+			return MSC_OK;
+	}
+	if (count >= per) {
+		uint32_t whole = count - (count % per);
+		g.unsynced = 1;
+		int r = msc_write(d, lba, whole, data);
+		if (r != MSC_OK) {
+			if (!g.werr)
+				g.werr = r;
+			return r;
+		}
+		lba += whole;
+		data += whole * bs;
+		count -= whole;
+	}
+	if (count) {
+		memcpy(g.wbuf, data, count * bs);
+		g.wlba = lba;
+		g.wblocks = count;
+	}
 	return MSC_OK;
 }
 
@@ -669,22 +697,24 @@ int usbms_writable(void)
  * before either is removed; if stat fails with an I/O error nothing is removed. */
 static msfs_err_t settle(const char *path, const char *tmp)
 {
-	msfs_stat_t ft, fp;
-	msfs_err_t rc = msfs_stat(&g.fs, tmp, &ft);
+	msfs_stat_t st;
+	msfs_err_t rc = msfs_stat(&g.fs, tmp, &st);
 	if (rc == MSFS_ERR_NOENT || rc == MSFS_ERR_NO_PATH)
 		return MSFS_OK;
-	if (rc != MSFS_OK || ft.is_dir)
+	if (rc != MSFS_OK || st.is_dir)
 		return rc;
-	rc = msfs_stat(&g.fs, path, &fp);
-	if (rc == MSFS_OK && fp.is_dir)
+	uint64_t ft_size = st.size;
+	uint32_t ft_clus = st.first_cluster;
+	rc = msfs_stat(&g.fs, path, &st);
+	if (rc == MSFS_OK && st.is_dir)
 		return MSFS_OK;                  /* (a folder of that name: the caller's put is refused) */
 	if (rc != MSFS_OK && rc != MSFS_ERR_NOENT)
 		return rc;
-	int same = (rc == MSFS_OK && fp.first_cluster != 0 && fp.first_cluster == ft.first_cluster);
-	if (ft.size == 0)
+	int same = (rc == MSFS_OK && st.first_cluster != 0 && st.first_cluster == ft_clus);
+	if (ft_size == 0)
 		return same ? msfs_unlink_entry_only(&g.fs, tmp) : msfs_unlink(&g.fs, tmp);
 	if (rc == MSFS_OK) {
-		if (same && fp.size == ft.size)
+		if (same && st.size == ft_size)
 			return msfs_unlink_entry_only(&g.fs, tmp);
 		rc = same ? msfs_unlink_entry_only(&g.fs, path) : msfs_unlink(&g.fs, path);
 		if (rc != MSFS_OK)
@@ -695,7 +725,7 @@ static msfs_err_t settle(const char *path, const char *tmp)
 
 int usbms_settle(const char *path)
 {
-	char tmp[300];
+	char tmp[800];
 	if (write_begin())
 		return g.last_error;
 	if (!path || snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp)
@@ -705,21 +735,22 @@ int usbms_settle(const char *path)
 
 int usbms_discard(const char *path)
 {
-	char tmp[300];
-	msfs_stat_t ft, fp;
+	char tmp[800];
+	msfs_stat_t st;
 	msfs_err_t rc;
 	if (write_begin())
 		return g.last_error;
 	if (!path || snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp)
 		return g.last_error = USBMS_E_NAME;
-	rc = msfs_stat(&g.fs, tmp, &ft);
+	rc = msfs_stat(&g.fs, tmp, &st);
 	if (rc == MSFS_ERR_NOENT || rc == MSFS_ERR_NO_PATH)
 		rc = MSFS_OK;
-	else if (rc == MSFS_OK && !ft.is_dir) {
+	else if (rc == MSFS_OK && !st.is_dir) {
 		/* (its name alone when the file of the name has its clusters; nothing when that can't be told) */
-		msfs_err_t prc = msfs_stat(&g.fs, path, &fp);
+		uint32_t ft_clus = st.first_cluster;
+		msfs_err_t prc = msfs_stat(&g.fs, path, &st);
 		if (prc == MSFS_OK) {
-			int same = (fp.first_cluster != 0 && fp.first_cluster == ft.first_cluster);
+			int same = (st.first_cluster != 0 && st.first_cluster == ft_clus);
 			rc = same ? msfs_unlink_entry_only(&g.fs, tmp) : msfs_unlink(&g.fs, tmp);
 		} else if (prc == MSFS_ERR_NOENT) {
 			rc = msfs_unlink(&g.fs, tmp);
@@ -730,10 +761,21 @@ int usbms_discard(const char *path)
 	return write_end(rc, 0);
 }
 
+#if defined(__GNUC__)
+#define USBMS_NOINLINE __attribute__((noinline))
+#else
+#define USBMS_NOINLINE
+#endif
+
+static USBMS_NOINLINE int path_is_dir(const char *path)
+{
+	msfs_stat_t st;
+	return msfs_stat(&g.fs, path, &st) == MSFS_OK && st.is_dir;
+}
+
 int usbms_put(const char *path, const void *data, unsigned long len)
 {
-	char tmp[300];
-	msfs_stat_t st;
+	char tmp[800];
 	msfs_err_t rc;
 	int full = 0;
 	if (write_begin())
@@ -741,7 +783,7 @@ int usbms_put(const char *path, const void *data, unsigned long len)
 	if (!path || (!data && len) || len > 0x7ffffffful ||
 	    snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp)
 		return g.last_error = USBMS_E_NAME;
-	if (msfs_stat(&g.fs, path, &st) == MSFS_OK && st.is_dir)
+	if (path_is_dir(path))
 		return g.last_error = USBMS_E_EXIST;   /* (never a folder removed for a file) */
 	/* what an earlier put that was cut short left of this file, first: a .tmp
 	 * that shares its clusters with the file must not be written over */
@@ -761,19 +803,30 @@ int usbms_put(const char *path, const void *data, unsigned long len)
 			full = 1;
 			rc = MSFS_OK;
 		}
-		msfs_err_t closed = msfs_close(fil);   /* (its sync: the data and its folder entry are on the drive) */
-		if (rc == MSFS_OK)
-			rc = closed;
 		if (rc == MSFS_OK && !full) {
-			rc = msfs_unlink(&g.fs, path);
-			if (rc == MSFS_ERR_NOENT)
-				rc = MSFS_OK;
-			if (rc == MSFS_OK)
-				rc = msfs_rename(&g.fs, tmp, path);
-			else if (!g.werr && attached())
-				(void)msfs_unlink(&g.fs, tmp);  /* the old file stays (read-only): no .tmp beside it */
-		} else if (!g.werr && attached() && (full || rc != MSFS_ERR_IO)) {
-			(void)msfs_unlink(&g.fs, tmp);          /* the part that fitted */
+			rc = msfs_close(fil);   /* (its sync: the data and its folder entry are on the drive) */
+			if (rc == MSFS_OK) {
+				rc = msfs_unlink(&g.fs, path);
+				if (rc == MSFS_ERR_NOENT)
+					rc = MSFS_OK;
+				if (rc == MSFS_OK)
+					rc = msfs_rename(&g.fs, tmp, path);
+				else if (!g.werr && attached())
+					(void)msfs_unlink(&g.fs, tmp);  /* the old file stays (read-only): no .tmp beside it */
+			} else if (!g.werr && attached() && rc != MSFS_ERR_IO) {
+				(void)msfs_unlink(&g.fs, tmp);
+			}
+		} else {
+			/* Never publish a partial/full-disk .tmp size on disk: reclaim unpublished
+			 * clusters via truncate(0) before unlinking so a power cut cannot confuse settle(). */
+			if (!g.werr && attached() && (full || rc != MSFS_ERR_IO)) {
+				if (msfs_seek(fil, 0) == MSFS_OK)
+					(void)msfs_truncate(fil);
+				msfs_close_discard(fil);
+				(void)msfs_unlink(&g.fs, tmp);
+			} else {
+				msfs_close_discard(fil);
+			}
 		}
 	}
 	free(fil);
@@ -874,7 +927,7 @@ void usbms_abort(usbms_file_t *f)
 
 int usbms_remove(const char *path)
 {
-	char tmp[300];
+	char tmp[800];
 	msfs_err_t rc = MSFS_OK;
 	size_t n = path ? strlen(path) : 0;
 	if (write_begin())
@@ -901,8 +954,7 @@ int usbms_rename(const char *from, const char *to)
 
 int usbms_mkdir(const char *path)
 {
-	char part[300];
-	msfs_stat_t st;
+	char part[800];
 	msfs_err_t rc = MSFS_OK;
 	if (write_begin())
 		return g.last_error;
@@ -919,7 +971,7 @@ int usbms_mkdir(const char *path)
 		rc = msfs_mkdir(&g.fs, part);
 	}
 	if (rc == MSFS_ERR_EXIST)            /* there already: fine when it is a folder */
-		rc = msfs_stat(&g.fs, path, &st) == MSFS_OK && !st.is_dir ? MSFS_ERR_EXIST : MSFS_OK;
+		rc = path_is_dir(path) ? MSFS_OK : MSFS_ERR_EXIST;
 	return write_end(rc, 0);
 }
 

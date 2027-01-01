@@ -552,11 +552,11 @@ static void test_write(uint32_t bs, const char *work)
 	fake_unplug();
 
 	/* ---- exFAT: a folder entry that is not whole ----
-	 * exFAT keeps a file's name, size and place in a block of entries with a checksum; FatFs writes
-	 * the block's sectors one after the other, so a drive pulled out between two leaves a block that
-	 * does not add up. FatFs took that for a damaged volume: every file after it in the folder was
-	 * gone and none could be made. Here: one file's block damaged on the medium (a letter of its
-	 * name changed under its checksum); it is passed over, the files after it read, new ones are made. */
+	 * exFAT keeps a file's name, size and place in a block of entries with a checksum; a drive pulled
+	 * out across sectors leaves a block that does not add up. msfs must pass over the damaged entry
+	 * set so every file after it in the folder still reads and new files can still be made. Here: one
+	 * file's block damaged on the medium (a letter of its name changed under its checksum); it is
+	 * passed over, the files after it read, new ones are made. */
 	{
 		usbms_info_t info;
 		memset(&fake, 0, sizeof fake);
@@ -605,8 +605,8 @@ static void test_write(uint32_t bs, const char *work)
 	 * .tmp left: never anything else. Another file is as it was, and the same write then works.
 	 * torn: the WRITE under way reached the medium in part. With more and more long-named files in the
 	 * folder before it (pad), so that the file's entries fall across the folder's sectors in every way:
-	 * a rename's two names for one cluster chain come from there (f_unlink on the .tmp freed the
-	 * file's clusters: f_forget). Then the same for a file that was not there before. */
+	 * a rename's two names for one cluster chain come from there (msfs_unlink on the .tmp would free
+	 * the file's clusters: msfs_unlink_entry_only). Then the same for a file that was not there before. */
 	{
 		int pads = 0, sweeps = 0, total_cuts = 0;
 		int olds = 0, news = 0, halves = 0, others = 0, settled_old = 0, settled_new = 0;
@@ -711,9 +711,9 @@ static void test_write(uint32_t bs, const char *work)
 	 * A folder of save slots ("Long name with spaces.gba<n>.svs"), slot 4 written with 2 to 8 others
 	 * there (made new, or replaced once the folder has it): the new name's entry and the .tmp's fall
 	 * into two folder sectors, and a drive pulled out between their writes leaves both names on one
-	 * cluster chain. usbms_settle (and the next usbms_put) must leave one whole file: f_unlink on the
-	 * .tmp freed the clusters of the file. The same with usbms_discard, which drops the .tmp and
-	 * leaves the file of the name what it was. */
+	 * cluster chain. usbms_settle (and the next usbms_put) must leave one whole file: msfs_unlink on
+	 * the .tmp would free the clusters of the file. The same with usbms_discard, which drops the .tmp
+	 * and leaves the file of the name what it was. */
 	{
 		int both = 0, others = 0, cuts = 0, dropped = 0, unknown = 0;
 		for (int pass = 0; pass < 8; pass++) {
@@ -789,7 +789,7 @@ static void test_write(uint32_t bs, const char *work)
 			}
 		}
 		printf("  a slot among others, pulled out at each of %d commands: both names for one file %d times "
-		       "(%d of them with usbms_discard; %d first with no memory to tell: nothing removed), anything but "
+		       "(%d of them with usbms_discard; %d first interrupted mid-stat: nothing removed), anything but "
 		       "one whole file after usbms_settle or usbms_discard %d\n",
 		       cuts, both, dropped, unknown, others);
 		/* (4096-byte sectors hold both names in one: no such cut there) */
@@ -935,10 +935,10 @@ static void test_memory(const char *image, uint32_t bs)
 }
 
 /* ---- a writing call that fails halfway (2026-11-18) ----
- * Whatever FatFs returns, nothing waits once the call returns: a folder made
+ * Whatever msfs returns, nothing waits once the call returns: a folder made
  * in a FAT16 root with no room left takes and clears its cluster, finds no
- * entry, gives the cluster back and returns "denied" without its sync; the
- * blocks and the FAT sector go out and the drive syncs all the same. Then
+ * entry, gives the cluster back and returns "full"; any written blocks and
+ * FAT sector go out and the drive syncs all the same. Then
  * the drive is pulled: tests/run.sh's fsck reads the image as it was left
  * (build/w/fat16-rootfull.img). A put with no memory for its file handle
  * writes nothing at all. */

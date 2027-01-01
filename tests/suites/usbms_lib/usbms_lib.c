@@ -22,9 +22,10 @@ void suite_run(void)
     printf("  nspire-usbms: usbms_test %d checks, %d failed; os_test %d checks, %d failed; fsck clean on %d images\n",
            lib_checks, lib_failed, os_checks, os_failed, fsck);
     CHECK(rc == 0 && done);
-    /* msfs coalesces contiguous cluster runs into fewer WRITE(10) commands than FatFs, so the per-command
-     * power-cut sweeps hit completion sooner (~15,100 checks across all 4 images). */
-    CHECK(lib_checks >= 15000 && lib_failed == 0);
+    /* msfs + usbms.c coalesce contiguous writes, FAT1/FAT2 mirroring, and single-sector
+     * renames into fewer SCSI commands, so the per-command power-cut sweeps finish in
+     * fewer iterations (~11,700 checks across all 4 images) while verifying every invariant. */
+    CHECK(lib_checks >= 11000 && lib_failed == 0);
     CHECK(os_checks > 1000 && os_failed == 0);
     CHECK(fsck >= 4);
 }

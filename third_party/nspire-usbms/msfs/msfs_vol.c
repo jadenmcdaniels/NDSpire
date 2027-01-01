@@ -4,45 +4,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* ---- Shared Little-Endian, Cluster & Brent Cycle Helpers ---- */
-
-uint32_t msfs_rd32(const uint8_t *p)
-{
-	return (uint32_t)msfs_rd16(p) | ((uint32_t)msfs_rd16(p + 2) << 16);
-}
+/* ---- Shared Little-Endian & Metadata Helpers ---- */
 
 uint64_t msfs_rd64(const uint8_t *p)
 {
 	return (uint64_t)msfs_rd32(p) | ((uint64_t)msfs_rd32(p + 4) << 32);
 }
 
-void msfs_wr32(uint8_t *p, uint32_t v)
-{
-	msfs_wr16(p, (uint16_t)(v & 0xFFFFu));
-	msfs_wr16(p + 2, (uint16_t)(v >> 16));
-}
-
 void msfs_wr64(uint8_t *p, uint64_t v)
 {
 	msfs_wr32(p, (uint32_t)(v & 0xFFFFFFFFu));
 	msfs_wr32(p + 4, (uint32_t)(v >> 32));
-}
-
-int msfs_clus_valid(const msfs_vol_t *vol, uint32_t c)
-{
-	return c >= 2u && (c - 2u) < vol->cluster_count;
-}
-
-uint64_t msfs_bytes_to_clusters(const msfs_vol_t *vol, uint64_t bytes)
-{
-	if (bytes == 0)
-		return 0u;
-	return ((bytes - 1u) >> msfs_clus_shift(vol)) + 1u;
-}
-
-uint64_t msfs_clus_to_lba(const msfs_vol_t *vol, uint32_t c)
-{
-	return vol->data_lba + ((uint64_t)(c - 2u) << vol->spc_shift);
 }
 
 void msfs_fill_stat(msfs_stat_t *out, const msfs_entry_loc_t *loc,
@@ -78,19 +50,6 @@ void msfs_fill_created_loc(msfs_entry_loc_t *out_loc, const msfs_dir_ref_t *dir,
 	out_loc->entry_index = cur->entry_index;
 }
 
-int msfs_brent_step(msfs_brent_t *b, uint32_t next)
-{
-	if (next == b->tortoise)
-		return 1;
-	if (++b->step == b->power) {
-		b->tortoise = next;
-		if (b->power <= 0x40000000u)
-			b->power <<= 1;
-		b->step = 0u;
-	}
-	return 0;
-}
-
 msfs_err_t msfs_chain_advance(msfs_vol_t *vol, uint32_t *cur, msfs_brent_t *brent,
                               uint32_t steps, int *out_eoc)
 {
@@ -123,39 +82,87 @@ msfs_err_t msfs_free_clusters(msfs_vol_t *vol, uint32_t first_clus,
 {
 	if (!vol->io.write_sectors)
 		return MSFS_ERR_READONLY;
-	if (first_clus == 0)
+	if (first_clus == 0 || !msfs_clus_valid(vol, first_clus))
 		return MSFS_OK;
 
-	int is_exfat = (vol->fs_type == MSFS_TYPE_EXFAT);
-	if (is_exfat && no_fat_chain) {
-		for (uint32_t i = 0; i < alloc_clusters && msfs_clus_valid(vol, first_clus + i); i++) {
-			msfs_err_t rc = msfs_exfat_bmp_set(vol, first_clus + i, 0);
+	if (vol->fs_type == MSFS_TYPE_EXFAT) {
+		if (no_fat_chain) {
+			uint32_t max_avail = vol->cluster_count - (first_clus - 2u);
+			uint32_t cnt = (alloc_clusters < max_avail) ? alloc_clusters : max_avail;
+			return msfs_exfat_bmp_set_run(vol, first_clus, cnt, 0);
+		}
+		/* exFAT spec §5.2: FAT entries of unallocated clusters are unused;
+		 * batch contiguous runs from the FAT and clear only the Allocation Bitmap
+		 * so win_buf does not ping-pong between FAT and bitmap sectors. */
+		struct { uint32_t start, len; } runs[64];
+		uint32_t nruns = 0;
+		uint32_t cur = first_clus;
+		msfs_brent_t brent;
+		msfs_brent_init(&brent, cur);
+
+		for (uint32_t step = 0; step < vol->cluster_count && msfs_clus_valid(vol, cur); step++) {
+			uint32_t next = 0;
+			msfs_err_t rc = msfs_fat_get(vol, cur, &next);
+			if (rc != MSFS_OK)
+				return rc;
+			if (nruns > 0 && runs[nruns - 1u].start + runs[nruns - 1u].len == cur) {
+				runs[nruns - 1u].len++;
+			} else {
+				if (nruns == 64u) {
+					for (uint32_t i = 0; i < nruns; i++) {
+						rc = msfs_exfat_bmp_set_run(vol, runs[i].start, runs[i].len, 0);
+						if (rc != MSFS_OK)
+							return rc;
+					}
+					nruns = 0;
+				}
+				runs[nruns].start = cur;
+				runs[nruns].len = 1u;
+				nruns++;
+			}
+			if (msfs_fat_is_eoc(vol, next) || !msfs_clus_valid(vol, next) ||
+			    msfs_brent_step(&brent, next))
+				break;
+			cur = next;
+		}
+		for (uint32_t i = 0; i < nruns; i++) {
+			msfs_err_t rc = msfs_exfat_bmp_set_run(vol, runs[i].start, runs[i].len, 0);
 			if (rc != MSFS_OK)
 				return rc;
 		}
 		return MSFS_OK;
 	}
 
+	/* FAT12/FAT16/FAT32: coalesce contiguous runs so multi-sector FAT1/FAT2 writes batch. */
 	uint32_t cur = first_clus;
 	msfs_brent_t brent;
 	msfs_brent_init(&brent, cur);
+	uint32_t run_start = 0, run_len = 0;
+
 	for (uint32_t step = 0; step < vol->cluster_count && msfs_clus_valid(vol, cur); step++) {
 		uint32_t next = 0;
 		msfs_err_t rc = msfs_fat_get(vol, cur, &next);
 		if (rc != MSFS_OK)
 			return rc;
-		rc = msfs_fat_set(vol, cur, 0u);
-		if (rc != MSFS_OK)
-			return rc;
-		if (is_exfat) {
-			rc = msfs_exfat_bmp_set(vol, cur, 0);
+		if (run_len == 0) {
+			run_start = cur;
+			run_len = 1u;
+		} else if (cur == run_start + run_len) {
+			run_len++;
+		} else {
+			rc = msfs_fat_free_run(vol, run_start, run_len);
 			if (rc != MSFS_OK)
 				return rc;
+			run_start = cur;
+			run_len = 1u;
 		}
-		if (!msfs_clus_valid(vol, next) || msfs_brent_step(&brent, next))
+		if (msfs_fat_is_eoc(vol, next) || !msfs_clus_valid(vol, next) ||
+		    msfs_brent_step(&brent, next))
 			break;
 		cur = next;
 	}
+	if (run_len > 0)
+		return msfs_fat_free_run(vol, run_start, run_len);
 	return MSFS_OK;
 }
 
@@ -168,105 +175,89 @@ typedef struct {
 	uint32_t max_clusters;
 	uint8_t  no_fat_chain;
 	uint8_t  zero_first;
+	uint8_t  init_fat_dir;
+	uint8_t  defer_fat_tail;
+	uint8_t  defer_exfat_fat;
+	uint8_t  exfat_fat_deferred;
+	uint32_t dotdot_clus;
+	uint8_t *fat_raw_times;
 	uint32_t run_start;
 	uint32_t run_len;
 } alloc_req_t;
-
-static msfs_err_t clus_is_free(msfs_vol_t *vol, uint32_t c, int *out_free)
-{
-	if (vol->fs_type == MSFS_TYPE_EXFAT) {
-		int used = 1;
-		msfs_err_t rc = msfs_exfat_bmp_get(vol, c, &used);
-		if (rc == MSFS_OK)
-			*out_free = !used;
-		return rc;
-	}
-	uint32_t v = 0;
-	msfs_err_t rc = msfs_fat_get(vol, c, &v);
-	if (rc == MSFS_OK)
-		*out_free = (v == 0);
-	return rc;
-}
 
 static MSFS_NOINLINE msfs_err_t alloc_run(msfs_vol_t *vol, alloc_req_t *req)
 {
 	if (!vol->io.write_sectors)
 		return MSFS_ERR_READONLY;
 
-	uint32_t run_start = 0;
-	int is_free = 0;
+	uint32_t hint = vol->alloc_hint;
 	msfs_err_t rc;
-	if (req->last_cluster != 0 && msfs_clus_valid(vol, req->last_cluster + 1u)) {
-		rc = clus_is_free(vol, req->last_cluster + 1u, &is_free);
-		if (rc != MSFS_OK)
-			return rc;
-		if (is_free)
-			run_start = req->last_cluster + 1u;
-	}
+	int is_exfat = (vol->fs_type == MSFS_TYPE_EXFAT);
 
-	if (run_start == 0) {
-		uint32_t c = msfs_clus_valid(vol, vol->alloc_hint) ? vol->alloc_hint : 2u;
-		for (uint32_t scanned = 0; scanned < vol->cluster_count; scanned++) {
-			rc = clus_is_free(vol, c, &is_free);
+	/* Prefer immediate contiguous extension after last_cluster when free. */
+	if (req->last_cluster != 0 && msfs_clus_valid(vol, req->last_cluster + 1u)) {
+		uint32_t cand = req->last_cluster + 1u;
+		int is_free = 0;
+		if (is_exfat) {
+			int used = 1;
+			rc = msfs_exfat_bmp_get(vol, cand, &used);
 			if (rc != MSFS_OK)
 				return rc;
-			if (is_free) {
-				run_start = c;
-				break;
-			}
-			if (++c - 2u >= vol->cluster_count)
-				c = 2u;
+			is_free = !used;
+		} else {
+			uint32_t v = 0;
+			rc = msfs_fat_get(vol, cand, &v);
+			if (rc != MSFS_OK)
+				return rc;
+			is_free = (v == 0);
 		}
+		if (is_free)
+			hint = cand;
 	}
 
-	if (run_start == 0) {
-		vol->free_clusters = 0;
-		if (vol->fs_type == MSFS_TYPE_FAT32 && vol->fsinfo_valid)
-			vol->fsinfo_dirty = 1;
-		return MSFS_ERR_FULL;
-	}
+	uint32_t run_start = 0, run_len = 0;
+	rc = is_exfat
+	     ? msfs_exfat_find_free_run(vol, hint, req->max_clusters, &run_start, &run_len)
+	     : msfs_fat_find_free_run(vol, hint, req->max_clusters, &run_start, &run_len);
+	if (rc != MSFS_OK)
+		return rc;
 
-	uint32_t run_len = 1u;
-	while (run_len < req->max_clusters && msfs_clus_valid(vol, run_start + run_len)) {
-		rc = clus_is_free(vol, run_start + run_len, &is_free);
+	if (req->init_fat_dir) {
+		rc = msfs_fat_init_dir_cluster(vol, run_start, req->dotdot_clus, req->fat_raw_times);
 		if (rc != MSFS_OK)
 			return rc;
-		if (!is_free)
-			break;
-		run_len++;
-	}
-
-	if (req->zero_first) {
+	} else if (req->zero_first) {
 		rc = msfs_zero_cluster(vol, run_start);
 		if (rc != MSFS_OK)
 			return rc;
 	}
 
-	uint32_t marked = 0;
-	if (vol->fs_type == MSFS_TYPE_EXFAT) {
-		for (; marked < run_len; marked++) {
-			rc = msfs_exfat_bmp_set(vol, run_start + marked, 1);
-			if (rc != MSFS_OK)
-				goto unwind_bmp;
-		}
+	if (is_exfat) {
+		rc = msfs_exfat_bmp_set_run(vol, run_start, run_len, 1);
+		if (rc != MSFS_OK)
+			return rc;
 		if (req->first_cluster == 0) {
 			req->no_fat_chain = 1u;
 		} else if (!(req->no_fat_chain && run_start == req->last_cluster + 1u)) {
-			if (req->no_fat_chain) {
-				for (uint32_t i = 0; i + 1u < req->alloc_clusters; i++) {
-					rc = msfs_fat_set(vol, req->first_cluster + i,
-					                  req->first_cluster + i + 1u);
+			if (req->defer_exfat_fat) {
+				/* Unpublished file: defer FAT chain materialization until sync
+				 * so streaming writes keep win_buf pinned to the Allocation Bitmap. */
+				req->no_fat_chain = 0u;
+				req->exfat_fat_deferred = 1u;
+			} else {
+				if (req->no_fat_chain && req->alloc_clusters > 0) {
+					rc = msfs_fat_link_run(vol, 0u, req->first_cluster, req->alloc_clusters, 0);
 					if (rc != MSFS_OK)
 						goto unwind_bmp;
 				}
+				rc = msfs_fat_link_run(vol, req->last_cluster, run_start, run_len, req->defer_fat_tail);
+				if (rc != MSFS_OK)
+					goto unwind_bmp;
+				req->no_fat_chain = 0u;
 			}
-			rc = msfs_fat_link_run(vol, req->last_cluster, run_start, run_len);
-			if (rc != MSFS_OK)
-				goto unwind_bmp;
-			req->no_fat_chain = 0u;
 		}
 	} else {
-		rc = msfs_fat_link_run(vol, req->last_cluster, run_start, run_len);
+		rc = msfs_fat_link_run(vol, req->last_cluster, run_start, run_len, req->defer_fat_tail);
 		if (rc != MSFS_OK)
 			return rc;
 	}
@@ -278,8 +269,7 @@ static MSFS_NOINLINE msfs_err_t alloc_run(msfs_vol_t *vol, alloc_req_t *req)
 	return MSFS_OK;
 
 unwind_bmp:
-	for (uint32_t i = 0; i < marked; i++)
-		(void)msfs_exfat_bmp_set(vol, run_start + i, 0);
+	(void)msfs_exfat_bmp_set_run(vol, run_start, run_len, 0);
 	return rc;
 }
 
@@ -327,8 +317,8 @@ static MSFS_NOINLINE msfs_err_t dir_grow_one(msfs_vol_t *vol, msfs_dir_ref_t *di
 
 /* ---- Unified Directory Cursor & Slot Allocation ---- */
 
-MSFS_NOINLINE void msfs_dir_cur_init(msfs_dir_cur_t *c, uint32_t start_clus, uint32_t total_clus,
-                                     uint8_t is_fixed_root, uint8_t no_fat_chain)
+void msfs_dir_cur_init(msfs_dir_cur_t *c, uint32_t start_clus, uint32_t total_clus,
+                       uint8_t is_fixed_root, uint8_t no_fat_chain)
 {
 	memset(c, 0, sizeof *c);
 	c->is_fixed_root = is_fixed_root;
@@ -339,7 +329,7 @@ MSFS_NOINLINE void msfs_dir_cur_init(msfs_dir_cur_t *c, uint32_t start_clus, uin
 	msfs_brent_init(&c->brent, start_clus);
 }
 
-MSFS_NOINLINE void msfs_dir_cur_init_ref(msfs_dir_cur_t *c, const msfs_dir_ref_t *dir)
+void msfs_dir_cur_init_ref(msfs_dir_cur_t *c, const msfs_dir_ref_t *dir)
 {
 	msfs_dir_cur_init(c, dir->first_cluster, dir->total_clusters,
 	                  dir->is_fixed_root, dir->no_fat_chain);
@@ -348,6 +338,15 @@ MSFS_NOINLINE void msfs_dir_cur_init_ref(msfs_dir_cur_t *c, const msfs_dir_ref_t
 msfs_err_t msfs_dir_read_slot(msfs_vol_t *vol, msfs_dir_cur_t *c, uint32_t target_idx)
 {
 	c->at_end = 0;
+	uint32_t sec_idx = target_idx >> (vol->sector_shift - 5u);
+	if (c->slot_lba != 0 && sec_idx == c->slot_sec_idx &&
+	    vol->win_valid && vol->win_lba == c->slot_lba &&
+	    (!c->is_fixed_root || target_idx < vol->root_entries)) {
+		c->entry_index = target_idx;
+		c->slot_off = (target_idx << 5) & (vol->sector_size - 1u);
+		return MSFS_OK;
+	}
+
 	uint64_t lba;
 	uint32_t off;
 
@@ -400,6 +399,7 @@ msfs_err_t msfs_dir_read_slot(msfs_vol_t *vol, msfs_dir_cur_t *c, uint32_t targe
 	}
 
 	c->entry_index = target_idx;
+	c->slot_sec_idx = sec_idx;
 	c->slot_lba = lba;
 	c->slot_off = off;
 	return msfs_win_read(vol, lba);
@@ -560,21 +560,7 @@ msfs_err_t msfs_win_read(msfs_vol_t *vol, uint64_t lba)
 	return MSFS_OK;
 }
 
-void msfs_win_mark_dirty(msfs_vol_t *vol, int is_fat)
-{
-	vol->win_dirty = 1;
-	if (is_fat)
-		vol->win_is_fat = 1;
-}
-
-void msfs_win_invalidate(msfs_vol_t *vol)
-{
-	vol->win_valid = 0;
-	vol->win_dirty = 0;
-	vol->win_is_fat = 0;
-}
-
-static MSFS_NOINLINE int lba_range_ok(const msfs_vol_t *vol, uint64_t lba, uint32_t count)
+static inline int lba_range_ok(const msfs_vol_t *vol, uint64_t lba, uint32_t count)
 {
 	return count > 0 && lba < vol->io.sector_count && (uint64_t)count <= vol->io.sector_count - lba;
 }
@@ -606,26 +592,38 @@ msfs_err_t msfs_raw_write_sectors(msfs_vol_t *vol, uint64_t lba, uint32_t count,
 	return rc;
 }
 
-msfs_err_t msfs_zero_cluster(msfs_vol_t *vol, uint32_t clus)
+msfs_err_t msfs_zero_sectors(msfs_vol_t *vol, uint64_t lba, uint32_t count)
 {
 	if (!vol->io.write_sectors)
 		return MSFS_ERR_READONLY;
-	if (!msfs_clus_valid(vol, clus))
-		return MSFS_ERR_CORRUPT;
+	if (count == 0)
+		return MSFS_OK;
 
 	msfs_err_t rc = msfs_win_flush(vol);
 	if (rc != MSFS_OK)
 		return rc;
 	msfs_win_invalidate(vol);
-	memset(vol->win_buf, 0, vol->sector_size);
 
-	uint64_t lba = msfs_clus_to_lba(vol, clus);
-	for (uint32_t s = 0; s < vol->sectors_per_cluster; s++) {
-		rc = msfs_raw_write_sectors(vol, lba + s, 1u, vol->win_buf);
+	uint32_t chunk_secs = MSFS_MAX_SECTOR_SIZE >> vol->sector_shift;
+	uint32_t zero_secs = (count < chunk_secs) ? count : chunk_secs;
+	memset(vol->win_buf, 0, (size_t)zero_secs << vol->sector_shift);
+
+	while (count > 0) {
+		uint32_t n = (count < chunk_secs) ? count : chunk_secs;
+		rc = msfs_raw_write_sectors(vol, lba, n, vol->win_buf);
 		if (rc != MSFS_OK)
 			return rc;
+		lba += n;
+		count -= n;
 	}
 	return MSFS_OK;
+}
+
+msfs_err_t msfs_zero_cluster(msfs_vol_t *vol, uint32_t clus)
+{
+	if (!msfs_clus_valid(vol, clus))
+		return MSFS_ERR_CORRUPT;
+	return msfs_zero_sectors(vol, msfs_clus_to_lba(vol, clus), vol->sectors_per_cluster);
 }
 
 void msfs_now_time(const msfs_vol_t *vol, msfs_time_t *out)
@@ -633,7 +631,7 @@ void msfs_now_time(const msfs_vol_t *vol, msfs_time_t *out)
 	msfs_unix_to_time(vol->io.now_unix ? vol->io.now_unix(vol->io.ctx) : 0ull, out);
 }
 
-/* ---- Extent Map Management ---- */
+/* ---- Extent Map Management (O(1) sequential / O(log E) binary search) ---- */
 
 #define MSFS_MAX_EXTENTS 65536u
 
@@ -657,63 +655,104 @@ static msfs_err_t extent_reserve(msfs_file_t *file, uint32_t extra)
 	return MSFS_OK;
 }
 
+/* Appends a run and updates file->alloc_clusters to keep the prefix-sum invariant exact. */
 static msfs_err_t extent_append(msfs_file_t *file, uint32_t start, uint32_t count)
 {
 	if (count == 0)
 		return MSFS_OK;
 	if (file->extent_count > 0) {
 		msfs_extent_t *last = &file->extents[file->extent_count - 1u];
-		if (last->start_cluster + last->cluster_count == start) {
-			last->cluster_count += count;
+		uint32_t last_len = file->alloc_clusters - last->logical_cluster;
+		if (last->start_cluster + last_len == start) {
+			file->alloc_clusters += count;
 			return MSFS_OK;
 		}
 	}
 	msfs_err_t rc = extent_reserve(file, 1u);
 	if (rc != MSFS_OK)
 		return rc;
+	file->extents[file->extent_count].logical_cluster = file->alloc_clusters;
 	file->extents[file->extent_count].start_cluster = start;
-	file->extents[file->extent_count].cluster_count = count;
 	file->extent_count++;
+	file->alloc_clusters += count;
 	return MSFS_OK;
 }
 
-static int extent_lookup(const msfs_file_t *file, uint32_t clus_idx,
+static int extent_lookup(msfs_file_t *file, uint32_t clus_idx,
                          uint32_t *out_clus, uint32_t *out_rem_clus)
 {
-	uint32_t off = 0;
-	for (uint32_t i = 0; i < file->extent_count; i++) {
-		const msfs_extent_t *e = &file->extents[i];
-		if (clus_idx - off < e->cluster_count) {
-			uint32_t delta = clus_idx - off;
-			*out_clus = e->start_cluster + delta;
-			*out_rem_clus = e->cluster_count - delta;
-			return 1;
+	uint32_t n = file->extent_count;
+	if (n == 0 || clus_idx >= file->alloc_clusters)
+		return 0;
+
+	/* O(1) hint check: current extent or immediate next extent (sequential access). */
+	uint32_t idx = file->cur_ext;
+	if (idx < n) {
+		uint32_t lo = file->extents[idx].logical_cluster;
+		uint32_t hi = (idx + 1u < n) ? file->extents[idx + 1u].logical_cluster : file->alloc_clusters;
+		if (clus_idx >= lo && clus_idx < hi)
+			goto hit;
+		if (clus_idx >= hi && idx + 1u < n) {
+			idx++;
+			lo = hi;
+			hi = (idx + 1u < n) ? file->extents[idx + 1u].logical_cluster : file->alloc_clusters;
+			if (clus_idx >= lo && clus_idx < hi)
+				goto hit;
 		}
-		off += e->cluster_count;
 	}
-	return 0;
+
+	/* O(log E) binary search for random seek. */
+	{
+		uint32_t lo_i = 0, hi_i = n;
+		while (lo_i + 1u < hi_i) {
+			uint32_t mid = lo_i + ((hi_i - lo_i) >> 1);
+			if (file->extents[mid].logical_cluster <= clus_idx)
+				lo_i = mid;
+			else
+				hi_i = mid;
+		}
+		idx = lo_i;
+	}
+
+hit:
+	file->cur_ext = idx;
+	{
+		uint32_t lo = file->extents[idx].logical_cluster;
+		uint32_t hi = (idx + 1u < n) ? file->extents[idx + 1u].logical_cluster : file->alloc_clusters;
+		*out_clus = file->extents[idx].start_cluster + (clus_idx - lo);
+		*out_rem_clus = hi - clus_idx;
+		return 1;
+	}
 }
 
 static void extent_trim(msfs_file_t *file, uint32_t keep_clusters)
 {
-	if (keep_clusters == 0) {
+	if (keep_clusters == 0 || file->extent_count == 0) {
 		file->extent_count = 0;
+		file->alloc_clusters = 0;
+		file->cur_ext = 0;
 		return;
 	}
-	uint32_t acc = 0;
-	for (uint32_t i = 0; i < file->extent_count; i++) {
-		if (acc + file->extents[i].cluster_count >= keep_clusters) {
-			file->extents[i].cluster_count = keep_clusters - acc;
-			file->extent_count = i + 1u;
-			return;
-		}
-		acc += file->extents[i].cluster_count;
+	if (keep_clusters >= file->alloc_clusters)
+		return;
+	uint32_t target = keep_clusters - 1u;
+	uint32_t lo_i = 0, hi_i = file->extent_count;
+	while (lo_i + 1u < hi_i) {
+		uint32_t mid = lo_i + ((hi_i - lo_i) >> 1);
+		if (file->extents[mid].logical_cluster <= target)
+			lo_i = mid;
+		else
+			hi_i = mid;
 	}
+	file->extent_count = lo_i + 1u;
+	file->alloc_clusters = keep_clusters;
+	if (file->cur_ext >= file->extent_count)
+		file->cur_ext = file->extent_count - 1u;
 }
 
 /* ---- Validation, Path Resolution & Backend Dispatch Helpers ---- */
 
-static MSFS_NOINLINE msfs_err_t vol_check(const msfs_vol_t *vol, int need_write)
+static inline msfs_err_t vol_check(const msfs_vol_t *vol, int need_write)
 {
 	if (!vol || !vol->mounted)
 		return MSFS_ERR_BAD_ARG;
@@ -722,7 +761,7 @@ static MSFS_NOINLINE msfs_err_t vol_check(const msfs_vol_t *vol, int need_write)
 	return MSFS_OK;
 }
 
-static MSFS_NOINLINE msfs_err_t file_check(const msfs_file_t *file, unsigned req_flag)
+static inline msfs_err_t file_check(const msfs_file_t *file, unsigned req_flag)
 {
 	if (!file || !file->open || !file->vol || !file->vol->mounted ||
 	    (req_flag && !(file->flags & req_flag)))
@@ -780,7 +819,13 @@ static MSFS_NOINLINE msfs_err_t dir_delete(msfs_vol_t *vol, const msfs_dir_ref_t
 	msfs_dir_cur_init_ref(&cur, dir);
 	uint32_t first = is_exfat ? loc->entry_index : loc->lfn_start_index;
 	uint32_t last = is_exfat ? (loc->entry_index + loc->sec_count) : loc->entry_index;
-	for (uint32_t idx = first; idx <= last; idx++) {
+	uint32_t count = last - first + 1u;
+
+	/* Crash-safe order: on FAT delete 8.3 SFN (last) FIRST so a cross-sector cut
+	 * leaves harmless orphan LFN slots instead of a live SFN with broken LFN.
+	 * On exFAT delete 0x85 primary (first) FIRST. */
+	for (uint32_t i = 0; i < count; i++) {
+		uint32_t idx = is_exfat ? (first + i) : (last - i);
 		msfs_err_t rc = msfs_dir_load_slot(vol, &cur, idx);
 		if (rc != MSFS_OK)
 			return rc;
@@ -907,11 +952,28 @@ static msfs_err_t flush_fsinfo_if_dirty(msfs_vol_t *vol)
 	if (vol->fs_type == MSFS_TYPE_FAT32 && vol->fsinfo_valid && vol->fsinfo_dirty) {
 		if (!vol->io.write_sectors)
 			return MSFS_ERR_READONLY;
-		msfs_err_t rc = msfs_win_read(vol, vol->fsinfo_lba);
-		if (rc != MSFS_OK)
-			return rc;
-		msfs_wr32(vol->win_buf + 488, vol->free_clusters);
-		msfs_wr32(vol->win_buf + 492, vol->alloc_hint);
+		msfs_err_t rc;
+		if (vol->fsinfo_valid == 2u) {
+			/* Standard zero-reserved FSInfo: reconstruct in win_buf without reading disk. */
+			rc = msfs_win_flush(vol);
+			if (rc != MSFS_OK)
+				return rc;
+			msfs_win_invalidate(vol);
+			memset(vol->win_buf, 0, vol->sector_size);
+			msfs_wr32(vol->win_buf, 0x41615252u);
+			msfs_wr32(vol->win_buf + 484, 0x61417272u);
+			msfs_wr32(vol->win_buf + 488, vol->free_clusters);
+			msfs_wr32(vol->win_buf + 492, vol->alloc_hint);
+			msfs_wr32(vol->win_buf + 508, 0xAA550000u);
+			vol->win_lba = vol->fsinfo_lba;
+			vol->win_valid = 1;
+		} else {
+			rc = msfs_win_read(vol, vol->fsinfo_lba);
+			if (rc != MSFS_OK)
+				return rc;
+			msfs_wr32(vol->win_buf + 488, vol->free_clusters);
+			msfs_wr32(vol->win_buf + 492, vol->alloc_hint);
+		}
 		msfs_win_mark_dirty(vol, 0);
 		rc = msfs_win_flush(vol);
 		if (rc != MSFS_OK)
@@ -1026,24 +1088,26 @@ static MSFS_NOINLINE msfs_err_t build_file_extents(msfs_file_t *file)
 		msfs_err_t rc = extent_append(file, file->first_cluster, need);
 		if (rc != MSFS_OK)
 			return rc;
-		file->alloc_clusters = need;
 		file->last_cluster = file->first_cluster + need - 1u;
-		file->cur_cluster = file->first_cluster;
 		return MSFS_OK;
 	}
 
-	uint32_t cur = file->first_cluster, collected = 0, last = cur;
+	uint32_t cur = file->first_cluster, collected = 1u;
+	uint32_t run_start = cur, run_len = 1u;
 	msfs_brent_t brent;
 	msfs_brent_init(&brent, cur);
 
 	/* Batch-read up to MSFS_MAX_SECTOR_SIZE bytes of FAT into vol->win_buf
-	 * for FAT16/FAT32/exFAT to minimize read_sectors() calls on large files. */
+	 * for FAT16/FAT32/exFAT and coalesce contiguous runs before calling extent_append. */
 	int use_batch = (vol->fs_type != MSFS_TYPE_FAT12);
+	int is_fat16 = (vol->fs_type == MSFS_TYPE_FAT16);
 	uint32_t max_batch = MSFS_MAX_SECTOR_SIZE >> vol->sector_shift;
 	uint64_t fbase = vol->fat_lba + (uint64_t)vol->active_fat * vol->fat_sectors;
 	uint32_t batch_start = 0, batch_cnt = 0;
-	uint32_t entry_shift = (vol->fs_type == MSFS_TYPE_FAT16) ? 1u : 2u;
+	uint32_t entry_shift = is_fat16 ? 1u : 2u;
 	uint32_t mask = msfs_fat_eoc_val(vol);
+	uint32_t eoc_min = msfs_fat_eoc_min(vol);
+	uint32_t sec_mask = vol->sector_size - 1u;
 
 	if (use_batch) {
 		msfs_err_t rc = msfs_win_flush(vol);
@@ -1053,13 +1117,8 @@ static MSFS_NOINLINE msfs_err_t build_file_extents(msfs_file_t *file)
 	}
 
 	for (;;) {
-		msfs_err_t rc = extent_append(file, cur, 1u);
-		if (rc != MSFS_OK)
-			return rc;
-		collected++;
-		last = cur;
-
 		uint32_t next = 0;
+		msfs_err_t rc;
 		if (use_batch) {
 			uint64_t boff = (uint64_t)cur << entry_shift;
 			uint32_t sec = (uint32_t)(boff >> vol->sector_shift);
@@ -1076,30 +1135,41 @@ static MSFS_NOINLINE msfs_err_t build_file_extents(msfs_file_t *file)
 			}
 			const uint8_t *ep = vol->win_buf +
 			                    ((sec - batch_start) << vol->sector_shift) +
-			                    (uint32_t)(boff & (vol->sector_size - 1u));
-			next = (vol->fs_type == MSFS_TYPE_FAT16)
-			       ? (uint32_t)msfs_rd16(ep)
-			       : (msfs_rd32(ep) & mask);
+			                    (uint32_t)(boff & sec_mask);
+			next = is_fat16 ? (uint32_t)msfs_rd16(ep) : (msfs_rd32(ep) & mask);
 		} else {
 			rc = msfs_fat_get(vol, cur, &next);
 			if (rc != MSFS_OK)
 				return rc;
 		}
 
-		if (msfs_fat_is_eoc(vol, next))
+		if (next >= eoc_min) {
+			rc = extent_append(file, run_start, run_len);
+			if (rc != MSFS_OK)
+				return rc;
 			break;
+		}
 		if (!msfs_clus_valid(vol, next) ||
 		    msfs_brent_step(&brent, next) || collected >= vol->cluster_count)
 			return MSFS_ERR_CORRUPT;
+
+		if (next == run_start + run_len) {
+			run_len++;
+		} else {
+			rc = extent_append(file, run_start, run_len);
+			if (rc != MSFS_OK)
+				return rc;
+			run_start = next;
+			run_len = 1u;
+		}
 		cur = next;
+		collected++;
 	}
 
 	if (collected < need)
 		return MSFS_ERR_CORRUPT;
 
-	file->alloc_clusters = collected;
-	file->last_cluster = last;
-	file->cur_cluster = file->first_cluster;
+	file->last_cluster = cur;
 	return MSFS_OK;
 }
 
@@ -1194,6 +1264,8 @@ msfs_err_t msfs_open(msfs_vol_t *vol, msfs_file_t *file, const char *path, unsig
 	file->dir_sec_count = loc.sec_count;
 	file->first_cluster = loc.first_cluster;
 	file->size = loc.size;
+	file->valid_data_len = (vol->fs_type == MSFS_TYPE_EXFAT) ? loc.valid_data_len : loc.size;
+	file->entry_published = (loc.first_cluster != 0 || loc.size != 0) ? 1u : 0u;
 	file->wsec_buf = wbuf;
 
 	rc = build_file_extents(file);
@@ -1229,7 +1301,7 @@ typedef struct {
 	uint32_t max_secs;
 } file_span_t;
 
-static MSFS_NOINLINE int file_pos_span(msfs_file_t *file, file_span_t *sp)
+static int file_pos_span(msfs_file_t *file, file_span_t *sp)
 {
 	msfs_vol_t *vol = file->vol;
 	uint32_t cidx = (uint32_t)(file->pos >> msfs_clus_shift(vol));
@@ -1239,8 +1311,6 @@ static MSFS_NOINLINE int file_pos_span(msfs_file_t *file, file_span_t *sp)
 	uint32_t clus = 0, rem_clus = 0;
 	if (!extent_lookup(file, cidx, &clus, &rem_clus))
 		return 0;
-	file->cur_cluster = clus;
-	file->cur_clus_idx = cidx;
 
 	sp->lba = msfs_clus_to_lba(vol, clus) + sec_in_clus;
 	sp->in_sec = in_clus & (vol->sector_size - 1u);
@@ -1266,6 +1336,8 @@ static MSFS_NOINLINE msfs_err_t file_grow_run(msfs_file_t *file, uint64_t target
 	req.alloc_clusters = file->alloc_clusters;
 	req.max_clusters = (delta64 > 4096u) ? 4096u : (uint32_t)delta64;
 	req.no_fat_chain = file->no_fat_chain;
+	req.defer_fat_tail = !file->entry_published;
+	req.defer_exfat_fat = !file->entry_published;
 
 	rc = alloc_run(vol, &req);
 	if (rc != MSFS_OK)
@@ -1277,10 +1349,75 @@ static MSFS_NOINLINE msfs_err_t file_grow_run(msfs_file_t *file, uint64_t target
 	if (file->first_cluster == 0)
 		file->first_cluster = req.run_start;
 	file->no_fat_chain = req.no_fat_chain;
+	if (req.exfat_fat_deferred)
+		file->exfat_fat_dirty = 1u;
 	file->last_cluster = req.run_start + req.run_len - 1u;
-	file->alloc_clusters += req.run_len;
 	file->dirty = 1;
 	return MSFS_OK;
+}
+
+/* Zero-fill [file->valid_data_len, target_pos) on disk (exFAT ValidDataLength < DataLength). */
+static MSFS_NOINLINE msfs_err_t file_zero_gap(msfs_file_t *file, uint64_t target_pos)
+{
+	msfs_vol_t *vol = file->vol;
+	uint64_t saved_pos = file->pos;
+	msfs_err_t rc = file_wsec_flush(file);
+	if (rc != MSFS_OK)
+		return rc;
+
+	file->pos = file->valid_data_len;
+	while (file->pos < target_pos) {
+		file_span_t sp;
+		if (!file_pos_span(file, &sp)) {
+			rc = MSFS_ERR_CORRUPT;
+			break;
+		}
+		uint64_t left = target_pos - file->pos;
+		if (sp.in_sec == 0 && left >= vol->sector_size) {
+			uint64_t want64 = left >> vol->sector_shift;
+			uint32_t nsecs = (want64 < sp.max_secs) ? (uint32_t)want64 : sp.max_secs;
+			if (file->wsec_valid && file->wsec_lba >= sp.lba &&
+			    file->wsec_lba < sp.lba + nsecs) {
+				file->wsec_valid = 0;
+				file->wsec_dirty = 0;
+			}
+			rc = msfs_zero_sectors(vol, sp.lba, nsecs);
+			if (rc != MSFS_OK)
+				break;
+			file->pos += (uint64_t)nsecs << vol->sector_shift;
+		} else {
+			uint32_t take = vol->sector_size - sp.in_sec;
+			if ((uint64_t)take > left)
+				take = (uint32_t)left;
+			if (!file->wsec_valid || file->wsec_lba != sp.lba) {
+				rc = file_wsec_flush(file);
+				if (rc != MSFS_OK)
+					break;
+				if (file->pos - sp.in_sec < file->valid_data_len) {
+					rc = msfs_raw_read_sectors(vol, sp.lba, 1u, file->wsec_buf);
+					if (rc != MSFS_OK)
+						break;
+				} else {
+					memset(file->wsec_buf, 0, vol->sector_size);
+				}
+				file->wsec_lba = sp.lba;
+				file->wsec_valid = 1;
+				file->wsec_dirty = 0;
+			}
+			memset(file->wsec_buf + sp.in_sec, 0, take);
+			file->wsec_dirty = 1;
+			if (sp.in_sec + take == vol->sector_size) {
+				rc = file_wsec_flush(file);
+				if (rc != MSFS_OK)
+					break;
+			}
+			file->pos += take;
+		}
+		file->valid_data_len = file->pos;
+		file->dirty = 1;
+	}
+	file->pos = saved_pos;
+	return rc;
 }
 
 typedef union {
@@ -1316,10 +1453,23 @@ static MSFS_NOINLINE msfs_err_t file_io(msfs_file_t *file, io_buf_t buf,
 		if (!msfs_add_u64(file->pos, len, &end_pos) ||
 		    (vol->fs_type != MSFS_TYPE_EXFAT && end_pos > 0xFFFFFFFFull))
 			return MSFS_ERR_RANGE;
+		if (file->pos > file->valid_data_len) {
+			rc = file_zero_gap(file, file->pos);
+			if (rc != MSFS_OK)
+				return rc;
+		}
 	}
 
 	size_t done = 0;
 	while (done < len) {
+		if (!is_write && file->pos >= file->valid_data_len) {
+			size_t z = len - done;
+			memset(buf.r + done, 0, z);
+			done += z;
+			file->pos += z;
+			break;
+		}
+
 		file_span_t sp;
 		if (!file_pos_span(file, &sp)) {
 			if (!is_write) {
@@ -1334,12 +1484,21 @@ static MSFS_NOINLINE msfs_err_t file_io(msfs_file_t *file, io_buf_t buf,
 				break;
 			}
 		}
+
 		size_t left = len - done, take;
+		if (!is_write && file->pos + left > file->valid_data_len)
+			left = (size_t)(file->valid_data_len - file->pos);
 
 		if (sp.in_sec == 0 && left >= vol->sector_size) {
 			uint32_t want = (uint32_t)(left >> vol->sector_shift);
 			uint32_t nsecs = (want < sp.max_secs) ? want : sp.max_secs;
 			if (is_write) {
+				/* Keep sequential LBA contiguity into the block write buffer. */
+				if (file->wsec_valid && file->wsec_dirty && file->wsec_lba + 1u == sp.lba) {
+					rc = file_wsec_flush(file);
+					if (rc != MSFS_OK)
+						break;
+				}
 				if (file->wsec_valid && file->wsec_lba >= sp.lba &&
 				    file->wsec_lba < sp.lba + nsecs) {
 					file->wsec_valid = 0;
@@ -1361,7 +1520,7 @@ static MSFS_NOINLINE msfs_err_t file_io(msfs_file_t *file, io_buf_t buf,
 					rc = file_wsec_flush(file);
 					if (rc != MSFS_OK)
 						break;
-					if (file->pos - sp.in_sec < file->size) {
+					if (file->pos - sp.in_sec < file->valid_data_len) {
 						rc = msfs_raw_read_sectors(vol, sp.lba, 1u, file->wsec_buf);
 						if (rc != MSFS_OK)
 							break;
@@ -1374,6 +1533,13 @@ static MSFS_NOINLINE msfs_err_t file_io(msfs_file_t *file, io_buf_t buf,
 				}
 				memcpy(file->wsec_buf + sp.in_sec, buf.w + done, take);
 				file->wsec_dirty = 1;
+				/* Flush immediately once the sector is filled so streaming writes stay
+				 * strictly contiguous in the block layer's 64 KB write buffer. */
+				if (sp.in_sec + take == vol->sector_size) {
+					rc = file_wsec_flush(file);
+					if (rc != MSFS_OK)
+						break;
+				}
 			} else {
 				rc = msfs_win_read(vol, sp.lba);
 				if (rc != MSFS_OK)
@@ -1387,6 +1553,8 @@ static MSFS_NOINLINE msfs_err_t file_io(msfs_file_t *file, io_buf_t buf,
 		if (is_write) {
 			if (file->pos > file->size)
 				file->size = file->pos;
+			if (file->pos > file->valid_data_len)
+				file->valid_data_len = file->pos;
 			file->dirty = 1;
 		}
 	}
@@ -1417,18 +1585,7 @@ msfs_err_t msfs_seek(msfs_file_t *file, uint64_t pos)
 		return rc;
 	if (pos > file->size)
 		return MSFS_ERR_RANGE;
-
 	file->pos = pos;
-	if (file->alloc_clusters > 0) {
-		uint32_t cidx = (uint32_t)(pos >> msfs_clus_shift(file->vol));
-		if (cidx >= file->alloc_clusters)
-			cidx = file->alloc_clusters - 1u;
-		uint32_t clus = 0, rem = 0;
-		if (extent_lookup(file, cidx, &clus, &rem)) {
-			file->cur_cluster = clus;
-			file->cur_clus_idx = cidx;
-		}
-	}
 	return MSFS_OK;
 }
 
@@ -1455,6 +1612,24 @@ size_t msfs_file_mem_bytes(const msfs_file_t *file)
 	       (file->wsec_buf ? (size_t)file->vol->sector_size : 0u);
 }
 
+static void file_fill_update_loc(const msfs_file_t *file, msfs_entry_loc_t *uloc,
+                                 uint32_t first_cluster, uint8_t no_fat_chain,
+                                 uint64_t size, uint64_t valid_data_len)
+{
+	memset(uloc, 0, sizeof *uloc);
+	uloc->parent_cluster = file->parent_cluster;
+	uloc->parent_clusters = file->parent_clusters;
+	uloc->parent_no_fat_chain = file->parent_no_fat_chain;
+	uloc->entry_lba = file->dir_entry_lba;
+	uloc->entry_off = file->dir_entry_off;
+	uloc->entry_index = file->dir_entry_index;
+	uloc->sec_count = file->dir_sec_count;
+	uloc->first_cluster = first_cluster;
+	uloc->no_fat_chain = no_fat_chain;
+	uloc->valid_data_len = valid_data_len;
+	uloc->size = size;
+}
+
 msfs_err_t msfs_truncate(msfs_file_t *file)
 {
 	msfs_err_t rc = file_check(file, MSFS_O_WRITE);
@@ -1472,41 +1647,83 @@ msfs_err_t msfs_truncate(msfs_file_t *file)
 	file->wsec_valid = 0;
 	file->wsec_dirty = 0;
 
-	uint32_t keep = (uint32_t)msfs_bytes_to_clusters(vol, file->pos);
-	if (keep < file->alloc_clusters) {
+	uint64_t new_size = file->pos;
+	uint64_t new_vdl = (new_size < file->valid_data_len) ? new_size : file->valid_data_len;
+	uint32_t keep = (uint32_t)msfs_bytes_to_clusters(vol, new_size);
+	uint32_t old_alloc = file->alloc_clusters;
+
+	if (keep < old_alloc) {
 		uint32_t tail_clus = 0, rem = 0;
-		if (keep == 0) {
-			rc = msfs_free_clusters(vol, file->first_cluster, file->alloc_clusters, file->no_fat_chain);
-		} else {
-			if (!extent_lookup(file, keep - 1u, &tail_clus, &rem))
-				return MSFS_ERR_CORRUPT;
-			if (vol->fs_type == MSFS_TYPE_EXFAT && file->no_fat_chain) {
-				rc = msfs_free_clusters(vol, tail_clus + 1u, file->alloc_clusters - keep, 1u);
-			} else {
-				uint32_t drop_head = 0;
-				rc = msfs_fat_get(vol, tail_clus, &drop_head);
-				if (rc == MSFS_OK)
-					rc = msfs_fat_set(vol, tail_clus, msfs_fat_eoc_val(vol));
-				if (rc == MSFS_OK && msfs_clus_valid(vol, drop_head))
-					rc = msfs_free_clusters(vol, drop_head, 0u, 0u);
-			}
+		if (keep > 0 && !extent_lookup(file, keep - 1u, &tail_clus, &rem))
+			return MSFS_ERR_CORRUPT;
+
+		uint32_t new_first = (keep == 0) ? 0u : file->first_cluster;
+		uint8_t new_nfc = (keep == 0) ? 0u : file->no_fat_chain;
+
+		/* Crash-safety: if the on-disk dir entry already points to this file, shrink
+		 * and flush the directory entry BEFORE freeing clusters in FAT/bitmap! */
+		if (file->entry_published) {
+			msfs_entry_loc_t uloc;
+			file_fill_update_loc(file, &uloc, new_first, new_nfc, new_size, new_vdl);
+			rc = dir_update_entry(vol, &uloc);
+			if (rc != MSFS_OK || (rc = msfs_win_flush(vol)) != MSFS_OK)
+				return rc;
 		}
+
+		if (file->exfat_fat_dirty) {
+			/* FAT chain was never written yet: free bitmap bits directly from extents[]. */
+			rc = MSFS_OK;
+			for (uint32_t i = 0; i < file->extent_count && rc == MSFS_OK; i++) {
+				uint32_t elo = file->extents[i].logical_cluster;
+				uint32_t ehi = (i + 1u < file->extent_count)
+				               ? file->extents[i + 1u].logical_cluster : old_alloc;
+				if (ehi <= keep)
+					continue;
+				uint32_t cut = (keep > elo) ? (keep - elo) : 0u;
+				rc = msfs_exfat_bmp_set_run(vol, file->extents[i].start_cluster + cut,
+				                            (ehi - elo) - cut, 0);
+			}
+		} else if (keep == 0) {
+			rc = msfs_free_clusters(vol, file->first_cluster, old_alloc, file->no_fat_chain);
+		} else if (vol->fs_type == MSFS_TYPE_EXFAT && file->no_fat_chain) {
+			rc = msfs_free_clusters(vol, tail_clus + 1u, old_alloc - keep, 1u);
+		} else {
+			uint32_t drop_head = 0;
+			rc = msfs_fat_get(vol, tail_clus, &drop_head);
+			if (rc == MSFS_OK)
+				rc = msfs_fat_set(vol, tail_clus, msfs_fat_eoc_val(vol));
+			if (rc == MSFS_OK && msfs_clus_valid(vol, drop_head))
+				rc = msfs_free_clusters(vol, drop_head, 0u, 0u);
+		}
+		if (rc != MSFS_OK)
+			return rc;
+		rc = msfs_win_flush(vol);
 		if (rc != MSFS_OK)
 			return rc;
 
 		extent_trim(file, keep);
-		file->alloc_clusters = keep;
-		if (keep == 0) {
-			file->first_cluster = file->last_cluster = 0;
-			file->cur_cluster = file->cur_clus_idx = 0;
-			file->no_fat_chain = 0;
-		} else {
-			file->last_cluster = file->cur_cluster = tail_clus;
-			file->cur_clus_idx = keep - 1u;
+		file->first_cluster = new_first;
+		file->last_cluster = (keep == 0) ? 0u : tail_clus;
+		file->no_fat_chain = new_nfc;
+		if (keep == 0)
+			file->exfat_fat_dirty = 0;
+		else if (file->exfat_fat_dirty && file->extent_count <= 1u) {
+			file->no_fat_chain = 1u;
+			file->exfat_fat_dirty = 0;
 		}
+		file->size = new_size;
+		file->valid_data_len = new_vdl;
+		if (file->entry_published) {
+			file->entry_published = (new_first != 0 || new_size != 0) ? 1u : 0u;
+			file->dirty = 0;
+		} else {
+			file->dirty = (new_first != 0 || new_size != 0) ? 1u : 0u;
+		}
+		return MSFS_OK;
 	}
 
-	file->size = file->pos;
+	file->size = new_size;
+	file->valid_data_len = new_vdl;
 	file->dirty = 1;
 	return MSFS_OK;
 }
@@ -1525,26 +1742,36 @@ msfs_err_t msfs_file_sync(msfs_file_t *file)
 		return rc;
 
 	if (file->dirty) {
-		/* Flush data/FAT/bitmap/FSInfo BEFORE publishing directory entry! */
+		/* Materialize any deferred exFAT FAT chain before publishing directory entry. */
+		if (file->exfat_fat_dirty) {
+			rc = msfs_win_flush(vol);
+			if (rc != MSFS_OK)
+				return rc;
+			uint32_t prev_end = 0;
+			for (uint32_t i = 0; i < file->extent_count; i++) {
+				uint32_t elo = file->extents[i].logical_cluster;
+				uint32_t ehi = (i + 1u < file->extent_count)
+				               ? file->extents[i + 1u].logical_cluster : file->alloc_clusters;
+				uint32_t elen = ehi - elo;
+				rc = msfs_fat_link_run(vol, prev_end, file->extents[i].start_cluster, elen, 1);
+				if (rc != MSFS_OK)
+					return rc;
+				prev_end = file->extents[i].start_cluster + elen - 1u;
+			}
+			file->exfat_fat_dirty = 0;
+		}
+		/* Flush data/FAT/bitmap BEFORE publishing directory entry; msfs_vol_sync
+		 * flushes the dir entry, updates FAT32 FSInfo once, and calls io.sync. */
 		rc = msfs_win_flush(vol);
-		if (rc != MSFS_OK || (rc = flush_fsinfo_if_dirty(vol)) != MSFS_OK)
+		if (rc != MSFS_OK)
 			return rc;
 		msfs_entry_loc_t uloc;
-		memset(&uloc, 0, sizeof uloc);
-		uloc.parent_cluster = file->parent_cluster;
-		uloc.parent_clusters = file->parent_clusters;
-		uloc.parent_no_fat_chain = file->parent_no_fat_chain;
-		uloc.entry_lba = file->dir_entry_lba;
-		uloc.entry_off = file->dir_entry_off;
-		uloc.entry_index = file->dir_entry_index;
-		uloc.sec_count = file->dir_sec_count;
-		uloc.first_cluster = file->first_cluster;
-		uloc.no_fat_chain = file->no_fat_chain;
-		uloc.valid_data_len = file->size;
-		uloc.size = file->size;
+		file_fill_update_loc(file, &uloc, file->first_cluster, file->no_fat_chain,
+		                     file->size, file->valid_data_len);
 		rc = dir_update_entry(vol, &uloc);
 		if (rc != MSFS_OK || (rc = msfs_vol_sync(vol)) != MSFS_OK)
 			return rc;
+		file->entry_published = (file->first_cluster != 0 || file->size != 0) ? 1u : 0u;
 		file->dirty = 0;
 		return MSFS_OK;
 	}
@@ -1645,6 +1872,7 @@ msfs_err_t msfs_readdir(msfs_dir_t *dir, msfs_stat_t *out, int *has_entry)
 	*has_entry = 0;
 
 	msfs_dir_cur_t cur;
+	memset(&cur, 0, sizeof cur);
 	cur.is_fixed_root = dir->is_fixed_root;
 	cur.no_fat_chain = dir->no_fat_chain;
 	cur.start_cluster = dir->start_cluster;
@@ -1711,38 +1939,41 @@ msfs_err_t msfs_mkdir(msfs_vol_t *vol, const char *path)
 		return rc;
 
 	int is_exfat = (vol->fs_type == MSFS_TYPE_EXFAT);
+	uint8_t fat_rt[12];
 	alloc_req_t req;
 	memset(&req, 0, sizeof req);
 	req.max_clusters = 1u;
-	req.zero_first = 1u;
+	if (is_exfat) {
+		req.zero_first = 1u;
+	} else {
+		req.init_fat_dir = 1u;
+		req.dotdot_clus = pr.parent.is_root ? 0u : pr.parent.first_cluster;
+		req.fat_raw_times = fat_rt;
+	}
 	rc = alloc_run(vol, &req);
 	if (rc != MSFS_OK)
 		return rc;
 
 	uint32_t new_clus = req.run_start;
 	uint8_t nfc = req.no_fat_chain;
-	uint8_t fat_rt[12];
-	if (!is_exfat)
-		rc = msfs_fat_init_dir_dots(vol, new_clus,
-		                            pr.parent.is_root ? 0u : pr.parent.first_cluster, fat_rt);
-	if (rc == MSFS_OK) {
-		msfs_create_args_t ca;
-		memset(&ca, 0, sizeof ca);
-		ca.u16 = pr.last_u16;
-		ca.u16_len = pr.last_len;
-		ca.attr = MSFS_ATTR_DIR;
-		ca.no_fat_chain = nfc;
-		ca.first_cluster = new_clus;
-		ca.valid_data_len = is_exfat ? vol->cluster_size : 0u;
-		ca.data_len = ca.valid_data_len;
-		ca.raw_times = is_exfat ? NULL : fat_rt;
-		rc = dir_create(vol, &pr.parent, &ca, NULL);
-	}
+
+	msfs_create_args_t ca;
+	memset(&ca, 0, sizeof ca);
+	ca.u16 = pr.last_u16;
+	ca.u16_len = pr.last_len;
+	ca.attr = MSFS_ATTR_DIR;
+	ca.no_fat_chain = nfc;
+	ca.first_cluster = new_clus;
+	ca.valid_data_len = is_exfat ? vol->cluster_size : 0u;
+	ca.data_len = ca.valid_data_len;
+	ca.raw_times = is_exfat ? NULL : fat_rt;
+	rc = dir_create(vol, &pr.parent, &ca, NULL);
 	if (rc != MSFS_OK) {
 		(void)msfs_free_clusters(vol, new_clus, 1u, nfc);
+		(void)msfs_win_flush(vol);
 		return rc;
 	}
-	return msfs_vol_sync(vol);
+	return msfs_win_flush(vol);
 }
 
 static msfs_err_t unlink_common(msfs_vol_t *vol, const char *path, int entry_only)
@@ -1790,7 +2021,7 @@ static msfs_err_t unlink_common(msfs_vol_t *vol, const char *path, int entry_onl
 		if (rc != MSFS_OK)
 			return rc;
 	}
-	return msfs_vol_sync(vol);
+	return msfs_win_flush(vol);
 }
 
 msfs_err_t msfs_unlink(msfs_vol_t *vol, const char *path)
@@ -1855,6 +2086,8 @@ msfs_err_t msfs_rename(msfs_vol_t *vol, const char *from, const char *to)
 	if (rc == MSFS_OK) {
 		if (!same_parent || to_existing.entry_index != from_loc.entry_index)
 			return MSFS_ERR_EXIST;
+		if (to_existing.exact_name)
+			return MSFS_OK;
 		if (!is_exfat) {
 			int handled = 0;
 			rc = msfs_fat_try_inplace_case_rename(vol, &from_loc, orig_sfn,
@@ -1867,7 +2100,10 @@ msfs_err_t msfs_rename(msfs_vol_t *vol, const char *from, const char *to)
 	}
 
 	/* Crash-safe write order:
-	 * 1. Write destination entry and flush to block device FIRST. */
+	 * 1. Write destination entry; if src and dst span different sectors, flush
+	 *    dst to the block device BEFORE deleting src so a power cut never loses the file.
+	 *    When both entries sit completely within a single sector, coalesce both
+	 *    mutations into one atomic sector write. */
 	msfs_create_args_t ca;
 	memset(&ca, 0, sizeof ca);
 	ca.u16 = pr.last_u16;
@@ -1879,9 +2115,26 @@ msfs_err_t msfs_rename(msfs_vol_t *vol, const char *from, const char *to)
 	ca.data_len = from_loc.size;
 	ca.raw_times = raw_times;
 
-	rc = dir_create(vol, &pr.parent, &ca, NULL);
-	if (rc != MSFS_OK || (rc = msfs_win_flush(vol)) != MSFS_OK)
+	msfs_entry_loc_t to_loc;
+	rc = dir_create(vol, &pr.parent, &ca, &to_loc);
+	if (rc != MSFS_OK)
 		return rc;
+
+	uint32_t to_first = is_exfat ? to_loc.entry_index : to_loc.lfn_start_index;
+	uint32_t to_last = is_exfat ? (to_loc.entry_index + to_loc.sec_count) : to_loc.entry_index;
+	uint32_t fr_first = is_exfat ? from_loc.entry_index : from_loc.lfn_start_index;
+	uint32_t fr_last = is_exfat ? (from_loc.entry_index + from_loc.sec_count) : from_loc.entry_index;
+	uint32_t sshift = (uint32_t)vol->sector_shift - 5u;
+	int same_sec = same_parent &&
+	               ((to_first >> sshift) == (to_last >> sshift)) &&
+	               ((fr_first >> sshift) == (fr_last >> sshift)) &&
+	               ((to_first >> sshift) == (fr_first >> sshift));
+
+	if (!same_sec) {
+		rc = msfs_win_flush(vol);
+		if (rc != MSFS_OK)
+			return rc;
+	}
 
 	/* 2. Delete source entry (WITHOUT freeing clusters) and flush. */
 	rc = dir_delete(vol, same_parent ? &pr.parent : &from_parent, &from_loc);
@@ -1894,7 +2147,8 @@ msfs_err_t msfs_rename(msfs_vol_t *vol, const char *from, const char *to)
 		                            pr.parent.is_root ? 0u : pr.parent.first_cluster);
 		if (rc != MSFS_OK)
 			return rc;
+		return msfs_win_flush(vol);
 	}
 
-	return msfs_vol_sync(vol);
+	return MSFS_OK;
 }

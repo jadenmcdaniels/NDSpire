@@ -12,8 +12,8 @@ extern "C" {
 /* Maximum logical sector size supported (power of 2 from 512 to 4096). */
 #define MSFS_MAX_SECTOR_SIZE 4096u
 
-/* UTF-8 filename buffer size including terminating NUL. */
-#define MSFS_NAME_MAX 256u
+/* UTF-8 filename buffer size including terminating NUL (holds full 255 UTF-16 BMP code units). */
+#define MSFS_NAME_MAX 768u
 
 /* Mounted filesystem type identifiers. */
 typedef enum {
@@ -100,10 +100,12 @@ typedef struct {
 	uint64_t part_sectors;    /* Sector count of mounted partition */
 } msfs_vol_info_t;
 
-/* Contiguous cluster run entry used for O(log E) / O(1) random seek. */
+/* Contiguous cluster run entry used for O(log E) binary search / O(1) sequential seek.
+ * Length of extent i is ((i + 1 < extent_count) ? extents[i + 1].logical_cluster : alloc_clusters)
+ * - extents[i].logical_cluster. */
 typedef struct {
+	uint32_t logical_cluster;
 	uint32_t start_cluster;
-	uint32_t cluster_count;
 } msfs_extent_t;
 
 /* Caller-owned volume state (zero heap allocation at mount). */
@@ -141,12 +143,22 @@ typedef struct msfs_vol {
 	uint32_t free_clusters;   /* 0xFFFFFFFFu if unknown */
 	uint32_t alloc_hint;      /* Next cluster candidate in [2 .. cluster_count + 1] */
 
-	/* exFAT Allocation Bitmap & Up-case Table locations. */
+	/* exFAT Allocation Bitmap & Up-case Table locations and caches. */
 	uint32_t bitmap_cluster;
 	uint64_t bitmap_len;
+	uint8_t  bitmap_contiguous;  /* 1 if bitmap clusters are contiguous from bitmap_cluster */
+	uint32_t bitmap_cur_cidx;    /* Cached bitmap cluster index (when !bitmap_contiguous) */
+	uint32_t bitmap_cur_clus;    /* Physical cluster for bitmap_cur_cidx */
+
 	uint32_t upcase_cluster;
 	uint64_t upcase_len;
+	uint8_t  upcase_contiguous;  /* 1 if up-case table clusters are contiguous */
+	uint16_t upcase_max_mapped;  /* Highest codepoint >= 0x100 with up(cp) != cp */
 	uint16_t upcase_latin1[256]; /* Fast direct lookup for U+0000..U+00FF */
+	uint32_t upcase_skip_lo[4];  /* Largest identity ranges [lo, hi) >= 0x100 */
+	uint32_t upcase_skip_hi[4];
+	uint16_t upcase_cache_k[16]; /* Direct-mapped cache for >= U+0100 lookups */
+	uint16_t upcase_cache_v[16];
 
 	/* Single-sector metadata cache window. */
 	uint64_t win_lba;
@@ -163,7 +175,9 @@ typedef struct msfs_file {
 	uint8_t open;
 	uint8_t flags;
 	uint8_t dirty;            /* Entry metadata (size/first_cluster/mtime) needs commit */
+	uint8_t entry_published;  /* 1 if on-disk dir entry already points to data/size */
 	uint8_t no_fat_chain;     /* exFAT contiguous allocation flag */
+	uint8_t exfat_fat_dirty;  /* exFAT FAT chain deferred until sync for unpublished file */
 	uint8_t attr;
 
 	/* Parent directory & entry location for deferred metadata commit on sync/close. */
@@ -177,14 +191,14 @@ typedef struct msfs_file {
 
 	/* Current file state. */
 	uint32_t first_cluster;
-	uint32_t cur_cluster;     /* Cluster containing pos (or last cluster) */
-	uint32_t cur_clus_idx;    /* 0-based cluster index of cur_cluster */
+	uint32_t cur_ext;         /* Cached extent index for O(1) sequential access */
 	uint32_t last_cluster;    /* Last allocated cluster (for fast append) */
 	uint32_t alloc_clusters;  /* Total clusters currently allocated to this file */
-	uint64_t size;            /* Logical file size in bytes */
+	uint64_t size;            /* Logical file size in bytes (DataLength on exFAT) */
+	uint64_t valid_data_len;  /* Bytes initialized on disk (exFAT ValidDataLength; == size on FAT) */
 	uint64_t pos;             /* Current byte cursor */
 
-	/* Dynamic cluster-run extent map (for O(log E)/O(1) random seek). */
+	/* Dynamic cluster-run extent map (O(1) sequential / O(log E) binary-search random seek). */
 	msfs_extent_t *extents;
 	uint32_t extent_count;
 	uint32_t extent_cap;
@@ -234,7 +248,9 @@ msfs_err_t msfs_file_sync(msfs_file_t *file);
 msfs_err_t msfs_close(msfs_file_t *file);
 void       msfs_close_discard(msfs_file_t *file);
 
-/* Directory and namespace operations. */
+/* Directory and namespace operations.
+ * Mutating calls flush metadata sectors to io.write_sectors in crash-safe order;
+ * call msfs_vol_sync() to persist FAT32 FSInfo and flush the device write cache. */
 msfs_err_t msfs_stat(msfs_vol_t *vol, const char *path, msfs_stat_t *out);
 msfs_err_t msfs_opendir(msfs_vol_t *vol, msfs_dir_t *dir, const char *path);
 msfs_err_t msfs_readdir(msfs_dir_t *dir, msfs_stat_t *out, int *has_entry);

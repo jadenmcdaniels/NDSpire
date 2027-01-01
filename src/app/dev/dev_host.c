@@ -30,7 +30,7 @@
  *   audio staledev 1|0     the adapter's device pointer stale (another structure: review-usbdrive2 N11)
  *
  * The USB drive (branch fe/usbdrive): nspire-usbms's own pretend drive (third_party/nspire-usbms/tests/fake_drive.c:
- * Bulk-Only Transport and SCSI over a disk image, its faults) under the real msc.c, usbms.c and FatFs, through gpSP's
+ * Bulk-Only Transport and SCSI over a disk image, its faults) under the real msc.c, usbms.c and msfs, through gpSP's
  * nspire_drive.c, as PocketSNES's devices_host.c builds it. Here the OS's side: the drive is offered DRIVE_OFFER_SLEEPS
  * of its ticks after the plug (as the adapter's 30; "drive late N"), never when it was in before the driver registered
  * (fake_drive.c's rule: the OS enumerated it with no driver); every bulk transfer costs the OS's time the

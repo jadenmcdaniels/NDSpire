@@ -1,7 +1,7 @@
 /* nds4nspire: PocketSNES dev-ui f166d34 frontend/vfs.h (the game names below say the DS's; src/app/PROVENANCE.md).
  * File access for paths on the calculator and on a USB flash drive
  * (DEVNOTES.md "Devices (from gpSP)", T7/T8). A path under "usb:/" is a file
- * on the drive (FatFs through nspire-usbms and gpSP's nspire_drive.c, routed
+ * on the drive (msfs through nspire-usbms and gpSP's nspire_drive.c, routed
  * by the prefix only, as gpSP does); every other path is the calculator's
  * own file and goes to the C library as before, unchanged.
  *
@@ -48,7 +48,7 @@ FILE *vfs_fopen_sized(const char *path, const char *mode, size_t size);
  * drive went). */
 struct vfs_entry
 {
-    char name[256];      /* UTF-8 on the drive, as FatFs gives it */
+    char name[768];      /* UTF-8 on the drive, as msfs gives it */
     int is_dir;
     uint64_t size;
     uint32_t mtime;      /* seconds since 1970, 0 unknown */

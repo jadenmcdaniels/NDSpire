@@ -1,5 +1,5 @@
 /* usb_saves (branch fe/usbdrive): the battery saves and states of a game on the USB drive, through the real saves.c,
- * usbfile.c, vfs.c and gpSP's nspire_drive.c over nspire-usbms (msc.c, usbms.c, FatFs) on the library's own pretend
+ * usbfile.c, vfs.c and gpSP's nspire_drive.c over nspire-usbms (msc.c, usbms.c, msfs) on the library's own pretend
  * drive (tests/fake_drive.c, a FAT32 image made here with mkfs.vfat), the core faked (a backup memory and a state
  * written as the core writes them: the state ends with the "FRMS" trailer).
  *   - a save written to usb:/zNDS4NSPIRE_files at a safe point, the calculator's copy removed;
@@ -173,7 +173,7 @@ int nds_core_state_save_fp(FILE *f)
         return -1;
     }
     if (state_write_mode == STATE_WRITE_FAIL_SYNC) {
-        /* FatFs will write the temp directory entry and then try to sync. */
+        /* msfs will write the temp directory entry and then try to sync. */
         if (fflush(f)) return -1;
         fake.sync_failures = 2;  /* MSC makes two attempts */
     }

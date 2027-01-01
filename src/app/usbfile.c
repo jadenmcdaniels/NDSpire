@@ -218,7 +218,7 @@ int usbfile_save_state(const char *path, int (*serialize)(FILE *), state_timing 
     start = state_now(timing);
     int ok = w.file && serialize(stream) == 0 && fflush(stream) == 0 && !ferror(stream);
     /* A close after a failed serializer may still call the cookie. Keep the
-     * write failure sticky, and close FatFs only after checking the stream. */
+     * write failure sticky, and close the USB file handle only after checking the stream. */
     if (!ok && !w.error) w.error = USBMS_E_IO;
     if (fclose(stream)) ok = 0;
     if (w.file) state_elapsed(timing, STATE_PAYLOAD, start);

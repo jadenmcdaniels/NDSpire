@@ -48,9 +48,10 @@ offered under both licences (GPL-3.0-or-later as part of NDSpire, and CC0 1.0 Un
 - `src/app/` (including the author's own frontend, UI kit, clean-room generated fonts `fonts.h` and `ui_font.h`,
   clean-room keypad definitions in `platform.h` and `keymap.c`, USB device layer, and clock-switch commits originally
   developed in the author's gpSP r19 and PocketSNES ports; see `src/app/PROVENANCE.md`);
-- `third_party/nspire-usbaudio/`, `third_party/nspire-usbshim/`, `third_party/nspire-usbms/` (including clean-room
-  `msfs/`): NDSpire's author's own TI-Nspire USB libraries and clean-room FAT12/FAT16/FAT32 + exFAT filesystem (also
-  published separately under the Unlicense; dedicated here under CC0 1.0 as well; see `third_party/README.md`);
+- `third_party/nspire-usbaudio/`, `third_party/nspire-usbshim/`, `third_party/nspire-usbms/`: NDSpire's author's own
+  TI-Nspire USB libraries (also published separately under the Unlicense; dedicated here under CC0 1.0 as well; see
+  `third_party/README.md`), plus `third_party/nspire-usbms/msfs/`, NDSpire's own clean-room FAT12/FAT16/FAT32 + exFAT
+  filesystem (dedicated under CC0 1.0 Universal and GPL-3.0-or-later as part of NDSpire);
 - `src/noods/`: `noods_core.cpp`, `rtc_fixed.cpp`, `devices.h`, `nothreads.h`, and the new core files
   `core/gpu/exact_div.cpp/.h`, `core/gpu/gpu_2d_g2d.cpp`, `core/gpu/gpu_emit.cpp`, `core/gpu/v35_*.inc`,
   `core/io/spu_arm.S`. They extend NooDS's classes; as part of
