@@ -394,6 +394,60 @@ static void long_code_tests(void)
     CHECK_EQ_U32(bad, 0);
 }
 
+/* Edge cases that must execute inside the interior fast loop (more than OUT_ROOM bytes left in dst and IN_ROOM in src):
+ * matches starting at offset 0..3 of dst, short word-aligned matches at every destination alignment, overlapping distances
+ * 5..7 longer than 12 bytes, length 258 via both symbols 284 and 285, and 15-bit distance codes with 13 extra bits. */
+static void fast_edge_tests(void)
+{
+    uint32_t bad = 0;
+    for (uint32_t dal = 0; dal < 4; dal++) for (uint32_t lead = 1; lead <= 8; lead++) {
+        start(); block(1, 1);
+        for (uint32_t i = 0; i < lead; i++) literal(&fix_ll, 0x20 + i);
+        /* from - start == 0..3 with distance >= 4 and length > 12 */
+        if (lead >= 4) match(&fix_ll, &fix_d, 25, lead);
+        /* overlapping distances 5..7 with length > 12 */
+        for (uint32_t d = 5; d <= 7; d++) if (nwant >= d) match(&fix_ll, &fix_d, 31, d);
+        /* (distance & 3) == 0 with length == 3 at every destination alignment */
+        for (uint32_t a = 0; a < 4; a++) {
+            literal(&fix_ll, 0x41 + a);
+            if (nwant >= 4) match(&fix_ll, &fix_d, 3, 4);
+            if (nwant >= 8) {
+                match(&fix_ll, &fix_d, 3, 8);
+                match(&fix_ll, &fix_d, 20, 8);
+            }
+        }
+        while (nwant < 8) literal(&fix_ll, 0x55);
+        /* length 258 via both sym 285 (extra=0) and sym 284 (extra=5, value=31) */
+        length_distance(&fix_ll, &fix_d, 28, 0, 3, 0);
+        length_distance(&fix_ll, &fix_d, 27, 31, 4, 1);
+        /* pad past OUT_ROOM so every match above runs inside the interior fast loop */
+        for (uint32_t i = 0; i < 320; i++) literal(&fix_ll, below(256));
+        put_code(&fix_ll, 256);
+        if (!good_at(lead & 3, dal)) bad++;
+    }
+    /* 15-bit distance code (dist sym 29, 13 extra bits => 28 bits total) inside the fast loop */
+    {   huff ll, d;
+        uint8_t *big = malloc(32768);
+        for (uint32_t i = 0; i < 32768; i++) big[i] = (uint8_t) rnd();
+        memset(&ll, 0, sizeof ll); memset(&d, 0, sizeof d);
+        ll.n = 286; d.n = 30;
+        ll.len[65] = 1; ll.len[256] = 2; ll.len[257] = 3; ll.len[285] = 3;
+        for (int i = 0; i < 15; i++) d.len[i] = (uint8_t) (i + 1);
+        d.len[29] = 15;
+        number(&ll); number(&d);
+        start(); stored(0, big, 32768);
+        head(1, &ll, &d, NULL, NULL, 286, 30);
+        length_distance(&ll, &d, 0, 0, 29, 8191);        /* distance 32768, 15-bit code + 13 extra */
+        length_distance(&ll, &d, 28, 0, 29, 0);          /* distance 24577, length 258 */
+        for (int i = 0; i < 15; i++) length_distance(&ll, &d, 0, 0, i, 0);
+        for (int i = 0; i < 320; i++) literal(&ll, 65);
+        put_code(&ll, 256);
+        if (!good_at(1, 3)) bad++;
+        free(big);
+    }
+    CHECK_EQ_U32(bad, 0);
+}
+
 /* ---- streams that are not allowed ---- */
 static void two(huff *h, int n, int a, int la, int b, int lb)
 {
@@ -618,6 +672,7 @@ void suite_run(void)
     copy_tests();
     end_tests();
     long_code_tests();
+    fast_edge_tests();
     random_tests();
     code_set_tests();
     head_tests();

@@ -327,7 +327,7 @@ For comparison, NooDS's Core is 49.5 MB and DraStic's `nds_t` is 59.2 MiB (core/
 | Platinum | 99.76 MiB | 51.82 MiB |
 
 - Platinum fits the ~90 MB of flash only as `.ndz`. All three packed come to 84.6 MiB, so in practice one or two big games at a time; a USB drive through nspire-usbms holds more.
-- Estimated miss cost: about 7.6 ms read plus 1.9 ms inflate at 17.5 MB/s; about 15 ms for a raw page. The bench measures misses (§8) instead of assuming none.
+- Estimated miss cost: about 7.6 ms read plus 1.7 to 2.0 ms inflate (ARM926 model on `.ndz` pages: platinum 1.70, nsmb 1.93, mkds 2.00 ms); about 15 ms for a raw page. The bench measures misses (§8) instead of assuming none.
 - All three dumps have decrypted secure areas (0xE7FFDEFF at 0x4000), so direct boot needs no KEY1 table. An encrypted dump would need the real BIOS7 KEY1 table (cart.c:456-460, 863-871); `tools/ndz.py` refuses it.
 
 ### 2.3 Video
@@ -848,6 +848,7 @@ nds4nspire tests: 25 suites, 4,943,417 checks, 0 failed (6m12s)
 | timers / divsqrt | all prescalers, cascade, reload vs a cycle-stepped model; 10^6 DIV cases including /0 and INT_MIN/−1; exact integer sqrt (32 and 64 bit); reciprocal + correction equals the truncating divide over every operand range used (vertex W, interpolation spans) | __int128, melonDS NDS.cpp:1871-1921 |
 | dma / ipc / spu_busy | every mode and address control, TCM source reads 0; GX DMA in place == FIFO path; FIFO flags/IRQs; busy end_cycle (×4 per timer tick; PCM8/PCM16/ADPCM sample counts with PNT; loop/PSG/noise busy until stopped) vs a mixer-stepped reference | melonDS DMA.cpp, NooDS spu.cpp |
 | cart | header parse; KEY1 round trip; chip ID; 10^5 random 512 B reads through the LRU and through .ndz vs the raw file; ndz round trip byte-exact | NooDS cartridge.cpp |
+| inflate | RFC 1951 stored/fixed/dynamic streams across all 1-to-15-bit code widths, symbol counts, overlapping copies, fast/tail boundaries, invalid/truncated streams, and 6,000 random/damaged streams vs Python zlib on host | RFC 1951, zlib (host) |
 | saves | EEPROM 0.5/8/64/128 KB, FLASH, FRAM command sequences; dirty-sector write-back; .sav/.dsv round trip; gamedb.bin gives AMCE FLASH 256 KB id 204013, A2DE EEPROM 8 KB, CPUE FLASH 512 KB; 50 entries "none", 130 NAND | melonDS SPI.cpp |
 | gpu2d | ≥ 40 scenes: text 4/8bpp, ext palettes, identity ext-tile, every hofs mod 8, affine, ext bitmap, large, direct, mosaic, OBJ normal/affine/bitmap/semi-transparent/window, all blend modes, brightness, capture; queue write at L takes effect at L+1; overflow fallback; dirty skip == full render, including palette re-DMA of equal values | melonDS GPU2D_Soft (exact), NooDS Gpu2D |
 | gpu3d_geometry | matrix stack and modes (including the wrap), vertex formats, lighting, box/pos/vec tests, clip, the W > 0xFFFF divider, 2048/6144 limits; listed fields equal | melonDS GPU3D.cpp |
@@ -1044,6 +1045,7 @@ Nothing here deploys to a calculator, copies the game dumps, or modifies a refer
   4. Banner extraction for the list cache.
   - Outputs go only to `build/ndz/` or a path the user gives.
 - **Unit tests added:**
+  - `inflate`: RFC 1951 stored/fixed/dynamic streams covering every 1-to-15-bit width, length/distance symbol, overlapping copy, buffer alignment, malformed/truncated input, and 6,000 random/damaged streams against Python `zlib` on host;
   - `rom_cache`: 10^5 random 512 B reads at 2, 4 and 16 MB cache sizes vs the flat file, including page-crossing reads;
   - `ndz`: byte-exact round trip on the 8 homebrew ROMs (and, in `make test-games`, the three bench games);
   - `gamedb`: 6,775 entries load; AMCE → FLASH 0x40000 id 204013, A2DE → EEPROM 0x2000, CPUE → FLASH 0x80000; 50 → none; 130 → NAND; unknown → not found;

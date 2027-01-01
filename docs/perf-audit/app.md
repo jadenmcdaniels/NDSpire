@@ -7,7 +7,7 @@ they are marked ESTIMATED or SIMULATED. The normal bench never runs any of this 
 | # | Finding | Gain | Kind |
 |---|---|---|---|
 | A1 | Two-screen layouts copy, scale and turn both pictures every frame | 3 to 8 ms a drawn frame in those layouts | not properly done |
-| A2 | Unpacking a ROM page is slow | 2.6 ms of every 5.7 ms page | not properly done |
+| A2 | Unpacking a ROM page is slow | 3.0 to 3.7 ms of every 4.7 to 5.7 ms page | DONE |
 | A3 | Automatic frame skip does nothing for games that draw at 30 Hz | game speed 44 to 52 fps on Platinum (SIMULATED) | not properly done |
 | A4 | The touchpad is read over I2C every frame for nothing | about 0.45 ms a frame (ESTIMATED) | not properly done |
 | A5 | Sound hand-over after the mixer | 0.23 ms a frame | not addressed |
@@ -81,7 +81,13 @@ still screen, with the HUD on, a message coming and going, the pointer, and a la
 
 Issue: [#71] (1.16).
 
-**Today.** `src/rom/inflate.c` (157 lines) decodes `.ndz` pages of 32 KB in 4.6 to 5.9 ms each (56 to 71 cycles a byte):
+Kind: DONE after the audit (replaced clean-room from RFC 1951 for [#115] with two-level canonical tables, folded short
+length/distance extra bits, halfword bit-buffer refills, and an ARMv5 interior decoder): 24-page `.ndz` model averages
+at 396 MHz drop from 4.70 / 5.39 / 5.68 ms (57–69 cycles/byte) to **1.70 / 1.93 / 2.00 ms** (20.5–24.2 cycles/byte) on
+platinum / nsmb / mkds (**64% less**, 2.76–2.84x faster). Verified by `inflate` (including 6,000 random/damaged streams
+against zlib under ASan+UBSan) and `rom_cache`.
+
+**Today (at audit time).** `src/rom/inflate.c` (157 lines) decodes `.ndz` pages of 32 KB in 4.6 to 5.9 ms each (56 to 71 cycles a byte):
 platinum 4.61, nsmb 5.72, mkds 5.89. The work happens inside the frame that misses the page.
 
 **Measured with a second decoder** (nsmb checked again, same bytes out): 2.48 / 3.14 / 3.29 ms, 45% less.
@@ -234,6 +240,7 @@ keep what is remapped to on-chip memory in one megabyte, because a remapped mega
 [#82]: https://github.com/jadenmcdaniels/NDSpire/issues/82
 [#85]: https://github.com/jadenmcdaniels/NDSpire/issues/85
 [#87]: https://github.com/jadenmcdaniels/NDSpire/issues/87
+[#115]: https://github.com/jadenmcdaniels/NDSpire/issues/115
 [`app.c:383-417`]: https://github.com/jadenmcdaniels/NDSpire/blob/ccf98d03c627cd5b4fe4819a53860c3c4857d66e/src/app/app.c#L383-L417
 [`audio.c:106`]: https://github.com/jadenmcdaniels/NDSpire/blob/ccf98d03c627cd5b4fe4819a53860c3c4857d66e/src/app/audio.c#L106
 [`config.c:19`]: https://github.com/jadenmcdaniels/NDSpire/blob/ccf98d03c627cd5b4fe4819a53860c3c4857d66e/src/app/config.c#L19
