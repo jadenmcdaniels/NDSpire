@@ -716,7 +716,9 @@ static msfs_err_t settle(const char *path, const char *tmp)
 	if (rc == MSFS_OK) {
 		if (same && st.size == ft_size)
 			return msfs_unlink_entry_only(&g.fs, tmp);
-		rc = same ? msfs_unlink_entry_only(&g.fs, path) : msfs_unlink(&g.fs, path);
+		if (!same)
+			return msfs_replace(&g.fs, tmp, path);
+		rc = msfs_unlink_entry_only(&g.fs, path);
 		if (rc != MSFS_OK)
 			return rc;
 	}
@@ -795,7 +797,9 @@ int usbms_put(const char *path, const void *data, unsigned long len)
 		free(fil);
 		return write_end(rc, 0);
 	}
-	rc = msfs_open(&g.fs, fil, tmp, MSFS_O_WRITE | MSFS_O_CREATE | MSFS_O_TRUNC);
+	rc = msfs_open(&g.fs, fil, tmp,
+	               MSFS_O_WRITE | MSFS_O_CREATE | MSFS_O_TRUNC |
+	               MSFS_O_DEFER_CREATE | MSFS_O_NO_FSINFO);
 	if (rc == MSFS_OK) {
 		size_t put = 0;
 		rc = msfs_write(fil, data, (size_t)len, &put);
@@ -804,26 +808,34 @@ int usbms_put(const char *path, const void *data, unsigned long len)
 			rc = MSFS_OK;
 		}
 		if (rc == MSFS_OK && !full) {
-			rc = msfs_close(fil);   /* (its sync: the data and its folder entry are on the drive) */
+			rc = msfs_file_sync(fil);   /* (phase 1 sync: data, FAT/bitmap, and .tmp entry durable) */
 			if (rc == MSFS_OK) {
-				rc = msfs_unlink(&g.fs, path);
-				if (rc == MSFS_ERR_NOENT)
-					rc = MSFS_OK;
-				if (rc == MSFS_OK)
-					rc = msfs_rename(&g.fs, tmp, path);
-				else if (!g.werr && attached())
-					(void)msfs_unlink(&g.fs, tmp);  /* the old file stays (read-only): no .tmp beside it */
-			} else if (!g.werr && attached() && rc != MSFS_ERR_IO) {
-				(void)msfs_unlink(&g.fs, tmp);
+				msfs_close_discard(fil);
+				rc = msfs_replace(&g.fs, tmp, path);
+				if (rc != MSFS_OK && !g.werr && attached() && rc != MSFS_ERR_IO)
+					(void)msfs_unlink(&g.fs, tmp);  /* old file stays (e.g. read-only): no .tmp beside it */
+			} else {
+				int had_entry = (fil->defer_create == NULL);
+				if (!g.werr && attached() && rc != MSFS_ERR_IO) {
+					if (!had_entry && msfs_seek(fil, 0) == MSFS_OK)
+						(void)msfs_truncate(fil);
+					msfs_close_discard(fil);
+					if (had_entry)
+						(void)msfs_unlink(&g.fs, tmp);
+				} else {
+					msfs_close_discard(fil);
+				}
 			}
 		} else {
 			/* Never publish a partial/full-disk .tmp size on disk: reclaim unpublished
-			 * clusters via truncate(0) before unlinking so a power cut cannot confuse settle(). */
+			 * clusters via truncate(0) before discarding so a power cut cannot confuse settle(). */
+			int had_entry = (fil->defer_create == NULL);
 			if (!g.werr && attached() && (full || rc != MSFS_ERR_IO)) {
 				if (msfs_seek(fil, 0) == MSFS_OK)
 					(void)msfs_truncate(fil);
 				msfs_close_discard(fil);
-				(void)msfs_unlink(&g.fs, tmp);
+				if (had_entry)
+					(void)msfs_unlink(&g.fs, tmp);
 			} else {
 				msfs_close_discard(fil);
 			}
@@ -846,7 +858,8 @@ usbms_file_t *usbms_create(const char *path)
 		g.last_error = USBMS_E_MEMORY;
 		return NULL;
 	}
-	msfs_err_t rc = msfs_open(&g.fs, &f->fil, path, MSFS_O_WRITE | MSFS_O_CREATE | MSFS_O_TRUNC);
+	msfs_err_t rc = msfs_open(&g.fs, &f->fil, path,
+	                          MSFS_O_WRITE | MSFS_O_CREATE | MSFS_O_TRUNC | MSFS_O_DEFER_CREATE);
 	if (rc != MSFS_OK) {
 		free(f);
 		write_end(rc, 0);
@@ -912,9 +925,14 @@ void usbms_abort(usbms_file_t *f)
 		msfs_err_t rc = msfs_seek(&f->fil, 0);
 		if (rc == MSFS_OK)
 			rc = msfs_truncate(&f->fil);
-		if (rc == MSFS_OK)
-			(void)write_end(msfs_close(&f->fil), 0);
-		else {
+		if (rc == MSFS_OK) {
+			if (f->fil.defer_create != NULL) {
+				msfs_close_discard(&f->fil);
+				(void)write_end(MSFS_OK, 0);
+			} else {
+				(void)write_end(msfs_close(&f->fil), 0);
+			}
+		} else {
 			msfs_close_discard(&f->fil);
 			remount();
 		}

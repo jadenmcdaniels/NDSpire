@@ -600,7 +600,8 @@ msfs_err_t msfs_exfat_dir_lookup(msfs_vol_t *vol, const msfs_dir_ref_t *dir,
 	}
 }
 
-msfs_err_t msfs_exfat_update_entry(msfs_vol_t *vol, const msfs_entry_loc_t *loc)
+static msfs_err_t exfat_rewrite_entry(msfs_vol_t *vol, const msfs_entry_loc_t *loc,
+                                      uint16_t new_attr, const uint8_t *raw_times)
 {
 	msfs_dir_cur_t cur;
 	msfs_dir_cur_init(&cur, loc->parent_cluster, loc->parent_clusters, 0u, loc->parent_no_fat_chain);
@@ -618,13 +619,18 @@ msfs_err_t msfs_exfat_update_entry(msfs_vol_t *vol, const msfs_entry_loc_t *loc)
 		const uint8_t *e = vol->win_buf + cur.slot_off;
 		if (s == 0) {
 			memcpy(e85, e, 32);
-			msfs_time_t now;
-			msfs_now_time(vol, &now);
-			msfs_wr32(e85 + 12, now.exfat_ts);
-			msfs_wr32(e85 + 16, now.exfat_ts);
-			e85[21] = now.tenth;
-			e85[23] = 0x80u;
-			e85[24] = 0x80u;
+			if (raw_times) {
+				msfs_wr16(e85 + 4, new_attr);
+				memcpy(e85 + 8, raw_times, 17);
+			} else {
+				msfs_time_t now;
+				msfs_now_time(vol, &now);
+				msfs_wr32(e85 + 12, now.exfat_ts);
+				msfs_wr32(e85 + 16, now.exfat_ts);
+				e85[21] = now.tenth;
+				e85[23] = 0x80u;
+				e85[24] = 0x80u;
+			}
 			csum = exfat_csum_entry(csum, e85, 1);
 		} else if (s == 1u) {
 			memcpy(eC0, e, 32);
@@ -647,6 +653,22 @@ msfs_err_t msfs_exfat_update_entry(msfs_vol_t *vol, const msfs_entry_loc_t *loc)
 	if (rc != MSFS_OK)
 		return rc;
 	return exfat_cur_write_slot(vol, &cur, loc->entry_index + 1u, eC0);
+}
+
+msfs_err_t msfs_exfat_update_entry(msfs_vol_t *vol, const msfs_entry_loc_t *loc)
+{
+	return exfat_rewrite_entry(vol, loc, 0u, NULL);
+}
+
+msfs_err_t msfs_exfat_replace_entry(msfs_vol_t *vol, const msfs_entry_loc_t *dst_loc,
+                                    const msfs_entry_loc_t *src_loc, const uint8_t raw_times[17])
+{
+	msfs_entry_loc_t merged = *dst_loc;
+	merged.first_cluster = src_loc->first_cluster;
+	merged.no_fat_chain = src_loc->no_fat_chain;
+	merged.valid_data_len = src_loc->valid_data_len;
+	merged.size = src_loc->size;
+	return exfat_rewrite_entry(vol, &merged, (uint16_t)src_loc->attr, raw_times);
 }
 
 msfs_err_t msfs_exfat_create_entry(msfs_vol_t *vol, msfs_dir_ref_t *dir,

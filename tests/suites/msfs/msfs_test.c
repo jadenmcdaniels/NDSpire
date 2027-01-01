@@ -523,6 +523,69 @@ static void test_rw_suite(const char *img_path, uint32_t ss, msfs_fs_type_t want
 		CHECK(msfs_stat(&vol, "/moved_inner/HELLO.TXT", &st) == MSFS_OK && strcmp(st.name, "HELLO.TXT") == 0);
 	}
 
+	/* Tier 1: MSFS_O_DEFER_CREATE + MSFS_O_NO_FSINFO + msfs_replace (same-sector, cross-dir, new dst, errors) */
+	{
+		msfs_vol_info_t vi0, vi1;
+		vol.free_clusters = 0xFFFFFFFFu;
+		CHECK(msfs_statvfs(&vol, &vi0) == MSFS_OK);
+
+		/* Deferred create is invisible until sync/close; aborting leaves no entry and no leaked clusters. */
+		msfs_file_t df;
+		CHECK(msfs_open(&vol, &df, "/saves/defer_abort.tmp",
+		                MSFS_O_WRITE | MSFS_O_CREATE | MSFS_O_TRUNC | MSFS_O_DEFER_CREATE) == MSFS_OK);
+		CHECK(msfs_stat(&vol, "/saves/defer_abort.tmp", &st) == MSFS_ERR_NOENT);
+		size_t dput = 0;
+		CHECK(msfs_write(&df, pat1, 12345, &dput) == MSFS_OK && dput == 12345);
+		CHECK(msfs_stat(&vol, "/saves/defer_abort.tmp", &st) == MSFS_ERR_NOENT);
+		CHECK(msfs_seek(&df, 0) == MSFS_OK && msfs_truncate(&df) == MSFS_OK);
+		msfs_close_discard(&df);
+		CHECK(msfs_stat(&vol, "/saves/defer_abort.tmp", &st) == MSFS_ERR_NOENT);
+		CHECK(msfs_vol_sync(&vol) == MSFS_OK);
+		vol.free_clusters = 0xFFFFFFFFu;
+		CHECK(msfs_statvfs(&vol, &vi1) == MSFS_OK && vi1.free_clusters == vi0.free_clusters);
+
+		/* Deferred create of 0-byte file materializes on close. */
+		CHECK(msfs_open(&vol, &df, "/saves/defer_zero.tmp",
+		                MSFS_O_WRITE | MSFS_O_CREATE | MSFS_O_TRUNC | MSFS_O_DEFER_CREATE) == MSFS_OK);
+		CHECK(msfs_close(&df) == MSFS_OK);
+		CHECK(msfs_stat(&vol, "/saves/defer_zero.tmp", &st) == MSFS_OK && st.size == 0);
+		CHECK(msfs_unlink(&vol, "/saves/defer_zero.tmp") == MSFS_OK);
+
+		/* Deferred create + NO_FSINFO + msfs_replace onto non-existent dst, then existing dst (same dir + cross dir). */
+		CHECK(msfs_open(&vol, &df, "/saves/rep.tmp",
+		                MSFS_O_WRITE | MSFS_O_CREATE | MSFS_O_TRUNC |
+		                MSFS_O_DEFER_CREATE | MSFS_O_NO_FSINFO) == MSFS_OK);
+		CHECK(msfs_write(&df, pat1, 9001, &dput) == MSFS_OK && dput == 9001);
+		CHECK(msfs_close(&df) == MSFS_OK);
+		CHECK(msfs_replace(&vol, "/saves/rep.tmp", "/saves/rep.sav") == MSFS_OK);
+		CHECK(msfs_stat(&vol, "/saves/rep.tmp", &st) == MSFS_ERR_NOENT);
+		CHECK(verify_file_bytes(&vol, "/saves/rep.sav", pat1, 9001));
+
+		size_t rep_sz = is_small ? 12345 : 16384;
+		CHECK(msfs_open(&vol, &df, "/saves/rep.sav.tmp",
+		                MSFS_O_WRITE | MSFS_O_CREATE | MSFS_O_TRUNC |
+		                MSFS_O_DEFER_CREATE | MSFS_O_NO_FSINFO) == MSFS_OK);
+		CHECK(msfs_write(&df, pat2, rep_sz, &dput) == MSFS_OK && dput == rep_sz);
+		CHECK(msfs_close(&df) == MSFS_OK);
+		CHECK(msfs_replace(&vol, "/saves/rep.sav.tmp", "/saves/rep.sav") == MSFS_OK);
+		CHECK(msfs_stat(&vol, "/saves/rep.sav.tmp", &st) == MSFS_ERR_NOENT);
+		CHECK(verify_file_bytes(&vol, "/saves/rep.sav", pat2, rep_sz));
+
+		/* Cross-directory msfs_replace and error checks (dirs, root, self). */
+		CHECK(write_whole_file(&vol, "/saves/sub/cross.tmp", pat1, 5000) == MSFS_OK);
+		CHECK(msfs_replace(&vol, "/saves/sub/cross.tmp", "/saves/rep.sav") == MSFS_OK);
+		CHECK(msfs_stat(&vol, "/saves/sub/cross.tmp", &st) == MSFS_ERR_NOENT);
+		CHECK(verify_file_bytes(&vol, "/saves/rep.sav", pat1, 5000));
+		CHECK(msfs_replace(&vol, "/saves/rep.sav", "/saves/rep.sav") == MSFS_OK);
+		CHECK(msfs_replace(&vol, "/saves/rep.sav", "/saves/sub") == MSFS_ERR_ISDIR);
+		CHECK(msfs_replace(&vol, "/saves/sub", "/saves/rep.sav") == MSFS_ERR_ISDIR);
+		CHECK(msfs_replace(&vol, "/saves/rep.sav", "/") == MSFS_ERR_ISDIR);
+		CHECK(msfs_unlink(&vol, "/saves/rep.sav") == MSFS_OK);
+		CHECK(msfs_vol_sync(&vol) == MSFS_OK);
+		vol.free_clusters = 0xFFFFFFFFu;
+		CHECK(msfs_statvfs(&vol, &vi1) == MSFS_OK && vi1.free_clusters == vi0.free_clusters);
+	}
+
 	/* Mid-rename crash + msfs_unlink_entry_only recovery (when 512B sectors split src and dst) */
 	if (ss == 512 && !is_small) {
 		CHECK(msfs_mkdir(&vol, "/rn_crash") == MSFS_OK);
@@ -1199,6 +1262,63 @@ static void test_exfat_regressions(void)
 		vblk_free(&vdev);
 	}
 
+	/* 3b. exFAT msfs_replace: single-sector atomic swap AND slot-15/16 (0x85/0xC0) straddle fallback */
+	{
+		vblk_t vdev;
+		vblk_init(&vdev, 600000ull);
+		format_sparse_256m_exfat(&vdev, 0);
+		msfs_io_t io = { &vdev, 512u, vdev.sector_count, vblk_read, vblk_write, vblk_sync, vblk_now };
+		msfs_vol_t vol;
+		CHECK(msfs_mount(&vol, &io) == MSFS_OK);
+		CHECK(msfs_mkdir(&vol, "/repx") == MSFS_OK);
+
+		uint8_t old_d[4096], new_d[8192];
+		memset(old_d, 0x31, sizeof old_d);
+		memset(new_d, 0x62, sizeof new_d);
+		CHECK(write_whole_file(&vol, "/repx/a.sav", old_d, sizeof old_d) == MSFS_OK);
+		CHECK(write_whole_file(&vol, "/repx/a.sav.tmp", new_d, sizeof new_d) == MSFS_OK);
+		CHECK(msfs_vol_sync(&vol) == MSFS_OK);
+
+		/* Both entries sit in sector 0 of /repx -> single atomic dir write + 1 bitmap free write! */
+		uint64_t wlog[32];
+		vdev.wlog_lba = wlog; vdev.wlog_len = 0; vdev.wlog_cap = 32;
+		CHECK(msfs_replace(&vol, "/repx/a.sav.tmp", "/repx/a.sav") == MSFS_OK);
+		vdev.wlog_lba = NULL;
+		msfs_stat_t dst_st;
+		CHECK(msfs_stat(&vol, "/repx", &dst_st) == MSFS_OK);
+		uint64_t dir_lba0 = vol.data_lba + ((uint64_t)(dst_st.first_cluster - 2u) << vol.spc_shift);
+		uint32_t dir_writes = 0;
+		for (uint32_t i = 0; i < vdev.wlog_len; i++)
+			if (wlog[i] == dir_lba0)
+				dir_writes++;
+		CHECK(dir_writes == 1u);
+		CHECK(msfs_stat(&vol, "/repx/a.sav.tmp", &dst_st) == MSFS_ERR_NOENT);
+		CHECK(verify_file_bytes(&vol, "/repx/a.sav", new_d, sizeof new_d));
+
+		/* Pad /repx so the next file's 0x85 lands at slot 15 and 0xC0 lands at slot 16 (sector straddle).
+		 * /repx currently has: a.sav (slots 0..2), deleted a.sav.tmp (slots 3..5).
+		 * Create 4 files of 3 slots each (slots 3..14 -> fills 0..14), so straddle.sav lands at slot 15! */
+		for (int i = 0; i < 4; i++) {
+			char pn[32];
+			snprintf(pn, sizeof pn, "/repx/p%d.bin", i);
+			CHECK(write_whole_file(&vol, pn, old_d, 512) == MSFS_OK);
+		}
+		CHECK(write_whole_file(&vol, "/repx/strad.sav", old_d, sizeof old_d) == MSFS_OK);
+		CHECK(write_whole_file(&vol, "/repx/strad.sav.tmp", new_d, sizeof new_d) == MSFS_OK);
+		msfs_vol_info_t vi0, vi1;
+		vol.free_clusters = 0xFFFFFFFFu;
+		CHECK(msfs_statvfs(&vol, &vi0) == MSFS_OK);
+		CHECK(msfs_replace(&vol, "/repx/strad.sav.tmp", "/repx/strad.sav") == MSFS_OK);
+		CHECK(msfs_vol_sync(&vol) == MSFS_OK);
+		CHECK(msfs_stat(&vol, "/repx/strad.sav.tmp", &dst_st) == MSFS_ERR_NOENT);
+		CHECK(verify_file_bytes(&vol, "/repx/strad.sav", new_d, sizeof new_d));
+		vol.free_clusters = 0xFFFFFFFFu;
+		CHECK(msfs_statvfs(&vol, &vi1) == MSFS_OK && vi1.free_clusters == vi0.free_clusters + 1u);
+
+		msfs_unmount(&vol);
+		vblk_free(&vdev);
+	}
+
 	/* 4. exFAT ValidDataLength < DataLength + 10ms mtime + benign secondary entries (sec_count > 18) */
 	{
 		vblk_t vdev;
@@ -1711,6 +1831,86 @@ static void test_gpt_and_fat_regressions(void)
 		}
 		CHECK(out_of_order == 0);
 		free(sdata);
+
+		/* Tier 1: 4 KiB sliding write-behind FAT window + FAT1==FAT2 + single-sector atomic msfs_replace */
+		{
+			/* Stream 1.5 MiB (3,072 clusters = 24 FAT sectors on 512 B-cluster FAT32) in 32 KiB chunks. */
+			size_t big_sz = 1536u * 1024u;
+			uint8_t *big = make_pattern(big_sz, 4242);
+			uint64_t f1_lo = vol.fat_lba, f1_hi = vol.fat_lba + vol.fat_sectors;
+			uint64_t f2_lo = f1_hi, f2_hi = f2_lo + vol.fat_sectors;
+			uint64_t wlog[256];
+			CHECK(msfs_vol_sync(&vol) == MSFS_OK);
+			vdev.wlog_lba = wlog; vdev.wlog_len = 0; vdev.wlog_cap = 256;
+			CHECK(msfs_open(&vol, &f, "/rn/big15m.tmp",
+			                MSFS_O_WRITE | MSFS_O_CREATE | MSFS_O_TRUNC |
+			                MSFS_O_DEFER_CREATE | MSFS_O_NO_FSINFO) == MSFS_OK);
+			for (size_t at = 0; at < big_sz; at += 32768u) {
+				size_t put = 0;
+				CHECK(msfs_write(&f, big + at, 32768u, &put) == MSFS_OK && put == 32768u);
+			}
+			CHECK(msfs_close(&f) == MSFS_OK);
+			vdev.wlog_lba = NULL;
+
+			/* 24 FAT sectors in 7-sector sliding windows -> <= 5 writes per FAT copy (<= 10 total)! */
+			uint32_t fat_writes = 0;
+			for (uint32_t i = 0; i < vdev.wlog_len; i++)
+				if (wlog[i] >= f1_lo && wlog[i] < f2_hi)
+					fat_writes++;
+			CHECK(fat_writes > 0 && fat_writes <= 12u);
+			CHECK(verify_file_bytes(&vol, "/rn/big15m.tmp", big, big_sz));
+			/* Verify FAT1 == FAT2 byte-for-byte across all modified FAT sectors! */
+			int fat_mismatch = 0;
+			uint8_t s1[512], s2[512];
+			for (uint32_t s = 0; s < 40u && s < vol.fat_sectors; s++) {
+				CHECK(vblk_read(&vdev, f1_lo + s, 1u, s1) == MSFS_OK);
+				CHECK(vblk_read(&vdev, f2_lo + s, 1u, s2) == MSFS_OK);
+				if (memcmp(s1, s2, 512) != 0)
+					fat_mismatch++;
+			}
+			CHECK(fat_mismatch == 0);
+			CHECK(msfs_unlink(&vol, "/rn/big15m.tmp") == MSFS_OK);
+			free(big);
+
+			/* Atomic single-sector msfs_replace on FAT32 + read-only target refusal. */
+			CHECK(msfs_mkdir(&vol, "/repf") == MSFS_OK);
+			CHECK(write_whole_file(&vol, "/repf/dst.sav", msg, sizeof msg) == MSFS_OK);
+			CHECK(write_whole_file(&vol, "/repf/dst.tmp", "UPDATED_PAYLOAD", 15) == MSFS_OK);
+			CHECK(msfs_stat(&vol, "/repf", &st) == MSFS_OK);
+			uint64_t rdir_lba = vol.data_lba + (uint64_t)(st.first_cluster - 2u);
+			CHECK(msfs_vol_sync(&vol) == MSFS_OK);
+			vdev.wlog_lba = wlog; vdev.wlog_len = 0; vdev.wlog_cap = 256;
+			CHECK(msfs_replace(&vol, "/repf/dst.tmp", "/repf/dst.sav") == MSFS_OK);
+			vdev.wlog_lba = NULL;
+			uint32_t rdir_writes = 0;
+			for (uint32_t i = 0; i < vdev.wlog_len; i++)
+				if (wlog[i] == rdir_lba)
+					rdir_writes++;
+			CHECK(rdir_writes == 1u);
+			CHECK(msfs_stat(&vol, "/repf/dst.tmp", &st) == MSFS_ERR_NOENT);
+			CHECK(verify_file_bytes(&vol, "/repf/dst.sav", (const uint8_t *)"UPDATED_PAYLOAD", 15));
+
+			/* Mark /repf/dst.sav read-only on disk -> msfs_replace must return MSFS_ERR_DENIED! */
+			CHECK(write_whole_file(&vol, "/repf/dst.tmp", "SHOULD_NOT_OVERWRITE", 20) == MSFS_OK);
+			CHECK(msfs_vol_sync(&vol) == MSFS_OK);
+			msfs_unmount(&vol);
+			uint8_t sec[512];
+			CHECK(vblk_read(&vdev, rdir_lba, 1u, sec) == MSFS_OK);
+			int marked_ro = 0;
+			for (uint32_t off = 0; off < 512u; off += 32u) {
+				if (memcmp(sec + off, "DST     SAV", 11) == 0) {
+					sec[off + 11] |= MSFS_ATTR_RO;
+					CHECK(vblk_write(&vdev, rdir_lba, 1u, sec) == MSFS_OK);
+					marked_ro = 1;
+					break;
+				}
+			}
+			CHECK(marked_ro == 1);
+			CHECK(msfs_mount(&vol, &io) == MSFS_OK);
+			CHECK(msfs_replace(&vol, "/repf/dst.tmp", "/repf/dst.sav") == MSFS_ERR_DENIED);
+			CHECK(verify_file_bytes(&vol, "/repf/dst.sav", (const uint8_t *)"UPDATED_PAYLOAD", 15));
+			CHECK(verify_file_bytes(&vol, "/repf/dst.tmp", (const uint8_t *)"SHOULD_NOT_OVERWRITE", 20));
+		}
 
 		/* Long non-Latin filename (120 CJK chars = 364 UTF-8 bytes > 255 B) on FAT32 */
 		{

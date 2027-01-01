@@ -199,6 +199,12 @@ typedef struct {
 	const uint8_t  *raw_times;     /* NULL => now; FAT: 12B e[13..24], exFAT: 17B e[8..24] */
 } msfs_create_args_t;
 
+struct msfs_defer_create {
+	msfs_dir_ref_t parent;
+	uint16_t       name_len;
+	uint16_t       name[];
+};
+
 /* ---- Timestamp bundle ---- */
 
 typedef struct {
@@ -210,22 +216,33 @@ typedef struct {
 
 /* ---- Shared volume window, directory cursor, chain & allocation helpers (msfs_vol.c) ---- */
 
-static inline void msfs_win_mark_dirty(msfs_vol_t *vol, int is_fat)
+static inline void msfs_win_mark_dirty_idx(msfs_vol_t *vol, uint32_t idx, int is_fat)
 {
 	vol->win_dirty = 1;
+	vol->win_dirty_mask |= (uint8_t)(1u << idx);
 	if (is_fat)
 		vol->win_is_fat = 1;
+}
+
+static inline void msfs_win_mark_dirty(msfs_vol_t *vol, int is_fat)
+{
+	msfs_win_mark_dirty_idx(vol, 0u, is_fat);
 }
 
 static inline void msfs_win_invalidate(msfs_vol_t *vol)
 {
 	vol->win_valid = 0;
+	vol->win_count = 0;
 	vol->win_dirty = 0;
+	vol->win_dirty_mask = 0;
 	vol->win_is_fat = 0;
 }
 
 msfs_err_t msfs_win_flush(msfs_vol_t *vol);
 msfs_err_t msfs_win_read(msfs_vol_t *vol, uint64_t lba);
+msfs_err_t msfs_win_read_span(msfs_vol_t *vol, uint64_t lba,
+                              uint64_t span_base, uint32_t span_secs,
+                              uint8_t **out_ptr, uint32_t *out_idx);
 msfs_err_t msfs_raw_read_sectors(msfs_vol_t *vol, uint64_t lba, uint32_t count, void *buf);
 msfs_err_t msfs_raw_write_sectors(msfs_vol_t *vol, uint64_t lba, uint32_t count, const void *buf);
 msfs_err_t msfs_zero_cluster(msfs_vol_t *vol, uint32_t clus);
@@ -290,6 +307,8 @@ msfs_err_t msfs_fat_dir_lookup(msfs_vol_t *vol, const msfs_dir_ref_t *dir,
 msfs_err_t msfs_fat_create_entry(msfs_vol_t *vol, msfs_dir_ref_t *dir,
                                  const msfs_create_args_t *args, msfs_entry_loc_t *out_loc);
 msfs_err_t msfs_fat_update_entry(msfs_vol_t *vol, const msfs_entry_loc_t *loc);
+msfs_err_t msfs_fat_replace_entry(msfs_vol_t *vol, const msfs_entry_loc_t *dst_loc,
+                                  const msfs_entry_loc_t *src_loc, const uint8_t raw_times[12]);
 msfs_err_t msfs_fat_init_dir_cluster(msfs_vol_t *vol, uint32_t new_clus, uint32_t dotdot_clus,
                                      uint8_t out_raw_times[12]);
 msfs_err_t msfs_fat_try_inplace_case_rename(msfs_vol_t *vol, const msfs_entry_loc_t *from_loc,
@@ -312,5 +331,7 @@ msfs_err_t msfs_exfat_dir_lookup(msfs_vol_t *vol, const msfs_dir_ref_t *dir,
 msfs_err_t msfs_exfat_create_entry(msfs_vol_t *vol, msfs_dir_ref_t *dir,
                                    const msfs_create_args_t *args, msfs_entry_loc_t *out_loc);
 msfs_err_t msfs_exfat_update_entry(msfs_vol_t *vol, const msfs_entry_loc_t *loc);
+msfs_err_t msfs_exfat_replace_entry(msfs_vol_t *vol, const msfs_entry_loc_t *dst_loc,
+                                    const msfs_entry_loc_t *src_loc, const uint8_t raw_times[17]);
 
 #endif /* MSFS_INTERNAL_H */

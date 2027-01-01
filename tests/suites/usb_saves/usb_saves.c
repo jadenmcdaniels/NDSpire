@@ -387,7 +387,9 @@ void suite_run(void)
         if (!cut) break;
     }
     printf("  state copy cut at commands 1..%u: new %u, old %u, other %u\n", n, s_new, s_old, s_bad);
-    CHECK(n > 20 && n < 2000);
+    /* 300 KB state on 512 B-cluster FAT32 fits in ~16 SCSI commands with 4 KiB FAT write-behind
+     * + deferred .tmp creation + atomic single-sector replace (down from ~55). */
+    CHECK(n > 10 && n < 2000);
     CHECK_EQ_U32(s_bad, 0);
     /* a .tmp with a size that is no whole state (the part a full drive took) is dropped, the slot kept */
     {

@@ -12,28 +12,27 @@ static msfs_err_t fat_load_sec(msfs_vol_t *vol, uint32_t sec)
 	return msfs_win_read(vol, vol->fat_lba + (uint64_t)vol->active_fat * vol->fat_sectors + sec);
 }
 
-static msfs_err_t fat_load_clus(msfs_vol_t *vol, uint32_t clus,
-                                uint32_t *out_sec, uint32_t *out_off)
+static msfs_err_t fat_load_span(msfs_vol_t *vol, uint32_t sec,
+                                uint8_t **out_ptr, uint32_t *out_idx)
 {
-	if (!msfs_clus_valid(vol, clus))
+	if (sec >= vol->fat_sectors)
 		return MSFS_ERR_CORRUPT;
-	uint64_t boff = (vol->fs_type == MSFS_TYPE_FAT12)
-	                ? ((uint64_t)clus + ((uint64_t)clus >> 1))
-	                : ((uint64_t)clus << ((vol->fs_type == MSFS_TYPE_FAT16) ? 1u : 2u));
-	uint32_t sec = (uint32_t)(boff >> vol->sector_shift);
-	*out_sec = sec;
-	*out_off = (uint32_t)(boff & (vol->sector_size - 1u));
-	return fat_load_sec(vol, sec);
+	uint64_t fbase = vol->fat_lba + (uint64_t)vol->active_fat * vol->fat_sectors;
+	return msfs_win_read_span(vol, fbase + sec, fbase, vol->fat_sectors, out_ptr, out_idx);
 }
 
 msfs_err_t msfs_fat_get(msfs_vol_t *vol, uint32_t clus, uint32_t *out_val)
 {
-	uint32_t sec = 0, off = 0;
-	msfs_err_t rc = fat_load_clus(vol, clus, &sec, &off);
-	if (rc != MSFS_OK)
-		return rc;
+	if (!msfs_clus_valid(vol, clus))
+		return MSFS_ERR_CORRUPT;
 
 	if (vol->fs_type == MSFS_TYPE_FAT12) {
+		uint64_t boff = (uint64_t)clus + ((uint64_t)clus >> 1);
+		uint32_t sec = (uint32_t)(boff >> vol->sector_shift);
+		uint32_t off = (uint32_t)(boff & (vol->sector_size - 1u));
+		msfs_err_t rc = fat_load_sec(vol, sec);
+		if (rc != MSFS_OK)
+			return rc;
 		uint8_t b0 = vol->win_buf[off];
 		uint8_t b1;
 		if (off + 1u < vol->sector_size) {
@@ -48,10 +47,18 @@ msfs_err_t msfs_fat_get(msfs_vol_t *vol, uint32_t clus, uint32_t *out_val)
 		*out_val = (clus & 1u) ? (uint32_t)(v16 >> 4) : (uint32_t)(v16 & 0x0FFFu);
 		return MSFS_OK;
 	}
+
+	uint64_t boff = (uint64_t)clus << ((vol->fs_type == MSFS_TYPE_FAT16) ? 1u : 2u);
+	uint32_t sec = (uint32_t)(boff >> vol->sector_shift);
+	uint32_t off = (uint32_t)(boff & (vol->sector_size - 1u));
+	uint8_t *sp = NULL;
+	msfs_err_t rc = fat_load_span(vol, sec, &sp, NULL);
+	if (rc != MSFS_OK)
+		return rc;
 	if (vol->fs_type == MSFS_TYPE_FAT16)
-		*out_val = (uint32_t)msfs_rd16(vol->win_buf + off);
+		*out_val = (uint32_t)msfs_rd16(sp + off);
 	else
-		*out_val = msfs_rd32(vol->win_buf + off) & msfs_fat_eoc_val(vol);
+		*out_val = msfs_rd32(sp + off) & msfs_fat_eoc_val(vol);
 	return MSFS_OK;
 }
 
@@ -77,17 +84,20 @@ msfs_err_t msfs_fat_set(msfs_vol_t *vol, uint32_t clus, uint32_t val)
 {
 	if (!vol->io.write_sectors)
 		return MSFS_ERR_READONLY;
-
-	uint32_t sec = 0, off = 0;
-	msfs_err_t rc = fat_load_clus(vol, clus, &sec, &off);
-	if (rc != MSFS_OK)
-		return rc;
+	if (!msfs_clus_valid(vol, clus))
+		return MSFS_ERR_CORRUPT;
 
 	uint32_t mask = msfs_fat_eoc_val(vol);
 	uint32_t old_val = 0;
 	val &= mask;
 
 	if (vol->fs_type == MSFS_TYPE_FAT12) {
+		uint64_t boff = (uint64_t)clus + ((uint64_t)clus >> 1);
+		uint32_t sec = (uint32_t)(boff >> vol->sector_shift);
+		uint32_t off = (uint32_t)(boff & (vol->sector_size - 1u));
+		msfs_err_t rc = fat_load_sec(vol, sec);
+		if (rc != MSFS_OK)
+			return rc;
 		uint8_t b0 = vol->win_buf[off];
 		vol->win_buf[off] = (clus & 1u)
 		                    ? (uint8_t)((b0 & 0x0Fu) | ((val & 0x0Fu) << 4))
@@ -113,15 +123,23 @@ msfs_err_t msfs_fat_set(msfs_vol_t *vol, uint32_t clus, uint32_t val)
 		uint16_t old16 = (uint16_t)((uint16_t)b0 | ((uint16_t)b1 << 8));
 		old_val = (clus & 1u) ? (uint32_t)(old16 >> 4) : (uint32_t)(old16 & 0x0FFFu);
 	} else {
+		uint64_t boff = (uint64_t)clus << ((vol->fs_type == MSFS_TYPE_FAT16) ? 1u : 2u);
+		uint32_t sec = (uint32_t)(boff >> vol->sector_shift);
+		uint32_t off = (uint32_t)(boff & (vol->sector_size - 1u));
+		uint8_t *sp = NULL;
+		uint32_t widx = 0;
+		msfs_err_t rc = fat_load_span(vol, sec, &sp, &widx);
+		if (rc != MSFS_OK)
+			return rc;
 		if (vol->fs_type == MSFS_TYPE_FAT16) {
-			old_val = msfs_rd16(vol->win_buf + off);
-			msfs_wr16(vol->win_buf + off, (uint16_t)val);
+			old_val = msfs_rd16(sp + off);
+			msfs_wr16(sp + off, (uint16_t)val);
 		} else {
-			uint32_t raw = msfs_rd32(vol->win_buf + off);
+			uint32_t raw = msfs_rd32(sp + off);
 			old_val = raw & mask;
-			msfs_wr32(vol->win_buf + off, (raw & ~mask) | val);
+			msfs_wr32(sp + off, (raw & ~mask) | val);
 		}
-		msfs_win_mark_dirty(vol, vol->fs_type != MSFS_TYPE_EXFAT);
+		msfs_win_mark_dirty_idx(vol, widx, vol->fs_type != MSFS_TYPE_EXFAT);
 	}
 
 	apply_free_delta(vol, (old_val == 0 && val != 0) ? 1u : 0u,
@@ -163,9 +181,9 @@ static void fat_patch_buf(const msfs_vol_t *vol, uint8_t *buf, uint32_t sec_base
 }
 
 /* Write a contiguous cluster run (either linked ending in EOC or freed to 0).
- * Single-sector runs stay coalesced in win_buf; multi-sector runs batch-write
- * FAT1 contiguously and then FAT2 contiguously so the block layer emits one
- * WRITE(10) per FAT copy instead of alternating sector-by-sector. */
+ * Runs up to 4 KiB of FAT stay write-behind in the multi-sector FAT window;
+ * larger runs stream FAT1 contiguously and then FAT2 contiguously so the block
+ * layer emits large WRITE(10) commands per FAT copy. */
 static msfs_err_t fat_write_run_entries(msfs_vol_t *vol, uint32_t run_start,
                                         uint32_t run_len, int is_free)
 {
@@ -195,51 +213,38 @@ static msfs_err_t fat_write_run_entries(msfs_vol_t *vol, uint32_t run_start,
 		return MSFS_ERR_CORRUPT;
 
 	uint32_t alloc_delta = 0, free_delta = 0;
+	uint32_t total_secs = s1 - s0 + 1u;
+	uint32_t batch_secs = MSFS_MAX_SECTOR_SIZE >> vol->sector_shift;
+	int is_fat = (vol->fs_type != MSFS_TYPE_EXFAT);
 
-	/* Fast path: entire run fits in one FAT sector -> keep coalesced in win_buf. */
-	if (s0 == s1) {
-		msfs_err_t rc = fat_load_sec(vol, s0);
-		if (rc != MSFS_OK)
-			return rc;
-		fat_patch_buf(vol, vol->win_buf, s0, 1u, run_start, run_len,
-		              is_free, &alloc_delta, &free_delta);
-		msfs_win_mark_dirty(vol, vol->fs_type != MSFS_TYPE_EXFAT);
+	/* Fast write-behind path: runs <= 4 KiB of FAT coalesce in the multi-sector
+	 * FAT window (flushing dirty spans in bulk only on window slide/eviction/sync). */
+	if (total_secs <= batch_secs) {
+		for (uint32_t s = s0; s <= s1; s++) {
+			uint8_t *sp = NULL;
+			uint32_t widx = 0;
+			msfs_err_t rc = fat_load_span(vol, s, &sp, &widx);
+			if (rc != MSFS_OK) {
+				vol->free_clusters = 0xFFFFFFFFu;
+				return rc;
+			}
+			fat_patch_buf(vol, sp, s, 1u, run_start, run_len,
+			              is_free, &alloc_delta, &free_delta);
+			msfs_win_mark_dirty_idx(vol, widx, is_fat);
+		}
 		apply_free_delta(vol, alloc_delta, free_delta);
 		return MSFS_OK;
 	}
 
-	/* Multi-sector run: flush win_buf and emit contiguous writes per FAT copy. */
+	/* Larger run (> 4 KiB of FAT): flush window and stream contiguous FAT1 then FAT2+. */
 	msfs_err_t rc = msfs_win_flush(vol);
 	if (rc != MSFS_OK)
 		return rc;
 	msfs_win_invalidate(vol);
 
 	uint64_t fbase = vol->fat_lba + (uint64_t)vol->active_fat * vol->fat_sectors;
-	uint8_t copies = (vol->fs_type != MSFS_TYPE_EXFAT && vol->fat_mirror && vol->num_fats > 1u)
-	                 ? vol->num_fats : 1u;
-	uint32_t total_secs = s1 - s0 + 1u;
-	uint32_t batch_secs = MSFS_MAX_SECTOR_SIZE >> vol->sector_shift;
+	uint8_t copies = (is_fat && vol->fat_mirror && vol->num_fats > 1u) ? vol->num_fats : 1u;
 
-	if (total_secs <= batch_secs) {
-		/* Whole run fits in win_buf at once: read FAT1 once, patch once, write each FAT copy! */
-		rc = msfs_raw_read_sectors(vol, fbase + s0, total_secs, vol->win_buf);
-		if (rc != MSFS_OK)
-			return rc;
-		fat_patch_buf(vol, vol->win_buf, s0, total_secs, run_start, run_len,
-		              is_free, &alloc_delta, &free_delta);
-		for (uint8_t f = 0; f < copies; f++) {
-			rc = msfs_raw_write_sectors(vol, fbase + (uint64_t)f * vol->fat_sectors + s0,
-			                            total_secs, vol->win_buf);
-			if (rc != MSFS_OK) {
-				vol->free_clusters = 0xFFFFFFFFu;
-				return rc;
-			}
-		}
-		apply_free_delta(vol, alloc_delta, free_delta);
-		return MSFS_OK;
-	}
-
-	/* Larger run (> 4 KB of FAT): stream contiguous 4 KB batches for FAT1, then copy to FAT2+. */
 	for (uint32_t sec = s0; sec <= s1; ) {
 		uint32_t n = s1 - sec + 1u;
 		if (n > batch_secs)
@@ -278,29 +283,6 @@ static msfs_err_t fat_write_run_entries(msfs_vol_t *vol, uint32_t run_start,
 	return MSFS_OK;
 }
 
-static void fat_patch_one_in_sec(const msfs_vol_t *vol, uint8_t *sec_buf, uint32_t clus,
-                                 uint32_t val, uint32_t *alloc_delta, uint32_t *free_delta)
-{
-	int is_fat16 = (vol->fs_type == MSFS_TYPE_FAT16);
-	uint32_t eshift = is_fat16 ? 1u : 2u;
-	uint32_t mask = msfs_fat_eoc_val(vol);
-	uint32_t off = (uint32_t)(((uint64_t)clus << eshift) & (vol->sector_size - 1u));
-	uint32_t ov;
-	val &= mask;
-	if (is_fat16) {
-		ov = msfs_rd16(sec_buf + off);
-		msfs_wr16(sec_buf + off, (uint16_t)val);
-	} else {
-		uint32_t raw = msfs_rd32(sec_buf + off);
-		ov = raw & mask;
-		msfs_wr32(sec_buf + off, (raw & ~mask) | val);
-	}
-	if (ov == 0 && val != 0)
-		(*alloc_delta)++;
-	else if (ov != 0 && val == 0)
-		(*free_delta)++;
-}
-
 msfs_err_t msfs_fat_link_run(msfs_vol_t *vol, uint32_t prev_clus,
                              uint32_t run_start, uint32_t run_len, int defer_tail)
 {
@@ -323,62 +305,15 @@ msfs_err_t msfs_fat_link_run(msfs_vol_t *vol, uint32_t prev_clus,
 	uint32_t s1 = (uint32_t)(((uint64_t)(run_start + run_len - 1u) << eshift) >> vol->sector_shift);
 	if (s1 >= vol->fat_sectors)
 		return MSFS_ERR_CORRUPT;
-	uint32_t s_prev = prev_clus ? (uint32_t)(((uint64_t)prev_clus << eshift) >> vol->sector_shift) : s0;
-	int is_fat = (vol->fs_type != MSFS_TYPE_EXFAT);
+	uint32_t batch_secs = MSFS_MAX_SECTOR_SIZE >> vol->sector_shift;
 
-	/* Fast single-sector path: keep everything coalesced inside win_buf. */
-	if (s0 == s1) {
-		if (defer_tail && prev_clus != 0 && s_prev != s0) {
-			/* Unpublished file crossing from s_prev into s0: update s_prev first
-			 * while it is still hot in win_buf so s_prev flushes once. */
-			msfs_err_t rc = msfs_fat_set(vol, prev_clus, run_start);
-			if (rc != MSFS_OK)
-				return rc;
-			prev_clus = 0;
-		}
-		msfs_err_t rc = fat_load_sec(vol, s0);
+	if (defer_tail && prev_clus != 0 && (s1 - s0 + 1u) <= batch_secs) {
+		/* Unpublished file: link prev_clus first while its FAT sector is hot
+		 * in the 4 KiB window so sliding forward writes each FAT sector once. */
+		msfs_err_t rc = msfs_fat_set(vol, prev_clus, run_start);
 		if (rc != MSFS_OK)
 			return rc;
-		uint32_t alloc_delta = 0, free_delta = 0;
-		fat_patch_buf(vol, vol->win_buf, s0, 1u, run_start, run_len, 0, &alloc_delta, &free_delta);
-		if (prev_clus != 0 && s_prev == s0) {
-			fat_patch_one_in_sec(vol, vol->win_buf, prev_clus, run_start, &alloc_delta, &free_delta);
-			prev_clus = 0;
-		}
-		msfs_win_mark_dirty(vol, is_fat);
-		apply_free_delta(vol, alloc_delta, free_delta);
-		return prev_clus ? msfs_fat_set(vol, prev_clus, run_start) : MSFS_OK;
-	}
-
-	/* Streaming two-sector path for unpublished files being extended: finish s0 in
-	 * win_buf, flush s0 once as s1 is loaded, and leave the trailing partial sector s1
-	 * dirty in win_buf so subsequent streaming writes coalesce without double-writing FAT. */
-	if (defer_tail && prev_clus != 0 && s1 == s0 + 1u) {
-		if (prev_clus != 0 && s_prev != s0) {
-			msfs_err_t rc = msfs_fat_set(vol, prev_clus, run_start);
-			if (rc != MSFS_OK)
-				return rc;
-			prev_clus = 0;
-		}
-		msfs_err_t rc = fat_load_sec(vol, s0);
-		if (rc != MSFS_OK)
-			return rc;
-		uint32_t alloc_delta = 0, free_delta = 0;
-		fat_patch_buf(vol, vol->win_buf, s0, 1u, run_start, run_len, 0, &alloc_delta, &free_delta);
-		if (prev_clus != 0 && s_prev == s0)
-			fat_patch_one_in_sec(vol, vol->win_buf, prev_clus, run_start, &alloc_delta, &free_delta);
-		msfs_win_mark_dirty(vol, is_fat);
-		apply_free_delta(vol, alloc_delta, free_delta);
-
-		rc = fat_load_sec(vol, s1);
-		if (rc != MSFS_OK)
-			return rc;
-		alloc_delta = 0;
-		free_delta = 0;
-		fat_patch_buf(vol, vol->win_buf, s1, 1u, run_start, run_len, 0, &alloc_delta, &free_delta);
-		msfs_win_mark_dirty(vol, is_fat);
-		apply_free_delta(vol, alloc_delta, free_delta);
-		return MSFS_OK;
+		prev_clus = 0;
 	}
 
 	msfs_err_t rc = fat_write_run_entries(vol, run_start, run_len, 0);
@@ -451,11 +386,12 @@ msfs_err_t msfs_fat_find_free_run(msfs_vol_t *vol, uint32_t start_hint, uint32_t
 			uint32_t avail = epsec - idx;
 			uint32_t span = (hi - cur + 1u < avail) ? (hi - cur + 1u) : avail;
 
-			msfs_err_t rc = fat_load_sec(vol, sec);
+			uint8_t *sp = NULL;
+			msfs_err_t rc = fat_load_span(vol, sec, &sp, NULL);
 			if (rc != MSFS_OK)
 				return rc;
 
-			const uint8_t *p = vol->win_buf + ((size_t)idx << eshift);
+			const uint8_t *p = sp + ((size_t)idx << eshift);
 			if (is_fat16) {
 				for (uint32_t j = 0; j < span; j++) {
 					if (msfs_rd16(p + (size_t)j * 2u) == 0u) {
@@ -496,11 +432,12 @@ msfs_err_t msfs_fat_find_free_run(msfs_vol_t *vol, uint32_t start_hint, uint32_t
 		uint32_t avail = epsec - idx;
 		uint32_t span = (limit - run_len < avail) ? (limit - run_len) : avail;
 
-		msfs_err_t rc = fat_load_sec(vol, sec);
+		uint8_t *sp = NULL;
+		msfs_err_t rc = fat_load_span(vol, sec, &sp, NULL);
 		if (rc != MSFS_OK)
 			return rc;
 
-		const uint8_t *p = vol->win_buf + ((size_t)idx << eshift);
+		const uint8_t *p = sp + ((size_t)idx << eshift);
 		uint32_t j = 0;
 		if (is_fat16) {
 			while (j < span && msfs_rd16(p + (size_t)j * 2u) == 0u)
@@ -1036,6 +973,24 @@ msfs_err_t msfs_fat_update_entry(msfs_vol_t *vol, const msfs_entry_loc_t *loc)
 	msfs_wr16(e + 24, now.dos_date);
 	msfs_wr16(e + 26, (uint16_t)(loc->first_cluster & 0xFFFFu));
 	msfs_wr32(e + 28, (uint32_t)loc->size);
+	msfs_win_mark_dirty(vol, 0);
+	return MSFS_OK;
+}
+
+msfs_err_t msfs_fat_replace_entry(msfs_vol_t *vol, const msfs_entry_loc_t *dst_loc,
+                                  const msfs_entry_loc_t *src_loc, const uint8_t raw_times[12])
+{
+	msfs_err_t rc = msfs_win_read(vol, dst_loc->entry_lba);
+	if (rc != MSFS_OK)
+		return rc;
+	uint8_t *e = vol->win_buf + dst_loc->entry_off;
+	e[11] = src_loc->attr;
+	memcpy(e + 13, raw_times, 7);
+	if (vol->fs_type == MSFS_TYPE_FAT32)
+		msfs_wr16(e + 20, (uint16_t)(src_loc->first_cluster >> 16));
+	memcpy(e + 22, raw_times + 7, 4);
+	msfs_wr16(e + 26, (uint16_t)(src_loc->first_cluster & 0xFFFFu));
+	msfs_wr32(e + 28, (uint32_t)src_loc->size);
 	msfs_win_mark_dirty(vol, 0);
 	return MSFS_OK;
 }

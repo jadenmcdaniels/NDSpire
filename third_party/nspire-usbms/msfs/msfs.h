@@ -48,12 +48,14 @@ typedef enum {
 
 /* File open mode flags (bitmask). */
 enum {
-	MSFS_O_READ   = 1u << 0,
-	MSFS_O_WRITE  = 1u << 1,
-	MSFS_O_CREATE = 1u << 2,
-	MSFS_O_TRUNC  = 1u << 3,
-	MSFS_O_APPEND = 1u << 4,
-	MSFS_O_EXCL   = 1u << 5
+	MSFS_O_READ         = 1u << 0,
+	MSFS_O_WRITE        = 1u << 1,
+	MSFS_O_CREATE       = 1u << 2,
+	MSFS_O_TRUNC        = 1u << 3,
+	MSFS_O_APPEND       = 1u << 4,
+	MSFS_O_EXCL         = 1u << 5,
+	MSFS_O_DEFER_CREATE = 1u << 6, /* Defer dir entry creation until sync/close */
+	MSFS_O_NO_FSINFO    = 1u << 7  /* Skip advisory FAT32 FSInfo write during file sync */
 };
 
 /* Standard FAT / exFAT file attribute bits. */
@@ -160,14 +162,19 @@ typedef struct msfs_vol {
 	uint16_t upcase_cache_k[16]; /* Direct-mapped cache for >= U+0100 lookups */
 	uint16_t upcase_cache_v[16];
 
-	/* Single-sector metadata cache window. */
+	/* Metadata cache window (1 sector for general metadata; up to 4 KiB multi-sector
+	 * window for FAT16/FAT32/exFAT FAT table accesses on < 4 KiB sectors). */
 	uint64_t win_lba;
+	uint8_t win_count;        /* Valid contiguous sectors in win_buf (1..8) */
+	uint8_t win_dirty_mask;   /* Bit i = sector (win_lba + i) is dirty */
 	uint8_t win_valid;
 	uint8_t win_dirty;
-	uint8_t win_is_fat;       /* When dirty, mirror across FAT copies on flush */
+	uint8_t win_is_fat;       /* When dirty, mirror dirty spans across FAT copies on flush */
 	uint8_t wrote_since_sync;
 	uint8_t win_buf[MSFS_MAX_SECTOR_SIZE];
 } msfs_vol_t;
+
+struct msfs_defer_create;
 
 /* Caller-owned open file handle. */
 typedef struct msfs_file {
@@ -208,6 +215,9 @@ typedef struct msfs_file {
 	uint64_t wsec_lba;
 	uint8_t wsec_valid;
 	uint8_t wsec_dirty;
+
+	/* Deferred directory-entry creation state (allocated only when MSFS_O_DEFER_CREATE). */
+	struct msfs_defer_create *defer_create;
 } msfs_file_t;
 
 /* Caller-owned open directory handle (zero heap allocation). */
@@ -260,6 +270,7 @@ msfs_err_t msfs_mkdir(msfs_vol_t *vol, const char *path);
 msfs_err_t msfs_unlink(msfs_vol_t *vol, const char *path);
 msfs_err_t msfs_unlink_entry_only(msfs_vol_t *vol, const char *path);
 msfs_err_t msfs_rename(msfs_vol_t *vol, const char *from, const char *to);
+msfs_err_t msfs_replace(msfs_vol_t *vol, const char *src, const char *dst);
 
 #ifdef __cplusplus
 }
