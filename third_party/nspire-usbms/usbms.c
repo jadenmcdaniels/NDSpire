@@ -1155,6 +1155,7 @@ int usbms_stat(const char *path, usbms_entry_t *e)
 	e->size = st.size;
 	e->is_dir = st.is_dir != 0;
 	e->mtime = st.mtime;
+	e->where = st.first_cluster;
 	return USBMS_OK;
 }
 
@@ -1191,6 +1192,7 @@ int usbms_readdir(usbms_dir_t *d, usbms_entry_t *e)
 	e->size = st.size;
 	e->is_dir = st.is_dir != 0;
 	e->mtime = st.mtime;
+	e->where = st.first_cluster;
 	return 1;
 }
 

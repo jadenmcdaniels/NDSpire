@@ -52,6 +52,7 @@ struct vfs_entry
     int is_dir;
     uint64_t size;
     uint32_t mtime;      /* seconds since 1970, 0 unknown */
+    uint32_t where;      /* on the drive: where the file begins (vfs_readdir; 0 unknown) */
 };
 typedef struct vfs_dir vfs_dir;
 vfs_dir *vfs_opendir(const char *path);

@@ -25,6 +25,7 @@ typedef struct {
     uint16_t icon[32 * 32];  /* RGB565 */
     uint8_t kind;            /* GE_* below */
     uint8_t banner_due;      /* a drive game whose header and banner were not read yet */
+    uint32_t where;          /* a drive game: where its file begins */
 } game_entry;
 enum { GE_GAME, GE_FOLDER, GE_DRIVE, GE_BACK };
 
@@ -32,7 +33,8 @@ enum { GE_GAME, GE_FOLDER, GE_DRIVE, GE_BACK };
  * malloc'd into *out (free it). The calculator's: the games sorted by title, then the USB DRIVE item when
  * with_drive. The drive's: its games sorted by file name, its folders, BACK; NULL/0 never (BACK at least). */
 int gamelist_scan(const char *dir, game_entry **out, int with_drive);
-/* A drive game's header and banner: the first one due among [first, first+n), else any due one (one file read);
+/* A drive game's header and banner: the first one due among [first, first+n), else the next due one in the order the
+ * files lie on the drive, which reads its FAT and folder once (one file read);
  * 1 when one was read (redraw). */
 int gamelist_banner_step(const char *dir, game_entry *list, int count, int first, int n);
 /* The games are shown by the menus (menu.c, the GAMES grid). */

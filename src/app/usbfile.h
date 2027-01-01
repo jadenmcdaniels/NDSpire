@@ -26,6 +26,7 @@ usbfile *usbfile_open(const char *path);   /* NULL: no drive, no such file, or n
 usbfile *usbfile_open_look(const char *path);   /* for a header or a banner: the file's cluster chain followed only as far as the reads go */
 /* n bytes at off into dst: 0, or -1 (a read failed: the drive gone, an error, past the end) */
 int usbfile_read(usbfile *f, uint32_t off, void *dst, uint32_t n);
+int usbfile_in(void *file, uint32_t off, void *dst, uint32_t n);   /* the same as an lz4s_in */
 uint32_t usbfile_size(const usbfile *f);
 void usbfile_close(usbfile *f);
 
@@ -36,7 +37,9 @@ enum { USBF_STATE, USBF_SAVE, USBF_ANY, USBF_ID };
  * (usbms_settle); one that is not is dropped without touching the file of the name (usbms_discard). 0 done or nothing
  * to do, -1 the drive failed or is gone (nothing removed). */
 int usbfile_settle_checked(const char *path, int kind);
-/* Serialize a state into a bounded USB transaction. The serializer returns
+/* A state on the drive is packed (lz4s.h; "lz4 -d" on a PC gives the plain one) when there is memory for it, and plain
+ * otherwise, as all were before: saves.c loads both, and a packed one copied into the calculator's folder.
+ * Serialize a state into a bounded USB transaction. The serializer returns
  * zero on success and leaves the stream open. Result is a VFS_DRIVE_* reason. */
 int usbfile_save_state(const char *path, int (*serialize)(FILE *), state_timing *timing);
 /* calc_src (a whole file on the calculator) onto the drive as path, safely (an earlier cut's .tmp first settled as

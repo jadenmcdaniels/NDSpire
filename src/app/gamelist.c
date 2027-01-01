@@ -110,6 +110,7 @@ static int scan_drive(const char *dir, game_entry **out)
             g->kind = GE_GAME;
             g->is_ndz = strstr(e.name, ".ndz") != NULL || strstr(e.name, ".NDZ") != NULL;
             g->banner_due = 1;
+            g->where = e.where;
             title_of_file(g);
         }
     }
@@ -128,9 +129,13 @@ int gamelist_banner_step(const char *dir, game_entry *list, int count, int first
 {
     int k = -1;
     for (int i = first; i < first + n && i < count && k < 0; i++) if (i >= 0 && list[i].banner_due) k = i;
-    for (int i = 0; i < count && k < 0; i++) if (list[i].banner_due) k = i;
+    static uint32_t last;         /* where the last one read begins: on from there, then from the drive's start */
+    for (int turn = 0; turn < 2 && k < 0; turn++)
+        for (int i = 0; i < count; i++)
+            if (list[i].banner_due && (turn || list[i].where > last) && (k < 0 || list[i].where < list[k].where)) k = i;
     if (k < 0) return 0;
     game_entry *g = &list[k];
+    last = g->where;
     static uint8_t hdr[0x200], ban[0x840];
     char path[600];
     g->banner_due = 0;

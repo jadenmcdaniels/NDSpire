@@ -583,6 +583,7 @@ int vfs_readdir(vfs_dir *d, struct vfs_entry *e)
             e->is_dir = -1;
             e->size = 0;
             e->mtime = 0;
+            e->where = 0;
             return 1;
         }
         return 0;
@@ -605,6 +606,7 @@ int vfs_readdir(vfs_dir *d, struct vfs_entry *e)
             e->is_dir = u.is_dir != 0;
             e->size = u.size;
             e->mtime = u.mtime;
+            e->where = u.where;
             return 1;
         }
     }

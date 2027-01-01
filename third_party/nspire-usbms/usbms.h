@@ -70,6 +70,7 @@ typedef struct {
 	uint64_t size;
 	int is_dir;
 	uint32_t mtime;        /* last written: seconds since 1970, the FAT time taken as it is (0: none) */
+	uint32_t where;        /* its first cluster (0: none): files looked into in this order cost the fewest commands */
 } usbms_entry_t;
 typedef struct usbms_dir usbms_dir_t;
 usbms_dir_t *usbms_opendir(const char *path);

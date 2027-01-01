@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "lz4s.h"
 #include "platform.h"
 #include "usbfile.h"
 #include "vfs.h"
@@ -159,21 +160,44 @@ int usbfile_settle_checked(const char *path, int kind)
 
 struct state_writer {
     usbms_file_t *file;
-    uint32_t size;
+    lz4s_pack *pack;      /* NULL: written as it is */
+    uint32_t size, sent;  /* of the state; of the file */
     uint8_t tail[8];
     int error;
 };
+
+static int state_send(void *ctx, const void *data, uint32_t count)
+{
+    struct state_writer *w = ctx;
+    for (uint32_t at = 0; !w->error && at < count; ) {
+        uint32_t n = count - at < PIECE ? count - at : PIECE;
+        long put = usbms_write(w->file, (const uint8_t *) data + at, n);
+        if (put != (long) n) w->error = put < 0 ? (int) put : USBMS_E_IO;
+        at += n;
+    }
+    w->sent += count;
+    return w->error ? -1 : 0;
+}
+
+/* The packer (lz4s.h: a state in a third of its commands), when there is memory for it and for the library's 64 KB write
+ * buffer after it: without that one every piece would be a command of its own, and the state goes as it is. */
+int usbfile_test_refuse_pack;   /* (tests: no memory for the packer) */
+static lz4s_pack *state_packer(struct state_writer *w)
+{
+    lz4s_pack *p = usbfile_test_refuse_pack ? NULL : lz4s_pack_new(state_send, w);
+    void *room = p ? malloc(65536) : NULL;
+    if (p && !room) { lz4s_pack_free(p); p = NULL; }
+    free(room);
+    return p;
+}
 
 static ssize_t state_write(void *cookie, const char *buf, size_t count)
 {
     struct state_writer *w = cookie;
     if (!w->error && count > 0x7FFFFFFFu - w->size) w->error = USBMS_E_IO;
-    for (size_t at = 0; !w->error && at < count; ) {
-        size_t n = count - at < PIECE ? count - at : PIECE;
-        long put = usbms_write(w->file, buf + at, n);
-        if (put != (long) n) w->error = put < 0 ? (int) put : USBMS_E_IO;
-        at += n;
-    }
+    if (w->error) ;
+    else if (w->pack) (void) lz4s_pack_add(w->pack, buf, (uint32_t) count);
+    else (void) state_send(w, buf, (uint32_t) count);
     if (w->error) { errno = EIO; return -1; }
     if (count >= sizeof w->tail) {
         memcpy(w->tail, buf + count - sizeof w->tail, sizeof w->tail);
@@ -215,6 +239,7 @@ int usbfile_save_state(const char *path, int (*serialize)(FILE *), state_timing 
         if (e == USBMS_OK && entry.is_dir) e = USBMS_E_EXIST;
         else if (e == USBMS_OK || e == USBMS_E_NOENT) e = settle_checked(r, USBF_STATE);
         if (!e && !(w.file = usbms_create_safe(r))) e = usbms_error();
+        if (w.file) w.pack = state_packer(&w);
     }
     state_elapsed(timing, STATE_STAGE, start);
     start = state_now(timing);
@@ -223,10 +248,12 @@ int usbfile_save_state(const char *path, int (*serialize)(FILE *), state_timing 
      * write failure sticky, and close the USB file handle only after checking the stream. */
     if (!ok && !w.error) w.error = USBMS_E_IO;
     if (fclose(stream)) ok = 0;
+    if (ok && !w.error && w.pack) (void) lz4s_pack_end(w.pack);
+    lz4s_pack_free(w.pack);
     if (w.file) state_elapsed(timing, STATE_PAYLOAD, start);
     int uncertain = 0;
     if (w.file) {
-        if (!ok || w.error || w.size < 16 || usbms_size(w.file) != w.size ||
+        if (!ok || w.error || w.size < 16 || usbms_size(w.file) != w.sent ||
             memcmp(w.tail, "FRMS", 4)) {
             e = w.error ? w.error : USBMS_E_IO;
             usbms_abort(w.file);
@@ -243,6 +270,8 @@ int usbfile_save_state(const char *path, int (*serialize)(FILE *), state_timing 
     free(buf);
     return uncertain ? VFS_DRIVE_UNCERTAIN : reason_of(e);
 }
+
+int usbfile_in(void *u, uint32_t off, void *dst, uint32_t n) { return usbfile_read(u, off, dst, n); }
 
 int usbfile_put_from(const char *calc_src, const char *path, int kind)
 {
@@ -398,6 +427,7 @@ usbfile *usbfile_open(const char *path) { (void) path; return NULL; }
 usbfile *usbfile_open_look(const char *path) { (void) path; return NULL; }
 int usbfile_read(usbfile *f, uint32_t off, void *dst, uint32_t n) { (void) f; (void) off; (void) dst; (void) n; return -1; }
 uint32_t usbfile_size(const usbfile *f) { (void) f; return 0; }
+int usbfile_in(void *f, uint32_t off, void *dst, uint32_t n) { (void) f; (void) off; (void) dst; (void) n; return -1; }
 void usbfile_close(usbfile *f) { (void) f; }
 int usbfile_settle_checked(const char *path, int kind) { (void) path; (void) kind; return -1; }
 int usbfile_save_state(const char *path, int (*serialize)(FILE *), state_timing *timing) { (void) path; (void) serialize; (void) timing; return VFS_DRIVE_GONE; }

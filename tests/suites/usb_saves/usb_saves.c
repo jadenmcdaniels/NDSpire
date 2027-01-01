@@ -25,6 +25,7 @@
 #include "saves.h"
 #include "usbfile.h"
 #include "gamelist.h"
+#include "lz4s.h"
 #include "vfs.h"
 #include "dev_quiet.h"
 #include "nspire_drive.h"
@@ -98,9 +99,15 @@ int nds_core_backup_load(const char *path)
     loads += ok;
     return ok ? 0 : -1;
 }
+/* Noise, which does not pack, or as a real state is: about half of it empty, the rest with much that repeats. */
+static int state_kind;
 static void state_bytes(uint8_t *b, uint32_t frame)
 {
-    for (uint32_t i = 0; i < STATE_N - 8; i++) b[i] = (uint8_t) (i * 7 + frame);
+    uint32_t x = frame * 2654435761u + 1;
+    for (uint32_t i = 0; i < STATE_N; i++) {
+        x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+        b[i] = state_kind && (i >> 12) % 2 ? 0 : state_kind && (i >> 5) % 3 ? (uint8_t) (i >> 2 & 31) : (uint8_t) x;
+    }
     memcpy(b + STATE_N - 8, "FRMS", 4);
     memcpy(b + STATE_N - 4, &frame, 4);
 }
@@ -210,8 +217,177 @@ static int drive_save_is(const uint8_t *want)
 static void fill(uint8_t *b, int v) { for (uint32_t i = 0; i < SAVE_N; i++) b[i] = (uint8_t) (i ^ v); }
 
 static const uint8_t code_a[4] = { 'A', 'A', 'A', 'E' }, code_b[4] = { 'B', 'B', 'B', 'E' };
+/* ---- lz4s.h ---- */
+typedef struct { uint8_t *b; uint32_t n, cap, fail_at; } membuf;
+static int buf_out(void *c, const void *d, uint32_t n)
+{
+    membuf *m = c;
+    if (m->fail_at && m->n + n > m->fail_at) return -1;
+    if (m->n + n > m->cap) { m->cap = (m->n + n) * 2; m->b = realloc(m->b, m->cap); }
+    memcpy(m->b + m->n, d, n);
+    m->n += n;
+    return 0;
+}
+static int buf_in(void *c, uint32_t off, void *d, uint32_t n)
+{
+    membuf *m = c;
+    if (off > m->n || n > m->n - off) return -1;
+    memcpy(d, m->b + off, n);
+    return 0;
+}
+static void test_lz4s(void)
+{
+    CHECK_EQ_U32(lz4s_xxh32("", 0), 0x02CC5D05u);
+    CHECK_EQ_U32(lz4s_xxh32("a", 1), 0x550D7456u);
+    CHECK_EQ_U32(lz4s_xxh32("abc", 3), 0x32D153FFu);
+    CHECK_EQ_U32(lz4s_xxh32("Nobody inspects the spammish repetition", 39), 0xE2293B2Fu);
+    static const uint32_t sizes[] = { 16, 17, 30, 4096, LZ4S_BLOCK - 1, LZ4S_BLOCK, LZ4S_BLOCK + 1, LZ4S_BLOCK + 13, 200000, 300001 };
+    uint8_t *d = malloc(300001 + 1), *back = malloc(300001 + 1);
+    uint32_t x = 99;
+    for (int kind = 0; kind < 6; kind++) {
+        for (unsigned s = 0; s < sizeof sizes / sizeof *sizes; s++) {
+            uint32_t n = sizes[s];
+            for (uint32_t i = 0; i < n; i++) {
+                x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                d[i] = kind == 0 ? 0 : kind == 1 ? (uint8_t) x : kind == 2 ? (uint8_t) (i % 7 * 31) : kind == 3 ? (x % 50 ? 0 : 1) :
+                       kind == 4 ? ((i >> 9) % 3 ? (uint8_t) x : 0) : (uint8_t) (x % 3);
+            }
+            membuf m = { 0 };
+            lz4s_pack *p = lz4s_pack_new(buf_out, &m);
+            CHECK(p != NULL);
+            for (uint32_t at = 0, k; at < n; at += k) {       /* in pieces of any length */
+                k = 1 + x % 70000;
+                x = x * 1664525u + 1013904223u;
+                if (k > n - at) k = n - at;
+                CHECK(lz4s_pack_add(p, d + at, k) == 0);
+            }
+            CHECK(lz4s_pack_end(p) == 0);
+            lz4s_pack_free(p);
+            CHECK(m.n <= n + 4 * (n / LZ4S_BLOCK + 1) + 7 + 8 + LZ4S_TAIL);      /* (never much more than it was) */
+            CHECK(lz4s_is_packed(m.b, m.n) && lz4s_size(m.b + m.n - LZ4S_TAIL) == n && !memcmp(m.b + m.n - 8, d + n - 8, 8));
+            back[n] = 0xA5;
+            CHECK(lz4s_unpack(buf_in, &m, m.n, back, n, NULL, NULL) == 0 && !memcmp(back, d, n) && back[n] == 0xA5);
+            membuf o = { 0 };
+            CHECK(lz4s_unpack(buf_in, &m, m.n, NULL, n, buf_out, &o) == 0 && o.n == n && !memcmp(o.b, d, n));
+            free(o.b);
+            /* a byte changed, the end cut off, another size asked for: refused (or the same bytes), nothing written past */
+            for (int t = 0; t < 40; t++) {
+                x = x * 1664525u + 1013904223u;
+                uint32_t at = (x >> 8) % m.n, cut = t % 4 == 3 ? at : m.n;
+                uint8_t was = m.b[at];
+                if (cut == m.n) m.b[at] ^= (uint8_t) (1u << (x >> 5 & 7));
+                membuf c = { m.b, cut, cut, 0 };
+                int r = lz4s_unpack(buf_in, &c, cut, back, n, NULL, NULL);
+                CHECK((r == -1 || (r == 0 && !memcmp(back, d, n))) && back[n] == 0xA5);
+                m.b[at] = was;
+            }
+            CHECK(lz4s_unpack(buf_in, &m, m.n, back, n - 1, NULL, NULL) == -1 && lz4s_unpack(buf_in, &m, m.n, back, n + 1, NULL, NULL) == -1);
+            membuf full = { 0 };
+            full.fail_at = m.n / 2;
+            p = lz4s_pack_new(buf_out, &full);
+            CHECK(lz4s_pack_add(p, d, n) != 0 || lz4s_pack_end(p) != 0);         /* (its writer's failure is told) */
+            lz4s_pack_free(p);
+            free(full.b);
+            free(m.b);
+        }
+    }
+    free(d);
+    free(back);
+}
+
+/* A state as real ones are: packed on the drive, and every way of it back */
+extern int usbfile_test_refuse_pack;
+static void test_packed_state(void)
+{
+    uint32_t size = 0, raw_size = 0;
+    char calc[600];
+    saves_open(GAME);
+    state_kind = 1;
+    state_frame = 800;
+    uint32_t c0 = fake_commands();
+    CHECK(saves_state_save(GAME, 3, NULL) == 0);
+    uint32_t packed_cmds = fake_commands() - c0;
+    saves_state_path(GAME, 3, calc, sizeof calc);
+    CHECK(usbfile_find(calc, &size) == 1 && size < STATE_N * 2 / 3);
+    for (int staged = 0; staged < 2; staged++) {
+        saves_test_refuse_load_memory = staged;
+        state_loaded_frame = 0;
+        CHECK(saves_state_load(GAME, 3, NULL) == 0 && state_loaded_frame == 800 && !state_garbage && !machine_damaged);
+    }
+    saves_test_refuse_load_memory = 0;
+    /* without memory for the packer, and as earlier versions wrote them: as it is, and read the same */
+    usbfile_test_refuse_pack = 1;
+    state_frame = 801;
+    c0 = fake_commands();
+    CHECK(saves_state_save(GAME, 3, NULL) == 0);
+    printf("  a %u-byte state: %u bytes and %u commands packed, %u as it is\n", (unsigned) STATE_N, (unsigned) size,
+           (unsigned) packed_cmds, (unsigned) (fake_commands() - c0));
+    CHECK(packed_cmds < fake_commands() - c0);
+    usbfile_test_refuse_pack = 0;
+    CHECK(usbfile_find(calc, &raw_size) == 1 && raw_size == STATE_N);
+    for (int staged = 0; staged < 2; staged++) {
+        saves_test_refuse_load_memory = staged;
+        CHECK(saves_state_load(GAME, 3, NULL) == 0 && state_loaded_frame == 801 && !state_garbage);
+    }
+    saves_test_refuse_load_memory = 0;
+    /* a byte of a packed one changed on the drive: refused, the machine as it was */
+    state_frame = 802;
+    CHECK(saves_state_save(GAME, 3, NULL) == 0);
+    {
+        static uint8_t b[STATE_N];
+        usbfile *u = usbfile_open(calc);
+        size = usbfile_size(u);
+        CHECK(size < sizeof b && usbfile_read(u, 0, b, size) == 0);
+        usbfile_close(u);
+        b[size / 3] ^= 0x10;
+        CHECK(vfs_put(calc, b, size));
+        state_loaded_frame = 0;
+        machine_damaged = 0;
+        CHECK(saves_state_load(GAME, 3, NULL) == -1 && state_loaded_frame == 0 && !machine_damaged && saves_state_reason() == VFS_DRIVE_FAILED);
+        b[size / 3] ^= 0x10;
+        /* the file copied into the calculator's folder by hand, for the same game there */
+        char local[600];
+        saves_state_path("/games/Hand.ndz.tns", 1, local, sizeof local);
+        FILE *f = fopen(local, "wb");
+        CHECK(f && fwrite(b, 1, size, f) == size && fclose(f) == 0);
+        for (int staged = 0; staged < 2; staged++) {
+            saves_test_refuse_load_memory = staged;
+            state_loaded_frame = 0;
+            CHECK(saves_state_load("/games/Hand.ndz.tns", 1, NULL) == 0 && state_loaded_frame == 802 && !state_garbage);
+        }
+        saves_test_refuse_load_memory = 0;
+        remove(local);
+    }
+    /* pulled out at every command of a save over another: old or new, whole */
+    unsigned n, was_old = 0, was_new = 0, bad = 0;
+    for (n = 1; n < 400; n++) {
+        plug();
+        state_frame = 810;
+        if (saves_state_save(GAME, 3, NULL)) { bad++; break; }
+        state_frame = 811;
+        fake.gone_after = fake_commands() + n;
+        int r = saves_state_save(GAME, 3, NULL), why = saves_state_reason();
+        int cut = fake.gone_after == 0 || usbms_platform_attached() == 0;
+        fake.gone_after = 0;
+        plug();
+        state_loaded_frame = 0;
+        int l = saves_state_load(GAME, 3, NULL);
+        if (!l && state_loaded_frame == 811 && !state_garbage && (!r || why == VFS_DRIVE_UNCERTAIN)) was_new++;
+        else if (!l && state_loaded_frame == 810 && !state_garbage && r) was_old++;
+        else bad++;
+        if (!cut) break;
+    }
+    printf("  a packed state cut at commands 1..%u: new %u, old %u, other %u\n", n, was_new, was_old, bad);
+    CHECK(n > 6 && bad == 0 && was_old > 0 && was_new > 0);
+    plug();
+    state_kind = 0;
+    saves_close();
+}
+
 void suite_run(void)
 {
+    test_lz4s();
+
     uint8_t a[SAVE_N], b[SAVE_N];
     saves_set_code(code_a);
     CHECK(run("mkdir -p " D "/files && truncate -s 0 " D "/drive.img && truncate -s 40M " D "/drive.img && "
@@ -343,7 +519,7 @@ void suite_run(void)
         timing = (state_timing) { .clock = platform_ticks };
         CHECK(saves_state_save(GAME, 1, &timing) != 0);
         CHECK_EQ_U32(timing.ran, save_phases & ~(1u << STATE_COMMIT));
-        CHECK(fake.blocks_written - written >= STATE_N / 512);
+        CHECK(fake.blocks_written - written >= (STATE_N - LZ4S_BLOCK) / 512);   /* (the packer's last piece was not whole) */
         CHECK(usbfile_find(SLOT_ONE ".tmp", &tmp_size) == 0 || tmp_size == 0);
         CHECK(saves_state_load(GAME, 1, NULL) == 0 && state_loaded_frame == 100 && !state_garbage);
     }
@@ -818,6 +994,8 @@ void suite_run(void)
         dev_quiet_done(QW_STATE);
         saves_close();
     }
+    test_packed_state();
+
     /* The longest name the list shows (gamelist.h GAME_FILE_MAX): its battery save, kept copy, states and .id, over a
      * replug. Nothing it is made into is cut to another game's name. */
     {
