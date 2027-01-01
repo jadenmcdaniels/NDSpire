@@ -4,7 +4,7 @@
 #include <string.h>
 #include "jitmode.h"
 #include "config.h"
-#include "devices.h"   /* src/noods/devices.h: nds_jit_selftest_mask, nds_jit_info, nds_jit_fatal_text, nds_core_set_log */
+#include "fe_api.h"
 #include "platform.h"
 
 uint32_t jit_opt_fake_mask;
@@ -33,10 +33,10 @@ static void set_state(const char *what, const char *game)
 }
 
 enum { ST_PASS, ST_FAILED, ST_NOMEM, ST_BUSY, ST_NOWRITE, ST_NOTBUILT };
-/* review-fejit2 N4: a build without the JIT (CPU=noods: nds_jit_heap_bytes() is 0, devices.h) has nothing to test:
+/* review-fejit2 N4: a build without the JIT (CPU=noods: nds_core_jit_heap_bytes() is 0, fe_api.h) has nothing to test:
  * the fast CPU goes off in memory, said once (JIT_TOAST_NOJIT), and the marker is not touched (no TESTING, no OK write) */
 static int not_built_said;
-static int jit_not_built(void) { return nds_jit_heap_bytes() == 0; }
+static int jit_not_built(void) { return nds_core_jit_heap_bytes() == 0; }
 /* TESTING on disk (with cpu_jit 0 beside it: review-fejit 7, the 1 reaches the disk only with the OK after a pass),
  * then the test, then OK with the result. keep: cpu_jit when the test does not decide (busy, no write, no memory). */
 static int selftest(int keep, uint32_t *mask)

@@ -4,9 +4,13 @@
     tools/calib/pgo.py --paired  # calibration + calculator, build/paired
     tools/calib/pgo.py --export  # --paired, then the calculator profile into pgo/ (mk/pgo.mk: make tns uses it)
     tools/calib/pgo.py --export r3df_raster r3df_span   # the same, but only these modules' counters are new
+    tools/calib/pgo.py --export --changed memory core   # and in these only those of the functions that changed
 With modules named, every other one keeps the counters in pgo/, so its code stays the same to the byte: a change of
 one part of the program retrains that part. (A full retrain after a change of the rasteriser alone also moved 2,325 of
 the 3,277 other functions to other sets of the instruction cache, and speedtrap, acww and mph lost 0.2 to 0.7 ms.)
+--changed does the same inside a module: a function whose control flow is the one pgo/ knows keeps its counters too, so
+GCC inlines there as before. For a module that lost or got a few branches. Requires matching gcov version, training run
+count, and per-function counter tag sets between old and new .gcda files.
 Requires the existing build/ndz-usb/{platinum,nsmb,mkds}.ndz and
 build/ckpt/on-{p,n,m}.state fixtures, and jamclown.nds in $NDSPIRE_TESTROMS. Each run trains afresh under build/
 and publishes only after the requested links pass the layout checks.
@@ -19,6 +23,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import struct
 import subprocess as sp
 import sys
 import tempfile
@@ -50,6 +55,48 @@ SCENES = [
     # than none: GCC takes the code for cold (jamclown lost 4.5 ms a frame so, EXP-0118).
     ('jamclown-t0', 'jamclown', None, 400, 300, None, 0),
 ]
+# jamclown-t0 is for the C 3D band walker (EXP-0118): its polygon-heavy, silent workload raises gcov's sum_max by ~48%
+# (6.0M -> 8.9M), skewing GCC's hotness threshold in sound/CPU/GPU modules. Only the rasteriser modules count it, whichever
+# modules are trained together: the scenes in RASTER_SCENES run last, and train() gives the others back the counters they
+# had before those.
+RASTER_SCENES = {'jamclown-t0'}
+RASTER_MODULES = {'r3df_raster', 'r3df_span', 'r3df_tex'}
+
+
+def scenes_of(name):
+    """The scenes that a module's counters are from"""
+    return [s for s in SCENES if name in RASTER_MODULES or s[0] not in RASTER_SCENES]
+
+# Issue #115: functions of the hot stretch are smaller without the DSi's branches and the high words of IE and IF. The one
+# behind each of them begins where it did, that many bytes into the stretch: all of it stays in the cache sets its order
+# was searched with. (The next search for an order starts without this list.)
+PLACES = """
+    _ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE8_4_FUNES6_i 0x400
+    _ZN3Dma10readDmaCntEi 0x11b0
+    _ZN5Gpu3D5wsAddEv 0x18fc
+    _ZN5Gpu3D12beginVtxsCmdEj 0x1a5c
+    _ZN6Timers11writeTmCntLEitt 0x2148
+    _ZN11Interpreter16sendInterruptActEv 0x24ac
+    jit_resume_peek 0x256c
+    interp_jit_find 0x34f4
+    _ZN5Gpu3D15processVerticesEv 0x3680
+    spu_batch_arm 0x3ea8
+    _ZN5Gpu3D9normalCmdEj 0x4e40
+    _ZN5Gpu3D10addPolygonEv 0x5160
+    jit_memo_ok 0x75e4
+    _ZN3Spu11startWindowEv 0x849c
+    _ZN5Gpu3D7lazyEndEj 0x8dd0
+    _ZN5Gpu3D11writeGxFifoEjj 0x90b0
+    _ZN7DivSqrt10squareRootEv 0xa3bc
+    _Z14spu_defer_wakeP4Core 0xb044
+    _ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE3_4_FUNES6_i 0xbe18
+    _ZN5Gpu3D11skipRunLazyEPKjS1_Pj 0xe068
+""".split()
+
+
+def scenes_for(only):
+    """The scenes to run to train these modules (none named: all of them)"""
+    return [s for s in SCENES if s[0] not in RASTER_SCENES or not only or only & RASTER_MODULES]
 
 
 def require(ok, message):
@@ -107,6 +154,9 @@ def ordering(training, order=BUILD / 'gen/hot_sections_arm.ld', paired=False):
             edit('  KEEP(*(.text.nds_hot_end))\n',
                  '  KEEP(*(.text.nds_hot_end))\n'
                  '    *(.text._ZZN5Gpu3D15clipPolygonSlowEiENKUlbiP6VertexS1_E_clEbiS1_S1_)\n')
+            for name, offset in zip(PLACES[::2], PLACES[1::2]):
+                line = f'  *(.text.{name})\n'
+                edit(line, f'  . = MAX(., nds_hot_begin + {offset});\n{line}')
         else:
             # With jit.c profiled too (not in the shipped pair) GCC folds jit_step_post into its caller.
             edit('  *(.text.jit_step_post)\n', '')
@@ -185,10 +235,15 @@ def scene_words(game):
     sys.exit(f'No scene {game} in tools/speed/scenes.txt')
 
 
-def train(out, elf, modules=MODULES):
+def train(out, elf, modules=MODULES, scenes=SCENES):
     qemu = Path.home() / 'nspire/build/tools/qemu-plugins/qemu-10.2.1/build/qemu-arm'
     # Serial runs accumulate in the same counters. No concurrent writers or profile filtering.
-    for label, game, key, start, count, keys, turn in SCENES:
+    labels = [s[0] for s in scenes]
+    require(labels == sorted(labels, key=RASTER_SCENES.__contains__), 'The rasteriser\'s scenes must run last')
+    before = None   # (the other modules' counters without the rasteriser's scenes)
+    for label, game, key, start, count, keys, turn in scenes:
+        if label in RASTER_SCENES and before is None:
+            before = {name: (out / f'{name}.gcda').read_bytes() for name in sorted(set(modules) - RASTER_MODULES)}
         args = out / f'{label}.args'
         rom = scene_rom(game, key)
         if not key:
@@ -209,10 +264,14 @@ def train(out, elf, modules=MODULES):
         require(f'done frames={start + count} ' in data and 'profiling error' not in data,
                 f'Incomplete profile, see {log}')
 
+    for name, data in (before or {}).items():
+        (out / f'{name}.gcda').write_bytes(data)
     profiles = [out / f'{name}.gcda' for name in sorted(modules)]
     dump = sp.check_output(['arm-none-eabi-gcov-dump', *profiles], text=True)
     runs = re.findall(r'OBJECT_SUMMARY runs=(\d+)', dump)
-    require(runs == [str(len(SCENES))] * len(profiles), 'Incomplete gcov training runs')
+    # (a module that is not exported, a rasteriser's among them, may have run in fewer scenes than its own)
+    want = [str(sum(s in scenes_of(name) for s in scenes)) for name in sorted(modules)]
+    require(runs == want, 'Incomplete gcov training runs')
 
 
 def check(elf, link, tns=False):
@@ -336,10 +395,80 @@ def kept_profile(dest=Path('pgo')):
     return Path(re.search(r'^PGO_DUMPDIR := (\S+?)/?$', (dest / 'profile.mk').read_text(), re.M).group(1))
 
 
-def keep_counters(out, only, dest=Path('pgo')):
-    """After the training: the modules that are not retrained get the counters of pgo/ back."""
+def read_gcda(data):
+    """A .gcda file of GCC 12 or later (gcov-io.h): its first 16 bytes, its summary record and its functions, each as
+    {(ident, control flow checksum): (function record, counter records)}, in the file's order"""
+    require(len(data) >= 20, 'Truncated .gcda file')
+    magic, = struct.unpack_from('<I', data)
+    require(magic == 0x67636461, 'Not a .gcda file')
+    pos, summary, functions, counters = 16, b'', {}, None
+    while struct.unpack_from('<I', data, pos)[0]:
+        tag, length = struct.unpack_from('<Ii', data, pos)   # (bytes; below 0: that many bytes of zeros, left out)
+        record = data[pos:pos + 8 + max(length, 0)]
+        pos += len(record)
+        if tag == 0xa1000000:
+            summary = record
+        elif tag == 0x01000000:
+            require(length == 12, 'A function record without its checksums')
+            ident, _, cfg = struct.unpack_from('<3I', record, 8)
+            counters = []
+            functions[ident, cfg] = record, counters
+        else:
+            require(counters is not None, f'Unexpected record {tag:#x} before first function record')
+            counters.append(record)
+    return data[:16], summary, functions
+
+
+def merge_counters(old, new):
+    """new with old's counters where a function's control flow is the same, and old's summary (what counts as hot).
+    The function records are new's: they hold the line, which the compile checks. -> (data, the functions that changed)"""
+    head, new_summary, functions = read_gcda(new)
+    old_head, summary, known = read_gcda(old)
+    require(old_head[4:8] == head[4:8], 'Cannot merge .gcda files from different gcov versions')
+    require(len(summary) >= 16 and len(new_summary) >= 16, 'Missing .gcda object summary record')
+    old_runs, = struct.unpack_from('<I', summary, 8)
+    new_runs, = struct.unpack_from('<I', new_summary, 8)
+    require(old_runs == new_runs, f'Cannot merge .gcda files with different run counts ({old_runs} vs {new_runs})')
+    out, changed = [head, summary], 0
+    for key, (record, counters) in functions.items():
+        if key in known:
+            old_counters = known[key][1]
+            require([r[:4] for r in old_counters] == [r[:4] for r in counters],
+                    f'Counter tag-set mismatch for function ident={key[0]:#x} cfg={key[1]:#x}')
+            out += [record, *old_counters]
+        else:
+            changed += 1
+            out += [record, *counters]
+    return b''.join(out) + bytes(4), changed
+
+
+def check_changed_compat(only, dest=Path('pgo')):
+    """Fail before training if any kept .gcda has another run count than its module's training will give it
+    (merge_counters refuses to splice them)."""
+    bad = []
+    for name in sorted(only):
+        path = dest / f'{name}.gcda'
+        require(path.is_file(), f'Missing kept profile {path} for --changed; run plain --export {name}')
+        _, summary, _ = read_gcda(path.read_bytes())
+        require(len(summary) >= 16, f'Missing .gcda object summary record in {path}')
+        old_runs, = struct.unpack_from('<I', summary, 8)
+        if old_runs != len(scenes_of(name)):
+            bad.append(f'{name} ({old_runs}, not {len(scenes_of(name))})')
+    require(not bad,
+            f'--changed cannot merge kept profiles with other run counts than the training\'s: {", ".join(bad)}; '
+            f'run plain --export {" ".join(sorted(only))}')
+
+
+def keep_counters(out, only, dest=Path('pgo'), changed=False):
+    """After the training: the modules that are not retrained get the counters of pgo/ back; with changed, so do the
+    functions of the others that pgo/ knows."""
     for name in sorted(PAIRED - only):
         shutil.copyfile(dest / f'{name}.gcda', out / f'{name}.gcda')
+    for name in sorted(only) if changed else ():
+        path = out / f'{name}.gcda'
+        data, count = merge_counters((dest / path.name).read_bytes(), path.read_bytes())
+        path.write_bytes(data)
+        print(f'{name}: new counters for {count} functions')
 
 
 def publish_counters(out, dest):
@@ -385,14 +514,19 @@ def main():
     if not os.getenv('CAPMEM_IN'):
         os.execv('tools/capmem.sh', ['tools/capmem.sh', sys.executable, *sys.argv])
     export = sys.argv[1:2] == ['--export']
-    only = set(sys.argv[2:]) if export else set()
+    changed = export and sys.argv[2:3] == ['--changed']
+    only = set(sys.argv[3 if changed else 2:]) if export else set()
+    require(only or not changed, '--changed needs the modules')
     paired = export or sys.argv[1:] == ['--paired']
     if sys.argv[1:] and not paired:
         sys.exit(__doc__)
     require(only <= PAIRED, f'Not a profiled module: {" ".join(sorted(only - PAIRED))}')
+    scenes = scenes_for(only)
+    if changed:
+        check_changed_compat(only)
     Path('build/tmp').mkdir(parents=True, exist_ok=True)
     os.environ['TMPDIR'] = str(Path('build/tmp').resolve())
-    for _, game, key, *_ in SCENES:
+    for _, game, key, *_ in scenes:
         for path in (scene_rom(game, key), *([f'build/ckpt/on-{key}.state'] if key else [])):
             require(Path(path).is_file(), f'Missing local fixture {path}')
     feed = BUILD / ('paired' if paired else 'feed')
@@ -413,9 +547,9 @@ def main():
     base = out if paired else BUILD
     sp.check_call(['make', '-s', '-j4', 'PGO=0', f'BUILD={base}', 'calib-model'])
     commands, link = recipes(out, paired)
-    train(out, build(out, commands, link, True, base, dumpdir), commands)
+    train(out, build(out, commands, link, True, base, dumpdir), commands, scenes)
     if only:
-        keep_counters(out, only)
+        keep_counters(out, only, changed=changed)
     elf = build(out, commands, link, False, base, dumpdir)
     check(elf, link)
     if paired:

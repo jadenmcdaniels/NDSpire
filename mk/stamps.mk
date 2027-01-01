@@ -92,8 +92,8 @@ STAMP_PC_CFLAGS   := $(PC_CC) $(PC_CFLAGS) $(call STAMP_RULES_FOR,PC_CFLAGS,$(PC
 STAMP_PC_CXXFLAGS := $(PC_CXX) $(PC_CXXFLAGS) $(call STAMP_RULES_FOR,PC_CXXFLAGS,$(PC_OBJ)/%) $(call STAMP_RULES_FOR,INCLUDES,$(PC_OBJ)/%) $(STAMP_PC_CC)
 endif
 
-STAMP_APP_PC_RULES    := $(call STAMP_RULES_FOR,XFLAGS,$(BUILD)/pc/app/%) $(call STAMP_RULES_FOR,PC_CFLAGS,$(BUILD)/pc/app/%) $(call STAMP_RULES_FOR,APP_INCLUDES,$(BUILD)/pc/app/%)
-STAMP_APP_PC_CFLAGS   := $(PC_CC) $(PC_CFLAGS) $(APP_INCLUDES) $(STAMP_APP_PC_RULES) $(call STAMP_CC,mk/app.mk,pc/app)
+STAMP_APP_PC_RULES    := $(call STAMP_RULES_FOR,XFLAGS,$(BUILD)/pc/app/%) $(call STAMP_RULES_FOR,PC_APP_CFLAGS,$(BUILD)/pc/app/%) $(call STAMP_RULES_FOR,APP_INCLUDES,$(BUILD)/pc/app/%)
+STAMP_APP_PC_CFLAGS   := $(PC_CC) $(PC_APP_CFLAGS) $(APP_INCLUDES) $(STAMP_APP_PC_RULES) $(call STAMP_CC,mk/app.mk,pc/app)
 STAMP_PC_HEADLESS_LNK := $(PC_LINK) $(PC_SAN) $(PC_OBJS) $(PC_LDEXTRA) $(call STAMP_LNK,mk/host.mk)
 STAMP_PC_APP_LNK      := $(PC_LINK) $(PC_SAN) $(APP_PC_OBJS) $(PC_CORE_OBJS) $(PC_OBJ)/src/core/sram/sram_iowrap.o $(PC_LDEXTRA) $(APP_PC_LD) $(call STAMP_LNK,mk/host.mk)
 
@@ -321,8 +321,8 @@ $(STAMP_OWN_ARM): $(ARM_OBJ)/.cflags $(ARM_OBJ)/.cxxflags
 endif
 
 # Oracle archives (tests/suites/thumb2arm, tests/suites/block_interp)
-STAMP_ORA_ARM  := $(ARM_CXX) $(ARCH) $(ORA_CPP) $(call STAMP_CC,tests/suites/thumb2arm/thumb2arm.mk)
-STAMP_ORA_HOST := $(BI_ORA_CPP) $(call STAMP_CC,tests/suites/block_interp/block_interp.mk,BI_ORA_LIB)
+STAMP_ORA_ARM  := $(ARM_CXX) $(ARCH) $(ORA_DIR) $(ORA_CPP) $(call STAMP_CC,tests/suites/thumb2arm/thumb2arm.mk)
+STAMP_ORA_HOST := $(BI_ORA_DIR) $(BI_ORA_CPP) $(call STAMP_CC,tests/suites/block_interp/block_interp.mk,BI_ORA_LIB)
 ifneq ($(filter test-build $(BUILD)/tests/%,$(MAKECMDGOALS)),)
 STAMP_CMDS += \
     $(call STAMP_CMD,$(dir $(ORA_LIB)).flags,$(STAMP_ORA_ARM)) \

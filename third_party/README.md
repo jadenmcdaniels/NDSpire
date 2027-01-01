@@ -1,7 +1,7 @@
 # third_party: the USB libraries, vendored (plain copies, never edited here)
 
-The author's own TI-Nspire USB libraries, published separately under the Unlicense (LICENSES/Unlicense.txt); FatFs
-inside nspire-usbms is ChaN's (fatfs/LICENSE.txt). See LICENSING.md.
+The author's own TI-Nspire USB libraries, dedicated here under CC0 1.0 Universal (`LICENSES/CC0-1.0.txt`, also
+published separately under the Unlicense); FatFs inside nspire-usbms is ChaN's (`fatfs/LICENSE.txt`). See LICENSING.md.
 
 | Folder | Library (branch) | Commit | Files taken |
 |---|---|---|---|
@@ -15,8 +15,8 @@ c6d48ed (ua18)), and the ones the PocketSNES port's frontend f166d34 builds agai
 USB_AUDIO_DIR ../nspire-usbaudio, USBSHIM ../nspire-usbshim). c6d48ed's src/ is byte-identical to the copy gpSP
 builds.
 
-Licence: the copies carry no licence file of their own; the libraries are published by their author under the
-Unlicense (public domain dedication; LICENSES/Unlicense.txt).
+Licence: the copies carry no licence file of their own; they are NDSpire's author's own code, relabeled here under
+CC0 1.0 Universal (`LICENSES/CC0-1.0.txt`; also published separately under the Unlicense).
 
 How they are built (mk/app.mk, SOUND=1 only): pcm.c on both targets; on the calculator uac.c, usbshim.c (exactly one
 copy in the link, as Makefile.nspire's rule) and ua_os.c through gpSP's wrapper src/app/dev/nspire_audio_os.c (it

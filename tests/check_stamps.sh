@@ -23,9 +23,11 @@ objects=($PC/$DRV $PC/$TPL $B/pc/app/$MS $B/pc/app/src/app/keymap.o $ARM/$DRV $A
 programs=($B/pc/nds4nspire-headless $B/arm-qemu/nds4nspire.elf)
 suites=($B/tests/host/gamedb/gamedb $B/tests/arm/gamedb/gamedb.elf)
 benches=($B/bench/bench.elf)
-nc_bench=$B/nocache/geombench/geombench.elf
+nc_bench=$B/nocache/r3dbench/r3dbench.elf
+# (geombench links the NooDS geometry oracle, which is not in the tree: checked when NDSPIRE_GEOM_REF has it)
+nc_geom=$(make -s --eval='nc-geom: ; @echo $(if $(HAVE_geom_ref),$(BUILD)/nocache/geombench/geombench.elf)' nc-geom)
 make -s -j"${JOBS:-$(tools/gate_jobs.sh)}" "${objects[@]}" "${programs[@]}" "${suites[@]}" "${benches[@]}" >/dev/null
-make -s -j"${JOBS:-$(tools/gate_jobs.sh)}" VIEWCACHE=0 "$nc_bench" >/dev/null
+make -s -j"${JOBS:-$(tools/gate_jobs.sh)}" VIEWCACHE=0 "$nc_bench" ${nc_geom:+"$nc_geom"} >/dev/null
 
 failures=0 checks=0
 check() {
@@ -51,9 +53,17 @@ expect() {
 }
 unchanged() {
     for t in "${objects[@]}" "${programs[@]}" "${suites[@]}" "${benches[@]}"; do expect same "$t"; done
-    expect same "$nc_bench" VIEWCACHE=0
+    for t in "$nc_bench" ${nc_geom:+"$nc_geom"}; do expect same "$t" VIEWCACHE=0; done
 }
 snapshot() { find "$B" -type f -print0 | sort -z | xargs -0 stat -c '%n %y %s'; }
+
+# the outside references (tools/oracles.sh): a suite that compiles one is made again when its folder changes or goes
+if [ -n "$nc_geom" ]; then
+    geom_suite=$B/tests/host/geom/geom
+    make -s -j"${JOBS:-$(tools/gate_jobs.sh)}" "$geom_suite" >/dev/null
+    expect same "$geom_suite"
+    expect remade "$geom_suite" NDSPIRE_GEOM_REF=
+fi
 
 unchanged
 before=$(snapshot)
@@ -101,7 +111,11 @@ expect remade $B/tests/arm/gamedb/gamedb.elf TEST_INC=-Itests/harness
 # bench targets (moved include mk/stamps.mk after bench.mk)
 expect remade $B/bench/bench.elf R3D_BENCH_DEFS=-DR3D_TEST=1
 expect remade $B/bench/bench.elf R3D_BENCH_SRCS=tools/r3dbench/r3dbench.c
-expect remade "$nc_bench" VIEWCACHE=0 GEOM_BENCH_SRCS=tools/geombench/geombench.cpp
+expect remade "$nc_bench" VIEWCACHE=0 R3D_BENCH_SRCS=tools/r3dbench/r3dbench.c
+if [ -n "$nc_geom" ]; then
+    expect remade "$nc_geom" VIEWCACHE=0 GEOM_BENCH_SRCS=tools/geombench/geombench.cpp
+    expect remade "$nc_geom" VIEWCACHE=0 R3D_BENCH_DEFS=-DR3D_TEST=1
+fi
 expect remade "$nc_bench" VIEWCACHE=0 R3D_BENCH_DEFS=-DR3D_TEST=1
 
 # pre-existing parse-time files (layout.txt, cpu.txt, sram_l3.txt, hot_sections_*.ld, arm_pgo.mk) on dry runs & queries

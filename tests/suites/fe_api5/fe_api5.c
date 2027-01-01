@@ -92,8 +92,39 @@ static long read_buf(const char *path, uint8_t *dst, size_t cap)
     return n;
 }
 
+/* FE_API 9: the frontend's switches reach the core's (gpu_3d.cpp, irq_memo_glue.h, snd_hle.cpp, interp.c) */
+extern int nds_dlcache, nds_dlcull, nds_gx32, nds_dlcoal, nds_dlwatch, nds_memo_x, nds_snd_hle, nds_spu_ring_fail;
+extern void *(*interp_calloc_hook)(size_t n, size_t size);
+uint32_t nds_snd_hle_why(uint32_t out[4]);
+static void *no_calloc(size_t n, size_t size) { (void) n; (void) size; return NULL; }
+static void switches(void)
+{
+    int *const sw[] = { &nds_dlcache, &nds_dlcull, &nds_gx32, &nds_dlcoal, &nds_dlwatch, &nds_memo_x };
+    int was[6], driver = nds_core_sound_driver();
+    for (int i = 0; i < 6; i++) was[i] = *sw[i];
+    for (int i = 0; i < 6; i++) CHECK_EQ_U32(was[i], i == 5 ? 7 : 1);   /* (what a core starts with is what 1 asks for) */
+    nds_core_set_speedups(0);
+    for (int i = 0; i < 6; i++) CHECK_EQ_U32(*sw[i], 0);
+    nds_core_set_speedups(1);
+    for (int i = 0; i < 6; i++) CHECK_EQ_U32(*sw[i], was[i]);
+    for (int m = 0; m <= 3; m++) {
+        nds_core_set_sound_driver(m);
+        CHECK_EQ_U32(nds_snd_hle, m);
+        CHECK_EQ_U32(nds_core_sound_driver(), m);
+    }
+    nds_core_set_sound_driver(driver);
+    uint32_t a[4], b[4];
+    CHECK_EQ_U32(nds_core_sound_driver_why(a), nds_snd_hle_why(b));
+    CHECK_MEM(a, b, sizeof a);
+    CHECK_EQ_U32(nds_core_test_no_memory(no_calloc, 1), 0);
+    CHECK(interp_calloc_hook == no_calloc && nds_spu_ring_fail == 1);
+    CHECK_EQ_U32(nds_core_test_no_memory(NULL, 0), 0);
+    CHECK(!interp_calloc_hook && !nds_spu_ring_fail);
+}
+
 void suite_run(void)
 {
+    switches();
     static uint32_t first[600];
     long n;
     CHECK(system("mkdir -p " D) == 0);

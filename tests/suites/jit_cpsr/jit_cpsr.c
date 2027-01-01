@@ -1,16 +1,11 @@
-/* jit_cpsr (EXP-0117). OS_DisableInterrupts and OS_RestoreInterrupts as one block (src/core/jit/jit_tpl_arm.S cpsr_dis, cpsr_res).
- * Each leaf is written into guest memory and run from its entry to its return on three cores: NooDS's interpreter (A, an
- * instruction a step), the JIT with the leaf (B) and the JIT without it (C, sdkleaf without bit 8: three blocks and stub_msrcf). For
- * modes, I, flags, r0 values, IME / IE / IF and ARM / Thumb callers
- *   - registers, CPSR, NooDS's pipeline words, IME / IE / IF and the cycles are equal on all three;
- *   - an interrupt that the cleared I lets in is scheduled on all three, for the same time from the leaf's start, and
- *     Core::globalCycles is left at the msr's start time by B and C; with a budget that lasts and with one used up at every
- *     check point.
- * Then: one word off (each word in turn) is not a leaf; a word rewritten after the match (from outside, by a guest STR)
- * drops it, and with the old word back it is one again once its block is made again; a leaf across a 4 KB page, one made
- * with the store log on and one on the ARM7 are not leaves; one in the ITCM is; the hot zone's copy and the copy after a
- * flush are, and are dropped by a write as well; the DTCM moved over a leaf and away. All of them run as NooDS does. */
+/* jit_cpsr (EXP-0117, unit layer — zero NitroSDK instruction words). Tests hashed CPSR disable/restore templates
+ * (TF_ALL and decline-to-translation with TH_IOX + TK_IRQ_CHECK) using clean-room synthetic leaves (syn_cpsr_arm.S,
+ * registered via jit_tpl_test_extra) on three cores: NooDS's interpreter (A), the JIT with templates (B) and the JIT
+ * without JSDK_CPSR (C). Covers modes, I, flags, r0 values, IME/IE/IF, ARM/Thumb returns, tight budgets, near misses,
+ * SMC (host + guest STR + granule/page boundaries + ITCM), page-crossing, store log, DTCM overlay, ARM7 rejection,
+ * arena flush, and hot-zone promotion. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "check.h"
 #include "rom_flat.h"
@@ -18,6 +13,8 @@
 #include "bi_api.h"
 #include "cpu_select.h"
 #include "../jit/jit.h"
+#include "../jit/jit_int.h"
+#include "../jit/jit_tpl.h"
 
 int fe_vblank(const nds_frame_t *f) { (void) f; return 0; }
 
@@ -31,10 +28,47 @@ static void *A, *B, *C;
 extern uint32_t jit_test_dl;
 extern int jit_log_stores;
 
-static const struct { const char *name; uint32_t n, w[6]; } leaf[2] = {
-    { "OS_DisableInterrupts", 5, { 0xE10F0000u, 0xE3801080u, 0xE121F001u, 0xE2000080u, 0xE12FFF1Eu } },
-    { "OS_RestoreInterrupts", 6, { 0xE10F1000u, 0xE3C12080u, 0xE1822000u, 0xE121F002u, 0xE2010080u, 0xE12FFF1Eu } },
+extern const uint32_t syn_cpsr_g0[], syn_cpsr_g0_end[], syn_cpsr_h0[], syn_cpsr_h0_end[];
+extern const uint32_t syn_cpsr_g1[], syn_cpsr_g1_end[], syn_cpsr_h1[], syn_cpsr_h1_end[];
+
+static const struct {
+    const char *name;
+    uint32_t n;
+    uint16_t flags;
+    const uint32_t *g, *g_end, *h, *h_end;
+} leaf[2] = {
+    { "syn_cpsr_dis", 5, TF_ALL, syn_cpsr_g0, syn_cpsr_g0_end, syn_cpsr_h0, syn_cpsr_h0_end },
+    { "syn_cpsr_res", 6, 0,      syn_cpsr_g1, syn_cpsr_g1_end, syn_cpsr_h1, syn_cpsr_h1_end },
 };
+static jit_tpl_t *syn_tpls[2];
+static jit_tpl_extra_t syn_extra[3];
+const jit_tpl_extra_t *jit_tpl_test_extra(void) { return syn_extra; }
+
+static void init_syn_leaves(void)
+{
+    for (int k = 0; k < 2; k++) {
+        uint32_t ng = (uint32_t) (leaf[k].g_end - leaf[k].g), nh = (uint32_t) (leaf[k].h_end - leaf[k].h);
+        CHECK_EQ_U32(ng, leaf[k].n);
+        CHECK_EQ_U32((JIT_TPL_HASH >> (leaf[k].g[0] * JIT_TPL_MUL >> 27)) & 1u, 1u);
+        jit_tpl_t *t = calloc(1, sizeof *t + 4u * nh);
+        CHECK(t != NULL);
+        t->nguest = (uint16_t) ng;
+        t->nwatch = (uint16_t) ng;
+        t->nhost = (uint16_t) nh;
+        t->bit = JSDK_CPSR;
+        t->flags = leaf[k].flags;
+        t->dis_pos = TPL_DIS_NONE;
+        uint32_t dig[4];
+        jit_tpl_hash128(leaf[k].g, ng, 0ull, TPL_DIS_NONE, dig);
+        t->h0 = dig[0]; t->h1 = dig[1]; t->h2 = dig[2]; t->h3 = dig[3];
+        memcpy(t->host, leaf[k].h, 4u * nh);
+        syn_tpls[k] = t;
+        syn_extra[k].head_hash = jit_tpl_hash_head(leaf[k].g);
+        syn_extra[k].tpl = t;
+    }
+    syn_extra[2].head_hash = 0;
+    syn_extra[2].tpl = NULL;
+}
 /* 1 = the live block at x starts with a template (leaf k's: its words are there), 0 = not, -1 = no block */
 static int is_leaf(void *c, uint32_t x, int k)
 {
@@ -45,7 +79,7 @@ static int is_leaf(void *c, uint32_t x, int k)
 
 typedef struct { uint32_t cpsr, r0, lr, ime, ie, irf; } case_t;
 static void wr(uint32_t a, uint32_t v) { blk_test_write(A, 0, a, 4, v); blk_test_write(B, 0, a, 4, v); blk_test_write(C, 0, a, 4, v); }
-static void put(uint32_t x, int k) { for (uint32_t i = 0; i < leaf[k].n; i++) wr(x + 4 * i, leaf[k].w[i]); }
+static void put(uint32_t x, int k) { for (uint32_t i = 0; i < leaf[k].n; i++) wr(x + 4 * i, leaf[k].g[i]); }
 static void drain(void)
 {
     uint32_t junk[3 * 64];
@@ -88,7 +122,7 @@ static int run3(uint32_t x, uint32_t n, const case_t *q)
     blk_test_cpu_t s, ra, rb, rc;
     memset(&s, 0, sizeof s);
     for (int i = 0; i < 13; i++) s.r[i] = 0x01010101u * (uint32_t) (i + 0x31);
-    s.r[1] = 0x6000009Fu; s.r[2] = 0x9000001Fu;                    /* (what an msr of a near miss may take) */
+    s.r[3] = 0x9000001Fu; s.r[5] = 0x6000009Fu; s.r[7] = 0x6000009Fu;   /* (what an msr of a near miss may take) */
     s.cpsr = q->cpsr; s.r[0] = q->r0; s.r[13] = 0x027FF800u; s.r[14] = q->lr; s.r[15] = x;
     void *cs[3] = { A, B, C };
     for (int k = 0; k < 3; k++) { blk_test_set(cs[k], 0, &s); blk_test_irq_regs(cs[k], 0, q->ime, q->ie, q->irf); }
@@ -177,10 +211,10 @@ static uint32_t smc_at(uint32_t x, int k, uint32_t *bad)
         wrong += is_leaf(B, x, k) == 1;                          /* (no live block: dropped at the write) */
         *bad += !run3(x, leaf[k].n, &plain);
         wrong += is_leaf(B, x, k) == 1;
-        wr(at, leaf[k].w[i >> 1]);
+        wr(at, leaf[k].g[i >> 1]);
         /* the mrs alone does not watch the words after it: a leaf again when its block is made again */
         *bad += !run3(x, leaf[k].n, &plain);
-        wr(x, NOPR9); wr(x, leaf[k].w[0]);
+        wr(x, NOPR9); wr(x, leaf[k].g[0]);
     }
     *bad += !run3(x, leaf[k].n, &plain);
     return wrong + (is_leaf(B, x, k) != 1);
@@ -294,6 +328,7 @@ static void copies(void)
 
 void suite_run(void)
 {
+    init_syn_leaves();
     CHECK(rom_flat_open(RW) == 0);
     A = blk_test_open(0);
     nds_cpu_slices = 1; nds_cpu_jit = 1; nds_jit_max_recs = 0; nds_jit_link = 0; nds_jit_lookaside = 0;
@@ -309,5 +344,6 @@ void suite_run(void)
     declined();
     copies();
     for (int k = 0; k < 3; k++) blk_test_close(cs[k]);
+    for (int k = 0; k < 2; k++) free(syn_tpls[k]);
     rom_flat_close();
 }

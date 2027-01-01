@@ -84,6 +84,25 @@ jobs:
           qemu-arm --version | head -1
           ccache -z >/dev/null
 
+      # Issue #115, rule 3: the NooDS and melonDS test references are not in the tree. Fetched from this repository's
+      # history beside it, so that geom and thumb2arm compare against them here as well
+      - name: Test references
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          refs=$(tools/oracles.sh "$RUNNER_TEMP/oracles")
+          eval "$refs"
+          test -n "${NDSPIRE_GEOM_REF:-}" && test -n "${NDSPIRE_MELONDS:-}"
+          printf 'NDSPIRE_GEOM_REF=%s\nNDSPIRE_MELONDS=%s\n' "$NDSPIRE_GEOM_REF" "$NDSPIRE_MELONDS" >> "$GITHUB_ENV"
+
+      # The experiment index, the origin of every file (#115: tools/cc0_audit.py check) and the generated fonts
+      - name: make docs-check
+        run: make docs-check
+
+      # Which scenes train which module, and what a retrain may touch (the classes that need no build and no games)
+      - name: the profile tool's tests
+        run: PYTHONPATH=tools/calib python3 -m unittest test_pgo.Export test_pgo.Partial
+
       - name: make tns
         shell: bash
         run: |
@@ -94,6 +113,12 @@ jobs:
 
       - name: make pc
         run: make -j"$(nproc)" pc
+
+      # Issue #115, stage 2: src/app reaches the core through src/fe/fe_api.h alone
+      - name: fe_api.h is the only way into the core
+        run: |
+          tests/check_fe_api.sh
+          tests/check_fe_api.sh --selftest
 
       - name: make test
         run: make -j"$(nproc)" test
@@ -139,6 +164,15 @@ jobs:
           path: ${{ github.workspace }}/../ccache
           key: ccache-san-1-${{ github.sha }}
           restore-keys: ccache-san-1-
+
+      - name: Test references
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          refs=$(tools/oracles.sh "$RUNNER_TEMP/oracles")
+          eval "$refs"
+          test -n "${NDSPIRE_GEOM_REF:-}" && test -n "${NDSPIRE_MELONDS:-}"
+          printf 'NDSPIRE_GEOM_REF=%s\nNDSPIRE_MELONDS=%s\n' "$NDSPIRE_GEOM_REF" "$NDSPIRE_MELONDS" >> "$GITHUB_ENV"
 
       - name: make test with the sanitizers
         run: make -j"$(nproc)" BUILD=build/san SAN=1 TARGETS=host test

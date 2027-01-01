@@ -7,29 +7,28 @@ copied from it in F1. Licences: LICENSING.md.
 
 | File | From | Changes |
 |---|---|---|
-| fonts.h | frontend/fonts.h | none (Spleen 6x12, 8x16, 12x24, BSD-2 licence text kept in the file) |
 | rotate.c, rotate.h | frontend/rotate.cpp, rotate.h | built as C; no code change |
 | selfstore.c | frontend/selfstore.cpp | built as C; magic "PSNESCFG" -> "NDS4NCFG"; one comment (no copy in a files folder) |
 | selfstore.h | frontend/selfstore.h | SELFSTORE_SIZE 8192 -> 4096; comment |
 | draw.c | frontend/draw.cpp lines 1-211 | built as C; draw_icon and the gpSP ui_* glue (draw.cpp:212-274) left out |
 | draw.h | frontend/draw.h | rewritten: DESIGN.md section 4 colours (gpSP dark slate), no icons |
-| platform.h | frontend/platform.h | rewritten and cut down: key numbers kept (subset), one persistent screen + present with dirty rectangles and a full generation, touchpad state, paths, script hooks |
+| platform.h | frontend/platform.h | rewritten and cut down: keypad key definitions rewritten from the TI-Nspire CX II keypad hardware matrix (0x900E0010..0x900E001C); one persistent screen + present with dirty rectangles and a full generation, touchpad state, paths, script hooks |
 | platform_nspire.c | frontend/platform_nspire.cpp | new file using its pieces: lcd_is_portrait (459-475), flush_dcache (129-136), the flip present (784-833, 878-942: LCD_CURRENT wait, LCD_BASE flip, 3 portrait buffers), platform_poll_keys (2414-2454); the timer is a simplified form of timer_nspire.cpp's CX II own/borrowed modes (R12, QUIT6), see DEVNOTES |
 | platform_host.c | frontend/platform_host.cpp | new file after its idea and script language (header comment 1-60: wait, press, shot, cost, drawcost, screen, select); PNG writer after write_png (227-285); no SDL |
-| keymap.c | frontend/keys.cpp key_names (9-20) | key names kept; the table and defaults are DESIGN.md 2.5's |
 
-Everything else in this directory (app.c, audio.c, config.c, gamelist.c, layout.c, pacer.c, romsrc.c, saves.c,
-ui.c, platform_common.c and their headers) is new.
+Everything else in this directory (app.c, audio.c, config.c, fonts.h, gamelist.c, keymap.c except
+keymap_drop_clashing_defaults below, layout.c, pacer.c, romsrc.c, saves.c, ui.c, ui_font.h, platform_common.c and their
+headers) is new (`fonts.h` and `ui_font.h` are generated from scratch by `tools/gen_fonts.py`; see `docs/fonts/README.md`).
 
 ## Frontend F2: the USB device layer (src/app/dev, SOUND=1)
 
-Donors: the gpSP Nspire port r19 (70e9ce2; GPL-2.0-or-later), the PocketSNES port's frontend (f166d34;
-`frontend/`, `frontend/dev/`).
+Donors: the author's own frontend commits in the gpSP Nspire port r19 (70e9ce2) and the PocketSNES port's frontend
+(f166d34; `frontend/`, `frontend/dev/`), relabeled under CC0 1.0 here (GPL-3.0-or-later as part of NDSpire).
 The libraries: third_party/README.md.
 
 | File | From | Changes |
 |---|---|---|
-| dev/nspire_os.c, .h | gpSP r19 nspire_os.c, .h | none |
+| dev/nspire_os.c, .h | gpSP r19 nspire_os.c, .h | `os_ids[]` lookup table removed (`nspire_os_diag_system` logs bare hex OS id word) |
 | dev/nspire_exit.c, .h | gpSP r19 nspire_exit.c, .h | none (its nspire_usbquiet.h is compat/nspire_usbquiet.h -> dev_quiet.h) |
 | dev/nspire_usbport.c, .h | gpSP r19 nspire_usbport.c, .h | none |
 | dev/nspire_audio_os.c | gpSP r19 nspire_audio_os.c (= PocketSNES's) | none |
@@ -46,18 +45,16 @@ The libraries: third_party/README.md.
 
 ## Frontend F3: the r19 look (src/app, 2026-11-28)
 
-Donor: the gpSP Nspire port r19 (70e9ce2; GPL-2.0-or-later, the same author's frontend files); its docs/ui/r19.txt
-is the specification followed.
+Donor: the author's own frontend commits in the gpSP Nspire port r19 (70e9ce2; relabeled under CC0 1.0 here); its
+docs/ui/r19.txt is the specification followed.
 
 | File | From | Changes |
 |---|---|---|
-| ui_font.h | nspire_ui_font.h lines 1982-2451 (ui_font_small, ui_font_small_strong: IBM Plex Mono, OFL 1.1) | data unchanged; names ui_ -> uk_ (src/app/dev has ui_* symbols of its own), ui_font_small -> uk_font, ui_font_small_strong -> uk_font_bold; a header comment |
-| docs/fonts/IBMPlexMono-OFL.txt | docs/fonts/IBMPlexMono-OFL.txt | none (the font's licence) |
 | uikit.c, uikit.h | nspire_ui.c: blend (70-78), the text layout and glyph drawing (267-385), ui_fit (795-841, without its prefix table), the wrap (853-915, simplified), ui_nav (1041-1076), ui_path (985-1024), the band's legends and ui_band/ui_footer/ui_footer_status (1102-1196), ui_scrollbar (1227-1239), ui_blit, ui_scale with spans/spans32 (1241-1402, its 1-3 tap special cases folded into the general loop), ui_picture_fit's grey print (1405-1439), ui_when (1574-1619), ui_scroll_after and ui_line_text (1639-1677); nspire_ui_screens.c: tile_name (126-148), tile/tile_w/tile_x (521-664) | C99 and uk_* names; the colours as constants (r19's plain theme: white, black, the one grey #545454); the picked block takes the game's accent (new: uk_accent_of, uk_ink_on); pictures 96x72 (r19: 96x64); é drawn as E; the battery left out (no platform call for it); uk_icon_2x and uk_frame new |
-| menu.c (keypad drawing) | nspire_ui_screens.c kp_keys, kp_letters, kp_letter_caps, kp_draw_key, kp_draw, keys_line (1040-1217) | the key numbers are the same (platform.h = gpSP's); the rows are this program's actions; the touchpad drawn as the touchscreen (no arrows) |
+| menu.c (keypad drawing) | nspire_ui_screens.c kp_keys, kp_letters, kp_letter_caps, kp_draw_key, kp_draw, keys_line (1040-1217) | key IDs use platform.h's `KEY_*` constants; the rows are this program's actions; the touchpad drawn as the touchscreen (no arrows) |
 | keymap.c keymap_drop_clashing_defaults | nspire_keys.c keys_drop_clashing_defaults (192-202) | over "an action the settings did not name" rather than gpSP's action-index cut |
 
-New in F3, no donor code: menu.c (the screens and their keys, after r19.txt's rules and gui.c's behaviour),
+New in F3, no donor code: ui_font.h (clean-room generated by tools/gen_fonts.py), menu.c (the screens and their keys, after r19.txt's rules and gui.c's behaviour),
 thumbs.c/.h (the states' pictures file), platform_nspire_ui.c (platform_time), the PC script commands select (the
 snake walk), nav and expect (platform_host.c), tests/suites/fe_ui, tools/ui_shots.
 
@@ -87,8 +84,8 @@ tests/suites/fe_usb, usb_saves, usbms_lib, fe_usb_games, fe_api5.
 
 ## CPU speed (branch fe/clock1, 2026-11-29)
 
-Donor: the gpSP Nspire port r19 (70e9ce2; the three files last changed in 474e6f9), the same author's work
-(GPL-2.0-or-later), itself from the PocketSNES port (its frontend/clock_switch_nspire.S: the same file but one comment
+Donor: the author's own commits in the gpSP Nspire port r19 (70e9ce2; the three files last changed in 474e6f9; relabeled
+under CC0 1.0 here), itself from the PocketSNES port (its frontend/clock_switch_nspire.S: the same file but one comment
 line).
 
 | File | From | Changes |

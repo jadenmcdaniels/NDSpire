@@ -8,6 +8,7 @@
 #include "core/core.h"
 #include "fe_api.h"
 #include "devices.h"
+#include "core/hle/snd_hle.h"
 #include "../prof/prof.h"
 #include "../core/sram/core_stack.h"   /* perf/core-stack: the core's own stack */
 
@@ -31,6 +32,7 @@ extern "C" void nds_mem_map_log(void *core);
 int blk_jit_info(Core *core, nds_jit_info_t *out);
 int blk_jit_zone(Core *core, uint32_t *used, uint32_t *size);
 #include "../core/jit/jit.h"
+#include "../core/jit/jit_config.h"
 #include "../core/sram/sram.h"
 static Core *g_shadow;
 static int g_lockstep_failed;
@@ -56,7 +58,8 @@ static int g_jit_saved, g_jit_was, g_slices_was;
 
 extern "C" size_t arena_used_bytes(void) __attribute__((weak));
 
-extern "C" void noods_set_save_db(noods_save_db_fn fn) { g_save_db = fn; }
+extern "C" void nds_core_set_save_db(nds_save_db_fn fn) { g_save_db = fn; }
+extern "C" void noods_set_save_db(noods_save_db_fn fn) { nds_core_set_save_db(fn); }
 extern "C" int32_t noods_save_db_lookup(const uint8_t *header, uint32_t rom_size)
 {
     /* (perf/core-stack: a frontend callback, on the OS's stack when the core's runs; the open calls it, from there) */
@@ -70,6 +73,83 @@ static constexpr size_t kCoreTail = (4096u - (sizeof(Core) - offsetof(Core, even
                                     NOODS_STACK_BYTES;
 static_assert(kCoreTail <= NOODS_CORE_TAIL && kCoreTail >= NOODS_ROWS_BYTES + NOODS_STACK_BYTES, "g_core's tail");
 extern "C" uint32_t noods_sizeof_core(void) { return (uint32_t) (sizeof(Core) + kCoreTail + NOODS_CORE_ALIGN); }
+extern "C" uint32_t nds_core_sizeof(void) { return noods_sizeof_core(); }
+extern "C" uint32_t nds_core_blk_heap_bytes_for(int jit)
+{
+#ifdef NDS_CPU_BLOCK
+    return nds_cpu_block ? blk_heap_bytes_for(jit) : 0;
+#else
+    (void) jit;
+    return 0;
+#endif
+}
+extern "C" uint32_t nds_core_jit_heap_bytes(void)
+{
+#ifdef NDS_CPU_BLOCK
+    return nds_cpu_block ? nds_jit_heap_bytes() : 0;
+#else
+    return 0;
+#endif
+}
+extern "C" void nds_core_jit_arena_sizes(uint32_t *arm9, uint32_t *arm7, uint32_t *extra)
+{
+#ifdef NDS_CPU_BLOCK
+    if (arm9) *arm9 = JIT_ARENA9_KB * 1024u;
+    if (arm7) *arm7 = JIT_ARENA7_KB * 1024u;
+    if (extra) *extra = JIT_ARENA_EXTRA;
+#else
+    if (arm9) *arm9 = 0;
+    if (arm7) *arm7 = 0;
+    if (extra) *extra = 0;
+#endif
+}
+extern "C" uint32_t nds_core_r3d_arena_bytes(void) { return R3DF_ARENA_DEFAULT; }
+extern "C" const char *nds_core_r3d_mode_text(void)
+{
+    if (nds_r3d_mode == R3D_MODE_FAST) return r3df_ready() ? "FAST" : "FAST (NO ARENA: EXACT)";
+    return nds_r3d_mode == R3D_MODE_EXACT ? "EXACT" : "ORACLE";
+}
+extern "C" int nds_geom_lazy __attribute__((weak));
+extern "C" void nds_core_set_geom_lazy(int on)
+{
+    if (&nds_geom_lazy) nds_geom_lazy = on ? 1 : 0;
+}
+/* dec12-harvest: the display-list cache with its culling, joining and write watch (gpu_3d.cpp), the JIT's one-call GXFIFO
+ * store (nds_gx32), and the idle and running H-blank replay (irq_memo_glue.h: a build without the block interpreter has
+ * none) */
+extern "C" { extern int nds_dlcache, nds_dlcull, nds_gx32, nds_dlcoal, nds_dlwatch, nds_memo_x __attribute__((weak)); }
+extern "C" void nds_core_set_speedups(int on)
+{
+    nds_dlcache = nds_dlcull = nds_gx32 = nds_dlcoal = nds_dlwatch = on ? 1 : 0;
+    if (&nds_memo_x) nds_memo_x = on ? 7 : 0;
+}
+extern "C" void nds_core_set_sound_driver(int mode) { nds_snd_hle = mode; }
+extern "C" int nds_core_sound_driver(void) { return nds_snd_hle; }
+static_assert((int) NDS_SOUND_WHY_NONE == (int) SND_WHY_NONE &&
+              (int) NDS_SOUND_WHY_INIT == (int) SND_WHY_INIT &&
+              (int) NDS_SOUND_WHY_RESUMED == (int) SND_WHY_RESUMED &&
+              (int) NDS_SOUND_WHY_TRAILER == (int) SND_WHY_TRAILER &&
+              (int) NDS_SOUND_WHY_WAIT == (int) SND_WHY_WAIT &&
+              (int) NDS_SOUND_WHY_UNKNOWN == (int) SND_WHY_UNKNOWN &&
+              (int) NDS_SOUND_WHY_NO_RESUME == (int) SND_WHY_NO_RESUME &&
+              (int) NDS_SOUND_WHY_FAIL == (int) SND_WHY_FAIL &&
+              (int) NDS_SOUND_WHY_HANDOFF == (int) SND_WHY_HANDOFF &&
+              (int) NDS_SOUND_WHY_NO_FAST == (int) SND_WHY_NO_FAST,
+              "the kinds of nds_core_sound_driver_why are snd_hle.h's, in its order");
+extern "C" uint32_t nds_core_sound_driver_why(uint32_t out[4]) { return nds_snd_hle_why(out); }
+extern "C" int nds_spu_ring_fail;
+extern "C" void *(*interp_calloc_hook)(size_t n, size_t size) __attribute__((weak));
+extern "C" int nds_core_test_no_memory(void *(*alloc)(size_t n, size_t size), int ring_fails)
+{
+    if (&interp_calloc_hook) interp_calloc_hook = alloc;
+    nds_spu_ring_fail = ring_fails;
+    return 0;
+}
+extern "C" uint64_t nds_spu_mixed_samples __attribute__((weak));
+extern "C" uint64_t nds_core_spu_mixed_samples(void)
+{
+    return &nds_spu_mixed_samples ? nds_spu_mixed_samples : 0;
+}
 #ifndef NDS_CPU_BLOCK
 extern "C" uint32_t blk_heap_bytes(void) { return 0; }   /* no block interpreter in CPU=noods builds */
 extern "C" uint32_t blk_heap_bytes_for(int jit) { (void) jit; return 0; }
@@ -82,6 +162,7 @@ extern "C" int nds_jit_zone(uint32_t *used, uint32_t *size) { used[0] = used[1] 
 extern "C" const char *nds_jit_fatal_text(void) { return ""; }
 #endif
 extern "C" uint32_t noods_heap_highwater(void) { return arena_used_bytes ? (uint32_t) arena_used_bytes() : 0; }
+extern "C" uint32_t nds_core_heap_highwater(void) { return noods_heap_highwater(); }
 
 extern "C" uint32_t noods_dbg_read(int arm7, uint32_t address, int size, int tcm)
 {
@@ -135,6 +216,10 @@ static_assert(sizeof(void *) != 4 || (offsetof(Core, globalCycles) < offsetof(Co
               offsetof(Core, events) < offsetof(Core, spu) && offsetof(Core, spu) + 0xb68u - offsetof(Core, events) <= 4096u),
               "32-bit builds (the mover's): from the scheduler's members to Spu's first 0xb68 bytes in one 4 KB page "
               "(core.h, perf/core-stack)");
+/* Memory::ram (and VRAM/WRAM/BIOS) are at 4 KB offsets inside Memory, and new_core aligns `events` to 4 KB: keep
+ * Memory aligned to a 32-byte ARM926 cache line relative to `events` (also satisfies the TLB's 8-byte alignment). */
+static_assert(sizeof(void *) != 4 || (offsetof(Core, events) - offsetof(Core, memory)) % 32u == 0u,
+              "32-bit builds: Memory must start on a 32-byte cache line relative to page-aligned events");
 /* EXP-0116: what level 3 adds to the dynamic mapping (sram.c core_regions, after level 2's): the rows block's second page
  * (interp_glue.cpp sram_regions2 has the first), in the megabyte of the scheduler's page, which has its table already. Only
  * the open machine's (its tail). */
@@ -212,7 +297,6 @@ extern "C" int nds_core_open(const nds_options_t *opt)
     Settings::screenFilter = 0;
     Settings::emulateAudio = 1; /* as the baseline: with 0 the SPU never starts channels and games behave differently (frames diverge at MKDS frame 2091); Spu::getSamples is never called, so no buffer fills */
     Settings::audio16Bit = 1;
-    Settings::dsiMode = 0;
     Settings::arm7Hle = (opt->flags & NDS_OPT_HLE_ARM7) ? 1 : 0;
     Settings::saveDb = (opt->flags & NDS_OPT_SAVE_DB) ? 1 : 0;
     Settings::savesFolder = 0;
@@ -629,29 +713,61 @@ extern "C" int nds_core_state_load(const char *path)
 }
 
 /* ---- FE_API 5: the stream forms. A state's parts in SaveStates::saveState's / loadState's order
- * (src/noods/core/save_states.cpp:75-160; the noods core is not edited for this): tests/suites/fe_api5 checks that
- * the path form and this one write the same bytes and that a state loads the same either way. ---- */
+ * (src/noods/core/save_states.cpp): tests/suites/fe_api5 checks that the path form and this one write the same bytes and
+ * that a state loads the same either way. What versions load, and what a part skips of an old one, is SaveStates's
+ * (checkHeader, dsiFields); the version written is HleArm7::stateVersion: 14 while the audible ARM7 SND HLE answers,
+ * whose 'A7S3' trailer follows, else 13. ---- */
 static const char k_state_tag[4] = { 'N', 'O', 'O', 'D' };
-/* Keep in sync with SaveStates::stateVersion (save_states.cpp:26). */
-static const uint32_t k_state_version = 11;
-/* (10: the same parts. 12: the same parts again, written while the audible ARM7 SND HLE answers, with its 'A7S3'
- * trailer: HleArm7::stateVersion. A state of this build with that HLE off is an 11, byte for byte as before it.) */
-static inline bool state_version_ok(uint32_t v) { return v == k_state_version || v == 10 || v == 12; }
 struct StateSaver { FILE *f; template <typename P> void operator()(P &part) const { part.saveState(f); } };
 struct StateLoader { FILE *f; template <typename P> void operator()(P &part) const { part.loadState(f); } };
 template <typename F> static void state_parts(Core *c, const F &each)
 {
     each(*c);
-    each(c->aes); each(c->cartridgeGba); each(c->cartridgeNds); each(c->cp15); each(c->divSqrt);
+    each(c->cartridgeGba); each(c->cartridgeNds); each(c->cp15); each(c->divSqrt);
     each(c->dma[0]); each(c->dma[1]); each(c->gpu); each(c->gpu2D[0]); each(c->gpu2D[1]); each(c->gpu3D);
     each(c->gpu3DRenderer); each(c->hleArm7); each(c->hleBios[0]); each(c->hleBios[1]); each(c->hleBios[2]);
-    each(c->i2c); each(c->interpreter[0]); each(c->interpreter[1]); each(c->ipc); each(c->memory);
-    each(c->ndma[0]); each(c->ndma[1]); each(c->rtc); each(c->sdMmc); each(c->spi); each(c->spu);
+    each(c->interpreter[0]); each(c->interpreter[1]); each(c->ipc); each(c->memory);
+    each(c->rtc); each(c->spi); each(c->spu);
     each(c->timers[0]); each(c->timers[1]); each(c->wifi);
 }
+#ifndef _TINSPIRE
+/* tests (noods_state; headless stateold=1): a state is written as the builds before version 13 wrote it, 11 or 12, with
+ * the bytes a load skips now (save_states.cpp): Core::dsiMode behind the first byte, each Interpreter's dsiCycle behind
+ * halted, IE2 and IF2 behind IE and IF, all 0 */
+extern "C" { int nds_state_old = 0; }
+#ifdef __arm__
+extern "C" FILE *open_memstream(char **, size_t *);   /* (newlib has it, and declares it for POSIX 2008 only) */
+#endif
+struct StateSaverOld {
+    FILE *f;
+    template <typename P> void operator()(P &part) const { part.saveState(f); }
+    void operator()(Core &c) const { static const size_t at[2] = { 1, 1 }; put(c, at, 1); }
+    void operator()(Interpreter &i) const { static const size_t at[6] = { 161, 1, 166, 4, 170, 4 }; put(i, at, 3); }
+    template <typename P> void put(P &part, const size_t *at, int n) const   /* at: n times {where, how many 0 bytes} */
+    {
+        static const char zero[4] = {};
+        char *buf = nullptr;
+        size_t size = 0, done = 0;
+        FILE *m = open_memstream(&buf, &size);
+        if (!m) return;
+        part.saveState(m);
+        fclose(m);
+        for (int k = 0; k < n; k++) {
+            fwrite(buf + done, 1, at[2 * k] - done, f);
+            fwrite(zero, 1, at[2 * k + 1], f);
+            done = at[2 * k];
+        }
+        fwrite(buf + done, 1, size - done, f);
+        free(buf);
+    }
+};
+#endif
 static void state_write(Core *c, FILE *f)
 {
     uint32_t version = c->hleArm7.stateVersion();
+#ifndef _TINSPIRE
+    if (nds_state_old) version -= 2;
+#endif
     /* geom3 (review-usbdrive3 R9): the samples due mixed first, as SaveStates::saveState does (save_states.cpp:83):
      * with spuev=N their capture stores are in the RAM the state writes */
     c->spu.syncLate();
@@ -659,16 +775,12 @@ static void state_write(Core *c, FILE *f)
     if (c->gpu3D.gxqOpen) c->gpu3D.gxqClose(); // (geom-lazy: the stage's words before any part is written)
     fwrite(k_state_tag, 1, 4, f);
     fwrite(&version, sizeof version, 1, f);
+#ifndef _TINSPIRE
+    if (nds_state_old) { state_parts(c, StateSaverOld{ f }); return; }
+#endif
     state_parts(c, StateSaver{ f });
 }
-static int state_header(FILE *f)
-{
-    uint8_t tag[4];
-    uint32_t version = 0;
-    if (fseek(f, 0, SEEK_SET) || fread(tag, 1, 4, f) != 4 || fread(&version, sizeof version, 1, f) != 1) return -1;
-    if (memcmp(tag, k_state_tag, 4) || !state_version_ok(version)) return -1;
-    return 0;
-}
+static int state_header(Core *c, FILE *f) { return c->saveStates.checkHeader(f) == STATE_SUCCESS ? 0 : -1; }
 static int state_body(Core *c, FILE *f)
 {
     /* dec13 spu-late (integ/r1, review): the samples deferred so far (their times are past) reach the ring before the
@@ -691,7 +803,7 @@ static int state_body(Core *c, FILE *f)
  * block-interpreter sync): the stream load's own path, which the frontend uses, on a test core */
 extern "C" int noods_test_state_body(void *core, FILE *f)
 {
-    return state_header(f) ? -1 : state_body((Core *) core, f);
+    return state_header((Core *) core, f) ? -1 : state_body((Core *) core, f);
 }
 /* zone14 (jit_determinism): the open core's JIT told the sound HLE's wish (src/core/jit/jit.c jit_zone_lend), as
  * snd_hle.cpp sndHleZone tells it: done at the next driver entry */
@@ -720,7 +832,7 @@ extern "C" int nds_core_state_save_fp(FILE *f)
     blk_sync_out(g_core);
 #endif
     /* integ/r2 (review 3): a handoff fastSync would make (the key turned off, the sound muted) happens before the
-     * version is chosen, so a version-12 header always has its 'A7S3' trailer; fastSync after the parts gives the
+     * version is chosen, so a version-14 header always has its 'A7S3' trailer; fastSync after the parts gives the
      * ARM7 timers their scale again (Core::saveState's fastBeforeSave set it to 0) and changes nothing else. Should it
      * change the version anyway, the save fails rather than write a header without its trailer. */
     g_core->hleArm7.fastSync();
@@ -743,13 +855,13 @@ extern "C" int nds_core_state_load_fp(FILE *f)
     long size = ftell(f);
     if (size < 16) return -1;   /* (the path form's checkState: an empty file is no state) */
     if (fseek(f, -8, SEEK_END) == 0 && fread(trailer, 4, 2, f) != 2) trailer[0] = 0;
-    if (state_header(f)) return -1;
+    if (state_header(g_core, f)) return -1;
     /* from here the machine is read over: a failed read leaves it dead (-2) */
     if (state_body(g_core, f)) { g_damaged = 1; return -2; }
 #ifdef NDS_CPU_BLOCK
     blk_sync_in(g_core);
     if (g_shadow) {
-        if (state_header(f) || state_body(g_shadow, f)) { g_damaged = 1; return -2; }
+        if (state_header(g_shadow, f) || state_body(g_shadow, f)) { g_damaged = 1; return -2; }
         blk_sync_in(g_shadow);
     }
 #endif
@@ -860,9 +972,11 @@ extern "C" void noods_draw_stats(uint32_t *out)
     if (!g_core) return;
     out[0] = g_core->gpu.strips565; out[1] = g_core->gpu.swapped565;
 }
-extern "C" uint32_t nds_geom_skip_heap_bytes(void) { return GEOM_REC_BYTES; }
-extern "C" uint32_t nds_dl_cache_heap_bytes(void) { return (uint32_t) Gpu3D::dlHeapBytes(); }
-extern "C" void noods_geom_stats(noods_geom_stats_t *out)
+extern "C" uint32_t nds_core_geom_skip_heap_bytes(void) { return GEOM_REC_BYTES; }
+extern "C" uint32_t nds_geom_skip_heap_bytes(void) { return nds_core_geom_skip_heap_bytes(); }
+extern "C" uint32_t nds_core_dl_cache_heap_bytes(void) { return (uint32_t) Gpu3D::dlHeapBytes(); }
+extern "C" uint32_t nds_dl_cache_heap_bytes(void) { return nds_core_dl_cache_heap_bytes(); }
+extern "C" void nds_core_geom_stats(nds_geom_stats_t *out)
 {
     memset(out, 0, sizeof *out);
     if (!g_core) return;
@@ -888,16 +1002,18 @@ extern "C" void noods_geom_stats(noods_geom_stats_t *out)
     out->compact_full = k.compactFull;
     out->stat_clears = k.statClrs;
 }
+extern "C" void noods_geom_stats(noods_geom_stats_t *out) { nds_core_geom_stats(out); }
 /* the 3D layer as the 2D engine reads it (Gpu3DRenderer::framebuffer[0]); headless layer3d=1 */
 extern "C" const uint32_t *noods_3d_layer(void) { return g_core ? g_core->gpu3DRenderer.colorLayer() : nullptr; }
-extern "C" int noods_prof_tasks(int on)   /* logger-off (devices.h) */
+extern "C" int nds_core_prof_tasks(int on)
 {
     if (!g_core) return -1;
     if (on) prof_tasks_wrap(g_core);
     else prof_tasks_unwrap(g_core);
     return prof_tasks_wrapped(g_core);
 }
-extern "C" void noods_video_stats(noods_video_stats_t *out)
+extern "C" int noods_prof_tasks(int on) { return nds_core_prof_tasks(on); }
+extern "C" void nds_core_video_stats(nds_video_stats_t *out)
 {
     memset(out, 0, sizeof *out);
     if (!g_core) return;
@@ -911,3 +1027,4 @@ extern "C" void noods_video_stats(noods_video_stats_t *out)
     out->lines_3d = v.lines3D;
     out->partial = v.partial;
 }
+extern "C" void noods_video_stats(noods_video_stats_t *out) { nds_core_video_stats(out); }

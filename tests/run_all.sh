@@ -143,6 +143,8 @@ while IFS='|' read -r s need; do
             games) why+=" NDSPIRE_GAMES (your own game dumps)";;
             ref) why+=" REF_REPO or NDSPIRE_REF (the NooDS reference tree)";;
             plugin) why+=" PT_QEMU and QEMU_INC (qemu-arm 10.2.1 built with plugins: make plugin)";;
+            melonds) why+=" NDSPIRE_MELONDS (the melonDS ARM interpreter oracle)";;
+            geom_ref) why+=" NDSPIRE_GEOM_REF (the NooDS geometry oracle)";;
         esac
     done
     printf '%-14s skipped: needs%s\n' "$s" "$why"

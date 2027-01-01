@@ -1,8 +1,8 @@
-/* The menus' drawing kit (uikit.h). Ported from gpSP r19 nspire_ui.c and nspire_ui_screens.c (70e9ce2; GPL-2.0+,
- * by the same author): the text layout and its 4-bit glyphs, ui_fit, the wrap, the running name (ui_line_text,
- * ui_scroll_after), the top row (ui_nav), the path, the band, the scroll bar, an item's name (tile_name), a settings
- * tile (tile), the area-averaging scaler (ui_scale) and the grey print (ui_picture_fit), ui_when. Changes:
- * names, C99, the battery left out (no platform call for it), pictures 96x72. */
+/* The menus' drawing kit (uikit.h). Ported from the author's own commits in gpSP r19 nspire_ui.c and
+ * nspire_ui_screens.c (70e9ce2; relabeled under CC0 1.0 here): the text layout and its 4-bit glyphs, ui_fit, the wrap,
+ * the running name (ui_line_text, ui_scroll_after), the top row (ui_nav), the path, the band, the scroll bar, an item's
+ * name (tile_name), a settings tile (tile), the area-averaging scaler (ui_scale) and the grey print (ui_picture_fit),
+ * ui_when. Changes: names, C99, the battery left out (no platform call for it), pictures 96x72. */
 #include <stdio.h>
 #include <string.h>
 #include "uikit.h"

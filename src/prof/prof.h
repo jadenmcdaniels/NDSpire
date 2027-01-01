@@ -24,7 +24,7 @@ enum {
     PB_3DRAST,     /* Gpu3DRenderer::drawScanline: the 3D rasteriser (exact or fast) */
     PB_GEOM,       /* the geometry engine: GPU3D_COMMANDS, runCommands, swapBuffers, GXFIFO input (CPU and DMA) */
     PB_SPU,        /* the SPU sample task (the mixer) */
-    PB_DMA,        /* the DMA / NDMA tasks (without a GXFIFO run: geometry) */
+    PB_DMA,        /* the DMA tasks (without a GXFIFO run: geometry) */
     PB_CART,       /* the cartridge's word tasks and the core's ROM reads (rom_cache_read) without the fills below */
     PB_ROMFILE,    /* a ROM page cache miss: the page's file read */
     PB_INFLATE,    /* a ROM page cache miss in a .ndz: the page's inflate */

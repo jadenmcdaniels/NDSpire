@@ -794,6 +794,67 @@ static void test_config(void)
     fake_program[0] = 0;
 }
 
+/* the keys of the settings lines (#96, #115): every key that can be bound is read back from what is written, in either
+ * slot, and from what the builds before the new key names wrote (up to December 2026: the names below, its comma key a
+ * bare ",") */
+static void test_config_keys(void)
+{
+    static const struct { uint8_t key; const char *old; } was[] = {
+        { KEY_RETURN, "return" }, { KEY_ENTER, "enter" }, { KEY_NEG, "(-)" }, { KEY_SPACE, "space" }, { KEY_Z, "Z" },
+        { KEY_Y, "Y" }, { KEY_0, "0" }, { KEY_QUESTION, "?!" }, { KEY_X, "X" }, { KEY_W, "W" }, { KEY_V, "V" },
+        { KEY_3, "3" }, { KEY_U, "U" }, { KEY_T, "T" }, { KEY_S, "S" }, { KEY_1, "1" }, { KEY_PI, "pi" },
+        { KEY_TRIG, "trig" }, { KEY_10X, "10^x" }, { KEY_R, "R" }, { KEY_Q, "Q" }, { KEY_P, "P" }, { KEY_6, "6" },
+        { KEY_O, "O" }, { KEY_N, "N" }, { KEY_M, "M" }, { KEY_4, "4" }, { KEY_EE, "EE" }, { KEY_SQUARED, "x^2" },
+        { KEY_L, "L" }, { KEY_K, "K" }, { KEY_J, "J" }, { KEY_9, "9" }, { KEY_I, "I" }, { KEY_H, "H" }, { KEY_G, "G" },
+        { KEY_7, "7" }, { KEY_DIV, "/" }, { KEY_EXP, "e^x" }, { KEY_F, "F" }, { KEY_E, "E" }, { KEY_D, "D" },
+        { KEY_C, "C" }, { KEY_B, "B" }, { KEY_A, "A" }, { KEY_EQUALS, "=" }, { KEY_MUL, "*" }, { KEY_CARET, "^" },
+        { KEY_VAR, "var" }, { KEY_MINUS, "-" }, { KEY_RPAREN, ")" }, { KEY_DOT, "." }, { KEY_LPAREN, "(" },
+        { KEY_5, "5" }, { KEY_CAT, "cat" }, { KEY_FRAC, "frac" }, { KEY_DEL, "del" }, { KEY_SCRATCHPAD, "scratch" },
+        { KEY_FLAG, "flag" }, { KEY_PLUS, "+" }, { KEY_DOC, "doc" }, { KEY_2, "2" }, { KEY_MENU, "menu" }, { KEY_8, "8" },
+        { KEY_TAB, "tab" }, { KEY_SHIFT, "shift" }, { KEY_CTRL, "ctrl" }, { KEY_COMMA, "," },
+    };
+    enum { N = sizeof was / sizeof *was };
+    int bindable = 0, listed = 0;
+    char text[4096], line[64];
+    for (int k = 1; k <= NUM_KEYS; k++) bindable += keymap_bindable(k);
+    for (int i = 0; i < N; i++) listed += keymap_bindable(was[i].key);
+    CHECK_EQ_U32(listed, N);
+    CHECK_EQ_U32(bindable, N);   /* (the list is complete) */
+    for (int i = 0; i < N; i++) {
+        uint8_t a = was[i].key, b = was[(i + 1) % N].key;
+        if (a == KEY_COMMA) {
+            CHECK(!strcmp(keymap_key_name(a), "comma"));
+            CHECK(!strcmp(keymap_key_display(a), ","));
+        } else {
+            CHECK(!strcmp(keymap_key_display(a), keymap_key_name(a)));
+        }
+        config_defaults();
+        keymap[ACT_X][0] = a;
+        keymap[ACT_X][1] = 0;
+        keymap[ACT_Y][0] = b;
+        keymap[ACT_Y][1] = a;
+        CHECK(config_format(text, sizeof text) < sizeof text);
+        config_defaults();
+        config_parse(text);
+        CHECK(keymap[ACT_X][0] == a && keymap[ACT_X][1] == 0 && keymap[ACT_Y][0] == b && keymap[ACT_Y][1] == a);
+        /* the older builds' lines */
+        config_defaults();
+        snprintf(line, sizeof line, "key.%d=%s\nkey.%d=%s,%s\n", ACT_X, was[i].old, ACT_Y, was[(i + 1) % N].old, was[i].old);
+        config_parse(line);
+        CHECK(keymap[ACT_X][0] == a && keymap[ACT_X][1] == 0 && keymap[ACT_Y][0] == b && keymap[ACT_Y][1] == a);
+    }
+    static const struct { const char *text; uint8_t a, b; } odd[] = {
+        { "", 0, 0 }, { ",tab", KEY_TAB, 0 }, { "tab,", KEY_TAB, 0 }, { "nokey,tab", KEY_TAB, 0 }, { ",,,", KEY_COMMA, KEY_COMMA },
+        { "tab,del,esc", KEY_TAB, KEY_DEL }, { "a name longer than any key has,del", KEY_DEL, 0 },
+    };
+    for (size_t i = 0; i < sizeof odd / sizeof *odd; i++) {
+        uint8_t k[KEY_SLOTS] = { 0xEE, 0xEE };
+        keymap_parse_keys(odd[i].text, k);
+        CHECK(k[0] == odd[i].a && k[1] == odd[i].b);
+    }
+    config_defaults();
+}
+
 /* ---------------------------------------------------------------- the fast CPU (jitmode.c) ---- */
 /* the settings text in the program file now */
 static int prog_says(const char *line)
@@ -1851,9 +1912,11 @@ static void test_high_rates(void)
 }
 
 /* ---------------------------------------------------------------- review F3: the harvest key ---- */
-/* the core's switches (gpu_3d.cpp, irq_memo_glue.h), here: fake.c has none (harvest.c reaches them weakly) */
-int nds_dlcache = 1, nds_dlcull = 1, nds_gx32 = 1, nds_dlcoal = 1, nds_dlwatch = 1, nds_memo_x = 1;
-int nds_snd_hle = 0;
+/* the core's switches (fe_api.h), here: what the frontend asked for last */
+static int fake_speedups = -1, fake_sound_driver;
+void nds_core_set_speedups(int on) { fake_speedups = on; }
+void nds_core_set_sound_driver(int mode) { fake_sound_driver = mode; }
+int nds_core_sound_driver(void) { return fake_sound_driver; }
 /* perf/snd-hle: the hidden key "sndhle". integ/r3 (decision): on by default, mode 3 (any recognised
  * NitroSDK driver, every implemented path), also in a block without the line (an older saved block has none); a
  * block with sndhle=0 keeps it off; 0..3 kept in range, each written back and read again, applied at a game's start */
@@ -1866,12 +1929,12 @@ static void test_sndhle_key(void)
     config_parse("nds4nspire settings 1\nlayout=2\n");   /* a block without the key: the default, on */
     CHECK_EQ_U32(cfg.sndhle, 3);
     sndhle_apply(cfg.sndhle);
-    CHECK_EQ_U32(nds_snd_hle, 3);
+    CHECK_EQ_U32(fake_sound_driver, 3);
     config_defaults();
     config_parse("nds4nspire settings 1\nlayout=2\nsndhle=0\n");   /* a block that says off: off */
     CHECK_EQ_U32(cfg.sndhle, 0);
     sndhle_apply(cfg.sndhle);
-    CHECK_EQ_U32(nds_snd_hle, 0);
+    CHECK_EQ_U32(fake_sound_driver, 0);
     for (int v = 0; v <= 3; v++) {   /* each value: parsed, written back, read again by a fresh start */
         char line[16];
         snprintf(line, sizeof line, "sndhle=%d\n", v);
@@ -1885,7 +1948,7 @@ static void test_sndhle_key(void)
         config_parse(buf);
         CHECK_EQ_U32(cfg.sndhle, (uint32_t) v);
         sndhle_apply(cfg.sndhle);
-        CHECK_EQ_U32(nds_snd_hle, (uint32_t) v);
+        CHECK_EQ_U32(fake_sound_driver, (uint32_t) v);
     }
     config_parse("sndhle=2\n");
     config_parse("sndhle=4\n");    /* out of range: kept */
@@ -1893,7 +1956,7 @@ static void test_sndhle_key(void)
     config_parse("sndhle=-1\n");
     CHECK_EQ_U32(cfg.sndhle, 2);
     sndhle_apply(0);
-    CHECK_EQ_U32(nds_snd_hle, 0);
+    CHECK_EQ_U32(fake_sound_driver, 0);
     config_defaults();
     config_format(buf, sizeof buf);
     CHECK(strstr(buf, "\nsndhle=3\n") != NULL);   /* (a fresh block writes the default) */
@@ -1901,12 +1964,7 @@ static void test_sndhle_key(void)
 static void check_harvest(int enabled)
 {
     harvest_apply(cfg.harvest);
-    CHECK_EQ_U32(nds_dlcache, enabled);
-    CHECK_EQ_U32(nds_dlcull, enabled);
-    CHECK_EQ_U32(nds_gx32, enabled);
-    CHECK_EQ_U32(nds_dlcoal, enabled);
-    CHECK_EQ_U32(nds_dlwatch, enabled);
-    CHECK_EQ_U32(nds_memo_x, enabled ? 7 : 0);
+    CHECK_EQ_U32(fake_speedups, enabled);   /* (what the core does with it: suite fe_api5) */
 }
 
 static void test_harvest(void)
@@ -2083,6 +2141,15 @@ static void test_keys_f3(void)
     CHECK(keymap_bindable(KEY_7) && keymap_bindable(KEY_DEL) && keymap_bindable(KEY_ENTER));
     CHECK(!keymap_bindable(KEY_UP) && !keymap_bindable(KEY_LEFTUP) && !keymap_bindable(KEY_CLICK) &&
           !keymap_bindable(KEY_HOME) && !keymap_bindable(KEY_ESC) && !keymap_bindable(0) && !keymap_bindable(3));
+    /* every named key round-trips uniquely and has no comma or space (config_format / script separator) */
+    for (int k = 1; k <= NUM_KEYS; k++) {
+        const char *nm = keymap_key_name(k);
+        if (!nm) continue;
+        CHECK(nm[0] && !strchr(nm, ',') && !strchr(nm, ' '));
+        CHECK_EQ_U32(keymap_key_by_name(nm), (uint32_t) k);
+    }
+    CHECK(keymap_key_name(0) == NULL && keymap_key_name(NUM_KEYS + 1) == NULL);
+    CHECK_EQ_U32(keymap_key_by_name(""), 0);
 }
 
 static void put_rgb(uint8_t *ban, int i, int r, int g, int b)
@@ -3265,9 +3332,9 @@ static void test_proflog_off(void)
 }
 
 /* sound/resume: the "D sound" line after the interval line of each change of the core's note (the fake core's
- * nds_snd_hle_why here: snd_hle.h SND_WHY_*), with the logger off too */
+ * nds_core_sound_driver_why here: NDS_SOUND_WHY_*), with the logger off too */
 static uint32_t fake_why_seq, fake_why[4];
-uint32_t nds_snd_hle_why(uint32_t out[4])
+uint32_t nds_core_sound_driver_why(uint32_t out[4])
 {
     if (out) memcpy(out, fake_why, sizeof fake_why);
     return fake_why_seq;
@@ -3281,17 +3348,17 @@ static void test_proflog_sound(void)
     pl_now = 5;
     proflog_platform(pl_clock, 1000, 396, "fake machine");
     proflog_game_open("dir/game.nds", "Sound", &o, 0);
-    nds_snd_hle = 3;
+    fake_sound_driver = 3;
     unsigned n0 = proflog_lines();
     /* a load's wait (inside the load: no frame), then an interval with no change, then the engage at frame 7 */
     fake_why_seq++;
-    fake_why[0] = 4, fake_why[1] = ~0u, fake_why[2] = fake_why[3] = 0;
+    fake_why[0] = NDS_SOUND_WHY_WAIT, fake_why[1] = ~0u, fake_why[2] = fake_why[3] = 0;
     for (uint32_t i = 0; i < 12; i++) {
         pl_now += 1000;
         f.frame_no = i;
         if (i == 7) {
             fake_why_seq++;
-            fake_why[0] = 2, fake_why[1] = 7, fake_why[2] = 0xA48B281Cu;
+            fake_why[0] = NDS_SOUND_WHY_RESUMED, fake_why[1] = 7, fake_why[2] = 0xA48B281Cu;
         }
         proflog_frame(&f, 1, 1, 0, 0, 0);   /* (each second frame closes an interval) */
     }
@@ -3315,7 +3382,7 @@ static void test_proflog_sound(void)
                           "a48b281c, key sndhle 3)"));
     CHECK(last_line_of('H', "H profiling: buckets off") != NULL);   /* (the logger off) */
     proflog_game_close(12);
-    nds_snd_hle = 0;
+    fake_sound_driver = 0;
     proflog_reset();
 }
 
@@ -3413,6 +3480,7 @@ void suite_run(void)
     test_pacer_debt();
     test_rects_cover();
     test_config();
+    test_config_keys();
     test_saves();
     test_gamelist();
     test_sound();

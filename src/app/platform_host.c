@@ -19,7 +19,7 @@
  * "frame offset length" (tools/rom_model.py); --jit-mask N: the fast CPU's
  * self-test reports N (jitmode.h; 0 = the core's own); --exact-cpu: the fast CPU off in this run (fe/trim: it is on at
  * every start; the suites about other things keep their exact-mode frames, memory and timing); --fail-alloc N: every block-interpreter/JIT allocation of
- * exactly N bytes fails (interp_calloc_hook; 2101248 = the JIT's ARM9 arena: an open with NDS_OPT_JIT returns -3);
+ * exactly N bytes fails (nds_core_test_no_memory; 2101248 = the JIT's ARM9 arena: an open with NDS_OPT_JIT returns -3);
  * --probe-refuse N: the memory check's allocation of exactly N bytes fails (a heap without a run that long: 2101248 /
  * 528384 = the JIT's ARM9 / ARM7 arena); --no-geomskip: the geometry skip (FE_API 6) never asked for; --hashes: a "fhash N top=H bottom=H" line per frame handed to fe_vblank (the headless runner's FNV-1a, "-" = not
  * drawn); --fail-ring: the core's sound ring cannot be had (nds_core_spu_silent(0) returns -3); --usb PATH: a USB drive (a disk image, or a folder made into one at PATH.img) plugged in once the drive's
@@ -72,6 +72,7 @@
 #include "jitmode.h"
 #include "keymap.h"
 #include "platform.h"
+#include "fe_api.h"
 #include "diag.h"   /* logger-off part B: the calculator's spans over the virtual clock (--padcost, --drawcost) */
 #include "proflog.h"
 #include "romsrc.h"
@@ -465,7 +466,6 @@ int platform_key_pressed(int k) { return k > 0 && k <= NUM_KEYS && keys_now[k] &
 int platform_any_key_down(void) { for (int k = 1; k <= NUM_KEYS; k++) if (keys_now[k]) return 1; return 0; }
 void platform_touchpad(pad_state *out) { *out = pad; }
 
-extern uint64_t nds_spu_mixed_samples __attribute__((weak));   /* spu3 (fast-model): see the exit log line */
 uint32_t platform_ticks(void) { return (uint32_t) vticks; }
 uint32_t platform_time(void) { return 1795867200u + (uint32_t) (vticks / TICK_HZ); }   /* 2026-11-28 12:00 UTC */
 void platform_host_advance(uint32_t t) { vticks += t; }
@@ -486,10 +486,9 @@ const char *platform_files_dir(void) { return files_dir; }
 const char *platform_program_path(void) { return have_program ? program_path : NULL; }
 int platform_quit_requested(void) { return quit; }
 
-extern int nds_spu_ring_fail __attribute__((weak));   /* spu3 (spu.cpp): --fail-ring */
-/* --fail-alloc: the core's allocation hook (src/core/cpu/interp.h; CPU=block builds) */
-extern void *(*interp_calloc_hook)(size_t n, size_t size) __attribute__((weak));
+/* --fail-alloc N, --fail-ring: fe_api.h nds_core_test_no_memory */
 static size_t fail_alloc;
+static int fail_ring;
 static void *calloc_failing(size_t n, size_t size)
 {
     if (n * size == fail_alloc) { platform_log("fail-alloc: %zu bytes refused", n * size); return NULL; }
@@ -541,11 +540,14 @@ int platform_init(int *argc, char **argv)
         else if (!strcmp(a, "--exact-cpu")) jit_opt_exact = 1;   /* fe/trim (jitmode.h) */
         else if (OPT("--fail-alloc")) {
             fail_alloc = (size_t) strtoul(v, NULL, 0);
-            if (&interp_calloc_hook) interp_calloc_hook = calloc_failing;
+            nds_core_test_no_memory(calloc_failing, fail_ring);
         }
         else if (!strcmp(a, "--hashes")) app_opt_hashes = 1;
         else if (!strcmp(a, "--no-rgb565")) app_opt_rgb565 = 0;   /* draw5: the picture as framebuffers, converted here */
-        else if (!strcmp(a, "--fail-ring")) { if (&nds_spu_ring_fail) nds_spu_ring_fail = 1; }   /* spu3: the core's sound ring cannot be had */
+        else if (!strcmp(a, "--fail-ring")) {   /* spu3: the core's sound ring cannot be had */
+            fail_ring = 1;
+            nds_core_test_no_memory(fail_alloc ? calloc_failing : NULL, fail_ring);
+        }
         else if (!strcmp(a, "--no-geomskip")) app_opt_geomskip = 0;
         else if (OPT("--probe-refuse")) heap_probe_refuse = (size_t) strtoul(v, NULL, 0);
         else if (!strcmp(a, "--no-savedb")) app_opt_save_db = 0;
@@ -593,8 +595,8 @@ void platform_shutdown(void)
         platform_log("exit: the OS's file list kept (no name it shows went)");
     platform_log("exit: the program's last steps %u virtual ms", (unsigned) ((vticks - t0) * 1000 / TICK_HZ));
     platform_log("exit after %u presents, %u virtual ms", (unsigned) presents, (unsigned) (vticks * 1000 / TICK_HZ));
-    /* spu3 (fast-model): the core's mixed samples (src/noods/core/io/spu.cpp; weak: programs with the core stub) */
-    if (&nds_spu_mixed_samples) platform_log("sound: the core mixed %llu samples", (unsigned long long) nds_spu_mixed_samples);
+    /* spu3 (fast-model): the core's mixed samples (FE_API 9: 0 when untracked or silent) */
+    platform_log("sound: the core mixed %llu samples", (unsigned long long) nds_core_spu_mixed_samples());
     if (logf) fclose(logf);
     logf = NULL;
 }

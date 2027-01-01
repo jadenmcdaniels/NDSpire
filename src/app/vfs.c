@@ -26,7 +26,7 @@
 #include <sys/types.h>
 
 #include "vfs.h"
-#include "usbdev.h"   /* nds4nspire: devices_call_begin/end ('devices.h' is the core's src/noods/devices.h here) */
+#include "usbdev.h"   /* nds4nspire: devices_call_begin/end */
 
 #define DRIVE_PATH_MAX 300   /* usbms's own limit for a path (usbms.c's part[300]) */
 

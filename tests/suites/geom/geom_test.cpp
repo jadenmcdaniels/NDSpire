@@ -1,8 +1,7 @@
-/* tests/suites/geom: the geometry engine (Gpu3D, M6 fast paths) against the oracle (src/video/geom/geom_ref.cpp,
- * NooDS's code as it was) on synthetic command streams, built GEOM_STANDALONE + GEOM_CHECK: every call goes to
- * both engines and geom_check.cpp compares everything after it (side effects, registers, matrices, stacks, lists;
- * whole buffers and FIFO at every swap). Each scenario checks "0 differences" plus that it did what it is meant
- * to exercise. Then the kernels (geom_kernels.h) against their 64-bit references. */
+/* tests/suites/geom: the M6 geometry kernels (geom_kernels.h) against their 64-bit references, plus (when built with
+ * GEOM_CHECK via NDSPIRE_GEOM_REF) the geometry engine (Gpu3D) against the oracle (NDSPIRE_GEOM_REF/geom_ref.cpp,
+ * NooDS's code as it was) on synthetic command streams: every call goes to both engines and geom_check.cpp compares
+ * everything after it (side effects, registers, matrices, stacks, lists; whole buffers and FIFO at every swap). */
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -15,21 +14,25 @@
 #define TGT ""
 #endif
 #include "../../../src/noods/core/gpu/gpu_3d.h"
-#include "../../../src/video/geom/geom_ref.h"
+#ifdef GEOM_CHECK
+#include "geom_ref.h"
 #include "../../../src/video/geom/geom_check.h"
+#include "../../../src/prof/prof.h"
+#endif
 #include "../../../src/video/geom/geom_kernels.h"
 #include "../../../src/noods/core/settings.h"
-#include "../../../src/prof/prof.h"
 extern "C" {
 #include "check.h"
 }
 
 int Settings::highRes3D = 0;
 
-static Gpu3D *g;
 static uint32_t rng = 1;
 static uint32_t rnd() { rng = rng * 1664525u + 1013904223u; return rng ^ (rng >> 15); }
 static uint64_t rnd64() { return ((uint64_t)rnd() << 32) | rnd(); }
+
+#ifdef GEOM_CHECK
+static Gpu3D *g;
 
 static const uint8_t counts[0x80] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 16, 12, 16, 12, 9, 3, 3, 0, 0, 0,
@@ -692,6 +695,7 @@ static void testSkipBuckets() {
     prof_start(nullptr, 0, PB_CPU);
     scenario("skip mode's replay in the geometry bucket");
 }
+#endif
 
 // The kernels against their 64-bit references
 static void testKernels(uint32_t n) {
@@ -896,6 +900,7 @@ static void testKernels(uint32_t n) {
     CHECK_EQ_U32(bad, 0);
 }
 
+#ifdef GEOM_CHECK
 // dec02-geom: clip-volume boundary values (w = 1, 2, 16383, 16384, 0, -1, 0x3FFFFFFF, 0x40000000, 0x7FFFFFFF,
 // -0x7FFFFFFF with extreme x/y/z including INT_MAX and INT_MIN) and lighting edge cases (zero specular/diffuse,
 // zero lights, and texCoordMode == 2 with zero lights).
@@ -1578,11 +1583,17 @@ static void testWs() {
     lazyOn = 0;
     runMode = 0;
 }
+#endif
 
 extern "C" void suite_run(void) {
+#ifdef GEOM_CHECK
     setenv("GEOM_CHECK_QUIET", "1", 1);
     geomCheckStats.maxReports = 3;
+#endif
     testKernels(check_argv && getenv("GEOM_KERNEL_N") ? (uint32_t)atoi(getenv("GEOM_KERNEL_N")) : 10000000u);
+#ifndef GEOM_CHECK
+    printf("geom: GEOM_CHECK oracle scenarios skipped (set NDSPIRE_GEOM_REF for geom_ref.cpp/.h)\n");
+#else
     testMatrices();
     testPolygons();
     testPackedVertices();
@@ -1680,4 +1691,5 @@ extern "C" void suite_run(void) {
            (unsigned long long)geomCheckStats.diffs);
     CHECK(polys >= 10000);
     CHECK_EQ_U32((uint32_t)geomCheckStats.diffs, 0);
+#endif
 }

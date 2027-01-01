@@ -12,22 +12,19 @@ files written for NDSpire itself are **in addition** dedicated to the public dom
 dedication covers only what NDSpire's author wrote; it never extends to a third-party part, even where such a part
 sits inside an NDSpire file (each such case is named below).
 
-Licence texts: `LICENSE` (GPL-3.0), `LICENSES/CC0-1.0.txt`, `LICENSES/GPL-2.0.txt`, `LICENSES/Unlicense.txt`,
-`LICENSES/FatFs.txt`, `LICENSES/BSD-2-Clause-Spleen.txt`, `LICENSES/OFL-1.1-IBM-Plex-Mono.txt`.
+Licence texts: `LICENSE` (GPL-3.0), `LICENSES/CC0-1.0.txt`, `LICENSES/FatFs.txt`, `LICENSES/zlib.txt`.
 
 ## Third-party parts
 
 | Part | Where | Author | Licence | Origin |
 |---|---|---|---|---|
-| NooDS emulation core | `src/noods/core/`: 26 files unchanged and 35 modified from upstream, each keeping its notice "Copyright 2019-2026 Hydr8gon"; `src/noods/LICENSE` | Hydr8gon (Sean Maas) and NooDS contributors | GPL-3.0-or-later | https://github.com/Hydr8gon/NooDS at 4cb1439, with build patches (`src/noods/PROVENANCE.md`). Its `hle/hle_bios.cpp` carries upstream's tables "taken from the open-source DraStic BIOS" and "the open-source Cult of GBA BIOS"; `src/noods/core/hle/snd_drv.cpp` repeats two of those tables. |
-| melonDS ARM interpreter (test oracle only, not in the program) | `tests/oracle/melonds_arm/` (`ARMInterpreter*.cpp/.h`, `ARM_InstrTable.h`, `LICENSE`; the `shim/` headers are cut-down melonDS headers; `mel_oracle.*` drives them) | melonDS team | GPL-3.0-or-later | https://github.com/melonDS-emu/melonDS (`src/`), copied unchanged but for two marked one-line fixes (`ARM_InstrTable.h`, `ARMInterpreter_ALU.cpp`) |
+| NooDS emulation core | `src/noods/core/`: 12 files unchanged and 41 modified from upstream, each keeping its notice "Copyright 2019-2026 Hydr8gon"; `src/noods/LICENSE` | Hydr8gon (Sean Maas) and NooDS contributors | GPL-3.0-or-later | https://github.com/Hydr8gon/NooDS at 4cb1439, with build patches (`src/noods/PROVENANCE.md`). Its `hle/hle_bios.cpp` carries upstream's tables "taken from the open-source DraStic BIOS" and "the open-source Cult of GBA BIOS"; `src/noods/core/hle/snd_drv.cpp` repeats two of those tables. |
+| NooDS passages inside NDSpire files (GPL-only until replaced; #115 part 2) | `src/video/geom/geom_kernels.h`, `src/video/geom/geom_v35_fast.cpp`; `src/video/r3d/r3d_raster.c`, `r3d_kernels.h`, `r3d_finish.c`, `r3df_raster.c`, `r3df_tex.c`, `r3dx_setup.c`, `r3df_span.c`, `r3df_walk3.h`, `r3df_band_body.h`; `src/video/g2d_bg.c`; `src/core/cpu/interp_glue.cpp`, `noods_tables.h`; `tools/r3dbench/r3dbench.c` | Hydr8gon (Sean Maas) and NooDS contributors; NDSpire's author | GPL-3.0-or-later | NooDS (`src/core/`): generated decode tables, run loops, and renderer/geometry passages kept inside NDSpire files. Not covered by the CC0 dedication until replaced. |
+| Sound driver replacement | `src/noods/core/hle/snd_drv.cpp/.h`, `snd_hle.cpp/.h`, `snd_shadow.cpp`; `tests/suites/snd_drv/` | NDSpire's author, after the sound driver of the NitroSDK inside the games (Nintendo) | GPL-3.0-or-later | Written to do what the games' own ARM7 sound driver does, which it recognises in memory and takes over; the test builds pieces of that driver's code. `snd_drv.cpp` repeats two of NooDS's BIOS tables (above). Not covered by the CC0 dedication until it is written again from public documentation, or dropped (#115, decision 4). |
+| zlib's puff: one loop | `src/rom/inflate.c` (`decode`: the codes longer than its table) | Mark Adler (`contrib/puff/puff.c`); NDSpire's author | zlib licence (`LICENSES/zlib.txt`); the rest of the file GPL-3.0-or-later | https://github.com/madler/zlib. The loop follows puff's `decode`. Not covered by the CC0 dedication until replaced. |
 | Game database | `data/gamedb.bin` (built by `tools/gamedb.py`, embedded in the program; also inside `tests/suites/ndz/small.ndz`) | melonDS team; SeedlessDS's additions | GPL-3.0-or-later | SeedlessDS's `game_database.xml`, generated from melonDS's game list (ROMList); only game codes, save types and sizes, and flash chip IDs are kept |
-| gpSP, TI-Nspire port | `src/app/dev/nspire_os.c/.h`, `nspire_exit.c/.h`, `nspire_usbport.c/.h`, `nspire_audio_os.c`, `nspire_usbcycle.c`, `nspire_clock.c/.h`, `clock_switch_nspire.S`, `nspire_drive.c/.h`, `nspire_drive_os.c`; parts of `dev_quiet.c`, `dev_usbwatch.c`, `nspire_clock_glue.c`, `usbsound.c`, `uikit.c/.h`, `menu.c` (the keypad drawing), `keymap.c` (`keymap_drop_clashing_defaults`); `src/core/sram/sram.c`; the cache-maintenance sequence in `src/core/jit/jit.c` (`jit_write_code`, `jit_flush_caches`); the design of `src/rom/rom_cache.c` and `src/app/pacer.c` | gpSP by Exophase; the libretro gpSP and lr-gpsp-nspire contributors (andymcca); the Nspire frontend files by NDSpire's author | GPL-2.0-or-later | the Nspire port of gpSP (revision "r19"); details in `src/app/PROVENANCE.md` and `src/core/sram/PROVENANCE.md` |
-| PocketSNES, TI-Nspire port: frontend | `src/app/rotate.c/.h`, `selfstore.c/.h`, `draw.c/.h`, `vfs.c/.h`, `usbdev.h`, parts of `platform.h`, `platform_nspire.c`, `platform_host.c`, `keymap.c` (key names), `dev/dev_compat.*`, `dev/dev_exit_wraps.c`, `dev/devices.c`, `dev/dev_log.c`, `dev/dev_host.c`, `dev/usbsound.c`; `src/platform/arm_qemu/newlib_shim.c`; `tools/calc_speed/arm926.c` (the qemu ARM926 cache-model plugin) | NDSpire's author | GPL-3.0-or-later here | the frontend of the same author's PocketSNES port (`frontend/`, revision f166d34). These files are the author's own code and contain no Snes9x code. |
-| USB libraries | `third_party/nspire-usbaudio/`, `third_party/nspire-usbshim/`, `third_party/nspire-usbms/` (but `fatfs/`) | NDSpire's author | Unlicense (`LICENSES/Unlicense.txt`) | the author's nspire-usbaudio, nspire-usbshim and nspire-usbms libraries, vendored unchanged (`third_party/README.md`) |
+| Build fix from PR #18 | `tools/pgo_cc.sh`, `mk/pgo.mk`, `tools/calib/test_pgo.py` | yongha-h; NDSpire's author | GPL-3.0-or-later | PR #18 stale-PGO fallback; excluded from CC0 pending written confirmation on #18. |
 | FatFs | `third_party/nspire-usbms/fatfs/` | ChaN | FatFs licence, BSD-style 1-clause (`fatfs/LICENSE.txt`, `LICENSES/FatFs.txt`) | http://elm-chan.org/fsw/ff/ |
-| Spleen font (bitmaps) | `src/app/fonts.h` | Frederic Cambus | BSD-2-Clause (in the file; `LICENSES/BSD-2-Clause-Spleen.txt`) | https://github.com/fcambus/spleen |
-| IBM Plex Mono (bitmaps) | `src/app/ui_font.h`; `docs/fonts/` | IBM Corp. | SIL Open Font License 1.1 (`docs/fonts/IBMPlexMono-OFL.txt`, `LICENSES/OFL-1.1-IBM-Plex-Mono.txt`); "Plex" is a Reserved Font Name: the bitmaps are the program's glyphs, not a font offered under that name | IBM Plex Mono 12 px Regular and Medium, as rendered for the gpSP Nspire port's menus |
 | SeedlessDS-Core (a reconstruction of DraStic r2.6.0.4a) | `src/core/cpu/thumb2arm.c/.h` (a port of its `cpu/arm.c:485-800`, rewritten), `src/core/cpu/analyze.c/.h` (a rewrite from the rules of its `cpu/jit-arm64/analyze.c`) | SapphireRhodonite and the respective authors; DraStic-derived code retains the attribution to its original authors, including Exophase | GPL-3.0-or-later per SeedlessDS-Core's LICENSING.md, for its "original or authorized project code" | SeedlessDS-Core `src/`. Not covered by the CC0 dedication. |
 
 Speed-model and test material that is not code: the bench input scripts (`tests/suites/noods_games/*.keys`,
@@ -37,21 +34,38 @@ BIOS or firmware image, and nothing derived from a commercial game's data, is in
 
 ## NDSpire's own files (GPL-3.0-or-later and CC0 1.0)
 
-Everything not listed above was written for NDSpire, and is offered under both licences:
+Everything not listed in the table above was written by NDSpire's author—either directly for NDSpire or brought over
+from the author's own TI-Nspire commits in the gpSP r19 and PocketSNES ports and the author's own USB libraries—and is
+offered under both licences (GPL-3.0-or-later as part of NDSpire, and CC0 1.0 Universal on its own):
 
-- `src/core/` (the block interpreter, the JIT, the core's stack and on-chip memory plans), except
-  `src/core/sram/sram.c`, the gpSP sequence in `src/core/jit/jit.c` and the SeedlessDS-Core files named above;
-- `src/video/` (the 2D and 3D renderers, geometry), `src/rom/` (`.ndz`, inflate, ROM cache, banner, game database
-  reader), `src/fe/`, `src/prof/`, `src/common/`, `src/core_stub/`, `src/platform/` (but `newlib_shim.c`);
-- `src/app/`: every file and every part not named in the table (`src/app/PROVENANCE.md` lists the donor parts line by
-  line);
+- `src/core/` (the block interpreter, the JIT, the core's stack, and the on-chip memory mover `src/core/sram/sram.c`),
+  except the NooDS passages in `src/core/cpu/interp_glue.cpp` and `noods_tables.h`, and the SeedlessDS-Core files
+  (`thumb2arm.*`, `analyze.*`) named above;
+- `src/video/` (the 2D and 3D renderers, geometry), except the files containing NooDS passages named in the table above
+  (`geom_kernels.h`, `geom_v35_fast.cpp`, `r3d_raster.c`, `r3d_kernels.h`, `r3d_finish.c`, `r3df_raster.c`, `r3df_tex.c`,
+  `r3dx_setup.c`, `r3df_span.c`, `r3df_walk3.h`, `r3df_band_body.h`, `g2d_bg.c`);
+- `src/rom/` (`.ndz`, ROM cache, banner, game database reader; except `inflate.c`), `src/fe/`, `src/prof/`, `src/common/`,
+  `src/core_stub/`, `src/platform/` (including `src/platform/arm_qemu/newlib_shim.c`, written by NDSpire's author);
+- `src/app/` (including the author's own frontend, UI kit, clean-room generated fonts `fonts.h` and `ui_font.h`,
+  clean-room keypad definitions in `platform.h` and `keymap.c`, USB device layer, and clock-switch commits originally
+  developed in the author's gpSP r19 and PocketSNES ports; see `src/app/PROVENANCE.md`);
+- `third_party/nspire-usbaudio/`, `third_party/nspire-usbshim/`, `third_party/nspire-usbms/` (excluding `fatfs/`):
+  NDSpire's author's own TI-Nspire USB libraries (also published separately under the Unlicense; dedicated here under
+  CC0 1.0 as well; see `third_party/README.md`);
 - `src/noods/`: `noods_core.cpp`, `rtc_fixed.cpp`, `devices.h`, `nothreads.h`, and the new core files
-  `core/gpu/exact_div.cpp/.h`, `core/gpu/gpu_2d_g2d.cpp`, `core/hle/snd_drv.cpp/.h` (but the two BIOS tables it
-  repeats), `core/hle/snd_hle.cpp/.h`, `core/hle/snd_shadow.cpp`, `core/io/spu_arm.S`. They extend NooDS's classes; as
-  part of the program they are GPL-3.0-or-later like the rest. NDSpire's changes inside NooDS's own files are offered
+  `core/gpu/exact_div.cpp/.h`, `core/gpu/gpu_2d_g2d.cpp`, `core/gpu/gpu_emit.cpp`, `core/gpu/v35_*.inc`,
+  `core/io/spu_arm.S`. They extend NooDS's classes; as part of
+  the program they are GPL-3.0-or-later like the rest. NDSpire's changes inside NooDS's own files are offered
   under NooDS's licence (GPL-3.0-or-later) only;
-- `tests/` (but `tests/oracle/melonds_arm/`), `tools/` (but `tools/calc_speed/arm926.c`), `mk/`, `Makefile`;
-- `docs/` (but `docs/fonts/IBMPlexMono-OFL.txt`), `README.md`, this file.
+- `tests/` (except `tests/suites/snd_drv/`), `tools/` (including
+  `tools/calc_speed/arm926.c` and `tools/calc_nn.c`, except `tools/r3dbench/r3dbench.c`, and `tools/pgo_cc.sh` and
+  `tools/calib/test_pgo.py` pending #18), `mk/` (except `mk/pgo.mk`
+  pending #18), `Makefile`;
+- `docs/`, `README.md`, this file.
+
+Note on `tools/calc_nn.c`: the source file is NDSpire's author's own work (CC0 1.0), but building the optional host
+utility (`make calc-nn LIBNSPIRE=DIR`) links against external `libnspire` (GPL-3.0). Compiled `calc_nn` binaries are
+not shipped in releases.
 
 ## Not included
 

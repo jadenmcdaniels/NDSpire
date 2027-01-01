@@ -1,20 +1,12 @@
-/* jit_sdk: the JIT's NitroSDK leaf intrinsics (sdk-leaf; src/core/jit/jit_tpl_arm.S).
- * Every interrupt-mask leaf of the table (layouts A and B) is written into main RAM and run as one block from its entry
- * on three cores: NooDS's interpreter (A, one instruction a step), the JIT with the intrinsics (B) and the JIT without
- * them (C, sdkleaf=0: today's translation). For IME / IE / IF / mask / CPSR I combinations (an interrupt made pending
- * by the last IME store, IME off, I set, ARM9 IE bit 7, the GXFIFO bit) B must be the intrinsic and C not, and
- *   - registers, CPSR, NooDS's pipeline words, IME / IE / IF and the cycles equal A's;
- *   - the time the block ends at, the next PC, the events pending and the next event's time equal C's (the interrupt
- *     the routine made pending is taken at the same guest PC and time);
- * cold (C's sites through the C path) and warm (C's per-site thunks). Then: a routine one word away from the table
- * (each code word and literal in turn) is not an intrinsic and runs as NooDS; any word of a matched routine rewritten
- * afterwards (outside write, and a guest STR for a code word and the literal) drops the intrinsic (the block is
- * translated without it) and restoring the word brings it back; with the direct I/O path off (the store log) the
- * intrinsic block takes the routine's translation and still runs as NooDS; the IE / IF store's Core::globalCycles in B
- * and C equals NooDS's time of the `str` (link wraps of writeIe / writeIrf / writeIme); with the list of intrinsic
- * blocks full, more copies of a routine are translated without the intrinsic. ARM (translated code under qemu-arm
- * -cpu arm926); the arm-qemu objects. */
+/* jit_sdk (unit layer, zero NitroSDK instruction words): tests the JIT's hashed TF_DEV interrupt-mask template
+ * infrastructure using clean-room synthetic leaves (syn_sdk_arm.S, registered via jit_tpl_test_extra) on three cores:
+ * NooDS's interpreter (A), the JIT with templates (B) and the JIT without them (C, sdkleaf=0).
+ * Covers: IME/IE/IF/mask/CPSR-I combinations (including GXFIFO bit 21 through TH_IOX and exact Core::globalCycles via
+ * wrapped writeIe/writeIrf/writeIme), shared head_hash disambiguation, interrupt scheduling point, near misses, SMC
+ * (host write and guest STR on code and literals), direct I/O path off (store log), DTCM over I/O page epoch kills,
+ * JIT_SDK_N=32 slot exhaustion, and zone14 lent-zone promotion/invalidation. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "check.h"
 #include "rom_flat.h"
@@ -22,6 +14,8 @@
 #include "bi_api.h"
 #include "cpu_select.h"
 #include "../jit/jit.h"
+#include "../jit/jit_int.h"
+#include "../jit/jit_tpl.h"
 
 int fe_vblank(const nds_frame_t *f) { (void) f; return 0; }
 
@@ -48,16 +42,16 @@ static void wlog_add(uint32_t fn, uint32_t value)
     if (wn[k] < 8) { wrec_t r = { fn, cur_step, value, g }; wlog[k][wn[k]] = r; }
     wn[k]++;
 }
-void __real__ZN11Interpreter7writeIeEijj(void *self, int i, uint32_t mask, uint32_t value);
-void __real__ZN11Interpreter8writeIrfEijj(void *self, int i, uint32_t mask, uint32_t value);
+void __real__ZN11Interpreter7writeIeEjj(void *self, uint32_t mask, uint32_t value);
+void __real__ZN11Interpreter8writeIrfEjj(void *self, uint32_t mask, uint32_t value);
 void __real__ZN11Interpreter8writeImeEh(void *self, uint8_t value);
-void __wrap__ZN11Interpreter7writeIeEijj(void *self, int i, uint32_t mask, uint32_t value)
+void __wrap__ZN11Interpreter7writeIeEjj(void *self, uint32_t mask, uint32_t value)
 {
-    wlog_add(1, value & mask); __real__ZN11Interpreter7writeIeEijj(self, i, mask, value);
+    wlog_add(1, value & mask); __real__ZN11Interpreter7writeIeEjj(self, mask, value);
 }
-void __wrap__ZN11Interpreter8writeIrfEijj(void *self, int i, uint32_t mask, uint32_t value)
+void __wrap__ZN11Interpreter8writeIrfEjj(void *self, uint32_t mask, uint32_t value)
 {
-    wlog_add(2, value & mask); __real__ZN11Interpreter8writeIrfEijj(self, i, mask, value);
+    wlog_add(2, value & mask); __real__ZN11Interpreter8writeIrfEjj(self, mask, value);
 }
 void __wrap__ZN11Interpreter8writeImeEh(void *self, uint8_t value) { wlog_add(3, value); __real__ZN11Interpreter8writeImeEh(self, value); }
 /* the core's first IE / IF store function call of the run, or 0 */
@@ -68,27 +62,54 @@ static const wrec_t *reg_store(uint32_t k)
 }
 static uint32_t treg_bad, treg_seen, treg_b, treg_c;   /* (run3's REG store times: wrong, checked, B's calls, also checked against C) */
 
-typedef struct { const char *name; uint32_t ncode, nlit, w[18]; } sig_t;
+extern const uint32_t syn_sdk_g0[], syn_sdk_g0_end[], syn_sdk_h0[], syn_sdk_h0_end[];
+extern const uint32_t syn_sdk_g1[], syn_sdk_g1_end[], syn_sdk_h1[], syn_sdk_h1_end[];
+extern const uint32_t syn_sdk_g2[], syn_sdk_g2_end[], syn_sdk_h2[], syn_sdk_h2_end[];
+
+typedef struct {
+    const char *name;
+    uint32_t ncode, nlit;
+    const uint32_t *g, *g_end, *h, *h_end;
+} sig_t;
 static const sig_t sigs[] = {
-    { "A OS_EnableIrqMask", 11, 1, { 0xE59F3024u, 0xE3A01000u, 0xE1D320B0u, 0xE1C310B0u, 0xE5931008u, 0xE1810000u,
-      0xE5830008u, 0xE1D300B0u, 0xE1A00001u, 0xE1C320B0u, 0xE12FFF1Eu, 0x04000208u } },
-    { "A OS_DisableIrqMask", 11, 1, { 0xE59FC024u, 0xE3A02000u, 0xE1DC30B0u, 0xE1E01000u, 0xE1CC20B0u, 0xE59C0008u,
-      0xE0001001u, 0xE58C1008u, 0xE1DC10B0u, 0xE1CC30B0u, 0xE12FFF1Eu, 0x04000208u } },
-    { "A OS_SetIrqMask", 10, 1, { 0xE59F3020u, 0xE3A01000u, 0xE1D320B0u, 0xE1C310B0u, 0xE5931008u, 0xE5830008u,
-      0xE1D300B0u, 0xE1A00001u, 0xE1C320B0u, 0xE12FFF1Eu, 0x04000208u } },
-    { "A OS_ResetRequestIrqMask", 10, 1, { 0xE59F3020u, 0xE3A01000u, 0xE1D320B0u, 0xE1C310B0u, 0xE593100Cu,
-      0xE583000Cu, 0xE1D300B0u, 0xE1A00001u, 0xE1C320B0u, 0xE12FFF1Eu, 0x04000208u } },
-    { "B OS_EnableIrqMask", 12, 2, { 0xE59FC028u, 0xE3A01000u, 0xE1DC30B0u, 0xE59F2020u, 0xE1CC10B0u, 0xE5921000u,
-      0xE1810000u, 0xE5820000u, 0xE1DC00B0u, 0xE1A00001u, 0xE1CC30B0u, 0xE12FFF1Eu, 0x04000208u, 0x04000210u } },
-    { "B OS_SetIrqMask", 11, 2, { 0xE59FC024u, 0xE3A01000u, 0xE1DC30B0u, 0xE59F201Cu, 0xE1CC10B0u, 0xE5921000u,
-      0xE5820000u, 0xE1DC00B0u, 0xE1A00001u, 0xE1CC30B0u, 0xE12FFF1Eu, 0x04000208u, 0x04000210u } },
-    { "B OS_ResetRequestIrqMask", 11, 2, { 0xE59FC024u, 0xE3A01000u, 0xE1DC30B0u, 0xE59F201Cu, 0xE1CC10B0u,
-      0xE5921000u, 0xE5820000u, 0xE1DC00B0u, 0xE1A00001u, 0xE1CC30B0u, 0xE12FFF1Eu, 0x04000208u, 0x04000214u } },
-    { "B OS_DisableIrqMask", 16, 2, { 0xE92D4000u, 0xE24DD004u, 0xE59FE030u, 0xE3A03000u, 0xE1DEC0B0u, 0xE59F2028u,
-      0xE1E01000u, 0xE1CE30B0u, 0xE5920000u, 0xE0001001u, 0xE5821000u, 0xE1DE10B0u, 0xE1CEC0B0u, 0xE28DD004u,
-      0xE8BD4000u, 0xE12FFF1Eu, 0x04000208u, 0x04000210u } },
+    { "syn_ie_set",    9,  1, syn_sdk_g0, syn_sdk_g0_end, syn_sdk_h0, syn_sdk_h0_end },
+    { "syn_if_ack",    9,  1, syn_sdk_g1, syn_sdk_g1_end, syn_sdk_h1, syn_sdk_h1_end },
+    { "syn_ie_or_stk", 13, 2, syn_sdk_g2, syn_sdk_g2_end, syn_sdk_h2, syn_sdk_h2_end },
 };
 #define NSIGS (sizeof sigs / sizeof sigs[0])
+
+static jit_tpl_t *syn_tpls[NSIGS];
+static jit_tpl_extra_t syn_extra[NSIGS + 1];
+const jit_tpl_extra_t *jit_tpl_test_extra(void) { return syn_extra; }
+
+static void init_syn_sigs(void)
+{
+    for (uint32_t k = 0; k < NSIGS; k++) {
+        const sig_t *s = &sigs[k];
+        uint32_t ng = (uint32_t) (s->g_end - s->g), nh = (uint32_t) (s->h_end - s->h);
+        CHECK_EQ_U32(ng, s->ncode + s->nlit);
+        CHECK_EQ_U32((JIT_TPL_HASH >> (s->g[0] * JIT_TPL_MUL >> 27)) & 1u, 1u);
+        jit_tpl_t *t = calloc(1, sizeof *t + 4u * nh);
+        CHECK(t != NULL);
+        t->nguest = (uint16_t) ng;
+        t->nwatch = (uint16_t) ng;
+        t->nhost = (uint16_t) nh;
+        t->bit = JSDK_IRQ;
+        t->flags = TF_DEV;
+        t->dis_pos = TPL_DIS_NONE;
+        uint32_t dig[4];
+        jit_tpl_hash128(s->g, ng, 0ull, TPL_DIS_NONE, dig);
+        t->h0 = dig[0]; t->h1 = dig[1]; t->h2 = dig[2]; t->h3 = dig[3];
+        memcpy(t->host, s->h, 4u * nh);
+        syn_tpls[k] = t;
+        syn_extra[k].head_hash = jit_tpl_hash_head(s->g);
+        syn_extra[k].tpl = t;
+    }
+    syn_extra[NSIGS].head_hash = 0;
+    syn_extra[NSIGS].tpl = NULL;
+    /* syn_ie_set and syn_if_ack intentionally share head_hash to exercise hash-bucket disambiguation */
+    CHECK_EQ_U32(syn_extra[0].head_hash, syn_extra[1].head_hash);
+}
 
 /* ime, ie, irf, the mask (r0), CPSR I */
 typedef struct { uint32_t ime, ie, irf, m, masked; } irqc_t;
@@ -108,7 +129,7 @@ static void wr(uint32_t a, int size, uint32_t v)
 {
     blk_test_write(A, 0, a, size, v); blk_test_write(B, 0, a, size, v); blk_test_write(C, 0, a, size, v);
 }
-static void put_sig(uint32_t x, const sig_t *g) { for (uint32_t i = 0; i < g->ncode + g->nlit; i++) wr(x + 4 * i, 4, g->w[i]); }
+static void put_sig(uint32_t x, const sig_t *g) { for (uint32_t i = 0; i < g->ncode + g->nlit; i++) wr(x + 4 * i, 4, g->g[i]); }
 static void base_state(blk_test_cpu_t *s, uint32_t pc, const irqc_t *q)
 {
     memset(s, 0, sizeof *s);
@@ -184,8 +205,10 @@ static int run3(uint32_t x, uint32_t n, const irqc_t *q, int *sdk_b, int *sdk_c,
     *sdk_c = blk_test_jit_sdk(C, 0, x, &made, &dropped);
     uint32_t eb = blk_test_next_event(B, &gb), ec = blk_test_next_event(C, &gc);
     int ok = same_cpu(&ra, &rb) && ca == cb && blk_test_irq_get(A, 0) == blk_test_irq_get(B, 0);
-    uint32_t sp = s.r[13] - 4;                                     /* (the word layout B's OS_DisableIrqMask pushes) */
-    ok &= blk_test_read(A, 0, sp, 4) == blk_test_read(B, 0, sp, 4) && blk_test_read(B, 0, sp, 4) == blk_test_read(C, 0, sp, 4);
+    uint32_t sp = s.r[13] - 16;                                    /* (the words syn_ie_or_stk pushes below sp) */
+    for (uint32_t i = 0; i < 4; i++)
+        ok &= blk_test_read(A, 0, sp + 4 * i, 4) == blk_test_read(B, 0, sp + 4 * i, 4) &&
+              blk_test_read(B, 0, sp + 4 * i, 4) == blk_test_read(C, 0, sp + 4 * i, 4);
     ok &= same_cpu(&rb, &rc) && cb == cc && blk_test_irq_get(B, 0) == blk_test_irq_get(C, 0);
     ok &= blk_test_events(B) == blk_test_events(C) && eb == ec && gb == gc;
     if (!ok)
@@ -223,6 +246,7 @@ static void sig_cases(void)
     }
     CHECK_EQ_U32(treg_bad, 0);
     CHECK_EQ_U32(treg_seen, 2u * NCASES * NSIGS);
+    CHECK(treg_b > 0);                                             /* (B exercised TH_IOX on GXFIFO cases at exact globalCycles) */
     CHECK_EQ_U32(treg_c, 2u * NCASES * NSIGS);       /* (C too: the C path cold, its thunk warm) */
     printf("  REG store times: %u runs, %u of B's through the function, %u of C's, wrong %u\n", treg_seen, treg_b, treg_c, treg_bad);
 }
@@ -261,7 +285,7 @@ static void near_miss(void)
         uint32_t x = X0 + 0x1000u + 0x100u * k;
         for (uint32_t i = 0; i < g->ncode + g->nlit; i++) {
             put_sig(x, g);
-            wr(x + 4 * i, 4, i < g->ncode ? (g->w[i] == 0xE12FFF1Eu ? MOVPC : NOPR9) : 0x027FF500u);
+            wr(x + 4 * i, 4, i < g->ncode ? (g->g[i] == 0xE12FFF1Eu ? MOVPC : NOPR9) : 0x027FF500u);
             int sb, sc;
             bad += !run3(x, g->ncode, &q, &sb, &sc, 0);
             sdk += sb != 0;
@@ -286,10 +310,10 @@ static void smc(void)
             int sb, sc;
             bad += !run3(x, g->ncode, &q, &sb, &sc, 0);
             back += sb != 1;
-            wr(x + 4 * i, 4, i < g->ncode ? (g->w[i] == 0xE12FFF1Eu ? MOVPC : NOPR9) : 0x027FF500u);
+            wr(x + 4 * i, 4, i < g->ncode ? (g->g[i] == 0xE12FFF1Eu ? MOVPC : NOPR9) : 0x027FF500u);
             bad += !run3(x, g->ncode, &q, &sb, &sc, 0);
             kept += sb != 0;
-            wr(x + 4 * i, 4, g->w[i]);
+            wr(x + 4 * i, 4, g->g[i]);
             n++;
         }
         int sb, sc;
@@ -298,7 +322,7 @@ static void smc(void)
     }
     /* a guest STR (another block) over a code word and over the literal of a matched routine */
     {
-        const sig_t *g = &sigs[3];
+        const sig_t *g = &sigs[1];
         uint32_t x = X0 + 0x3000u;
         put_sig(x, g);
         wr(Y9, 4, 0xE5821000u); wr(Y9 + 4, 4, 0xE1A00000u); wr(Y9 + 8, 4, 0xE1A00000u);   /* str r1, [r2] */
@@ -315,7 +339,7 @@ static void smc(void)
             drain();
             bad += !run3(x, g->ncode, &q, &sb, &sc, 0);
             kept += sb != 0;
-            wr(at, 4, g->w[t ? g->ncode : 1]);
+            wr(at, 4, g->g[t ? g->ncode : 1]);
             n++;
         }
     }
@@ -384,7 +408,7 @@ static void io_map(void)
     for (int c = 0; c < 3; c++) { blk_test_set(cs[c], 0, &s); blk_test_step(cs[c], 0); blk_test_get(cs[c], 0, &r); }
     drain();
     bad += !run3(x, g->ncode, &q, &s2, &sb, 0);   /* (the block made while the DTCM was there stays as it is) */
-    wr(x + 4, 4, NOPR9); wr(x + 4, 4, g->w[1]);   /* (until something invalidates it) */
+    wr(x + 4, 4, NOPR9); wr(x + 4, 4, g->g[1]);   /* (until something invalidates it) */
     bad += !run3(x, g->ncode, &q, &s2, &sb, 0);
     CHECK_EQ_U32(bad, 0);
     CHECK_EQ_U32((uint32_t) s0, 1); CHECK_EQ_U32((uint32_t) s1, 0); CHECK_EQ_U32((uint32_t) s2, 1);
@@ -398,7 +422,7 @@ static void io_map(void)
 static void full_list(void)
 {
     const irqc_t q = { 1, 0x00000000u, 0x00000004u, 0x00000004u, 0 };
-    const sig_t *g = &sigs[3];
+    const sig_t *g = &sigs[1];
     uint32_t base = X0 + 0x4000u, bad = 0, sdk = 0, made0, made1, d;
     int sb, sc;
     blk_test_jit_sdk(B, 0, 0, &made0, &d);
@@ -464,7 +488,7 @@ static int d_sdk(uint32_t x, uint32_t *dropped)
 }
 static void lent_zone(void)
 {
-    const sig_t *g = &sigs[4];   /* B OS_EnableIrqMask (the longest) */
+    const sig_t *g = &sigs[2];   /* syn_ie_or_stk (the longest) */
     const irqc_t q = { 1, 0x00000000u, 0x00000004u, 0x00000004u, 0 };
     const uint32_t x = X0 + 0x6000u;
     uint32_t pages[2] = { nds_jit_zone_pages[0], nds_jit_zone_pages[1] };
@@ -476,7 +500,7 @@ static void lent_zone(void)
     if (!D) { nds_jit_heat_always = always; return; }
     blk_test_irq_regs(D, 0, 0, 0, 0); blk_test_irq_regs(D, 1, 0, 0, 0);
     blk_test_jit_iod(D, 0);
-    for (uint32_t i = 0; i < g->ncode + g->nlit; i++) wr_ad(x + 4 * i, g->w[i]);
+    for (uint32_t i = 0; i < g->ncode + g->nlit; i++) wr_ad(x + 4 * i, g->g[i]);
     uint32_t bad = 0, o[9] = { 0 }, L[8] = { 0 }, w[512], p = 0, d0, d1;
     bad += run_all(x, g->ncode);
     CHECK_EQ_U32((uint32_t) d_sdk(x, 0), 1);
@@ -536,7 +560,7 @@ static void lent_zone(void)
     CHECK(k1 != live);                                            /* (its entry: bl stub_inval_*) */
     s.r[0] = base | 0x0Au;
     for (int c = 0; c < 2; c++) { blk_test_set(cs[c], 0, &s); blk_test_step(cs[c], 0); blk_test_get(cs[c], 0, &r); }
-    wr_ad(x + 4, NOPR9); wr_ad(x + 4, g->w[1]);                   /* (the block made over the DTCM: invalidated) */
+    wr_ad(x + 4, NOPR9); wr_ad(x + 4, g->g[1]);                   /* (the block made over the DTCM: invalidated) */
     bad += run_all(x, g->ncode);
     CHECK_EQ_U32((uint32_t) d_sdk(x, 0), 1);
     /* promoted into the lent segment again; the return of the lend kills it */
@@ -578,6 +602,7 @@ static void lent_zone(void)
 
 void suite_run(void)
 {
+    init_syn_sigs();
     CHECK(rom_flat_open(RW) == 0);
     A = blk_test_open(0);
     nds_cpu_slices = 1; nds_cpu_jit = 1; nds_jit_max_recs = 0; nds_jit_link = 0; nds_jit_lookaside = 0;
@@ -605,5 +630,6 @@ void suite_run(void)
     blk_test_close(A);
     blk_test_close(B);
     blk_test_close(C);
+    for (uint32_t k = 0; k < NSIGS; k++) free(syn_tpls[k]);
     rom_flat_close();
 }

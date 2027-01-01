@@ -36,15 +36,13 @@ else
 BUILD := build
 G2D_DEFS :=
 endif
-# SPU=noods: NooDS's original mixer only (the oracle, Spu::runSampleNoods), built under build/spunoods; SPU=check: the
-# fast mixer with the oracle beside it, compared every sample (PC; TESTING.md "SPU mixer"), under build/spucheck;
+# SPU=check: the fast mixer with the reference model of tests/suites/spu_mix beside it, compared every sample (PC;
+# TESTING.md "SPU mixer"), under build/spucheck;
 # SPU=stats: the SPU's register traffic against its samples on stderr (spu2), under build/spustats
-ifeq ($(SPU),noods)
-BUILD := build/spunoods
-SPU_DEFS := -DSPU_NOODS
-else ifeq ($(SPU),check)
+ifeq ($(SPU),check)
 BUILD := build/spucheck
 SPU_DEFS := -DSPU_CHECK
+SPU_REF_SRC := tests/suites/spu_mix/spu_ref.cpp
 else ifeq ($(SPU),stats)
 BUILD := build/spustats
 SPU_DEFS := -DSPU_STATS
@@ -65,13 +63,29 @@ R3D_DEFS := -DR3DF_WALK_CHECK=1
 else
 R3D_DEFS :=
 endif
-# GEOM=check: the geometry engine (Gpu3D) with NooDS's original beside it as the oracle (src/video/geom/geom_ref.cpp),
-# compared after every call (TESTING.md "geometry check build"), under build/geomcheck
+# External reference paths (not part of the tree; tools/oracles.sh DIR fetches both from this repository's history):
+#   NDSPIRE_GEOM_REF: folder holding NooDS's geometry oracle (geom_ref.cpp, geom_ref.h)
+#   NDSPIRE_MELONDS:  folder holding the melonDS ARM interpreter test oracle (ARMInterpreter*.cpp/.h,
+#                     ARM_InstrTable.h, shim/, mel_oracle.cpp/.h)
+NDSPIRE_GEOM_REF ?=
+NDSPIRE_MELONDS  ?=
+HAVE_geom_ref := $(if $(strip $(NDSPIRE_GEOM_REF)),$(if $(wildcard $(NDSPIRE_GEOM_REF)/geom_ref.cpp),$(if $(wildcard $(NDSPIRE_GEOM_REF)/geom_ref.h),1)))
+HAVE_melonds  := $(if $(strip $(NDSPIRE_MELONDS)),$(if $(wildcard $(NDSPIRE_MELONDS)/ARMInterpreter.cpp),$(if $(wildcard $(NDSPIRE_MELONDS)/mel_oracle.cpp),1)))
+GEOM_REF_DIR  := $(if $(HAVE_geom_ref),$(abspath $(NDSPIRE_GEOM_REF)))
+MELONDS_DIR   := $(if $(HAVE_melonds),$(abspath $(NDSPIRE_MELONDS)))
+# GEOM=check: the geometry engine (Gpu3D) with NooDS's original beside it as the oracle
+# (NDSPIRE_GEOM_REF/geom_ref.cpp), compared after every call (TESTING.md "geometry check build"),
+# under build/geomcheck
 ifeq ($(GEOM),check)
+ifeq ($(HAVE_geom_ref),)
+$(error GEOM=check needs NDSPIRE_GEOM_REF pointing to a folder with geom_ref.cpp and geom_ref.h)
+endif
 BUILD := build/geomcheck
-GEOM_DEFS := -DGEOM_CHECK=1
+GEOM_DEFS := -DGEOM_CHECK=1 -I$(GEOM_REF_DIR) -Isrc/video/geom
+GEOM_REF_SRC := $(GEOM_REF_DIR)/geom_ref.cpp
 else
 GEOM_DEFS :=
+GEOM_REF_SRC :=
 endif
 # JITPROF=1: the JIT's profiling counters (src/core/jit/jit_prof.h: per-frame slices, slice ends, dispatcher turns,
 # lookaside misses, I/O accesses by register, C cases, block entries and the per-frame working set), printed at exit
@@ -192,7 +206,7 @@ ifeq ($(CPU),block)
 CPU_SRCS   := src/core/cpu/interp.c src/core/cpu/analyze.c src/core/cpu/scan_join.c src/core/cpu/thumb2arm.c src/core/cpu/interp_glue.cpp
 # M4: the JIT (src/core/jit): C on every build (the PC build emits and links but never runs the code), the stubs and
 # the arenas only on the ARM builds; LOCKSTEP=1 (arm-qemu) adds the store log for jitlock=1 (own objects)
-CPU_SRCS   += src/core/jit/jit.c src/core/jit/jit_emit.c
+CPU_SRCS   += src/core/jit/jit.c src/core/jit/jit_cache.c src/core/jit/jit_emit.c
 JIT_ARM_ASM := src/core/jit/jit_stubs.S src/core/jit/jit_tpl_arm.S
 # EXP-0117: the NitroSDK templates' code, all in section .coldend (the cold tail's last pages): last in the object lists
 # and outside LAYOUT_SEED's shuffle, so that every other object keeps its place in both
@@ -219,9 +233,11 @@ R3D_SRCS += src/video/r3d/v35_codec.c
 VIEW_DEFS := -DV35_POOL -DV35_VIDEO_POOL -DV35_LIVE
 endif
 NOODS_SRCS += $(R3D_SRCS)
-# the geometry engine's helpers and oracle (src/video/geom, M6; the oracle and checker compile to nothing outside GEOM=check)
+# the geometry engine's helpers and checker (src/video/geom, M6; the checker compiles to nothing outside GEOM=check;
+# the oracle geom_ref.cpp lives outside the tree in NDSPIRE_GEOM_REF)
 GEOM_SRCS  := $(sort $(wildcard src/video/geom/geom_*.c src/video/geom/geom_*.cpp))
 NOODS_SRCS += $(GEOM_SRCS)
+NOODS_SRCS += $(SPU_REF_SRC)
 # fe/prof1: the time buckets (src/prof; off unless the frontend sets a clock)
 NOODS_SRCS += src/prof/prof.c src/prof/prof_core.cpp
 NOODS_SRCS += $(SND_COLD_SRCS)   # (last: see SND_COLD_SRCS)
@@ -232,16 +248,18 @@ NOODS_SRCS += $(JIT_TPL_SRCS)
 R3DX_SRCS    := $(sort $(wildcard src/video/r3d/r3dx_*.c src/video/r3d/r3dx_*.cpp))
 R3DX_ARM_ASM := $(sort $(wildcard src/video/r3d/r3dx_*.S))
 NOODS_SRCS   += $(R3DX_SRCS)
-NOODS_PC_OBJS  := $(patsubst %,$(PC_OBJ)/%.o,$(basename $(NOODS_SRCS)))
-NOODS_ARM_OBJS := $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(patsubst %.S,$(ARM_OBJ)/%.o,$(G2D_ARM_ASM) $(JIT_ARM_ASM) $(R3DX_ARM_ASM))
+NOODS_PC_OBJS  := $(patsubst %,$(PC_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(if $(GEOM_REF_SRC),$(PC_OBJ)/ext/geom_ref.o)
+NOODS_ARM_OBJS := $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(patsubst %.S,$(ARM_OBJ)/%.o,$(G2D_ARM_ASM) $(JIT_ARM_ASM) $(R3DX_ARM_ASM)) $(if $(GEOM_REF_SRC),$(ARM_OBJ)/ext/geom_ref.o)
+FE_INCLUDES := -Isrc/fe -Isrc/common
 ifeq ($(CORE),stub)
-CORE_SRCS ?= src/core_stub/core_stub.c
-INCLUDES  := -Isrc/fe -Isrc/common
+CORE_SRCS ?= src/core_stub/core_stub.c src/core/sram/sram.c src/core/sram/core_stack.c src/prof/prof.c
+PC_LDEXTRA := -Wl,--wrap=fwrite,--wrap=fread
+INCLUDES  := $(FE_INCLUDES)
 else
 CORE_SRCS ?= $(NOODS_SRCS) $(G2D_ARM_ASM) $(JIT_ARM_ASM) $(R3DX_ARM_ASM)
 PC_LDEXTRA := -Wl,--wrap=time,--wrap=localtime,--wrap=fwrite,--wrap=fread   # (M7 L2-1: sram_io_check)
 # nothreads.h: no-op std::mutex/condition_variable for the single-thread libstdc++ (src/noods/PROVENANCE.md)
-INCLUDES  := -Isrc/fe -Isrc/common -Isrc/noods -DNO_THREADS -DLOG_LEVEL=0 -include src/noods/nothreads.h $(CPU_DEFS) $(G2D_DEFS) $(SPU_DEFS) $(R3D_DEFS) $(GEOM_DEFS) $(JIT_DEFS) $(EV_DEFS)
+INCLUDES  := $(FE_INCLUDES) -Isrc/noods -DNO_THREADS -DLOG_LEVEL=0 -include src/noods/nothreads.h $(CPU_DEFS) $(G2D_DEFS) $(SPU_DEFS) $(R3D_DEFS) $(GEOM_DEFS) $(JIT_DEFS) $(EV_DEFS)
 endif
 APP_SRCS  := $(FE_SRCS) $(CORE_SRCS)
 
@@ -347,7 +365,7 @@ $(BUILD)/sim/layout_sim: tools/speed/layout_sim.c
 #   SUITE_<name>_PROBES  optional, arm only: "arg:exit" pairs, extra runs of the binary that must exit so
 #   SUITE_<name>_GAMES   1 = needs your own game dumps (NDSPIRE_GAMES): run by make test-games, not make test
 #   SUITE_<name>_ROMS    what else it reads: testroms (NDSPIRE_TESTROMS), games (NDSPIRE_GAMES), ref (REF_REPO),
-#                        plugin (PT_QEMU and QEMU_INC);
+#                        plugin (PT_QEMU and QEMU_INC), melonds (NDSPIRE_MELONDS), geom_ref (NDSPIRE_GEOM_REF);
 #                        a suite whose folders are not set is skipped with a message (tests/run_all.sh)
 #   SUITE_<name>_HOSTOBJS / _ARMOBJS  prebuilt objects to link (WI-2: NOODS_PC_OBJS / NOODS_ARM_OBJS), _LIBS e.g. -lstdc++
 #   SUITE_<name>_RESOURCE  optional, shared writable fixture: suites with the same resource run one at a time
@@ -423,6 +441,10 @@ test-games:
 .PHONY: docs-check
 docs-check:
 	@python3 tools/exp_index.py --check
+	@python3 -I tools/test_cc0_audit.py
+	@python3 -I tools/cc0_audit.py check
+	@python3 -I tools/gen_fonts.py --check
+	@python3 -I tools/code_hash.py --check
 
 clean:
 	$(RM) -r -- $(BUILD) _NDSpire.tns ndspire.tns nds4nspire.tns   # (fe/trim: the two older names, should one be left)

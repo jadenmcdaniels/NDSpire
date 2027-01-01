@@ -13,7 +13,11 @@
 extern "C" {
 #endif
 
-#define FE_API_VERSION 8   /* 8 (2026-11-30, m5/draw5b): NDS_OPT_RGB565, nds_frame_t.strips, nds_core_set_strips;
+#define FE_API_VERSION 9   /* 9 (2026-12-31): core-owned frontend queries/hooks moved into fe_api.h (save DB, log hook,
+                            *   turn-to-LCD, frame gen, heap sizing, 3D mode text, geom lazy, JIT status/selftest,
+                            *   video/geom/SPU stats, prof tasks, the speed-up and sound driver switches) so that fe_api.h is
+                            *   src/app's only way into the core (tests/check_fe_api.sh);
+                            * 8 (2026-11-30, m5/draw5b): NDS_OPT_RGB565, nds_frame_t.strips, nds_core_set_strips;
                             * 2 (2026-11-28): sound out, shown-screen mask, render on/off; 3: NDS_OPT_R3D_FAST; 4: NDS_OPT_JIT;
                             * 5 (2026-11-29, fe/usbdrive): the stream forms of the saves and states, nds_core_request_stop;
                             * 6 (2026-11-29, m6/geom2): nds_core_set_render_ahead;
@@ -165,7 +169,7 @@ void nds_core_set_strips(nds_strip_fn fn);
  * entries past the counts, a clip matrix not yet computed, the last polygon's size and first vertex), and a loaded state
  * goes on exactly as the saving run did. NDS_RENDER_AHEAD_OFF (the default) changes nothing: no skip, not even for a
  * hidden screen. Kept across opens, as set_render and set_shown are. The core allocates 456 KB at the first skipped frame
- * (devices.h nds_geom_skip_heap_bytes; 464 KB before geom3) and skips nothing if it cannot. */
+ * (nds_core_geom_skip_heap_bytes; 464 KB before geom3) and skips nothing if it cannot. */
 #define NDS_RENDER_AHEAD_OFF 0xFFFFFFFFu
 void nds_core_set_render_ahead(uint32_t mask);
 
@@ -202,6 +206,104 @@ int nds_core_backup_load_fp(FILE *f);
  * interpreter / JIT drivers check it between tasks: interp.c interp_g_running), so the CPUs run on at most to the next
  * scheduled event (a scanline's events: a few thousand cycles), never to the frame's end. Cleared by the return. */
 void nds_core_request_stop(void);
+
+/* ---- FE_API 9: core-owned frontend hooks, heap sizing, 3D/JIT status and telemetry ---- */
+
+/* Save-type database callback (used when NDS_OPT_SAVE_DB is set). header: first 0x200 ROM bytes.
+ * Returns backup memory size in bytes (0, 0x200, 0x2000, ...), or -1 for "unknown, let the core detect it".
+ * NULL clears the hook. */
+typedef int32_t (*nds_save_db_fn)(const uint8_t *header, uint32_t rom_size);
+void nds_core_set_save_db(nds_save_db_fn fn);
+
+/* Core log callback: each call gets one line of text without a trailing newline. NULL (default) = stderr. */
+typedef void (*nds_log_fn)(const char *line);
+void nds_core_set_log(nds_log_fn fn);
+
+/* Monotonic generation counter for the RGB565 framebuffer of screen (0=top, 1=bottom). Unchanged between frames
+ * only when the screen's RGB565 pixels are bit-identical and untouched; 0 means unknown/always redraw. */
+uint32_t nds_core_frame_gen(int screen);
+
+/* Direct portrait turn into the frontend's LCD buffer (with NDS_OPT_RGB565 and no strip sink, single shown screen):
+ * pixel (x, y) of screen (0 top, 1 bottom) goes to dst[x * pitch - y] (pitch even, dst - 1 4-byte aligned).
+ * dst NULL disables (default; reset by open/reset/close). Returns 0, or -1 on bad args or unsupported core. */
+int nds_core_set_turn(int screen, uint16_t *dst, uint32_t pitch);
+/* Turn state of the frame just handed to fe_vblank: NDS_TURNED = written into the target; NDS_TURN_SAME = unchanged
+ * from the last turned frame; 0 = not turned (use rgb565[] or skip). */
+enum { NDS_TURN_SAME = 1, NDS_TURNED = 2 };
+int nds_core_turned(int screen);
+
+/* Pre-open heap sizing queries for the frontend's memory probe (0 when a subsystem is absent or disabled). */
+uint32_t nds_core_sizeof(void);
+uint32_t nds_core_blk_heap_bytes_for(int jit);
+uint32_t nds_core_jit_heap_bytes(void);
+void     nds_core_jit_arena_sizes(uint32_t *arm9, uint32_t *arm7, uint32_t *extra);
+uint32_t nds_core_r3d_arena_bytes(void);
+uint32_t nds_core_geom_skip_heap_bytes(void);
+uint32_t nds_core_dl_cache_heap_bytes(void);
+uint32_t nds_core_heap_highwater(void);
+
+/* 3D rasteriser mode active after nds_core_open ("FAST", "FAST (NO ARENA: EXACT)", "EXACT", "ORACLE"). */
+const char *nds_core_r3d_mode_text(void);
+/* Enable/disable lazy geometry recording before nds_core_open (matches whether geom skip heap was reserved). */
+void nds_core_set_geom_lazy(int on);
+
+/* The core's speed-ups that a player can switch off when a game draws wrong with them (the settings' hidden key harvest):
+ * 1 = on (what a core starts with), 0 = off. Before nds_core_open. They change no picture and no sound; a core without
+ * such switches ignores the call. */
+void nds_core_set_speedups(int on);
+
+/* Which sound driver plays for the game about to open: 0 the game's own; 1 to 3 the core's replacement (1 strict, 2 known
+ * builds of the driver, 3 any it recognises). -1 = this core has no replacement (the call is ignored). */
+void nds_core_set_sound_driver(int mode);
+int nds_core_sound_driver(void);
+/* The last change of the sound driver that plays: returns a number that moves with each change (0 = none yet), and in out
+ * (may be NULL) its kind, one of NDS_SOUND_WHY_*, the frame (~0: inside a state's load) and two numbers for the log. */
+enum { NDS_SOUND_WHY_NONE, NDS_SOUND_WHY_INIT, NDS_SOUND_WHY_RESUMED, NDS_SOUND_WHY_TRAILER, NDS_SOUND_WHY_WAIT,
+       NDS_SOUND_WHY_UNKNOWN, NDS_SOUND_WHY_NO_RESUME, NDS_SOUND_WHY_FAIL, NDS_SOUND_WHY_HANDOFF, NDS_SOUND_WHY_NO_FAST };
+uint32_t nds_core_sound_driver_why(uint32_t out[4]);
+
+/* Tests: make the core's memory run out. alloc (NULL = calloc again) serves the interpreter's and the JIT's blocks;
+ * ring_fails = 1 refuses the sound ring. Returns 0, or -1 when this core has neither. */
+int nds_core_test_no_memory(void *(*alloc)(size_t n, size_t size), int ring_fails);
+
+/* JIT start-up self-test and open-core status. NDS_JIT_NOT_BUILT = no JIT in this build (not a JST_* bit). */
+#define NDS_JIT_NOT_BUILT 0x80000000u
+uint32_t nds_jit_selftest_mask(void);
+
+typedef struct nds_jit_info_t {
+    uint32_t on;                         /* 1 = the JIT runs this core's slices */
+    uint32_t arena[2], arena_bytes[2];   /* host address and size of the ARM9 / ARM7 arena (heap) */
+    uint32_t arena_used[2];              /* bytes in use now */
+    uint32_t stub_bytes;                 /* the stubs' copy at each arena's start */
+    uint32_t image_stubs;                /* the stubs' original in the program image (never run) */
+    uint32_t reach_margin;               /* bytes of the +-32 MB bl reach left over the widest branch in an arena */
+    uint32_t heap_bytes;                 /* the JIT's part of the heap */
+    uint32_t blocks[2], flushes[2], fallbacks[2], helpers[2], interp[2], compiles_failed[2], invals[2];
+    char fatal[160];                     /* the last jit fatal error's text, "" = none */
+} nds_jit_info_t;
+int nds_jit_info(nds_jit_info_t *out);
+int nds_jit_zone(uint32_t *used, uint32_t *size);
+const char *nds_jit_fatal_text(void);
+
+/* Video, 3D geometry, SPU and profiler-task stats/hooks since open. */
+typedef struct nds_video_stats_t {
+    uint32_t frames, capture_frames, capture_lines, late_3d_lines;
+    uint32_t lines_2d[2], lines_3d, partial;
+} nds_video_stats_t;
+void nds_core_video_stats(nds_video_stats_t *out);
+
+typedef struct nds_geom_stats_t {
+    uint32_t swaps, skipped_swaps, replays_in, replays_out, replay_cmds, ramcount_reads, ramcount_replays;
+    uint32_t record_full, snapshots, record_fail, record_max, replays;
+    uint32_t skip_tests, skip_mtx_reads, catch_ups, catch_up_ops, compactions, compact_run, compact_full, stat_clears;
+} nds_geom_stats_t;
+void nds_core_geom_stats(nds_geom_stats_t *out);
+
+/* Wrap (1) or unwrap (0) the open core's scheduler tasks in profiler buckets; returns wrapped count or -1. */
+int nds_core_prof_tasks(int on);
+
+/* Cumulative SPU samples mixed (0 when untracked or silent). */
+uint64_t nds_core_spu_mixed_samples(void);
 
 #ifdef __cplusplus
 }

@@ -2,8 +2,9 @@
  * same analyzer, same records, same cycle charges and check points as slice mode, which is its oracle) into host ARM
  * code in a per-CPU arena, and runs the slices of `slices=1` with it when `jit=1`.
  *
- *  - jit.c        arenas, jit_write_code, block table, dispatcher, the slice loops, slow paths, invalidation,
+ *  - jit.c        arenas, block table, dispatcher, the slice loops, slow paths, invalidation,
  *                 lockstep, counters, the start-up self-test
+ *  - jit_cache.c  ARM926EJ-S cache maintenance (jit_write_code, jit_flush_caches)
  *  - jit_emit.c   records -> ARM words (runs on every build; on the PC build the words are never executed)
  *  - jit_stubs.S  entry/exit, memory stubs, the lookaside probe (copied into each arena at attach); ARM builds only
  *
@@ -88,7 +89,6 @@ extern int nds_jit_fmt;                 /* dec06 jitfmt (jitfmt=MASK, default JF
 extern int nds_jit_sdk;                 /* sdk-leaf (sdkleaf=MASK, default JSDK_ALL): known NitroSDK leaf routines done whole
                                          * when their every word matches (jit_tpl.c, jit_emit.c jit_send) */
 #define JSDK_IRQ  1u                    /* the interrupt-mask leaves (OS_EnableIrqMask & co.); this and the rest but SEND and JOIN: jit_tpl_arm.S */
-#define JSDK_SEND_HEAD 0xE150000Cu      /* its first instruction: cmp r0, ip */
 #define JSDK_SEND 2u                    /* a word-send loop to the GXFIFO moves runs into the stage (jit_emit.c jit_send_emit) */
 #define JSDK_JOIN 4u                    /* blocks go on through a branch around one instruction (cpu/scan_join.h); every block, not
                                          * only that loop: joining it alone cost plat-door 0.1 ms */
@@ -161,8 +161,8 @@ enum { JIO_NONE, JIO_R_IME, JIO_R_IE, JIO_R_IF, JIO_W_IME, JIO_W_IE, JIO_W_IF,
 void jit_flags_update(interp_ctx_t *x);   /* (interp_glue.cpp interp_g_jit_iod) st->jit_irqok of both CPUs */
 
 /* THE way translated code is written (project rule): after storing into [start, start + len) of an arena,
- * before anything may execute it. Calculator: gpSP r19's cache maintenance; qemu-arm: a plain function the ARM926
- * plugin watches (inval=); PC: nothing. */
+ * before anything may execute it. Calculator: ARM926EJ-S CP15 c7 cache maintenance (jit_cache.c); qemu-arm:
+ * a plain function the ARM926 plugin watches (inval=); PC: nothing. */
 void jit_write_code(void *start, unsigned len);
 void jit_flush_caches(void);            /* whole-cache variant, after an arena flush */
 

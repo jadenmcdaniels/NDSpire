@@ -196,7 +196,7 @@ int menu_drive_lost(int (*reopen)(void), const char *title)
 
 /* The calculator's keypad drawn in type at the right (r19 kp_keys / kp_letters, nspire_ui_screens.c:1040-1181): a key
  * that does nothing is its own name in grey, a bound key says what it does in black, the picked line's key is the
- * block. Keys are platform.h's numbers (the same as gpSP's). The touchpad in its middle is the DS's touchscreen. */
+ * block. Keys are platform.h's KEY_* constants. The touchpad in its middle is the DS's touchscreen. */
 #define KP_W 168
 #define KP_X (X1 - KP_W)
 #define KP_Y UK_TOP
@@ -204,25 +204,26 @@ int menu_drive_lost(int (*reopen)(void), const char *title)
 
 struct kp_key { uint8_t key, x, y, w, h; const char *cap; };
 static const struct kp_key kp_keys[] = {
-    { 104, 0, 0, 24, 13, "esc" }, { 91, 0, 15, 24, 13, "pad" }, { 106, 0, 30, 24, 13, "tab" },
-    { 10, 144, 0, 24, 13, "on" }, { 100, 144, 15, 24, 13, "doc" }, { 102, 144, 30, 24, 13, "menu" },
-    { 122, 0, 46, 24, 13, "ctrl" }, { 121, 30, 46, 32, 13, "shift" }, { 82, 106, 46, 32, 13, "var" },
-    { 90, 144, 46, 24, 13, "del" },
-    { 72, 0, 62, 11, 13, "=" }, { 26, 13, 62, 11, 13, NULL }, { 74, 0, 77, 11, 13, "^" }, { 42, 13, 77, 11, 13, NULL },
-    { 58, 0, 92, 11, 13, NULL }, { 27, 13, 92, 11, 13, NULL }, { 86, 0, 107, 11, 13, "(" }, { 84, 13, 107, 11, 13, ")" },
-    { 89, 144, 62, 11, 13, NULL }, { 88, 157, 62, 11, 13, NULL }, { 73, 144, 77, 11, 13, "*" },
-    { 57, 157, 77, 11, 13, "/" }, { 99, 144, 92, 11, 13, "+" }, { 83, 157, 92, 11, 13, "-" },
-    { 2, 144, 107, 24, 13, "ent" },
-    { 56, 30, 62, 32, 13, "7" }, { 103, 68, 62, 32, 13, "8" }, { 52, 106, 62, 32, 13, "9" },
-    { 40, 30, 77, 32, 13, "4" }, { 87, 68, 77, 32, 13, "5" }, { 36, 106, 77, 32, 13, "6" },
-    { 24, 30, 92, 32, 13, "1" }, { 101, 68, 92, 32, 13, "2" }, { 20, 106, 92, 32, 13, "3" },
-    { 8, 30, 107, 32, 13, "0" }, { 85, 68, 107, 32, 13, "." }, { 4, 106, 107, 32, 13, "-" },
+    { KEY_ESC, 0, 0, 24, 13, "esc" }, { KEY_SCRATCHPAD, 0, 15, 24, 13, "pad" }, { KEY_TAB, 0, 30, 24, 13, "tab" },
+    { KEY_HOME, 144, 0, 24, 13, "on" }, { KEY_DOC, 144, 15, 24, 13, "doc" }, { KEY_MENU, 144, 30, 24, 13, "menu" },
+    { KEY_CTRL, 0, 46, 24, 13, "ctrl" }, { KEY_SHIFT, 30, 46, 32, 13, "shift" }, { KEY_VAR, 106, 46, 32, 13, "var" },
+    { KEY_DEL, 144, 46, 24, 13, "del" },
+    { KEY_EQUALS, 0, 62, 11, 13, "=" }, { KEY_TRIG, 13, 62, 11, 13, NULL }, { KEY_CARET, 0, 77, 11, 13, "^" },
+    { KEY_SQUARED, 13, 77, 11, 13, NULL }, { KEY_EXP, 0, 92, 11, 13, NULL }, { KEY_10X, 13, 92, 11, 13, NULL },
+    { KEY_LPAREN, 0, 107, 11, 13, "(" }, { KEY_RPAREN, 13, 107, 11, 13, ")" },
+    { KEY_FRAC, 144, 62, 11, 13, NULL }, { KEY_CAT, 157, 62, 11, 13, NULL }, { KEY_MUL, 144, 77, 11, 13, "*" },
+    { KEY_DIV, 157, 77, 11, 13, "/" }, { KEY_PLUS, 144, 92, 11, 13, "+" }, { KEY_MINUS, 157, 92, 11, 13, "-" },
+    { KEY_ENTER, 144, 107, 24, 13, "ent" },
+    { KEY_7, 30, 62, 32, 13, "7" }, { KEY_8, 68, 62, 32, 13, "8" }, { KEY_9, 106, 62, 32, 13, "9" },
+    { KEY_4, 30, 77, 32, 13, "4" }, { KEY_5, 68, 77, 32, 13, "5" }, { KEY_6, 106, 77, 32, 13, "6" },
+    { KEY_1, 30, 92, 32, 13, "1" }, { KEY_2, 68, 92, 32, 13, "2" }, { KEY_3, 106, 92, 32, 13, "3" },
+    { KEY_0, 30, 107, 32, 13, "0" }, { KEY_DOT, 68, 107, 32, 13, "." }, { KEY_NEG, 106, 107, 32, 13, "-" },
 };
 static const uint8_t kp_letters[4][9] = {
-    { 41, 71, 70, 69, 67, 66, 65, 55, 9 },
-    { 25, 54, 53, 51, 50, 49, 39, 38, 97 },
-    { 123, 37, 35, 34, 33, 23, 22, 21, 1 },
-    { 0, 19, 18, 17, 7, 6, 5, 5, 0 },
+    { KEY_EE, KEY_A, KEY_B, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, KEY_QUESTION },
+    { KEY_PI, KEY_H, KEY_I, KEY_J, KEY_K, KEY_L, KEY_M, KEY_N, KEY_FLAG },
+    { KEY_COMMA, KEY_O, KEY_P, KEY_Q, KEY_R, KEY_S, KEY_T, KEY_U, KEY_RETURN },
+    { KEY_NONE, KEY_V, KEY_W, KEY_X, KEY_Y, KEY_Z, KEY_SPACE, KEY_SPACE, KEY_NONE },
 };
 static const char *const kp_letter_caps[4][9] = {
     { "EE", "A", "B", "C", "D", "E", "F", "G", "?" },
@@ -303,8 +304,8 @@ static void kp_draw(int picked, int basic_only)
 
 static void keys_text(int act, char *out, size_t n)
 {
-    const char *a = keymap[act][0] ? keymap_key_name(keymap[act][0]) : NULL;
-    const char *b = keymap[act][1] ? keymap_key_name(keymap[act][1]) : NULL;
+    const char *a = keymap[act][0] ? keymap_key_display(keymap[act][0]) : NULL;
+    const char *b = keymap[act][1] ? keymap_key_display(keymap[act][1]) : NULL;
     if (a && b) snprintf(out, n, "%s / %s", a, b);
     else if (a || b) snprintf(out, n, "%s", a ? a : b);
     else snprintf(out, n, "No key");
@@ -334,7 +335,7 @@ void menu_help(int first_run)
             uk_fill(UK_BG);
             uk_path(first_run ? "HOW TO PLAY" : "SETTINGS/MORE/HOW TO PLAY", NULL);
             int y = UK_TOP;
-#define NAME(a) (keymap[a][0] ? keymap_key_name(keymap[a][0]) : "-")
+#define NAME(a) (keymap[a][0] ? keymap_key_display(keymap[a][0]) : "-")
             snprintf(k, sizeof k, "%s %s %s %s", NAME(ACT_UP), NAME(ACT_LEFT), NAME(ACT_DOWN), NAME(ACT_RIGHT));
             keys_line("D-pad", k, y, KL_W, 0, 0); y += UK_LINE_H;
             snprintf(k, sizeof k, "%s %s", NAME(ACT_A), NAME(ACT_B));
@@ -376,13 +377,13 @@ static void bind(int act, int slot, int key)
     if (other >= 0) {
         char q[64], t[128], yes[48];
         const char *on = keymap_action_name(other), *me = keymap_action_name(act);
-        snprintf(q, sizeof q, "%s is %s.", keymap_key_name(key), on);
+        snprintf(q, sizeof q, "%s is %s.", keymap_key_display(key), on);
         int keeps = keymap[other][other_slot ^ 1];
-        if (keeps) snprintf(t, sizeof t, "Use it for %s? %s keeps %s.", me, on, keymap_key_name(keeps));
+        if (keeps) snprintf(t, sizeof t, "Use it for %s? %s keeps %s.", me, on, keymap_key_display(keeps));
         else snprintf(t, sizeof t, "Use it for %s? %s will have no key.", me, on);
         snprintf(yes, sizeof yes, "Use for %s", me);
         platform_log("keys: %s clashes with %s", keymap_key_name(key), on);
-        if (!menu_ask(q, t, "Keep", yes)) { set_status("%s STAYS ON %s.", keymap_key_name(key), on); return; }
+        if (!menu_ask(q, t, "Keep", yes)) { set_status("%s STAYS ON %s.", keymap_key_display(key), on); return; }
         keymap[other][other_slot] = 0;
         if (!keymap[other][0] && keymap[other][1]) { keymap[other][0] = keymap[other][1]; keymap[other][1] = 0; }
     }
@@ -390,7 +391,7 @@ static void bind(int act, int slot, int key)
     keymap[act][slot] = (uint8_t) key;
     if (!keymap[act][0] && keymap[act][1]) { keymap[act][0] = keymap[act][1]; keymap[act][1] = 0; }
     platform_log("keys: %s on %s", keymap_action_name(act), keymap_key_name(key));
-    set_status("%s IS ON %s.", keymap_action_name(act), keymap_key_name(key));
+    set_status("%s IS ON %s.", keymap_action_name(act), keymap_key_display(key));
     apply(APPLY_KEYS);
 }
 

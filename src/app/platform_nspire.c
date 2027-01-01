@@ -519,21 +519,12 @@ int platform_script_ds_input(uint32_t n, uint32_t *k, int *t, uint32_t *x, uint3
 }
 
 /* platform_ticks expresses the calibrated SP804 count (about 12 MHz) as 32,768 logical ticks per second.
- * Log the physical rate and the OS version from its id word (gpSP r19 nspire_os.c nspire_os_diag_system). */
+ * Log the physical rate and the calculator's OS id word at 0x10000020. */
 static void prof_platform_start(void)
 {
-    static const struct { uint32_t id; const char *name; } os_ids[] = {
-        { 0x1040e4d0u, "5.2.0.771 CX II" }, { 0x1040eae0u, "5.2.0.771 CX II-T" }, { 0x1040f3b0u, "5.2.0.771 CAS CX II" },
-        { 0x10416cc0u, "5.3.0.564 CX II" }, { 0x10417460u, "5.3.0.564 CX II-T" }, { 0x10417da0u, "5.3.0.564 CAS CX II" },
-        { 0x10429e10u, "6.2.0.333 CX II" }, { 0x1042a580u, "6.2.0.333 CX II-T" }, { 0x1042ae10u, "6.2.0.333 CAS CX II" },
-        { 0x10429ec0u, "6.4.0.74 CX II" }, { 0x1042a600u, "6.4.0.74 CX II-T" }, { 0x1042aee0u, "6.4.0.74 CAS CX II" },
-    };
     uint32_t id = *(volatile uint32_t *) 0x10000020u;
-    const char *name = "not in gpSP's list";
     char sys[160];
-    for (unsigned i = 0; i < sizeof os_ids / sizeof os_ids[0]; i++)
-        if (os_ids[i].id == id) name = os_ids[i].name;
-    snprintf(sys, sizeof sys, "OS %s (id %08lx), Ndless r%u, timer mode %d rate %lu Hz", name, (unsigned long) id,
+    snprintf(sys, sizeof sys, "OS id %08lx, Ndless r%u, timer mode %d rate %lu Hz", (unsigned long) id,
              (unsigned) nl_ndless_rev(), timer_mode, (unsigned long) timer_rate);
     proflog_platform(timer_mode ? platform_ticks : NULL, TICK_HZ, nspire_cpu_mhz, sys);
 }

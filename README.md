@@ -16,8 +16,7 @@ NDSpire ships no games, BIOS or firmware. Play only games you own and dumped you
   checks for a CX II (`is_cx2`) and a CPU clock of at least 250 MHz, and says so and quits otherwise
   (`src/fe/tns_main.c`). On USB power the calculator runs at 288 MHz at most; play on battery.
 - **Ndless** installed for your OS version. The program is built with `--ndless-min 31 --ndless-rev-min 2001`
-  (`mk/tns.mk`); the OS versions it recognises in its log are 5.2.0.771, 5.3.0.564, 6.2.0.333 and 6.4.0.74, and it was
-  tested on 6.4.0.74.
+  (`mk/tns.mk`); it logs the calculator's OS id word and was tested on 6.4.0.74.
 - Free storage for the program (about 1.2 MB) and your games.
 - Optional: a USB OTG adapter (micro-B) with a USB audio adapter for sound, or a USB flash drive for games, or a
   hub for both.
@@ -165,7 +164,9 @@ paired run (the calibration build and the calculator build) that writes the calc
 `build/ckpt/on-{p,n,m}.state`, which are not part of the tree; each run trains afresh under `build/` and publishes only
 after the links it builds pass the layout checks. With module names after `--export` (`--export r3df_raster r3df_span`) only
 those get new counters and the others keep theirs, which is what a change to a few files wants: a full run moves code all
-over the program. One training scene, `jamclown`, is packed from its published ROM (`NDSPIRE_TESTROMS`). Without the fixtures, keep the warning (or build with `PGO=0`) and
+over the program. `--export --changed memory core` goes one step further: in these modules too, a function whose control flow
+did not change keeps its counters. One training scene, `jamclown`, is packed from its published ROM (`NDSPIRE_TESTROMS`); only the 3D
+rasteriser's modules count it, in every kind of export. Without the fixtures, keep the warning (or build with `PGO=0`) and
 leave the retraining to whoever makes the release.
 
 ### Tests
@@ -194,11 +195,35 @@ them with environment variables:
 | `NDSPIRE_TESTROMS` | folder of the freely published homebrew test ROMs (`rockwrestler.nds`, `delve.nds`, `jamclown.nds`, `spirits_ds.nds`, `traffic_escape.nds`, `nmap.nds`, `speedtrap.nds`, `minecraftds.nds`; sources in `docs/BASELINE.md` section 7.2) | the suites that need them are skipped, each with one line |
 | `NDSPIRE_GAMES` | folder of your own dumps `mkds.nds`, `nsmb.nds`, `platinum.nds`, and for the held-out check (`tools/speed/heldout_check.sh`) `cvdos.nds`, `zeldaph.nds`, `mph.nds`, `sm64ds.nds`, `acww.nds` (`docs/BASELINE.md` section 7.1) | `make test-games` skips; the held-out check fails |
 | `NDSPIRE_REF` | folder holding a clone of the NooDS reference tree (`nds-nspire`, the speed-baseline fork; not public) | `noods_memmap` is skipped |
+| `NDSPIRE_GEOM_REF` | folder holding NooDS's geometry oracle (`geom_ref.cpp`, `geom_ref.h`) | `GEOM=check` and `tools/geombench` are unavailable; `geom` runs the kernel tests and skips the `GEOM_CHECK` oracle scenarios |
+| `NDSPIRE_MELONDS` | folder holding the external melonDS ARM interpreter test oracle (`ARMInterpreter*.cpp/.h`, `ARM_InstrTable.h`, `shim/`, `mel_oracle.cpp/.h`) | `thumb2arm` is skipped; `block_interp` runs its NooDS lockstep tests and skips the melonDS sub-test |
 | `QEMU_PLUGIN_DIR`, `PT_QEMU` | the build folder of a qemu 10.2.1 built with TCG plugins, and its `qemu-arm` (default `$QEMU_PLUGIN_DIR/qemu-arm`), for the ARM926 cache-model plugin (`make plugin`, `tools/calc_speed/arm926.c`) | `kernels`, `plugin_self` and `plugin_sram` are skipped |
+
+The two references that are other projects' code are not in the tree. `tools/oracles.sh` fetches both from this
+repository's history (commit `873e00b`, the last one that had them) and prints the settings, as CI does before its tests:
+
+```
+eval "$(tools/oracles.sh ~/ndspire-oracles)"      # sets NDSPIRE_GEOM_REF and NDSPIRE_MELONDS
+make test SUITE=geom,thumb2arm,block_interp
+```
 
 The development tools under `tools/` (the speed model and bench, lockstep checks, screenshots) read the same
 variables through `tools/romdir.sh`; the speed-model scripts take the plugin-enabled qemu-arm in `QEMU=`. Every script
 that runs a test, the emulator or qemu re-runs itself under `tools/capmem.sh` (a systemd scope with a memory cap).
+
+### Whose code is where
+
+`make docs-check` runs `tools/cc0_audit.py check`: every tracked file has an origin in its list (kept in step with
+[LICENSING.md](LICENSING.md)), and no file counted as ours carries another project's notice. `tools/cc0_audit.py inventory`
+prints how much of the tree is ours. Before a change that replaces another project's code is merged, run its `compare` against
+that project's sources, which stay outside the tree:
+
+```
+python3 tools/cc0_audit.py compare --fail-on-ours --ref noods=~/src/NooDS/src --ref melonds=~/src/melonDS/src
+```
+
+It fails on verbatim lines in our files beyond what `tools/cc0_allow.txt` lists with a reason. What it prints about lines of
+the same shape under other names is a hint where to look, not a verdict (`tools/cc0_audit.py --help`).
 
 ### Continuous integration
 
@@ -218,6 +243,7 @@ point, `BENCH.md` the historical speed log, `PERF-REPORT.md` the current breakdo
 ## License
 
 NDSpire as a whole is licensed under the **GNU General Public License, version 3 or (at your option) any later
-version** ([LICENSE](LICENSE)). The files written for NDSpire itself are in addition dedicated to the public domain
-under **CC0 1.0 Universal** ([LICENSES/CC0-1.0.txt](LICENSES/CC0-1.0.txt)); third-party parts keep their own licences.
-[LICENSING.md](LICENSING.md) says which is which and credits every third-party part.
+version** ([LICENSE](LICENSE)). Files written solely by NDSpire's author—without third-party or NooDS passages—are in
+addition dedicated to the public domain under **CC0 1.0 Universal** ([LICENSES/CC0-1.0.txt](LICENSES/CC0-1.0.txt));
+third-party parts and NDSpire files that still contain NooDS passages remain under their existing licences (GPL for
+now). [LICENSING.md](LICENSING.md) says which is which and credits every third-party part.

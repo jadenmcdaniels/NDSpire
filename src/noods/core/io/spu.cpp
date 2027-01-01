@@ -23,7 +23,7 @@
 #include <new>
 
 #ifdef SPU_UNIT_CORE
-#include SPU_UNIT_CORE // tests/suites/spu_mix: a stand-in Core (flat memory) to drive two Spu objects side by side
+#include SPU_UNIT_CORE // tests/suites/spu_mix: a stand-in Core (flat memory) to drive Spu beside SpuRef
 #else
 #include "../core.h"
 #endif
@@ -63,10 +63,10 @@ struct SpuMixCtx { // spu_arm.S's offsets: keep in step
 extern "C" void spu_mix_channels_arm(SpuMixCtx *ctx);
 
 #ifdef SPU_CHECK
-// SPU=check: every register write goes to the shadow too, and the shadow mixes with NooDS's code beside the fast one
-#define SPU_SHADOW(call) do { if (shadow) shadow->call; } while (0)
+#include "../../../../tests/suites/spu_mix/spu_ref.h" // SPU=check: the reference model gets every register write too
+#define SPU_SHADOW(offset, mask, value) do { if (shadow) shadow->write(offset, mask, value); } while (0)
 #else
-#define SPU_SHADOW(call) do {} while (0)
+#define SPU_SHADOW(offset, mask, value) do {} while (0)
 #endif
 
 #if !defined(SPU_UNIT_CORE) && defined(NDS_CPU_BLOCK)
@@ -82,7 +82,7 @@ extern "C" { uint32_t nds_spu_batch_hle = 256; }
 // ev1 class S: one SPU event every N samples in slice mode (headless `spuev=N`; 0 or 1 = every sample, the default)
 extern "C" { uint32_t nds_spu_events = 0; }
 // spu3: silent mode (spu.h, "silent mode" below), the mode a core is built with (headless spusilent=N; 0 = mixing)
-#if !defined(SPU_NOODS) && !defined(SPU_CHECK)
+#if !defined(SPU_CHECK)
 #define SPU_SILENT_OK 1
 #else
 #define SPU_SILENT_OK 0
@@ -102,7 +102,7 @@ extern "C" { uint64_t nds_spu_mixed_samples = 0; }
 #endif
 // dec13 spu-late (spu.h setDefer): the samples a sample's event may defer while the ARM7 is halted (headless
 // spudefer=N; 0 or 1 = off). Read at core construction; on in loose slice mode only (core.cpp nds_loose).
-#if !defined(SPU_NOODS) && !defined(SPU_CHECK) && !defined(SPU_STATS)
+#if !defined(SPU_CHECK) && !defined(SPU_STATS)
 #define SPU_DEFER_OK 1
 #else
 #define SPU_DEFER_OK 0
@@ -115,11 +115,11 @@ Spu::Spu(Core *core): core(core) {
     ready.store(false);
     rebuildDerived();
 #ifdef SPU_CHECK
-    shadow = new Spu(core, true);
-    tapEnable(); // the comparison reads the last sample of both rings
-    shadow->tapEnable();
+    shadow = new SpuRef(SpuRef::Bus{ this, refRead, refStore });
+    tapEnable(); // the comparison reads the ring's last sample; the model hands its own over
+    // (the model makes every sample beside the fast mixer: checkSample)
 #endif
-#if !defined(SPU_UNIT_CORE) && defined(NDS_CPU_BLOCK) && !defined(SPU_NOODS)
+#if !defined(SPU_UNIT_CORE) && defined(NDS_CPU_BLOCK)
     if (nds_cpu_slices) setLazy(nds_spu_batch);
     if (nds_cpu_slices && nds_spu_events > 1 && !nds_spu_silent && !nds_spu_silent_open)
         setLate(nds_spu_events, &core->globalCycles);
@@ -140,9 +140,9 @@ Spu::Spu(Core *core): core(core) {
 }
 
 #ifdef SPU_CHECK
-Spu::Spu(Core *core, bool isShadow): core(core), isShadow(isShadow) {
-    ready.store(false);
-    rebuildDerived();
+uint32_t Spu::refRead(void *spu, uint32_t address, int bytes) { // what the model reads: the ARM7's memory, as the mixer
+    Memory &m = ((Spu*)spu)->core->memory;
+    return bytes == 1 ? m.read<uint8_t>(1, address) : bytes == 2 ? m.read<uint16_t>(1, address) : m.read<uint32_t>(1, address);
 }
 #endif
 
@@ -602,23 +602,20 @@ void Spu::runSample() {
 #if SPU_SILENT_OK
     if (__builtin_expect(silent != 0, 0)) { silentEvent(); return; } // spu3: nothing mixed
 #endif
-#if !defined(SPU_NOODS)
     if (__builtin_expect(lateN != 0, 0)) { // ev1 spuev: the next event N samples on, then the samples due
         core->schedule(NDS_SPU_SAMPLE, 512 * 2 * lateN);
         lateCatchUp(*lateClock);
         return;
     }
-#endif
     // Schedule the next sample, then mix this one (see spu.h; DEVNOTES "SPU mixer speed")
     core->schedule(NDS_SPU_SAMPLE, 512 * 2);
     mixSample();
 }
 
+// One sample now. What it has to be, to the bit, is in tests/suites/spu_mix/SPEC.md: suite spu_mix compares it with a plain
+// model of that page (spu_ref.cpp), and a SPU=check build does so in a running game
 void Spu::mixSample() {
     SPU_COUNT_MIXED(1);
-#if defined(SPU_NOODS)
-    runSampleNoods();
-#else
 #ifdef SPU_STATS
     statSample();
 #endif
@@ -634,7 +631,6 @@ void Spu::mixSample() {
     checkWindowSample();
 #else
     windowSample();
-#endif
 #endif
 }
 
@@ -713,7 +709,7 @@ uint32_t Spu::deferAhead() const {
         r = winLen - winPos;           // the rest of the window; the next sample after it starts the next one
     }
     else if (!enabled) r = deferN;     // nothing plays: the bias alone (no window to start)
-    else return 0;                     // (no windows: spubatch off, DSi mode, data outside main RAM / ARM7 WRAM)
+    else return 0;                     // (no windows: spubatch off, data outside main RAM / ARM7 WRAM)
     return r < deferN ? r : deferN;
 }
 
@@ -1186,7 +1182,7 @@ void Spu::silDecAdd(int i, uint32_t p, uint32_t k) {
     d.pending += k;
 }
 
-// k of NooDS's ADPCM steps (runSampleNoods) on the decoder d, with its layout; a loop's every lap from the loop
+// k of NooDS's ADPCM steps (SPEC.md "A step") on the decoder d, with its layout; a loop's every lap from the loop
 // position starts from the same values (the loop values, saved again there unchanged), so only the last lap is
 // decoded: at most the steps to the end once and one lap
 void Spu::silDecRun(int i, Dec &d, uint64_t k) {
@@ -1455,9 +1451,6 @@ bool Spu::captureLocked(int u, int i) const {
 
 bool Spu::startWindow() {
     if (!enabled || !Settings::emulateAudio) return false; // (nothing playing: runSampleFast's bias alone)
-#ifndef SPU_UNIT_CORE
-    if (core->dsiMode) return false; // (the safe ranges are the DS's)
-#endif
     if (!hotOwner) {
         for (int i = 0; i < 16; i++) canonToHot(i);
         hotOwner = true;
@@ -1750,7 +1743,7 @@ uint32_t Spu::chanBatch(int i, uint32_t k, int32_t *out) {
                     cur = h->cur; timer = h->timer; toggle = h->toggle; index = h->index; value = h->value;
                     page = ~0u;
                 }
-                else { // NooDS's step (spu.cpp runSampleNoods; chanSample's K_ADPCM)
+                else { // one step (chanSample's K_ADPCM)
                     uint32_t nib = pg[cur & 0xFFF];
                     nib = toggle ? (nib >> 4) : (nib & 0xF);
                     int32_t step = adpcmTable[index], diff = step >> 3;
@@ -1808,8 +1801,7 @@ uint32_t Spu::chanBatch(int i, uint32_t k, int32_t *out) {
     return k;
 }
 
-// NooDS's mixer, unchanged but for the schedule call (moved to runSample) and, in SPU=check builds only, the capture
-// stores also logged (SPU_CAP_LOG) for the comparison with the fast path
+// SPU=check: the capture stores of a sample, for the comparison with the reference model's
 #ifdef SPU_CHECK
 #define SPU_CAP_LOG(addr, size, value) do { if (capLogCount + 2 <= 8192) { capLog[capLogCount++] = ((addr) << 4) | (size); \
     capLog[capLogCount++] = (value); } } while (0)
@@ -1817,279 +1809,14 @@ uint32_t Spu::chanBatch(int i, uint32_t k, int32_t *out) {
 #define SPU_CAP_LOG(addr, size, value) do {} while (0)
 #endif
 
-void Spu::runSampleNoods() {
-    if (hotOwner) { hotToCanon(); hotOwner = false; } // nds4nspire: the fast mixer ran last (spu_mix alternates them)
-    // Push a dummy sample if disabled
-    if (!Settings::emulateAudio) return pushSample(0, 0);
-
-    // Mix the sound channels
-    int64_t mixerLeft = 0, mixerRight = 0;
-    int64_t channelsLeft[2] = {}, channelsRight[2] = {};
-    for (int i = 0; enabled >> i; i++) {
-        // Skip disabled channels
-        if (!(enabled & BIT(i))) continue;
-        uint8_t format = (soundCnt[i] >> 29) & 0x3;
-        int64_t data = 0;
-
-        // Read the sample data
-        switch (format) {
-        case 0: // PCM8
-            data = (int32_t)(int8_t)core->memory.read<uint8_t>(1, soundCurrent[i]) * 256;
-            break;
-
-        case 1: // PCM16
-            data = (int16_t)core->memory.read<uint16_t>(1, soundCurrent[i]);
-            break;
-
-        case 2: // ADPCM
-            data = adpcmValue[i];
-            break;
-
-        case 3: // Pulse/Noise
-            if (i >= 8 && i <= 13) { // Pulse waves
-                // Set the sample to low or high depending on the position in the duty cycle
-                uint8_t duty = 7 - ((soundCnt[i] & 0x07000000) >> 24);
-                data = (dutyCycles[i - 8] < duty) ? -0x7FFF : 0x7FFF;
-            }
-            else if (i >= 14) { // Noise
-                // Set the sample to low or high depending on the carry bit (saved as bit 15)
-                data = (noiseValues[i - 14] & BIT(15)) ? -0x7FFF : 0x7FFF;
-            }
-            break;
-        }
-
-        // Increment the timer for the length of a sample
-        // The SPU runs at 16756991Hz with a sample rate of 32768Hz
-        // 16756991 / 32768 = ~512 cycles per sample
-        soundTimers[i] += 512;
-        bool overflow = (soundTimers[i] < 512);
-
-        // Handle timer overflow
-        while (overflow) {
-            // Reload the timer
-            soundTimers[i] += soundTmr[i];
-            overflow = (soundTimers[i] < soundTmr[i]);
-
-            switch (format) {
-            case 0: case 1: // PCM8/PCM16
-                // Increment the data pointer by the size of one sample
-                soundCurrent[i] += 1 + format;
-                break;
-
-            case 2: { // ADPCM
-                // Save the ADPCM values at the loop position
-                if (soundCurrent[i] == soundSad[i] + soundPnt[i] * 4 && !adpcmToggle[i]) {
-                    adpcmLoopValue[i] = adpcmValue[i];
-                    adpcmLoopIndex[i] = adpcmIndex[i];
-                }
-
-                // Get the 4-bit ADPCM data
-                uint8_t adpcmData = core->memory.read<uint8_t>(1, soundCurrent[i]);
-                adpcmData = adpcmToggle[i] ? ((adpcmData & 0xF0) >> 4) : (adpcmData & 0x0F);
-
-                // Calculate the sample difference
-                int32_t diff = adpcmTable[adpcmIndex[i]] / 8;
-                if (adpcmData & BIT(0)) diff += adpcmTable[adpcmIndex[i]] / 4;
-                if (adpcmData & BIT(1)) diff += adpcmTable[adpcmIndex[i]] / 2;
-                if (adpcmData & BIT(2)) diff += adpcmTable[adpcmIndex[i]] / 1;
-
-                // Apply the sample difference to the sample
-                if (adpcmData & BIT(3)) {
-                    adpcmValue[i] += diff;
-                    if (adpcmValue[i] > 0x7FFF) adpcmValue[i] = 0x7FFF;
-                }
-                else {
-                    adpcmValue[i] -= diff;
-                    if (adpcmValue[i] < -0x7FFF) adpcmValue[i] = -0x7FFF;
-                }
-
-                // Calculate the next index
-                adpcmIndex[i] += indexTable[adpcmData & 0x7];
-                if (adpcmIndex[i] < 0) adpcmIndex[i] = 0;
-                if (adpcmIndex[i] > 88) adpcmIndex[i] = 88;
-
-                // Move to the next 4-bit ADPCM data
-                adpcmToggle[i] = !adpcmToggle[i];
-                if (!adpcmToggle[i]) soundCurrent[i]++;
-
-                break;
-            }
-
-            case 3: // Pulse/Noise
-                if (i >= 8 && i <= 13) { // Pulse waves
-                    // Increment the duty cycle counter
-                    dutyCycles[i - 8] = (dutyCycles[i - 8] + 1) % 8;
-                }
-                else if (i >= 14) { // Noise
-                    // Clear the previous saved carry bit
-                    noiseValues[i - 14] &= ~BIT(15);
-
-                    // Advance the random generator and save the carry bit to bit 15
-                    if (noiseValues[i - 14] & BIT(0))
-                        noiseValues[i - 14] = BIT(15) | ((noiseValues[i - 14] >> 1) ^ 0x6000);
-                    else
-                        noiseValues[i - 14] >>= 1;
-                }
-                break;
-            }
-
-            // Repeat or end the sound if the end of the data is reached
-            if (format != 3 && soundCurrent[i] >= soundSad[i] + (soundPnt[i] + soundLen[i]) * 4) {
-                if ((soundCnt[i] & 0x18000000) >> 27 == 1) { // Loop infinite
-                    soundCurrent[i] = soundSad[i] + soundPnt[i] * 4;
-
-                    // Restore the ADPCM values from the loop position
-                    if (format == 2) {
-                        adpcmValue[i] = adpcmLoopValue[i];
-                        adpcmIndex[i] = adpcmLoopIndex[i];
-                        adpcmToggle[i] = false;
-                    }
-                }
-                else { // One-shot
-                    soundCnt[i] &= ~BIT(31);
-                    enabled &= ~BIT(i);
-                    break;
-                }
-            }
-        }
-
-        // Apply the volume divider
-        // The sample now has 4 fractional bits
-        int divShift = (soundCnt[i] & 0x00000300) >> 8;
-        if (divShift == 3) divShift++;
-        data *= 1 << (4 - divShift);
-
-        // Apply the volume factor
-        // The sample now has 11 fractional bits
-        int mulFactor = (soundCnt[i] & 0x0000007F);
-        if (mulFactor == 127) mulFactor++;
-        data = (data * 128) * mulFactor / 128;
-
-        // Apply panning
-        // The samples are now rounded to 8 fractional bits
-        int panValue = (soundCnt[i] & 0x007F0000) >> 16;
-        if (panValue == 127) panValue++;
-        int64_t dataLeft = (data * (128 - panValue) / 128) >> 3;
-        int64_t dataRight = (data * panValue / 128) >> 3;
-
-        // Redirect channels 1 and 3 if enabled
-        if (i == 1 || i == 3) {
-            channelsLeft[i >> 1] = dataLeft;
-            channelsRight[i >> 1] = dataRight;
-            if (mainSoundCnt & BIT(12 + (i >> 1)))
-                continue;
-        }
-
-        // Add the channel to the mixer
-        mixerLeft += dataLeft;
-        mixerRight += dataRight;
-    }
-
-    // Capture sound
-    for (int i = 0; i < 2; i++) {
-        // Skip disabled capture channels
-        if (!(sndCapCnt[i] & BIT(7)))
-            continue;
-
-        // Increment the timer for the length of a sample
-        sndCapTimers[i] += 512;
-        bool overflow = (sndCapTimers[i] < 512);
-
-        // Handle timer overflow
-        while (overflow) {
-            // Reload the timer
-            sndCapTimers[i] += soundTmr[1 + (i << 1)];
-            overflow = (sndCapTimers[i] < soundTmr[1 + (i << 1)]);
-
-            // Get a sample from the mixer, clamped to be within range
-            int64_t sample = ((i == 0) ? mixerLeft : mixerRight);
-            if (sample > 0x7FFFFF) sample = 0x7FFFFF;
-            if (sample < -0x800000) sample = -0x800000;
-
-            // Write a sample to the buffer
-            if (sndCapCnt[i] & BIT(3)) { // PCM8
-                SPU_CAP_LOG(sndCapCurrent[i], 1, (uint8_t)(sample >> 16));
-#ifdef SPU_CHECK
-                if (!isShadow)
-#endif
-                core->memory.write<uint8_t>(1, sndCapCurrent[i], sample >> 16);
-                sndCapCurrent[i]++;
-            }
-            else { // PCM16
-                SPU_CAP_LOG(sndCapCurrent[i], 2, (uint16_t)(sample >> 8));
-#ifdef SPU_CHECK
-                if (!isShadow)
-#endif
-                core->memory.write<uint16_t>(1, sndCapCurrent[i], sample >> 8);
-                sndCapCurrent[i] += 2;
-            }
-
-            // Repeat or end the capture if the end of the buffer is reached
-            if (sndCapCurrent[i] >= sndCapDad[i] + sndCapLen[i] * 4) {
-                if (sndCapCnt[i] & BIT(2)) { // One-shot
-                    sndCapCnt[i] &= ~BIT(7);
-                    continue;
-                }
-                else { // Loop
-                    sndCapCurrent[i] = sndCapDad[i];
-                }
-            }
-        }
-    }
-
-    // Get the left output sample
-    int64_t sampleLeft;
-    switch ((mainSoundCnt & 0x0300) >> 8) { // Left output selection
-        case 0: sampleLeft = mixerLeft; break; // Mixer
-        case 1: sampleLeft = channelsLeft[0]; break; // Channel 1
-        case 2: sampleLeft = channelsLeft[1]; break; // Channel 3
-        case 3: sampleLeft = channelsLeft[0] + channelsLeft[1]; break; // Channel 1 + 3
-    }
-
-    // Get the right output sample
-    int64_t sampleRight;
-    switch ((mainSoundCnt & 0x0C00) >> 10) { // Right output selection
-        case 0: sampleRight = mixerRight; break; // Mixer
-        case 1: sampleRight = channelsRight[0]; break; // Channel 1
-        case 2: sampleRight = channelsRight[1]; break; // Channel 3
-        case 3: sampleRight = channelsRight[0] + channelsRight[1]; break; // Channel 1 + 3
-    }
-
-    // Apply the master volume
-    // The samples are now rounded to no fractional bits
-    int masterVol = (mainSoundCnt & 0x007F);
-    if (masterVol == 127) masterVol++;
-    sampleLeft = (sampleLeft * masterVol / 128) >> 8;
-    sampleRight = (sampleRight * masterVol / 128) >> 8;
-
-    // Process samples depending on audio settings
-    if (Settings::audio16Bit) {
-        // Apply sound bias and clipping, and convert to signed 16-bit
-        sampleLeft = (std::max(0, std::min<int32_t>(0xFFFF, sampleLeft + (soundBias << 6))) - 0x8000);
-        sampleRight = (std::max(0, std::min<int32_t>(0xFFFF, sampleRight + (soundBias << 6))) - 0x8000);
-    }
-    else {
-        // Convert to 10-bit, apply sound bias and clipping, and expand to signed 16-bit
-        sampleLeft = (std::max(0, std::min<int32_t>(0x3FF, (sampleLeft >> 6) + soundBias)) - 0x200) * 64;
-        sampleRight = (std::max(0, std::min<int32_t>(0x3FF, (sampleRight >> 6) + soundBias)) - 0x200) * 64;
-    }
-    if (tapRing) { // nds4nspire: keep the mixed sample (drops the oldest when full)
-        tapRing[tapWrite * 2] = (int16_t)sampleLeft;
-        tapRing[tapWrite * 2 + 1] = (int16_t)sampleRight;
-        tapWrite = (tapWrite + 1) & (TAP_FRAMES - 1);
-        if (tapCount < TAP_FRAMES) tapCount++;
-    }
-    pushSample(sampleLeft, sampleRight);
-}
-
 // ---- nds4nspire: the fast mixer (DEVNOTES "SPU mixer speed") ----
-// Same results as runSampleNoods, bit for bit: the PCM, every register, every internal value it saves, every capture
+// Same results as the plain way (tests/suites/spu_mix/SPEC.md), bit for bit: the PCM, every register, every internal value it saves, every capture
 // store (address, size, value, order). How:
 // - each channel's hot values live in one 40-byte record (Spu::Hot): position, end, loop position, timer, period,
 //   the ADPCM decoder, the volume factors and the decoded format. While the fast mixer runs (hotOwner) the record's
 //   position, timer and ADPCM value/index/toggle are the real ones and the NooDS arrays are behind: hotToCanon()
-//   writes them back before anything else reads them (a state save, the oracle, SPU=check); canonToHot() takes them
-//   over (the first fast sample after construction, a state load or an oracle sample, and every channel start).
+//   writes them back before anything else reads them (a state save, SPU=check); canonToHot() takes them
+//   over (the first fast sample after construction or a state load, and every channel start).
 //   Nothing of it is saved; the state format is NooDS's;
 // - only the channels in `enabled` are visited (lowest first, as NooDS), the format already decoded into Hot::kind
 //   at every SOUNDCNT write (updateFastCnt);
@@ -2221,7 +1948,7 @@ __attribute__((noinline)) void Spu::stepPcm(int i, uint32_t t) {
     }
 }
 
-// One ADPCM step of NooDS's loop body (spu.cpp runSampleNoods) on the Hot record h; returns false when a one-shot
+// One ADPCM step on the Hot record h; returns false when a one-shot
 // channel ended (NooDS's break). The byte is read through the record's page pointer (memory.read<uint8_t>'s mapped
 // case; looked up at the start of the steps of each sample, again when the position enters another 4 KB page or
 // loops: the map cannot change within a sample); no page: NooDS's read.
@@ -2398,7 +2125,7 @@ extern "C" int32_t spu_arm_chan(Spu *spu, int i, uint32_t t) { return spu->chanS
 extern "C" void spu_arm_adpcm(Spu *spu, int i, uint32_t t) { spu->stepAdpcmPublic(i, t); }
 extern "C" void spu_arm_pcm(Spu *spu, int i, uint32_t t) { spu->stepPcmPublic(i, t); }
 
-// One capture unit's steps exactly as runSampleNoods does them (sndCapTimers already advanced by 512 and overflowed)
+// One capture unit's steps as the model has them (tests/suites/spu_mix/SPEC.md "Capture") (sndCapTimers already advanced by 512 and overflowed)
 __attribute__((noinline)) void Spu::captureExact(int i, int32_t sample) {
     bool overflow = true;
     while (overflow) {
@@ -2427,7 +2154,7 @@ __attribute__((noinline)) void Spu::captureExact(int i, int32_t sample) {
     }
 }
 
-// The capture units (NooDS's code in runSampleNoods, with the unit's registers in locals: the mixer sample is the same
+// The capture units (with the unit's registers in locals: the mixer sample is the same
 // for all of a sample's steps). Kept: NooDS's one-shot end does not leave the loop (its `continue` goes on writing
 // past the end for the rest of the sample's steps), and every store goes through memory.write.
 __attribute__((noinline)) void Spu::captureUnit(int i, int32_t sample) {
@@ -2607,72 +2334,78 @@ void Spu::outputSample(int32_t sampleLeft, int32_t sampleRight) {
 }
 
 #ifdef SPU_CHECK
-// ---- SPU=check: the oracle beside the fast path, compared every sample ----
-#define SPU_NDS_FIELDS(X) X(enabled) X(adpcmValue) X(adpcmLoopValue) X(adpcmIndex) X(adpcmLoopIndex) X(adpcmToggle) \
-    X(dutyCycles) X(noiseValues) X(soundCurrent) X(soundTimers) X(sndCapCurrent) X(sndCapTimers) X(soundCnt) \
-    X(soundSad) X(soundTmr) X(soundPnt) X(soundLen) X(mainSoundCnt) X(soundBias) X(sndCapCnt) X(sndCapDad) X(sndCapLen)
+// ---- SPU=check: the reference model beside the fast path, compared every sample ----
+// What the state holds of the DS's sound unit, with the offsets of tests/suites/spu_mix/SPEC.md "The saved state"; first
+// what is as of now inside a window too, then the channels' own values, which are only when no window is open
+#define SPU_NOW_FIELDS(X) X(enabled, 62) X(sndCapCurrent, 346) X(sndCapTimers, 354) X(soundCnt, 383) X(soundSad, 447) \
+    X(soundTmr, 511) X(soundPnt, 543) X(soundLen, 575) X(mainSoundCnt, 639) X(soundBias, 641) X(sndCapCnt, 643) \
+    X(sndCapDad, 645) X(sndCapLen, 653)
+#define SPU_CHANNEL_FIELDS(X) X(adpcmValue, 64) X(adpcmLoopValue, 128) X(adpcmIndex, 192) X(adpcmLoopIndex, 208) \
+    X(adpcmToggle, 224) X(dutyCycles, 240) X(noiseValues, 246) X(soundCurrent, 250) X(soundTimers, 314)
 
-void Spu::syncShadow() {
+void Spu::syncShadow() { // (after a state's load)
     if (!shadow) return;
-#define X(f) memcpy(&shadow->f, &f, sizeof(f));
-    SPU_NDS_FIELDS(X)
+    uint8_t state[SpuRef::STATE_BYTES] = {};
+#define X(f, at) memcpy(&state[at], &f, sizeof(f));
+    SPU_NOW_FIELDS(X)
+    SPU_CHANNEL_FIELDS(X)
 #undef X
-    shadow->rebuildDerived();
+    shadow->load(state);
 }
 
-// Windows (slice mode) against NooDS's mixer at every event: the output sample, the capture stores and every
-// register the game can read at every sample; everything else whenever no window is open (then the channels' state
-// is as of now, as NooDS's)
-void Spu::checkWindowSample() {
-    capLogCount = shadow->capLogCount = 0;
-    shadow->runSampleNoods();
-    windowSample();
+void Spu::refStore(void *spu, uint32_t address, uint32_t value, int bytes) { // what it would store is only written down
+    Spu *s = (Spu*)spu;
+    if (s->refLogCount + 2 > sizeof(s->refLog) / 4) return;
+    s->refLog[s->refLogCount++] = (address << 4) | bytes;
+    s->refLog[s->refLogCount++] = value & (bytes == 1 ? 0xFFu : 0xFFFFu);
+}
+
+void Spu::checkSample() { checkSample(false); }
+void Spu::checkWindowSample() { checkSample(true); }
+void Spu::checkSample(bool window) {
+    if (!Settings::emulateAudio) {
+        if (window) windowSample(); else runSampleFast();
+        return;
+    }
+    int16_t want[2];
+    uint8_t state[SpuRef::STATE_BYTES];
+    capLogCount = refLogCount = 0;
+    shadow->setOutput16(Settings::audio16Bit);
+    shadow->sample(want);
+    if (window) windowSample(); else runSampleFast();
     checkSamples++;
-    uint32_t a = (tapWrite - 1) & (TAP_FRAMES - 1), b = (shadow->tapWrite - 1) & (TAP_FRAMES - 1);
-    const char *what = nullptr;
-    if (memcmp(&tapRing[a * 2], &shadow->tapRing[b * 2], 4)) what = "output";
-    else if (capLogCount != shadow->capLogCount || memcmp(capLog, shadow->capLog, capLogCount * 4)) what = "capture stores";
-#define X(f) if (!what && memcmp(&shadow->f, &f, sizeof(f))) what = #f;
-    X(enabled) X(soundCnt) X(mainSoundCnt) X(soundBias) X(sndCapCnt) X(sndCapDad) X(sndCapLen) X(sndCapCurrent)
-    X(sndCapTimers)
+    shadow->save(state);
+    const int16_t *got = &tapRing[((tapWrite - 1) & (TAP_FRAMES - 1)) * 2];
+    const char *what = memcmp(got, want, 4) ? "output" :
+        capLogCount != refLogCount || memcmp(capLog, refLog, capLogCount * 4) ? "capture stores" : nullptr;
+#define X(f, at) if (!what && memcmp(&state[at], &f, sizeof(f))) what = #f;
+    SPU_NOW_FIELDS(X)
     if (!winLen) {
         hotToCanon();
-        SPU_NDS_FIELDS(X)
+        SPU_CHANNEL_FIELDS(X)
     }
 #undef X
-    if (!what) return;
-    if (++checkDiffs > 3) return;
-    fprintf(stderr, "spu check: sample %llu differs (%s; window %u/%u, ahead %04X): fast L %d R %d, noods L %d R %d\n",
-        (unsigned long long)(checkSamples - 1), what, winPos, winLen, winA, tapRing[a * 2], tapRing[a * 2 + 1],
-        shadow->tapRing[b * 2], shadow->tapRing[b * 2 + 1]);
-}
-
-void Spu::checkSample() {
-    capLogCount = shadow->capLogCount = 0;
-    shadow->runSampleNoods();
-    runSampleFast();
-    hotToCanon();
-    checkSamples++;
-    uint32_t a = (tapWrite - 1) & (TAP_FRAMES - 1), b = (shadow->tapWrite - 1) & (TAP_FRAMES - 1);
-    bool same = !memcmp(&tapRing[a * 2], &shadow->tapRing[b * 2], 4) && capLogCount == shadow->capLogCount &&
-        !memcmp(capLog, shadow->capLog, capLogCount * 4);
-    const char *what = same ? nullptr : "output or capture stores";
-#define X(f) if (!what && memcmp(&shadow->f, &f, sizeof(f))) what = #f;
-    SPU_NDS_FIELDS(X)
-#undef X
-    if (!what) return;
-    if (++checkDiffs > 3) return;
-    fprintf(stderr, "spu check: sample %llu differs (%s): fast L %d R %d, noods L %d R %d; caps %u/%u stores; "
-        "SOUNDCNT %04X BIAS %03X CAP %02X %02X\n", (unsigned long long)(checkSamples - 1), what, tapRing[a * 2],
-        tapRing[a * 2 + 1], shadow->tapRing[b * 2], shadow->tapRing[b * 2 + 1], capLogCount / 2,
-        shadow->capLogCount / 2, mainSoundCnt, soundBias, sndCapCnt[0], sndCapCnt[1]);
+    if (!what || ++checkDiffs > 3) return;
+    fprintf(stderr, "spu check: sample %llu differs (%s; window %u/%u, ahead %04X): fast L %d R %d, model L %d R %d; caps "
+        "%u/%u stores; SOUNDCNT %04X BIAS %03X CAP %02X %02X\n", (unsigned long long)(checkSamples - 1), what, winPos, winLen,
+        winA, got[0], got[1], want[0], want[1], capLogCount / 2, refLogCount / 2, mainSoundCnt, soundBias, sndCapCnt[0],
+        sndCapCnt[1]);
     for (int i = 0; i < 16; i++) {
-        if (!((enabled | shadow->enabled) & BIT(i)) && soundCnt[i] == shadow->soundCnt[i]) continue;
+        uint32_t cnt, cur;
+        uint16_t on, timer;
+        int32_t value;
+        memcpy(&on, &state[62], 2); memcpy(&cnt, &state[383 + 4 * i], 4); memcpy(&cur, &state[250 + 4 * i], 4);
+        memcpy(&timer, &state[314 + 2 * i], 2); memcpy(&value, &state[64 + 4 * i], 4);
+        if (!((enabled | on) & BIT(i)) && soundCnt[i] == cnt) continue;
+        uint32_t fCur = hotOwner ? hot[i].cur : soundCurrent[i];
+        uint16_t fTimer = hotOwner ? hot[i].timer : soundTimers[i];
+        int32_t fVal = hotOwner ? hot[i].value : adpcmValue[i];
+        uint8_t fIdx = hotOwner ? hot[i].index : adpcmIndex[i];
+        uint8_t fTog = hotOwner ? hot[i].toggle : adpcmToggle[i];
         fprintf(stderr, "  ch%-2d cnt %08X/%08X sad %07X tmr %04X pnt %04X len %06X cur %07X/%07X timer %04X/%04X "
-            "adpcm %d,%d,%d/%d,%d,%d\n", i, soundCnt[i], shadow->soundCnt[i], soundSad[i], soundTmr[i], soundPnt[i],
-            soundLen[i], soundCurrent[i], shadow->soundCurrent[i], soundTimers[i], shadow->soundTimers[i],
-            adpcmValue[i], adpcmIndex[i], adpcmToggle[i], shadow->adpcmValue[i], shadow->adpcmIndex[i],
-            shadow->adpcmToggle[i]);
+            "adpcm %d,%d,%d/%d,%d,%d\n", i, soundCnt[i], cnt, soundSad[i], soundTmr[i], soundPnt[i], soundLen[i],
+            fCur, cur, fTimer, timer, fVal, fIdx, fTog, value, state[192 + i],
+            state[224 + i]);
     }
 }
 #endif
@@ -2890,7 +2623,7 @@ void Spu::writeSoundCnt(int channel, uint32_t mask, uint32_t value) {
     SND_TAP_W(0, channel, mask, value);
     if (winLen) { // the same value: no start (bit 31 was set already), nothing to stop (it is set), the same decoding
         uint32_t v = Settings::emulateAudio ? value : value & ~BIT(31), m = mask & 0xFF7F837F;
-        if (((soundCnt[channel] & ~m) | (v & m)) == soundCnt[channel]) { SPU_SHADOW(writeSoundCnt(channel, mask, value)); return; }
+        if (((soundCnt[channel] & ~m) | (v & m)) == soundCnt[channel]) { SPU_SHADOW(channel * 16, mask, v); return; }
     }
     if (silent) { // spu3: the channel to now; a change of format or loop mode while it plays: its decoder too
         silChanSync(channel, silNow());
@@ -2915,7 +2648,7 @@ void Spu::writeSoundCnt(int channel, uint32_t mask, uint32_t value) {
         enabled &= ~BIT(channel);
     updateFastCnt(channel);
     if (silent) silChanPost(channel);
-    SPU_SHADOW(writeSoundCnt(channel, mask, value));
+    SPU_SHADOW(channel * 16, mask, value);
 }
 
 void Spu::writeSoundSad(int channel, uint32_t mask, uint32_t value) {
@@ -2923,7 +2656,7 @@ void Spu::writeSoundSad(int channel, uint32_t mask, uint32_t value) {
     SND_TAP_W(1, channel, mask, value);
     if (silent) silChanSync(channel, silNow()); // spu3
     syncW();
-    SPU_SHADOW(writeSoundSad(channel, mask, value));
+    SPU_SHADOW(channel * 16 + 4, mask, value);
     // Write to one of the SOUNDSAD registers
     mask &= 0x07FFFFFC;
     soundSad[channel] = (soundSad[channel] & ~mask) | (value & mask);
@@ -2942,7 +2675,7 @@ void Spu::writeSoundSad(int channel, uint32_t mask, uint32_t value) {
 void Spu::writeSoundTmr(int channel, uint16_t mask, uint16_t value) {
     syncLate(); // ev1 spuev: the samples due first
     SND_TAP_W(2, channel, mask, value);
-    if (((soundTmr[channel] & ~mask) | (value & mask)) == soundTmr[channel]) { SPU_SHADOW(writeSoundTmr(channel, mask, value)); return; }
+    if (((soundTmr[channel] & ~mask) | (value & mask)) == soundTmr[channel]) { SPU_SHADOW(channel * 16 + 8, mask, value); return; }
     if (silent) { // spu3: the channel and, for channel 1 / 3, capture unit 0 / 1 (whose reload this is) to now
         uint32_t s = silNow();
         silChanSync(channel, s);
@@ -2956,13 +2689,13 @@ void Spu::writeSoundTmr(int channel, uint16_t mask, uint16_t value) {
         if ((channel & ~2) == 1) silCapPlan(channel >> 1);
         silChanPost(channel);
     }
-    SPU_SHADOW(writeSoundTmr(channel, mask, value));
+    SPU_SHADOW(channel * 16 + 8, mask, value);
 }
 
 void Spu::writeSoundPnt(int channel, uint16_t mask, uint16_t value) {
     syncLate(); // ev1 spuev: the samples due first
     SND_TAP_W(3, channel, mask, value);
-    if (((soundPnt[channel] & ~mask) | (value & mask)) == soundPnt[channel]) { SPU_SHADOW(writeSoundPnt(channel, mask, value)); return; }
+    if (((soundPnt[channel] & ~mask) | (value & mask)) == soundPnt[channel]) { SPU_SHADOW(channel * 16 + 8, (uint32_t)mask << 16, (uint32_t)value << 16); return; }
     if (silent) { // spu3: the channel to now; its decoder too if it plays (its layout changes)
         silChanSync(channel, silNow());
         if (enabled & BIT(channel)) silDecFlush(channel);
@@ -2972,14 +2705,14 @@ void Spu::writeSoundPnt(int channel, uint16_t mask, uint16_t value) {
     soundPnt[channel] = (soundPnt[channel] & ~mask) | (value & mask);
     updateFastLoop(channel);
     if (silent) silChanPost(channel);
-    SPU_SHADOW(writeSoundPnt(channel, mask, value));
+    SPU_SHADOW(channel * 16 + 8, (uint32_t)mask << 16, (uint32_t)value << 16);
 }
 
 void Spu::writeSoundLen(int channel, uint32_t mask, uint32_t value) {
     syncLate(); // ev1 spuev: the samples due first
     SND_TAP_W(4, channel, mask, value);
     if (((soundLen[channel] & ~(mask & 0x003FFFFF)) | (value & mask & 0x003FFFFF)) == soundLen[channel]) {
-        SPU_SHADOW(writeSoundLen(channel, mask, value));
+        SPU_SHADOW(channel * 16 + 12, mask, value);
         return;
     }
     if (silent) { // spu3: as SOUNDPNT
@@ -2992,17 +2725,17 @@ void Spu::writeSoundLen(int channel, uint32_t mask, uint32_t value) {
     soundLen[channel] = (soundLen[channel] & ~mask) | (value & mask);
     updateFastLoop(channel);
     if (silent) silChanPost(channel);
-    SPU_SHADOW(writeSoundLen(channel, mask, value));
+    SPU_SHADOW(channel * 16 + 12, mask, value);
 }
 
 void Spu::writeMainSoundCnt(uint16_t mask, uint16_t value) {
     syncLate(); // ev1 spuev: the samples due first
     SND_TAP_W(5, 0, mask, value);
-    // Only the master volume changes (and no start, NooDS's test of bit 15 being on the value, not the mask): the
-    // output stage's; channels are stopped by a clear bit 15 only, and none play while it is clear
-    bool enable = (!(mainSoundCnt & BIT(15)) && (value & BIT(15)));
+    // Only the master volume changes: the output stage's; channels are stopped by a clear bit 15 only, and none play while
+    // it is clear (a start asks for the bit in the lanes written: no store of a game passes it in others)
+    bool enable = (!(mainSoundCnt & BIT(15)) && (value & mask & BIT(15)));
     if (!enable && !((((mainSoundCnt & ~(mask & 0xBF7F)) | (value & mask & 0xBF7F)) ^ mainSoundCnt) & ~0x7F)) {
-        SPU_SHADOW(writeMainSoundCnt(mask, value));
+        SPU_SHADOW(0x100, mask, value);
         mainSoundCnt = (mainSoundCnt & ~(mask & 0xBF7F)) | (value & mask & 0xBF7F);
         return;
     }
@@ -3011,7 +2744,7 @@ void Spu::writeMainSoundCnt(uint16_t mask, uint16_t value) {
         for (int i = 0; i < 16; i++) silChanSync(i, s);
     }
     syncW();
-    SPU_SHADOW(writeMainSoundCnt(mask, value));
+    SPU_SHADOW(0x100, mask, value);
     // Write to the main SOUNDCNT register
     mask &= 0xBF7F;
     mainSoundCnt = (mainSoundCnt & ~mask) | (value & mask);
@@ -3036,7 +2769,7 @@ void Spu::writeMainSoundCnt(uint16_t mask, uint16_t value) {
 
 void Spu::writeSoundBias(uint16_t mask, uint16_t value) {
     syncLate(); // ev1 spuev: the samples due first
-    SPU_SHADOW(writeSoundBias(mask, value));
+    SPU_SHADOW(0x104, mask, value);
     // Write to the SOUNDBIAS register
     mask &= 0x03FF;
     soundBias = (soundBias & ~mask) | (value & mask);
@@ -3045,10 +2778,10 @@ void Spu::writeSoundBias(uint16_t mask, uint16_t value) {
 void Spu::writeSndCapCnt(int channel, uint8_t value) {
     syncLate(); // ev1 spuev: the samples due first
     SND_TAP_W(6, channel, 0xFF, value);
-    if ((value & 0x8F) == sndCapCnt[channel]) { SPU_SHADOW(writeSndCapCnt(channel, value)); return; } // (no start: on)
+    if ((value & 0x8F) == sndCapCnt[channel]) { SPU_SHADOW(0x108, 0xFFu << (8 * channel), (uint32_t)value << (8 * channel)); return; } // (no start: on)
     if (silent) silCapSync(channel, silNow()); // spu3
     syncW();
-    SPU_SHADOW(writeSndCapCnt(channel, value));
+    SPU_SHADOW(0x108, 0xFFu << (8 * channel), (uint32_t)value << (8 * channel));
     // Start the capture if the enable bit changes from 0 to 1
     if (!(sndCapCnt[channel] & BIT(7)) && (value & BIT(7))) {
         sndCapCurrent[channel] = sndCapDad[channel];
@@ -3066,7 +2799,7 @@ void Spu::writeSndCapDad(int channel, uint32_t mask, uint32_t value) {
     SND_TAP_W(7, channel, mask, value);
     if (silent) silCapSync(channel, silNow()); // spu3
     syncW();
-    SPU_SHADOW(writeSndCapDad(channel, mask, value));
+    SPU_SHADOW(0x110 + 8 * channel, mask, value);
     // Write to one of the SNDCAPDAD registers
     mask &= 0x07FFFFFC;
     sndCapDad[channel] = (sndCapDad[channel] & ~mask) | (value & mask);
@@ -3080,10 +2813,10 @@ void Spu::writeSndCapDad(int channel, uint32_t mask, uint32_t value) {
 void Spu::writeSndCapLen(int channel, uint16_t mask, uint16_t value) {
     syncLate(); // ev1 spuev: the samples due first
     SND_TAP_W(8, channel, mask, value);
-    if (((sndCapLen[channel] & ~mask) | (value & mask)) == sndCapLen[channel]) { SPU_SHADOW(writeSndCapLen(channel, mask, value)); return; }
+    if (((sndCapLen[channel] & ~mask) | (value & mask)) == sndCapLen[channel]) { SPU_SHADOW(0x114 + 8 * channel, mask, value); return; }
     if (silent) silCapSync(channel, silNow()); // spu3
     syncW();
-    SPU_SHADOW(writeSndCapLen(channel, mask, value));
+    SPU_SHADOW(0x114 + 8 * channel, mask, value);
     // Write to one of the SNDCAPLEN registers
     sndCapLen[channel] = (sndCapLen[channel] & ~mask) | (value & mask);
     if (silent) silCapPost(channel);

@@ -36,6 +36,7 @@ $(HOT_LD_ARMP):
 	@mkdir -p $(dir $@); p="$@.tmp.$$$$"; $(HOT_LD_ARMP_GEN) > "$$p" && if cmp -s "$$p" "$@" 2>/dev/null; then rm -f "$$p"; else mv -f "$$p" "$@"; fi
 $(ARMP_OBJ)/src/video/r3d/r3df_raster.o: ARM_CFLAGS += -DNDS_TNS_PARITY
 $(ARMP_OBJ)/src/core/cpu/interp_glue.o: ARM_CXXFLAGS += -DNDS_TNS_PARITY
+$(ARMP_OBJ)/src/core/jit/jit_tpl.o: ARM_CFLAGS += -DNDS_TNS_PARITY
 $(ARMP_PGO_OBJS): $(ARMP_MK)   # (as mk/pgo.mk: a flag changed in profile.mk compiles them again)
 $(ARMP_PGO_OBJS): private PGO_CC = tools/pgo_cc.sh lenient $(if $(filter %.cpp,$<),-w) --
 $(ARMP_OBJ)/%.o: %.c $(ARMP_OBJ)/.cflags
@@ -44,6 +45,11 @@ $(ARMP_OBJ)/%.o: %.c $(ARMP_OBJ)/.cflags
 $(ARMP_OBJ)/%.o: %.cpp $(ARMP_OBJ)/.cxxflags
 	@mkdir -p $(dir $@)
 	$(PGO_CC) $(ARM_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
+ifneq ($(GEOM_REF_SRC),)
+$(ARMP_OBJ)/ext/geom_ref.o: $(GEOM_REF_SRC) $(GEOM_REF_DIR)/geom_ref.h $(ARMP_OBJ)/.cxxflags
+	@mkdir -p $(dir $@)
+	$(ARM_CXX) $(ARM_CXXFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
+endif
 $(ARMP_OBJ)/src/core/jit/jit_stubs.o $(ARMP_OBJ)/src/core/jit/jit_tpl_arm.o: $(BUILD)/gen/jit_offsets.h src/core/jit/jit_config.h src/core/jit/jit_tpl.h
 $(ARMP_OBJ)/%.o: %.S $(ARMP_OBJ)/.asflags
 	@mkdir -p $(dir $@)

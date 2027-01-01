@@ -437,7 +437,7 @@ int main(int argc, char **argv)
             logf_("M called through the mapping: results %u %u; 256 cold calls: moved %u ticks, not moved %u ticks",
                   (unsigned) r1, (unsigned) r2, (unsigned) tm, (unsigned) tn);
             /* the JIT's case: a word of code rewritten through the moved page's own address with jit_write_code's
-             * sequence (src/core/jit/jit.c: clean the D-line by address, drain, invalidate the I-line by address),
+             * sequence (src/core/jit/jit_cache.c: clean the D-line by address, drain, invalidate the I-line by address),
              * then run: 256 if the new word is the one that runs */
             uint32_t r3 = 0, a = (uint32_t) (uintptr_t) mpage;
             logf_("M rewrite next");

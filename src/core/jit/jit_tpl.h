@@ -1,10 +1,8 @@
 /* Whole NitroSDK routines as templates (EXP-0117): shared by jit_tpl_arm.S (the templates), jit_tpl.c (which matches a block
- * against them and copies one into it) and jit_tpl_dev.cpp (the device side). Plain #defines: the assembler reads it */
+ * against them by 128-bit hash and copies one into it) and jit_tpl_dev.cpp (the device side). Plain #defines for the assembler */
 #ifndef NDS4_JIT_TPL_H
 #define NDS4_JIT_TPL_H
-/* a guest word that is not compared */
-#define TG_ANY  0xF0000000    /* any word (a literal, or a branch whose target does not matter) */
-#define TG_DIS  0xF0000001    /* bl to OS_DisableInterrupts, whose code the template holds: checked by its guard */
+#define TPL_DIS_NONE 0xFFFF   /* dis_pos: template has no OS_DisableInterrupts callee word */
 /* a host word that is not copied as it is. One word each, so that branches and literals in a template stay right */
 #define TH_IOX  0xF1000000    /* bl stub_io_x */
 #define TH_IND  0xF1FF0000    /* the return, r0 = the target (then one word, its class): the fused ARM probe */
@@ -31,7 +29,26 @@
 #define TK_W_IME     13       /* jit_tk_w_ime, jit_tk_w_ie, jit_tk_w_if: writeIme, writeIe, writeIrf (stub_io_x calls them) */
 #define TK_W_IE      14
 #define TK_W_IF      15
+#define TK_COUNT     16
 /* an entry's flags */
 #define TF_DEV  1             /* it reaches I/O registers or OAM directly: listed for jit_epoch (a map over them) */
 #define TF_ALL  2             /* the template is the whole block: no translation after it */
+
+#ifndef __ASSEMBLER__
+#include <stdint.h>
+typedef struct {
+    uint16_t nguest, nwatch, nhost, bit, flags, dis_pos; /* dis_pos = TPL_DIS_NONE if none */
+    uint32_t any_lo, any_hi;                             /* 64-bit bitmask of wildcard guest positions */
+    uint32_t h0, h1, h2, h3;                             /* 128-bit hash of non-wildcard guest words */
+    uint32_t host[];                                     /* nhost host ARM template words */
+} jit_tpl_t;
+#if !defined(_TINSPIRE) && !defined(NDS_TNS_PARITY)
+typedef struct { uint32_t head_hash; const jit_tpl_t *tpl; } jit_tpl_extra_t;
+uint32_t jit_tpl_hash_head(const uint32_t g[2]);
+void jit_tpl_hash128(const uint32_t *g, uint32_t nguest, uint64_t any_mask, uint32_t dis_pos, uint32_t out[4]);
+extern const jit_tpl_extra_t *jit_tpl_test_extra(void) __attribute__((weak));
+extern const jit_tpl_t *jit_tpl_test_callee(void) __attribute__((weak));
+extern void jit_tpl_test_on_emit(int idx) __attribute__((weak));
+#endif
+#endif
 #endif

@@ -25,28 +25,114 @@ static const char *const act_names[ACT_COUNT] = {
     "Menu", "Swap screens", "Next layout", "Save state", "Load state", "Slot -", "Slot +", "HUD", "Fast forward",
 };
 
-/* PocketSNES frontend/keys.cpp key_names (f166d34), keys 0-123 (the USB controller's left out). */
-static const char *const key_names[124] = {
-    "none",
-    "return", "enter", NULL, "(-)", "space", "Z", "Y", "0", "?!", "home", NULL, NULL, NULL, NULL, NULL, NULL,
-    "X", "W", "V", "3", "U", "T", "S", "1", "pi", "trig", "10^x", NULL, NULL, NULL, NULL, NULL,
-    "R", "Q", "P", "6", "O", "N", "M", "4", "EE", "x^2", NULL, NULL, NULL, NULL, NULL, NULL,
-    "L", "K", "J", "9", "I", "H", "G", "7", "/", "e^x", NULL, NULL, NULL, NULL, NULL, NULL,
-    "F", "E", "D", NULL, "C", "B", "A", "=", "*", "^", NULL, NULL, NULL, NULL, NULL, NULL,
-    NULL, "var", "-", ")", ".", "(", "5", "cat", "frac", "del", "scratch", NULL, NULL, NULL, NULL, NULL,
-    "flag", "click", "+", "doc", "2", "menu", "8", "esc", NULL, "tab", NULL, NULL, NULL, NULL, NULL, NULL,
-    "up", "up+right", "right", "right+down", "down", "down+left", "left", "left+up", "shift", "ctrl", ",",
+/* Key names written from the TI-Nspire CX II keypad hardware matrix (0x900E0010..0x900E001C, platform.h). */
+static const char *const key_names[NUM_KEYS + 1] = {
+    /* Navigation, modifiers, and edit keys */
+    [KEY_ESC]        = "esc",
+    [KEY_SCRATCHPAD] = "scratch",
+    [KEY_TAB]        = "tab",
+    [KEY_HOME]       = "on",
+    [KEY_DOC]        = "doc",
+    [KEY_MENU]       = "menu",
+    [KEY_CTRL]       = "ctrl",
+    [KEY_SHIFT]      = "shift",
+    [KEY_VAR]        = "var",
+    [KEY_DEL]        = "del",
+    [KEY_ENTER]      = "enter",
+    [KEY_RETURN]     = "ret",
+    [KEY_SPACE]      = "space",
+
+    /* Touchpad (not bindable; named for host test scripts) */
+    [KEY_CLICK]      = "click",
+    [KEY_UP]         = "up",
+    [KEY_UPRIGHT]    = "upright",
+    [KEY_RIGHT]      = "right",
+    [KEY_RIGHTDOWN]  = "rightdown",
+    [KEY_DOWN]       = "down",
+    [KEY_DOWNLEFT]   = "downleft",
+    [KEY_LEFT]       = "left",
+    [KEY_LEFTUP]     = "leftup",
+
+    /* Math and symbol keys */
+    [KEY_EQUALS]     = "=",
+    [KEY_TRIG]       = "trig",
+    [KEY_CARET]      = "^",
+    [KEY_SQUARED]    = "x^2",
+    [KEY_EXP]        = "e^x",
+    [KEY_10X]        = "10^x",
+    [KEY_LPAREN]     = "(",
+    [KEY_RPAREN]     = ")",
+    [KEY_FRAC]       = "frac",
+    [KEY_CAT]        = "cat",
+    [KEY_MUL]        = "*",
+    [KEY_DIV]        = "/",
+    [KEY_PLUS]       = "+",
+    [KEY_MINUS]      = "-",
+    [KEY_NEG]        = "neg",
+    [KEY_DOT]        = ".",
+    [KEY_EE]         = "EE",
+    [KEY_PI]         = "pi",
+    [KEY_COMMA]      = "comma",
+    [KEY_QUESTION]   = "?",
+    [KEY_FLAG]       = "flag",
+
+    /* Digits */
+    [KEY_0] = "0", [KEY_1] = "1", [KEY_2] = "2", [KEY_3] = "3", [KEY_4] = "4",
+    [KEY_5] = "5", [KEY_6] = "6", [KEY_7] = "7", [KEY_8] = "8", [KEY_9] = "9",
+
+    /* Letters */
+    [KEY_A] = "A", [KEY_B] = "B", [KEY_C] = "C", [KEY_D] = "D", [KEY_E] = "E",
+    [KEY_F] = "F", [KEY_G] = "G", [KEY_H] = "H", [KEY_I] = "I", [KEY_J] = "J",
+    [KEY_K] = "K", [KEY_L] = "L", [KEY_M] = "M", [KEY_N] = "N", [KEY_O] = "O",
+    [KEY_P] = "P", [KEY_Q] = "Q", [KEY_R] = "R", [KEY_S] = "S", [KEY_T] = "T",
+    [KEY_U] = "U", [KEY_V] = "V", [KEY_W] = "W", [KEY_X] = "X", [KEY_Y] = "Y",
+    [KEY_Z] = "Z",
 };
 
 void keymap_defaults(void) { memcpy(keymap, defaults, sizeof keymap); }
-const char *keymap_action_name(int act) { return act >= 0 && act < ACT_COUNT ? act_names[act] : "?"; }
-const char *keymap_key_name(int key) { return key >= 0 && key < 124 ? key_names[key] : NULL; }
+
+const char *keymap_action_name(int act) { return act >= 0 && act < ACT_COUNT ? act_names[act] : ""; }
+
+const char *keymap_key_name(int key) { return key > 0 && key <= NUM_KEYS ? key_names[key] : NULL; }
+
+const char *keymap_key_display(int key) { return key == KEY_COMMA ? "," : keymap_key_name(key); }
+
+/* What builds up to December 2026 called the keys that have another name above. Settings they saved hold these names, so
+ * they are read for good; nothing writes them. */
+static const struct { const char *name; uint8_t key; } old_names[] = {
+    { "return", KEY_RETURN }, { "(-)", KEY_NEG }, { "?!", KEY_QUESTION }, { ",", KEY_COMMA }, { "home", KEY_HOME },
+    { "up+right", KEY_UPRIGHT }, { "right+down", KEY_RIGHTDOWN }, { "down+left", KEY_DOWNLEFT }, { "left+up", KEY_LEFTUP },
+};
 
 int keymap_key_by_name(const char *name)
 {
-    for (int k = 1; k < 124; k++)
+    if (!name || !name[0]) return 0;
+    for (int k = 1; k <= NUM_KEYS; k++)
         if (key_names[k] && !strcmp(key_names[k], name)) return k;
+    for (size_t i = 0; i < sizeof old_names / sizeof *old_names; i++)
+        if (!strcmp(old_names[i].name, name)) return old_names[i].key;
     return 0;
+}
+
+void keymap_parse_keys(const char *text, uint8_t keys[KEY_SLOTS])
+{
+    int n = 0;
+    memset(keys, 0, KEY_SLOTS);
+    while (*text && n < KEY_SLOTS) {
+        size_t len = strcspn(text, ",");
+        char name[16];
+        /* a comma where a name should be is the comma key's old name, when a separator or the end follows it (",", "tab,,",
+         * ",,tab"); else it only separates (",tab": the first slot was empty) */
+        if (len == 0 && (text[1] == ',' || !text[1])) len = 1;
+        if (len && len < sizeof name) {
+            memcpy(name, text, len);
+            name[len] = 0;
+            int key = keymap_key_by_name(name);
+            if (key) keys[n++] = (uint8_t) key;
+        }
+        text += len;
+        if (*text == ',') text++;
+    }
 }
 
 int keymap_held(int act, int (*down)(int key))
@@ -79,7 +165,7 @@ int keymap_user(int key, int skip, int *slot)
 
 int keymap_bindable(int key)
 {
-    if (key <= 0 || key >= 124 || !key_names[key]) return 0;
+    if (key <= 0 || key > NUM_KEYS || !key_names[key]) return 0;
     if (key >= KEY_UP && key <= KEY_LEFTUP) return 0;
     return key != KEY_CLICK && key != KEY_HOME && key != KEY_ESC;
 }

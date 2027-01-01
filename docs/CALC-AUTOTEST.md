@@ -207,6 +207,13 @@ In a server made with `SRAM_PROBE=1`, the job `sram3probe 1` checks the 13 pages
 Run it with `tools/sram_probe/calc_sram3.sh`, not `calc_run.sh`: it needs the PC's USB traffic while it runs. `sram3probe 0 from=N` gives 1000
 bytes of its log from byte N on. A build made with `SRAM_L3=MASK` has `-l3.MASK` in its name; its jobs ask for level 3 with `sram=5`.
 
+## The JIT's self-test
+
+The job `jitselftest 20` runs no game: it does 20 times what the program does once at its start before it trusts the JIT
+(`src/core/jit/jit.c` `jit_selftest_mask`: code written on the heap, rewritten line by line and after a whole-cache flush, is
+the code that runs). `mask=00000000` and `exit 0` are a pass; the bits are `JST_*` in `src/core/jit/jit.h`. Only a calculator
+proves anything here: qemu keeps its own copies of code right. Run it after a change to `src/core/jit/jit_cache.c`.
+
 ## Timed jobs
 
 `profclock=0|1|2` with `measure=N` times the frames after N, in CPU cycles: 0 the frame's true time, 1 the logger's
