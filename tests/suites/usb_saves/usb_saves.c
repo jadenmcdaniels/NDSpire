@@ -389,13 +389,14 @@ void suite_run(void)
         if (saves_state_save(GAME, 1, NULL)) { s_bad++; break; }
         state_frame = 200;
         fake.gone_after = fake_commands() + n;
-        int r = saves_state_save(GAME, 1, NULL);
+        int r = saves_state_save(GAME, 1, NULL), why = saves_state_reason();
         int cut = fake.gone_after == 0 || usbms_platform_attached() == 0;
         fake.gone_after = 0;
         plug();
         state_loaded_frame = 0;
         int l = saves_state_load(GAME, 1, NULL);
-        if (!l && state_loaded_frame == 200 && !state_garbage) s_new++;
+        /* (the new state there: said to be saved, or that it may be; never that the slot is as it was) */
+        if (!l && state_loaded_frame == 200 && !state_garbage && (!r || why == VFS_DRIVE_UNCERTAIN)) s_new++;
         else if (!l && state_loaded_frame == 100 && !state_garbage && r) s_old++;
         else s_bad++;
         if (!cut) break;

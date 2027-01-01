@@ -16,6 +16,7 @@ typedef struct {
 	uint8_t *m;
 	uint32_t secs;
 	unsigned reads, writes, syncs;
+	int fail_read;                                  /* > 0: the fail_read-th read from now fails */
 	int log;                                        /* keep every sector written, in order */
 	uint32_t *llba, *lepoch, ln, lcap, epoch;
 	uint8_t *ldat;
@@ -26,6 +27,7 @@ static int ram_read(void *ctx, uint64_t lba, uint32_t n, void *buf)
 {
 	ram_t *d = ctx;
 	d->reads++;
+	if (d->fail_read > 0 && --d->fail_read == 0) return MSFS_ERR_IO;
 	if (n == 0 || lba + n > d->secs) { d->oob++; return MSFS_ERR_BAD_ARG; }
 	memcpy(buf, d->m + (size_t)lba * 512u, (size_t)n * 512u);
 	return MSFS_OK;
@@ -797,6 +799,196 @@ static void test_replace_cuts(void)
 	CHECK(olds > 0 && news > 0);
 }
 
+/* The one place of a file's 0x85 entry in an exFAT image, its name 15 letters or fewer; 0: none */
+static size_t find_set(const ram_t *d, const char *name)
+{
+	size_t n = strlen(name), end = (size_t)d->secs * 512u;
+	for (size_t o = (size_t)msfs_rd32(d->m + 88) * 512u; o + 96u <= end; o += 32u) {
+		const uint8_t *e = d->m + o;
+		size_t i = 0;
+		if (e[0] != 0x85 || e[1] != 2 || e[32] != 0xC0 || e[35] != n || e[64] != 0xC1) continue;
+		while (i < n && msfs_rd16(e + 66 + i * 2u) == (uint8_t)name[i]) i++;
+		if (i == n) return o;
+	}
+	return 0;
+}
+
+/* A file renamed, or put in another's place (also one whose entry another system made across two sectors), cut after every
+ * sector and with any of the sectors since the last SYNC lost: a whole file stays under one of the two names. */
+static void test_rename_cuts(void)
+{
+#ifdef __arm__
+	const unsigned scenarios = 2, shuffles = 2;
+#else
+	const unsigned scenarios = 14, shuffles = 8;
+#endif
+	static uint8_t pad[2000], one[5000], two[7000];
+	unsigned cuts = 0, bad = 0, across = 0;
+	for (unsigned i = 0; i < sizeof pad; i++) pad[i] = (uint8_t)(i * 3u);
+	for (unsigned i = 0; i < sizeof one; i++) one[i] = (uint8_t)(i * 5u + 1u);
+	for (unsigned i = 0; i < sizeof two; i++) two[i] = (uint8_t)(i * 11u + 2u);
+	for (unsigned g = 0; g < NGEOM; g++) {
+		for (unsigned sc = 0; sc < scenarios * 2u; sc++) {
+			ram_t d;
+			msfs_vol_t v;
+			char p[64];
+			int over = sc & 1u;               /* 0: renamed; 1: in the place of an old file */
+			ram_make(&d, &geoms[g]);
+			size_t vol_bytes = (size_t)d.secs * 512u;
+			uint8_t *snap = malloc(vol_bytes);
+			msfs_io_t io = ram_io(&d);
+			rng_state = 521288629u + sc * 7919u + g * 104729u;
+			CHECK(snap && msfs_mount(&v, &io) == MSFS_OK && msfs_mkdir(&v, "/d") == MSFS_OK);
+			if (over) CHECK(put_file(&v, "/d/game.sav", 0, one, sizeof one) == MSFS_OK);
+			for (unsigned i = 0; i < sc / 2u + 3u; i++) {
+				snprintf(p, sizeof p, "/d/other %02u%s", i, i & 1u ? " with a long name" : "");
+				CHECK(put_file(&v, p, 0, pad, 1u + rn(sizeof pad)) == MSFS_OK);
+			}
+			CHECK(put_file(&v, "/d/game.sav.tmp", 0, two, sizeof two) == MSFS_OK && msfs_vol_sync(&v) == MSFS_OK);
+			msfs_unmount(&v);
+			if (over && !geoms[g].bits) {
+				/* the old file's set moved to start in its sector's last slot, those it lands on marked unused */
+				size_t from = find_set(&d, "game.sav"), to = (from & ~(size_t)511u) + 480u;
+				uint8_t set[96];
+				int room_there = from && geoms[g].spc > 0;
+				for (size_t o = to; room_there && o < to + 96u; o += 32u) {
+					/* (sets in the way: other files of no interest, deleted whole) */
+					size_t s = o;
+					while (d.m[s] >= 0xC0u) s -= 32u;
+					if (d.m[s] == 0x85u && s != from) {
+						uint32_t n = d.m[s + 1];
+						if (find_set(&d, "game.sav.tmp") == s) room_there = 0;
+						for (uint32_t k = 0; room_there && k <= n; k++) d.m[s + k * 32u] &= 0x7Fu;
+					}
+				}
+				if (room_there) {
+					memcpy(set, d.m + from, 96);
+					for (int k = 0; k < 3; k++) d.m[from + (size_t)k * 32u] &= 0x7Fu;
+					for (size_t o = from; o < to; o += 32u) if (!d.m[o]) d.m[o] = 0x05;
+					memcpy(d.m + to, set, 96);
+					across++;
+				}
+			}
+			memcpy(snap, d.m, vol_bytes);
+			CHECK(msfs_mount(&v, &io) == MSFS_OK);
+			d.log = 1;
+			d.epoch = d.ln = 0;
+			CHECK((over ? msfs_replace(&v, "/d/game.sav.tmp", "/d/game.sav") : msfs_rename(&v, "/d/game.sav.tmp", "/d/game.sav")) == MSFS_OK);
+			CHECK(msfs_vol_sync(&v) == MSFS_OK && file_is(&v, "/d/game.sav", two, sizeof two));
+			d.log = 0;
+			msfs_unmount(&v);
+			for (uint32_t k = 0; k <= d.ln; k++) {
+				for (unsigned s = 0; s <= shuffles; s++) {
+					uint32_t open_epoch = k ? d.lepoch[k - 1u] : 0u;
+					memcpy(d.m, snap, vol_bytes);
+					for (uint32_t i = 0; i < k; i++)
+						if (d.lepoch[i] < open_epoch || s == 0 || rn(2))
+							memcpy(d.m + (size_t)d.llba[i] * 512u, d.ldat + (size_t)i * 512u, 512);
+					cuts++;
+					int ok = msfs_mount(&v, &io) == MSFS_OK &&
+					         (file_is(&v, "/d/game.sav", two, sizeof two) || file_is(&v, "/d/game.sav.tmp", two, sizeof two));
+					msfs_unmount(&v);
+					if (!ok && bad++ < 5u)
+						printf("  rename: %s scenario %u, sector %u of %u, shuffle %u: under neither name\n", geoms[g].name, sc, (unsigned)k, (unsigned)d.ln, s);
+				}
+			}
+			free(snap);
+			ram_free(&d);
+		}
+	}
+	printf("  rename: %u cuts, %u of entries across two sectors, the file gone %u times\n", cuts, across, bad);
+	CHECK_EQ_U32(bad, 0);
+#ifndef __arm__
+	CHECK(across > 0);                               /* (the few volumes of the ARM run have none) */
+#endif
+}
+
+/* The same replacement on a drive without one free cluster, in a folder without room for an entry more: refused, and the
+ * old file is still there. (It was deleted before room for the new entry was looked for.) */
+static void test_replace_when_full(void)
+{
+	static uint8_t one[700], two[900], fill_[4096];
+	memset(one, 1, sizeof one); memset(two, 2, sizeof two);
+	ram_t d;
+	msfs_vol_t v;
+	msfs_file_t f;
+	msfs_stat_t st;
+	char p[40];
+	size_t put;
+	ram_mkexfat(&d, 1u, 400u, 0);                    /* 1 KB clusters: 32 slots, 16 to a sector */
+	msfs_io_t io = ram_io(&d);
+	CHECK(msfs_mount(&v, &io) == MSFS_OK && msfs_mkdir(&v, "/d") == MSFS_OK);
+	for (int i = 0; i < 5; i++) {                    /* slots 0 to 14 */
+		snprintf(p, sizeof p, "/d/a%d", i);
+		CHECK(put_file(&v, p, 0, NULL, 0) == MSFS_OK);
+	}
+	CHECK(put_file(&v, "/d/game.sav", 0, one, sizeof one) == MSFS_OK && msfs_vol_sync(&v) == MSFS_OK);
+	msfs_unmount(&v);
+	size_t at = find_set(&d, "game.sav");
+	CHECK(at != 0 && (at & 511u) == 0 && d.m[at - 32u] == 0x05);
+	memmove(d.m + at - 32u, d.m + at, 96);           /* slots 15 to 17, as another system may place them */
+	memset(d.m + at + 64u, 0, 32);
+	CHECK(msfs_mount(&v, &io) == MSFS_OK);
+	for (int i = 0; i < 4; i++) {                    /* slots 18 to 29 */
+		snprintf(p, sizeof p, "/d/b%d", i);
+		CHECK(put_file(&v, p, 0, NULL, 0) == MSFS_OK);
+	}
+	CHECK(put_file(&v, "/new.tmp", 0, two, sizeof two) == MSFS_OK);
+	CHECK(msfs_open(&v, &f, "/fill", MSFS_O_WRITE | MSFS_O_CREATE) == MSFS_OK);
+	while (msfs_write(&f, fill_, sizeof fill_, &put) == MSFS_OK) ;
+	CHECK(msfs_close(&f) == MSFS_OK);
+	CHECK(msfs_open(&v, &f, "/d/game.sav", MSFS_O_WRITE | MSFS_O_CREATE | MSFS_O_REPLACE) == MSFS_ERR_NOT_ATOMIC);
+	CHECK(msfs_replace(&v, "/new.tmp", "/d/game.sav") == MSFS_ERR_FULL);
+	CHECK(file_is(&v, "/d/game.sav", one, sizeof one) && file_is(&v, "/new.tmp", two, sizeof two));
+	CHECK(msfs_unlink(&v, "/fill") == MSFS_OK);      /* with room it goes */
+	CHECK(msfs_replace(&v, "/new.tmp", "/d/game.sav") == MSFS_OK);
+	CHECK(file_is(&v, "/d/game.sav", two, sizeof two) && msfs_stat(&v, "/new.tmp", &st) == MSFS_ERR_NOENT);
+	CHECK(dir_count(&v, "/d", NULL) == 10 && msfs_vol_sync(&v) == MSFS_OK);
+	msfs_unmount(&v);
+	ram_save(&d, "full_exfat");
+	ram_free(&d);
+}
+
+/* A read through MSFS_O_LAZY that the drive fails at any point, tried again on the same handle: the right bytes. (The part
+ * of the chain followed before the failure was kept, and added once more by the next try.) */
+static void test_lazy_read_again(void)
+{
+	static uint8_t a[90000], b[90000];
+	for (unsigned i = 0; i < sizeof a; i++) a[i] = (uint8_t)(i * 2654435761u >> 24);
+	for (unsigned g = 0; g < NGEOM; g++) {
+		ram_t d;
+		msfs_vol_t v;
+		msfs_file_t f;
+		size_t n;
+		ram_make(&d, &geoms[g]);
+		msfs_io_t io = ram_io(&d);
+		CHECK(msfs_mount(&v, &io) == MSFS_OK);
+		/* in six pieces across the volume, so that its chain takes several reads of the FAT */
+		CHECK(msfs_open(&v, &f, "/a", MSFS_O_WRITE | MSFS_O_CREATE) == MSFS_OK);
+		for (uint32_t at = 0, i = 0; at < sizeof a; at += 15000u, i++) {
+			char p[16];
+			v.alloc_hint = 20u + i * (v.cluster_count / 7u);
+			CHECK(msfs_write(&f, a + at, 15000, &n) == MSFS_OK && msfs_file_sync(&f) == MSFS_OK);
+			snprintf(p, sizeof p, "/h%u", (unsigned)i);       /* (the cluster after the piece taken) */
+			v.alloc_hint = f.last_cluster + 1u;
+			CHECK(put_file(&v, p, 0, a, 1) == MSFS_OK);
+		}
+		CHECK((f.extent_count >= 4u || v.cluster_size > 4096u) && msfs_close(&f) == MSFS_OK);
+		for (int k = 1; k < 12; k++) {
+			CHECK(msfs_open(&v, &f, "/a", MSFS_O_READ | MSFS_O_LAZY) == MSFS_OK);
+			d.fail_read = k;
+			msfs_err_t rc = msfs_read(&f, b, sizeof b, &n);
+			d.fail_read = 0;
+			memset(b, 0, sizeof b);
+			CHECK(rc == MSFS_OK || rc == MSFS_ERR_IO);
+			CHECK(msfs_seek(&f, 0) == MSFS_OK && msfs_read(&f, b, sizeof b, &n) == MSFS_OK && n == sizeof b && !memcmp(a, b, sizeof b));
+			msfs_close(&f);
+		}
+		msfs_unmount(&v);
+		ram_free(&d);
+	}
+}
+
 /* A file streamed in small pieces writes its data and nothing else until it is closed, and an abort leaves the FAT as it
  * was (FAT12/16/32); the chain comes out in one piece per FAT copy. */
 static void test_chain_at_close(void)
@@ -913,5 +1105,8 @@ void model_run(void)
 	test_chain_at_close();
 	test_stream_round();
 	test_replace_cuts();
+	test_rename_cuts();
+	test_replace_when_full();
+	test_lazy_read_again();
 	test_model();
 }

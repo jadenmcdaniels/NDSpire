@@ -660,8 +660,14 @@ static void remount(void)
 }
 
 /* A writing call begins: 0, or why it can't. */
+static void remount(void);
+
 static int write_begin(void)
 {
+	/* (a write that failed while blocks were sent out for a read: what msfs holds is not what the drive has, and a
+	 * writer that is open must not go on as if it had all of its file) */
+	if (g.werr)
+		remount();
 	if (!alive(g.epoch))
 		return g.last_error = USBMS_E_GONE;
 	g.werr = 0;
@@ -756,12 +762,14 @@ int usbms_writable(void)
  *    and the .tmp takes the name.
  * Whether two names share a chain is determined via msfs_stat's first_cluster
  * before either is removed; if stat fails with an I/O error nothing is removed. */
-static msfs_err_t settle(const char *path, const char *tmp)
+static msfs_err_t settle(const char *path, const char *tmp, int *did)
 {
 	msfs_stat_t st;
 	msfs_err_t rc = msfs_stat(&g.fs, tmp, &st);
 	if (rc == MSFS_ERR_NOENT || rc == MSFS_ERR_NO_PATH)
 		return MSFS_OK;
+	if (did)
+		*did = 1;
 	if (rc != MSFS_OK || st.is_dir)
 		return rc;
 	uint64_t ft_size = st.size;
@@ -793,7 +801,7 @@ int usbms_settle(const char *path)
 		return g.last_error;
 	if (!path || snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp)
 		return g.last_error = USBMS_E_NAME;
-	return write_end(settle(path, tmp), 0);
+	return write_end(settle(path, tmp, NULL), 0);
 }
 
 int usbms_discard(const char *path)
@@ -830,10 +838,14 @@ int usbms_discard(const char *path)
 #define USBMS_NOINLINE
 #endif
 
+/* 1 a folder, 0 a file or nothing, < 0 the drive could not be read (an msfs error) */
 static USBMS_NOINLINE int path_is_dir(const char *path)
 {
 	msfs_stat_t st;
-	return msfs_stat(&g.fs, path, &st) == MSFS_OK && st.is_dir;
+	msfs_err_t rc = msfs_stat(&g.fs, path, &st);
+	if (rc == MSFS_ERR_IO || rc == MSFS_ERR_NOT_READY || rc == MSFS_ERR_CORRUPT)
+		return (int)rc;
+	return rc == MSFS_OK && st.is_dir;
 }
 
 /* A writer on path, made and counted. NULL: g.last_error says why. */
@@ -884,17 +896,24 @@ usbms_file_t *usbms_create_safe(const char *path)
 		g.last_error = USBMS_E_NAME;
 		return NULL;
 	}
-	if (path_is_dir(path)) {
-		g.last_error = USBMS_E_EXIST;     /* (never a folder removed for a file) */
+	g.unsure = 0;
+	int dir = path_is_dir(path), not_atomic = 0, settled = 0;
+	if (dir) {
+		if (dir < 0)
+			write_end((msfs_err_t)dir, 0);
+		else
+			g.last_error = USBMS_E_EXIST;     /* (never a folder removed for a file) */
 		return NULL;
 	}
-	int not_atomic = 0;
 	usbms_file_t *f = new_writer(path, path, MSFS_O_REPLACE | MSFS_O_NO_FSINFO, &not_atomic);
 	if (!f && !not_atomic)
 		return NULL;
 	/* What a replacement cut short left of this file (an earlier version's, or the way below), first: a .tmp that
 	 * shares its clusters with the file must not outlive it. Nothing is written yet by f. */
-	msfs_err_t rc = settle(path, tmp);
+	msfs_err_t rc = settle(path, tmp, &settled);
+	/* (on the medium before anything is written: the new file may get the clusters this gave back) */
+	if (rc == MSFS_OK && settled)
+		rc = msfs_vol_sync(&g.fs);
 	if (rc != MSFS_OK) {
 		if (f) {
 			g.handle_bytes -= f->bytes;
@@ -940,13 +959,18 @@ static msfs_err_t tmp_takes_name(usbms_file_t *f)
 		return rc;
 	}
 	rc = msfs_file_sync(&f->fil);
+	g.unsure = f->fil.publishing;        /* (the .tmp may be there, whole: the next settle makes it the file) */
 	if (rc != MSFS_OK)
 		return rc;
 	msfs_close_discard(&f->fil);
-	g.unsure = 1;
 	rc = msfs_replace(&g.fs, tmp, f->path);
-	if (rc != MSFS_OK && rc != MSFS_ERR_CORRUPT && !g.werr && attached() && rc != MSFS_ERR_IO)
-		(void)msfs_unlink(&g.fs, tmp);      /* old file stays (e.g. read-only): no .tmp beside it */
+	if (rc != MSFS_OK && rc != MSFS_ERR_CORRUPT && !g.werr && attached() && rc != MSFS_ERR_IO) {
+		/* Refused (no room for its entry, read-only): no .tmp beside the old file. Only with the old file seen to be
+		 * there, though: else the .tmp is the one copy. */
+		msfs_stat_t st;
+		if (msfs_stat(&g.fs, f->path, &st) == MSFS_OK && msfs_unlink(&g.fs, tmp) == MSFS_OK)
+			g.unsure = 0;
+	}
 	return rc;
 }
 
@@ -1081,7 +1105,7 @@ int usbms_remove(const char *path)
 	/* (a file a put was cut short on: made one first, so that its .tmp, which
 	 * may share its clusters, does not outlive it; not for a .tmp itself) */
 	if (!(n > 4 && !strcmp(path + n - 4, ".tmp")) && snprintf(tmp, sizeof tmp, "%s.tmp", path) < (int)sizeof tmp)
-		rc = settle(path, tmp);
+		rc = settle(path, tmp, NULL);
 	if (rc == MSFS_OK)
 		rc = msfs_unlink(&g.fs, path);
 	return write_end(rc, 0);
@@ -1115,7 +1139,7 @@ int usbms_mkdir(const char *path)
 		rc = msfs_mkdir(&g.fs, part);
 	}
 	if (rc == MSFS_ERR_EXIST)            /* there already: fine when it is a folder */
-		rc = path_is_dir(path) ? MSFS_OK : MSFS_ERR_EXIST;
+		rc = path_is_dir(path) > 0 ? MSFS_OK : MSFS_ERR_EXIST;
 	return write_end(rc, 0);
 }
 

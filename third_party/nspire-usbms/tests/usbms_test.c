@@ -664,6 +664,50 @@ static void test_write(uint32_t bs, const char *work)
 		fake_unplug();
 	}
 
+	/* ---- a write that fails for a read, with a writer open ----
+	 * The writer's last blocks wait to be sent; a read of the same blocks sends them, and the drive fails them. What
+	 * is called next must not make the writer go on as if it had them: its commit fails, the old file stays. */
+	{
+		memset(&fake, 0, sizeof fake);
+		fake.block_size = bs;
+		fake_scratch(1);
+		CHECK(usbms_start() == 0);
+		ready(work);
+		CHECK(usbms_put("/gpsp/saves/w.sav", sav, 20000) == USBMS_OK && usbms_put("/gpsp/saves/near.bin", small, 513) == USBMS_OK);
+		usbms_stop();                              /* (the read cache cold, the allocation on from near.bin) */
+		fake_unplug();
+		CHECK(usbms_start() == 0);
+		ready(work);
+		CHECK(usbms_put("/gpsp/saves/near.bin", small, 513) == USBMS_OK);
+		for (int i = 0; i < 5; i++)                /* (near.bin's window out of the cache again) */
+			CHECK(on_drive(STATE, state, 431007) == 1 && on_drive(SAVE, sav, 131072) == 1);
+		usbms_file_t *near_ = usbms_open("/gpsp/saves/near.bin");
+		usbms_file_t *w = usbms_create_safe("/gpsp/saves/w.sav");
+		CHECK(near_ && w && usbms_write(w, big, 20000) == 20000);
+		fake.write_fail_after = 1;                 /* (every WRITE from here on: the drive had more than one) */
+		static unsigned char some[600];
+		long got = usbms_read(near_, some, 513);   /* the blocks beside it: w's go out for it, and fail */
+		if (got == 513) {                          /* (still cached: a listing of a folder that is not) */
+			usbms_dir_t *d = usbms_opendir("/gpsp/states");
+			usbms_entry_t de;
+			while (d && usbms_readdir(d, &de) == 1) ;
+			usbms_closedir(d);
+		}
+		usbms_close(near_);
+		fake.write_fail_after = 0;
+		CHECK(usbms_remove("/gpsp/saves/nothing") != USBMS_OK);
+		(void)usbms_write(w, big + 20000, 20000);
+		CHECK(got == 513 || usbms_commit(w) != USBMS_OK);
+		if (got == 513) usbms_abort(w);
+		usbms_stop();
+		fake_unplug();
+		CHECK(usbms_start() == 0);
+		ready(work);
+		CHECK(on_drive("/gpsp/saves/w.sav", sav, 20000) == 1);
+		usbms_stop();
+		fake_unplug();
+	}
+
 	/* ---- pulled out at every point of a file's replacement ----
 	 * After each of usbms_put's cuts (and usbms_create_safe's: way 0, by turns): the file is the old one
 	 * or the new one, nothing to settle. Of the way by "<path>.tmp" (way 1): that, or one of the three
@@ -709,6 +753,7 @@ static void test_write(uint32_t bs, const char *work)
 					else if (way && tmp_new == 1) w[way].halves++;   /* the whole new file is there, the name not done */
 					else others++;
 					if (!way && has_name("/gpsp/saves", ".tmp")) others++;
+					int unsure = usbms_commit_unsure();
 					/* made one: the old file or the new one, whole; no .tmp */
 					int st = usbms_settle(SAVE);
 					is_old = on_drive(SAVE, sav, 131072);
@@ -717,6 +762,7 @@ static void test_write(uint32_t bs, const char *work)
 					w[way].settled_old += is_old == 1;
 					w[way].settled_new += is_new == 1;
 					if (tmp_new == 1 && is_new != 1) others++;   /* (a whole new file is never dropped) */
+					if (!way && is_new == 1 && !unsure) others++;    /* (the old one said to be there as it was) */
 					if (on_drive(STATE, state, 431007) != 1) others++;
 					r = usbms_put(SAVE, big, 700001);
 					if (r != USBMS_OK || on_drive(SAVE, big, 700001) != 1 || has_name("/gpsp/saves", ".tmp")) others++;
@@ -785,6 +831,7 @@ static void test_write(uint32_t bs, const char *work)
 						break;
 					}
 					cuts++;
+					int unsure = usbms_commit_unsure();
 					if (fake_plug(work) != 0 || usbms_poll() != USBMS_READY) { CHECK(0); usbms_stop(); break; }
 					int st = usbms_settle("/across/slot.sav");
 					int o = on_drive("/across/slot.sav", sav, 5000) == 1, nw = on_drive("/across/slot.sav", state, lens[k]) == 1;
@@ -792,6 +839,7 @@ static void test_write(uint32_t bs, const char *work)
 						others++;
 						printf("  across two blocks, %lu bytes, cut %d: settle %d, old %d, new %d\n", lens[k], n_cut, st, o, nw);
 					}
+					if (nw && !unsure) { others++; printf("  across two blocks, cut %d: the new file, and no word that it may be\n", n_cut); }
 					was_old += o;
 					was_new += nw;
 					if (usbms_put("/across/slot.sav", big, 70000) != USBMS_OK || on_drive("/across/slot.sav", big, 70000) != 1) others++;

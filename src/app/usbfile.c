@@ -234,9 +234,8 @@ int usbfile_save_state(const char *path, int (*serialize)(FILE *), state_timing 
             start = state_now(timing);
             /* Up to here the slot is as it was. The commit syncs the data, then puts it in the slot's place in one
              * write: only an error from that write on leaves it open which of the two states the drive has. */
-            e = usbms_commit(w.file);
+            e = usbms_commit(w.file);   /* (0: synced and in place, whatever happens to the drive from here on) */
             if (e) uncertain = usbms_commit_unsure();
-            else if (usbms_stat(r, &entry) != USBMS_OK || entry.is_dir || entry.size != w.size) e = USBMS_E_IO;
             state_elapsed(timing, STATE_COMMIT, start);
         }
     }

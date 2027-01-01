@@ -1366,7 +1366,7 @@ msfs_err_t msfs_statvfs(msfs_vol_t *vol, msfs_vol_info_t *out)
 /* Follows the FAT on from the extent map's last cluster: until the map covers want clusters, and then as far as the
  * piece of FAT read last goes (up to MSFS_MAX_SECTOR_SIZE bytes at a time, into win_buf). want = UINT32_MAX: to the
  * chain's end. A chain that ends before the file does, or closes on itself, is corrupt. */
-static MSFS_NOINLINE msfs_err_t map_extend(msfs_file_t *file, uint32_t want)
+static msfs_err_t map_follow(msfs_file_t *file, uint32_t want)
 {
 	msfs_vol_t *vol = file->vol;
 	uint32_t need = (uint32_t)msfs_bytes_to_clusters(vol, file->size);
@@ -1453,6 +1453,22 @@ static MSFS_NOINLINE msfs_err_t map_extend(msfs_file_t *file, uint32_t want)
 	file->map_power = brent.power;
 	file->map_step = brent.step;
 	return MSFS_OK;
+}
+
+static MSFS_NOINLINE msfs_err_t map_extend(msfs_file_t *file, uint32_t want)
+{
+	uint32_t count = file->extent_count, clusters = file->alloc_clusters;
+	uint8_t partial = file->map_partial;
+	msfs_err_t rc = map_follow(file, want);
+	if (rc != MSFS_OK) {
+		/* As it was: the next try follows the chain from the same cluster again, and must not add its runs twice. */
+		file->extent_count = count;
+		file->alloc_clusters = clusters;
+		file->map_partial = partial;
+		if (file->cur_ext >= count)
+			file->cur_ext = 0;
+	}
+	return rc;
 }
 
 static MSFS_NOINLINE msfs_err_t build_file_extents(msfs_file_t *file)
@@ -2640,14 +2656,22 @@ static MSFS_NOINLINE msfs_err_t rename_or_replace(msfs_vol_t *vol, const char *f
 				     : msfs_fat_replace_entry(vol, &to_existing, &from_loc, raw_times);
 				if (rc != MSFS_OK)
 					return rc;
-				if (!same_sec && (rc = msfs_win_flush(vol)) != MSFS_OK)
+				/* (each step on the medium before the next: a drive's own cache may write out of order) */
+				if (!same_sec && (rc = vol_sync_impl(vol, 0, 1)) != MSFS_OK)
 					return rc;
 				rc = dir_delete(vol, same_parent ? &pr.parent : &from_parent, &from_loc);
-				if (rc != MSFS_OK || (rc = msfs_win_flush(vol)) != MSFS_OK)
+				if (rc != MSFS_OK || (rc = vol_sync_impl(vol, 0, old_clus != 0)) != MSFS_OK)
 					return rc;
 				return free_old_chain(vol, old_clus, old_alloc, old_nfc);
 			}
-			/* exFAT 0x85/0xC0 sector-straddle fallback: delete dst before creating new entry. */
+			/* exFAT 0x85/0xC0 sector-straddle fallback: delete dst before creating new entry. Its place found
+			 * first, the folder grown for it if need be: on a full drive that fails, and dst is still there. (The
+			 * slots dst gives back may be one short: a set does not start in a sector's last slot.) */
+			uint32_t place = 0;
+			rc = msfs_dir_alloc_slots(vol, &pr.parent,
+			                          2u + ((((uint32_t)pr.last_len + 14u) * 4370u) >> 16), &place);
+			if (rc != MSFS_OK || (rc = msfs_win_flush(vol)) != MSFS_OK)
+				return rc;
 			rc = dir_delete(vol, &pr.parent, &to_existing);
 			if (rc != MSFS_OK || (rc = msfs_win_flush(vol)) != MSFS_OK)
 				return rc;
@@ -2685,14 +2709,15 @@ static MSFS_NOINLINE msfs_err_t rename_or_replace(msfs_vol_t *vol, const char *f
 	               ((to_first >> sshift) == (fr_first >> sshift));
 
 	if (!same_sec) {
-		rc = msfs_win_flush(vol);
+		/* (on the medium: were only the deletion to get there, the file would have no name at all) */
+		rc = vol_sync_impl(vol, 0, 1);
 		if (rc != MSFS_OK)
 			return rc;
 	}
 
 	/* 2. Delete source entry (WITHOUT freeing clusters) and flush. */
 	rc = dir_delete(vol, same_parent ? &pr.parent : &from_parent, &from_loc);
-	if (rc != MSFS_OK || (rc = msfs_win_flush(vol)) != MSFS_OK)
+	if (rc != MSFS_OK || (rc = vol_sync_impl(vol, 0, old_clus != 0)) != MSFS_OK)
 		return rc;
 
 	/* 3. Update '..' on FAT if moving a directory across parents. */
