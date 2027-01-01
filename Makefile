@@ -208,6 +208,7 @@ CPU_SRCS   := src/core/cpu/interp.c src/core/cpu/analyze.c src/core/cpu/scan_joi
 # the arenas only on the ARM builds; LOCKSTEP=1 (arm-qemu) adds the store log for jitlock=1 (own objects)
 CPU_SRCS   += src/core/jit/jit.c src/core/jit/jit_cache.c src/core/jit/jit_emit.c
 JIT_ARM_ASM := src/core/jit/jit_stubs.S src/core/jit/jit_tpl_arm.S
+CPU_ARM_ASM := src/core/cpu/analyze_arm.S src/core/cpu/thumb2arm_arm.S src/core/cpu/scan_join_arm.S
 # EXP-0117: the NitroSDK templates' code, all in section .coldend (the cold tail's last pages): last in the object lists
 # and outside LAYOUT_SEED's shuffle, so that every other object keeps its place in both
 JIT_TPL_SRCS := src/core/jit/jit_tpl.c src/core/jit/jit_tpl_dev.cpp
@@ -249,14 +250,14 @@ R3DX_SRCS    := $(sort $(wildcard src/video/r3d/r3dx_*.c src/video/r3d/r3dx_*.cp
 R3DX_ARM_ASM := $(sort $(wildcard src/video/r3d/r3dx_*.S))
 NOODS_SRCS   += $(R3DX_SRCS)
 NOODS_PC_OBJS  := $(patsubst %,$(PC_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(if $(GEOM_REF_SRC),$(PC_OBJ)/ext/geom_ref.o)
-NOODS_ARM_OBJS := $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(patsubst %.S,$(ARM_OBJ)/%.o,$(G2D_ARM_ASM) $(JIT_ARM_ASM) $(R3DX_ARM_ASM)) $(if $(GEOM_REF_SRC),$(ARM_OBJ)/ext/geom_ref.o)
+NOODS_ARM_OBJS := $(patsubst %,$(ARM_OBJ)/%.o,$(basename $(NOODS_SRCS))) $(patsubst %.S,$(ARM_OBJ)/%.o,$(G2D_ARM_ASM) $(JIT_ARM_ASM) $(CPU_ARM_ASM) $(R3DX_ARM_ASM)) $(if $(GEOM_REF_SRC),$(ARM_OBJ)/ext/geom_ref.o)
 FE_INCLUDES := -Isrc/fe -Isrc/common
 ifeq ($(CORE),stub)
 CORE_SRCS ?= src/core_stub/core_stub.c src/core/sram/sram.c src/core/sram/core_stack.c src/prof/prof.c
 PC_LDEXTRA := -Wl,--wrap=fwrite,--wrap=fread
 INCLUDES  := $(FE_INCLUDES)
 else
-CORE_SRCS ?= $(NOODS_SRCS) $(G2D_ARM_ASM) $(JIT_ARM_ASM) $(R3DX_ARM_ASM)
+CORE_SRCS ?= $(NOODS_SRCS) $(G2D_ARM_ASM) $(JIT_ARM_ASM) $(CPU_ARM_ASM) $(R3DX_ARM_ASM)
 PC_LDEXTRA := -Wl,--wrap=time,--wrap=localtime,--wrap=fwrite,--wrap=fread   # (M7 L2-1: sram_io_check)
 # nothreads.h: no-op std::mutex/condition_variable for the single-thread libstdc++ (src/noods/PROVENANCE.md)
 INCLUDES  := $(FE_INCLUDES) -Isrc/noods -DNO_THREADS -DLOG_LEVEL=0 -include src/noods/nothreads.h $(CPU_DEFS) $(G2D_DEFS) $(SPU_DEFS) $(R3D_DEFS) $(GEOM_DEFS) $(JIT_DEFS) $(EV_DEFS)

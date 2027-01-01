@@ -30,7 +30,7 @@ import tempfile
 
 BUILD = Path('build')
 MODULES = set("""
-    interp interp_glue analyze thumb2arm scan_join jit jit_emit g2d g2d_bg g2d_fast g2d_obj g2d_lcd
+    interp interp_glue jit jit_emit g2d g2d_bg g2d_fast g2d_obj g2d_lcd
     r3df_raster r3df_span r3df_tex r3df_lcd v35_codec geom_arm
     timers core gpu gpu_2d gpu_2d_g2d gpu_3d gpu_3d_renderer div_sqrt spu dma memory
     hle_arm7 cartridge snd_drv snd_hle
@@ -69,7 +69,8 @@ def scenes_of(name):
 
 # Issue #115: functions of the hot stretch are smaller without the DSi's branches and the high words of IE and IF. The one
 # behind each of them begins where it did, that many bytes into the stretch: all of it stays in the cache sets its order
-# was searched with. (The next search for an order starts without this list.)
+# was searched with. (The next search for an order starts without this list.) runCommands: behind an_scan_block, which is no
+# longer there, as GCC puts the analyzer's whole scan into it under the profile.
 PLACES = """
     _ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE8_4_FUNES6_i 0x400
     _ZN3Dma10readDmaCntEi 0x11b0
@@ -88,6 +89,7 @@ PLACES = """
     _ZN5Gpu3D7lazyEndEj 0x8dd0
     _ZN5Gpu3D11writeGxFifoEjj 0x90b0
     _ZN7DivSqrt10squareRootEv 0xa3bc
+    _ZN5Gpu3D11runCommandsEv 0xa54c
     _Z14spu_defer_wakeP4Core 0xb044
     _ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE3_4_FUNES6_i 0xbe18
     _ZN5Gpu3D11skipRunLazyEPKjS1_Pj 0xe068
@@ -138,15 +140,14 @@ def ordering(training, order=BUILD / 'gen/hot_sections_arm.ld', paired=False):
             # cache-set offsets stay intact.
             edit('    *(.text.jit_c_fallback)\n', '')
             edit('  *(.text._ZL8g2dGet3dPvi)\n', '  *(.text._ZL8g2dGet3dPvi)\n  *(.text.jit_c_fallback)\n')
-            edit('    *(.text.interp_scan_block .text.jit_head .text.jit_head.*)',
-                 '    *(.text.interp_scan_block)')
+            edit('    *(.text.interp_scan_block .text.jit_head .text.jit_head.*)   /* EXP-0102: in the room before the next boundary */\n', '')
             edit('  *(.text._ZN3Gpu11scanline355Ev)\n',
                  '  *(.text._ZN3Gpu11scanline355Ev)\n  *(.text.jit_head.constprop.0)\n  *(.text.v35_decode)\n')
             # On-chip in place of the rasteriser's polygon record in C (712 bytes), which only the tests run since its kernel
-            # is in assembler (r3df_kspan_poly_arm): the JIT's slow store, called in every game. It is 404 bytes with the
-            # profile, 2,200 without. What is behind either keeps its place.
+            # is in assembler (r3df_kspan_poly_arm): the JIT's slow store (404 B) and the fast ARM/Thumb block scanner
+            # (308 B, 404 + 308 = 712 = 0x2c8 exact fit). What is behind either keeps its place.
             edit('  *(.text.r3df_kspan_poly)\n',
-                 '  nds_kspan_room = .;\n  *(.text.jit_g_write)\n  . = MAX(., nds_kspan_room + 0x2c8);\n')
+                 '  nds_kspan_room = .;\n  *(.text.jit_g_write)\n  *(.text.interp_scan_block)\n  . = MAX(., nds_kspan_room + 0x2c8);\n')
             edit('    *(.text.jit_g_write)\n', '    . = . + 0x194;\n')
             # Keep clipPolygonSlow's inner lambda (1,000 B) right after nds_hot_end rather than
             # inside the 64 KB stretch: leaves >1 KB spare (0xfbe8 <= 0x10000) while preserving
@@ -157,6 +158,32 @@ def ordering(training, order=BUILD / 'gen/hot_sections_arm.ld', paired=False):
             for name, offset in zip(PLACES[::2], PLACES[1::2]):
                 line = f'  *(.text.{name})\n'
                 edit(line, f'  . = MAX(., nds_hot_begin + {offset});\n{line}')
+            # Pack the fast block scanner's warm tails and thumb_to_arm's entry + hottest handlers into the free
+            # on-chip SRAM padding ahead of the PLACES anchors above (each fits strictly within its existing gap,
+            # so zero other functions move).
+            sram_gaps = [
+                ('interp_scan_arm_hi', '0x849c'),       # 124 B <= 128 B
+                ('thumb_to_arm', '0x3680'),             # 112 B <= 116 B (entry + 16-way dispatch + inline BL)
+                ('interp_scan_thumb_hi', '0xa3bc'),     #  80 B <=  92 B
+                ('interp_scan_arm_rd15', '0x2148'),     #  92 B <=  92 B
+                ('interp_scan_arm_cls0_hot', '0x11b0'), #  72 B <=  72 B
+                ('interp_scan_arm_lse_hot', '0x400'),   #  64 B <=  68 B
+                ('t2a_ldst_imm', '0xa54c'),             #  52 B <=  52 B
+                ('interp_scan_thumb_bc', '0x5160'),     #  40 B <=  48 B
+                ('interp_scan_thumb_br', '0x75e4'),     #  44 B <=  48 B
+                ('interp_scan_thumb_back', '0xb044'),   #  44 B <=  48 B
+                ('t2a_ldr_lit', '0x24ac'),              #  40 B <=  40 B
+                ('t2a_shimm', '0x3ea8'),                #  40 B <=  40 B
+                ('t2a_ldst_sp', '0x4e40'),              #  36 B <=  36 B
+                ('t2a_mov_cmp_imm', '0xbe18'),          #  36 B <=  36 B
+            ]
+            for sec, offset in sram_gaps:
+                edit(f'    *(.text.{sec})\n', '')
+                anchor = f'  . = MAX(., nds_hot_begin + {offset});\n'
+                edit(anchor, f'  *(.text.{sec})\n{anchor}')
+            # Offset t2a_body inside nds_an2 to cache-set offset 0xc80..0x060, avoiding all 4-way conflicts with
+            # interp_decode_raw (0x610..0xc1b) and interp_decode_arm (0x200..0xc7b).
+            edit('    *(.text.t2a_body)\n', '    . = nds_an2 + 0x3a0;\n    *(.text.t2a_body)\n')
         else:
             # With jit.c profiled too (not in the shipped pair) GCC folds jit_step_post into its caller.
             edit('  *(.text.jit_step_post)\n', '')

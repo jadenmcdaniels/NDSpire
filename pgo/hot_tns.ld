@@ -15,6 +15,7 @@
   *(.text.jit_head.constprop.0)
   *(.text.v35_decode)
   *(.text._ZN11Interpreter8writeIrfEjj)
+  *(.text.interp_scan_arm_lse_hot)
   . = MAX(., nds_hot_begin + 0x400);
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE8_4_FUNES6_i)
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE7_4_FUNES6_i)
@@ -22,6 +23,7 @@
   *(.text._ZN3Spu9runSampleEv)
   *(.text.jit_hle_irq_enter)
   *(.text.interp_g_irq_fast)
+  *(.text.interp_scan_arm_cls0_hot)
   . = MAX(., nds_hot_begin + 0x11b0);
   *(.text._ZN3Dma10readDmaCntEi)
   *(.text._ZN5Gpu3D7gxDrainEv)
@@ -37,6 +39,7 @@
   *(.text.memcpy)
   *(.text._ZN3Spu11deferSampleEv)
   *(.text._ZN11Interpreter7writeIeEjj)
+  *(.text.interp_scan_arm_rd15)
   . = MAX(., nds_hot_begin + 0x2148);
   *(.text._ZN6Timers11writeTmCntLEitt)
   *(.text._Z17blk_dl_mark_pagesP4Corejj)
@@ -44,6 +47,7 @@
   *(.text.jit_drv_after_c)
   *(.text.interp_jit_peek)
   *(.text._ZN11Interpreter13sendInterruptEi)
+  *(.text.t2a_ldr_lit)
   . = MAX(., nds_hot_begin + 0x24ac);
   *(.text._ZN11Interpreter16sendInterruptActEv)
   . = MAX(., nds_hot_begin + 0x256c);
@@ -63,6 +67,7 @@
   . = MAX(., nds_hot_begin + 0x34f4);
   *(.text.interp_jit_find)
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE_4_FUNES6_i)
+  *(.text.thumb_to_arm)
   . = MAX(., nds_hot_begin + 0x3680);
   *(.text._ZN5Gpu3D15processVerticesEv)
   *(.text._ZN3Spu10deferEventEv)
@@ -72,14 +77,17 @@
   *(.text._ZN5Gpu3D12gxqMaybeOpenEv)
   *(.text._ZN5Gpu2D11writeBgHOfsEitt)
   *(.text._Z16blk_on_interruptP4Corei)
+  *(.text.t2a_shimm)
   . = MAX(., nds_hot_begin + 0x3ea8);
   *(.text.spu_batch_arm)
   *(.text._ZN5Gpu3D13writeGxFifo32Ej)
   *(.text.jit_c_mem)
   *(.text._ZN5Gpu3D7lazyRunEPKjS1_)
+  *(.text.t2a_ldst_sp)
   . = MAX(., nds_hot_begin + 0x4e40);
   *(.text._ZN5Gpu3D9normalCmdEj)
   *(.text._ZN5Gpu3D10gxIrqLevelEv)
+  *(.text.interp_scan_thumb_bc)
   . = MAX(., nds_hot_begin + 0x5160);
   *(.text._ZN5Gpu3D10addPolygonEv)
   *(.text._ZN5Gpu3D11mtxScaleCmdEPKj)
@@ -92,11 +100,13 @@
   *(.text.geom_clip_check)
   *(.text.jit_step)
   *(.text._ZN5Gpu3D8tryDlRefEjPKjj)
+  *(.text.interp_scan_thumb_br)
   . = MAX(., nds_hot_begin + 0x75e4);
   *(.text.jit_memo_ok)
   *(.text._ZN6SndHle4rd32Ej)
   *(.text._ZN5Gpu3D10directFastEPKjS1_jRb)
   *(.text._ZN5Gpu3D11writeGxStatEjj)
+  *(.text.interp_scan_arm_hi)
   . = MAX(., nds_hot_begin + 0x849c);
   *(.text._ZN3Spu11startWindowEv)
   . = MAX(., nds_hot_begin + 0x8dd0);
@@ -106,10 +116,13 @@
   *(.text._Z14blk_vram_guardP4Core)
   *(.text.interp_g_write)
   *(.text._ZN3Dma8transferEi)
+  *(.text.interp_scan_thumb_hi)
   . = MAX(., nds_hot_begin + 0xa3bc);
   *(.text._ZN7DivSqrt10squareRootEv)
-  *(.text.an_scan_block)
+  *(.text.t2a_ldst_imm)
+  . = MAX(., nds_hot_begin + 0xa54c);
   *(.text._ZN5Gpu3D11runCommandsEv)
+  *(.text.interp_scan_thumb_back)
   . = MAX(., nds_hot_begin + 0xb044);
   *(.text._Z14spu_defer_wakeP4Core)
   *(.text._ZN5Gpu3D12writeMtxModeEjj)
@@ -118,6 +131,7 @@
   *(.text._ZN5Gpu3D13gxDrainIfNeedEv)
   *(.text._ZN5Gpu3D15clipPolygonSlowEi)
   *(.text._ZN5Gpu3D17writeGxFifo32WordEj)
+  *(.text.t2a_mov_cmp_imm)
   . = MAX(., nds_hot_begin + 0xbe18);
   *(.text._ZZN4CoreC4ENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEES5_iiiiiiiiENUlPviE3_4_FUNES6_i)
   *(.text._ZN5Gpu3D11mtxTransCmdEPKj)
@@ -130,6 +144,7 @@
   *(.text._ZN5Gpu3D11skipCommandEjjj)
   nds_kspan_room = .;
   *(.text.jit_g_write)
+  *(.text.interp_scan_block)
   . = MAX(., nds_kspan_room + 0x2c8);
   *(.text._ZN5Gpu3D11clipPolygonEP6VertexS1_Ph)
   *(.text._ZN5Gpu3D10directSkipEv)
@@ -378,6 +393,8 @@
     *(.text._localeconv_r)
     nds_ras12 = .;
     *(.text.r3df_tex_get .text.r3df_tex_get.*)
+    *(.text.an_dec_arm_in)   /* #115: in the room here */
+    *(.text.an_dec_thumb_in)
     . = MAX(., nds_ras12 + 0x1814);
     *(.text.codes)
     *(.text._ZN10EventQueue12insertSortedERK10SchedEvent)
@@ -433,17 +450,26 @@
     *(.text._ZN3Spu13updateFastCntEi)
     *(.text._ZN3Spu12startChannelEi)
     *(.text._ZN3Spu9deferExitEj)
+    nds_an1 = .;   /* #115: the analyzer's two places keep their size, so that what follows stays where it was */
+    *(.text.interp_scan_arm_mul_hot)
+    *(.text.interp_scan_arm_rare)
+    *(.text.interp_scan_fallback)
+    *(.text.interp_scan_join_cold)
+    *(.text.an_scan_block)
+    *(.text.an_scan_block_join)
     *(.text.an_decode_arm)
-    *(.text.dp)
+    . = MAX(., nds_an1 + 0xc00);
     *(.text.jit_ioblk)
     *(.text.rotate_block)
     nds_ras16 = .;
     *(.text.r3df_p2_white8_arm)
     . = MAX(., nds_ras16 + 0x10c);
-    *(.text.an_scan)
-    *(.text.an_decode_thumb)
+    nds_an2 = .;
+    . = nds_an2 + 0x3a0;
+    *(.text.t2a_body)
     *(.text.thumb_class)
-    *(.text.thumb_to_arm)
+    *(.text.an_decode_thumb)
+    . = MAX(., nds_an2 + 0xc18);
     . = . + 0x168;   /* EXP-0118: a function of the rasteriser was here: what follows keeps its place */
     *(.text.jit_heat_end)
     *(.text.jit_kill_copy)
@@ -694,7 +720,6 @@
     nds_ras24 = .;
     *(.text.r3df_k_shadow_pw_c .text.r3df_k_shadow_pw_c.*)
     . = MAX(., nds_ras24 + 0x77c);
-    *(.text.interp_scan_block)   /* EXP-0102: in the room before the next boundary */
     . = ALIGN(0x1000);
     nds_ras25 = .;
     *(.text.r3df_pal_blend)
