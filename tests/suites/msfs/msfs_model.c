@@ -212,11 +212,18 @@ static msfs_err_t put_file(msfs_vol_t *v, const char *path, unsigned extra, cons
 
 static int file_is(msfs_vol_t *v, const char *path, const uint8_t *want, size_t n)
 {
+	static unsigned turn;
 	msfs_file_t f;
 	size_t got = 0;
-	if (msfs_open(v, &f, path, MSFS_O_READ) != MSFS_OK) return 0;
+	if (msfs_open(v, &f, path, MSFS_O_READ | (++turn & 1u ? MSFS_O_LAZY : 0u)) != MSFS_OK) return 0;
 	uint8_t *b = malloc(n + 1u);
-	int ok = msfs_size(&f) == n && msfs_read(&f, b, n, &got) == MSFS_OK && got == n && !memcmp(b, want, n);
+	int ok = msfs_size(&f) == n;
+	if (ok && n > 700u && (turn & 2u)) {              /* (from the middle first: the map built out of order) */
+		size_t at = n / 2u, k = n - at < 600u ? n - at : 600u;
+		ok = msfs_seek(&f, at) == MSFS_OK && msfs_read(&f, b, k, &got) == MSFS_OK && got == k &&
+		     !memcmp(b, want + at, k) && msfs_seek(&f, 0) == MSFS_OK;
+	}
+	ok = ok && msfs_read(&f, b, n, &got) == MSFS_OK && got == n && !memcmp(b, want, n);
 	free(b);
 	msfs_close(&f);
 	return ok;
@@ -447,6 +454,22 @@ static int verify_all(msfs_vol_t *v)
 			bad += !file_is(v, E[i].path, E[i].d, E[i].n);
 	}
 	seen += dir_count(v, "/", NULL);
+	for (int i = 0; i < NE; i++) {                    /* (each folder listed, then its names looked for: the index) */
+		char p[200];
+		msfs_stat_t st;
+		if (!E[i].used || rn(2)) continue;
+		strcpy(p, E[i].path);
+		char *name = strrchr(p, '/');
+		*name = 0;
+		(void)dir_count(v, *p ? p : "/", NULL);
+		*name = '/';
+		for (char *q = name; *q; q++) if (*q >= 'a' && *q <= 'z' && rn(2)) *q = (char)(*q - 32);
+		bad += msfs_stat(v, p, &st) != MSFS_OK || st.is_dir != E[i].isdir || (!st.is_dir && st.size != E[i].n) ||
+		       strcmp(st.name, strrchr(E[i].path, '/') + 1);
+		*name = 0;
+		strcat(p, "/not there at all");
+		bad += msfs_stat(v, p, &st) != MSFS_ERR_NOENT;
+	}
 	return bad + (seen != want);
 }
 
@@ -467,15 +490,14 @@ static int wr_open(msfs_vol_t *v, wr_t *w, int avoid)
 	if (fresh && (i = room()) < 0) return 0;
 	if (fresh && i == avoid) return 0;
 	w->fl = MSFS_O_READ | MSFS_O_WRITE | MSFS_O_CREATE | (rn(3) ? 0u : MSFS_O_TRUNC) | (rn(2) ? MSFS_O_DEFER_CREATE : 0u) |
-	        (rn(5) ? 0u : MSFS_O_APPEND) | (rn(4) ? 0u : MSFS_O_NO_FSINFO) | model_extra_flags(rnd());
+	        (rn(5) ? 0u : MSFS_O_APPEND) | (rn(4) ? 0u : MSFS_O_NO_FSINFO) | (rn(3) ? 0u : MSFS_O_REPLACE);
 	msfs_err_t rc = msfs_open(v, &w->f, w->path, w->fl);
 	if (rc == MSFS_ERR_FULL && fresh) return 0;
-	if (model_open_refused(rc)) return 0;
 	CHECK(rc == MSFS_OK);
 	if (rc != MSFS_OK) return 0;
 	w->cap = 400000u;
 	w->d = malloc(w->cap);
-	if (!fresh && !(w->fl & MSFS_O_TRUNC) && !model_starts_empty(w->fl)) memcpy(w->d, E[i].d, w->n = E[i].n);
+	if (!fresh && !(w->fl & (MSFS_O_TRUNC | MSFS_O_REPLACE))) memcpy(w->d, E[i].d, w->n = E[i].n);
 	if (fresh) { E[i].used = 1; E[i].isdir = 0; strcpy(E[i].path, w->path); E[i].d = NULL; E[i].n = 0xFFFFFFFFu; }   /* (held) */
 	w->i = i;
 	w->open = 1;
@@ -522,7 +544,7 @@ static int wr_step(wr_t *w)
 static int wr_close(msfs_vol_t *v, wr_t *w)
 {
 	int held = E[w->i].n == 0xFFFFFFFFu, bad = 0;
-	if (!rn(12) && model_starts_empty(w->fl) && w->f.defer_create) {     /* given up: as if never opened */
+	if (!rn(8) && w->f.defer_create) {     /* given up before its entry was made: as if never opened */
 		bad += msfs_seek(&w->f, 0) != MSFS_OK || msfs_truncate(&w->f) != MSFS_OK;
 		msfs_close_discard(&w->f);
 		free(w->d);
@@ -680,11 +702,216 @@ static void test_model(void)
 	printf("  model: %u random operations on %u volumes\n", total, (unsigned)(NGEOM * rounds));
 }
 
+/* ---- a file replaced (MSFS_O_REPLACE), the power cut after every sector ----
+ * Once as written up to there, and with the sectors since the drive's last SYNC kept or lost at random, as its own cache
+ * may: in both the name is the old file or the new one, whole, before anything is repaired; the other files are as they
+ * were; and the volume takes the same writes again. */
+static void test_replace_cuts(void)
+{
+#ifdef __arm__
+	const unsigned scenarios = 2, shuffles = 1;
+#else
+	const unsigned scenarios = 24, shuffles = 4;
+#endif
+	static const char *const names[] = { "/SAVE.SAV", "/save game with a long name.sav.tns", "/d/save.sav.tns", "/d/Pok\xC3\xA9mon Platine (France).st0.tns" };
+	unsigned cuts = 0, olds = 0, news = 0, bad = 0, made = 0;
+	static uint8_t pad[3000], old[9000], new_[40000];
+	for (unsigned g = 0; g < NGEOM; g++) {
+		ram_t clean;
+		ram_make(&clean, &geoms[g]);
+		size_t vol_bytes = (size_t)clean.secs * 512u;
+		uint8_t *snap = malloc(vol_bytes);
+		CHECK(snap != NULL);
+		for (unsigned sc = 0; snap && sc < scenarios; sc++) {
+			ram_t d = clean;
+			msfs_vol_t v;
+			char p[80];
+			d.m = malloc(vol_bytes);
+			CHECK(d.m != NULL);
+			if (!d.m) break;
+			memcpy(d.m, clean.m, vol_bytes);
+			rng_state = 88675123u + sc * 7919u + g * 104729u;
+			for (unsigned i = 0; i < sizeof pad; i++) pad[i] = (uint8_t)rnd();
+			for (unsigned i = 0; i < sizeof old; i++) old[i] = (uint8_t)rnd();
+			for (unsigned i = 0; i < sizeof new_; i++) new_[i] = (uint8_t)rnd();
+			const char *name = names[sc & 3u];
+			msfs_io_t io = ram_io(&d);
+			CHECK(msfs_mount(&v, &io) == MSFS_OK);
+			CHECK(msfs_mkdir(&v, "/d") == MSFS_OK);
+			unsigned pads = rn(18), had = rn(5) != 0;
+			uint32_t on = 1u + rn(sizeof old), nn = rn(6) ? 1u + rn(rn(2) ? sizeof new_ : 2000u) : 0u;
+			for (unsigned i = 0; i < pads; i++) {      /* (the entry anywhere in a sector; holes between the clusters) */
+				snprintf(p, sizeof p, "%s/pad%02u%s", sc & 2u ? "/d" : "", i, i & 1u ? " with a long name.bin" : "");
+				CHECK(put_file(&v, p, 0, pad, rn(sizeof pad)) == MSFS_OK);
+			}
+			if (had) CHECK(put_file(&v, name, 0, old, on) == MSFS_OK);
+			CHECK(put_file(&v, "/other.bin", 0, pad, sizeof pad) == MSFS_OK);
+			for (unsigned i = 0; i < pads; i += 3u) {
+				snprintf(p, sizeof p, "%s/pad%02u%s", sc & 2u ? "/d" : "", i, i & 1u ? " with a long name.bin" : "");
+				CHECK(msfs_unlink(&v, p) == MSFS_OK);
+			}
+			CHECK(msfs_vol_sync(&v) == MSFS_OK);
+			memcpy(snap, d.m, vol_bytes);
+			d.log = 1;
+			d.epoch = d.ln = 0;
+			CHECK(put_file(&v, name, MSFS_O_REPLACE, new_, nn) == MSFS_OK);
+			CHECK(msfs_vol_sync(&v) == MSFS_OK);
+			d.log = 0;
+			msfs_unmount(&v);
+			for (uint32_t k = 0; k <= d.ln; k++) {
+				for (unsigned s = 0; s <= shuffles; s++) {
+					/* all of the epochs synced before sector k; of its own, in order or any of them */
+					uint32_t open_epoch = k ? d.lepoch[k - 1u] : 0u;
+					memcpy(d.m, snap, vol_bytes);
+					for (uint32_t i = 0; i < k; i++)
+						if (d.lepoch[i] < open_epoch || s == 0 || rn(2))
+							memcpy(d.m + (size_t)d.llba[i] * 512u, d.ldat + (size_t)i * 512u, 512);
+					cuts++;
+					int ok = msfs_mount(&v, &io) == MSFS_OK;
+					msfs_stat_t st;
+					int is_new = ok && file_is(&v, name, new_, nn);
+					int is_old = ok && !is_new && (had ? file_is(&v, name, old, on) : msfs_stat(&v, name, &st) == MSFS_ERR_NOENT);
+					olds += is_old;
+					news += is_new;
+					ok = ok && is_old + is_new == 1 && file_is(&v, "/other.bin", pad, sizeof pad);
+					if (k == d.ln && s == 0) ok = ok && is_new;
+					/* written again, twice: clusters freed under a name would show */
+					ok = ok && put_file(&v, name, MSFS_O_REPLACE, old, on) == MSFS_OK && file_is(&v, name, old, on) &&
+					     put_file(&v, name, MSFS_O_REPLACE, new_, nn) == MSFS_OK && file_is(&v, name, new_, nn) &&
+					     file_is(&v, "/other.bin", pad, sizeof pad);
+					msfs_unmount(&v);
+					if (!ok && bad++ < 5u)
+						printf("  cut: %s scenario %u, sector %u of %u, shuffle %u: old %d new %d (had %u, %u -> %u bytes, %u pads)\n",
+						       geoms[g].name, sc, (unsigned)k, (unsigned)d.ln, s, is_old, is_new, had, (unsigned)on, (unsigned)nn, pads);
+				}
+			}
+			made++;
+			CHECK(d.oob == 0);
+			ram_free(&d);
+		}
+		free(snap);
+		ram_free(&clean);
+	}
+	printf("  replace: %u files, %u cuts: the old one %u times, the new one %u, anything else %u\n", made, cuts, olds, news, bad);
+	CHECK_EQ_U32(bad, 0);
+	CHECK(olds > 0 && news > 0);
+}
+
+/* A file streamed in small pieces writes its data and nothing else until it is closed, and an abort leaves the FAT as it
+ * was (FAT12/16/32); the chain comes out in one piece per FAT copy. */
+static void test_chain_at_close(void)
+{
+	static uint8_t b[32768];
+	memset(b, 0x5C, sizeof b);
+	for (unsigned g = 0; g < NGEOM; g++) {
+		ram_t d;
+		msfs_vol_t v;
+		msfs_file_t f;
+		msfs_vol_info_t was, now;
+		size_t put;
+		if (!geoms[g].bits) continue;
+		ram_make(&d, &geoms[g]);
+		msfs_io_t io = ram_io(&d);
+		CHECK(msfs_mount(&v, &io) == MSFS_OK && msfs_statvfs(&v, &was) == MSFS_OK);
+		uint32_t fat_bytes = v.fat_sectors * 512u * 2u;
+		uint8_t *fat = malloc(fat_bytes);
+		memcpy(fat, d.m + (size_t)v.fat_lba * 512u, fat_bytes);
+		CHECK(msfs_open(&v, &f, "/stream.bin", MSFS_O_WRITE | MSFS_O_CREATE | MSFS_O_REPLACE) == MSFS_OK);
+		for (int i = 0; i < 20; i++) CHECK(msfs_write(&f, b, sizeof b, &put) == MSFS_OK);
+		CHECK_EQ_U32(d.writes, 20);
+		CHECK(!memcmp(fat, d.m + (size_t)v.fat_lba * 512u, fat_bytes));
+		CHECK(msfs_statvfs(&v, &now) == MSFS_OK && now.free_clusters == was.free_clusters - 1280u);
+		CHECK(msfs_seek(&f, 0) == MSFS_OK && msfs_truncate(&f) == MSFS_OK);
+		msfs_close_discard(&f);
+		CHECK_EQ_U32(d.writes, 20);                              /* given up: not one write more */
+		CHECK(msfs_statvfs(&v, &now) == MSFS_OK && now.free_clusters == was.free_clusters);
+		/* another file made meanwhile: each gets clusters of its own */
+		CHECK(msfs_open(&v, &f, "/stream.bin", MSFS_O_WRITE | MSFS_O_CREATE | MSFS_O_REPLACE) == MSFS_OK);
+		CHECK(msfs_write(&f, b, sizeof b, &put) == MSFS_OK);
+		CHECK(put_file(&v, "/between.bin", 0, b + 1, 5000) == MSFS_OK && msfs_mkdir(&v, "/dir") == MSFS_OK);
+		CHECK(msfs_write(&f, b, sizeof b, &put) == MSFS_OK && msfs_close(&f) == MSFS_OK);
+		CHECK(file_is(&v, "/between.bin", b + 1, 5000) && dir_count(&v, "/", NULL) == 3);
+		msfs_stat_t st;
+		CHECK(msfs_stat(&v, "/stream.bin", &st) == MSFS_OK && st.size == 2u * sizeof b);
+		free(fat);
+		msfs_unmount(&v);
+		ram_free(&d);
+	}
+}
+
+/* A file streamed past the volume's last cluster and on from its first, until nothing is free: it never gets a cluster
+ * twice, its own included (the FAT shows those as free until its chain is written). */
+static void test_stream_round(void)
+{
+	static uint8_t b[24000];
+	for (unsigned g = 0; g < NGEOM; g++) {
+		for (unsigned k = 0; k < 3u; k++) {
+			ram_t d;
+			msfs_vol_t v;
+			msfs_file_t f;
+			msfs_vol_info_t vi;
+			uint32_t total = 0, x, bad = 0;
+			size_t n = 0;
+			ram_make(&d, &geoms[g]);
+			msfs_io_t io = ram_io(&d);
+			CHECK(msfs_mount(&v, &io) == MSFS_OK);
+			for (unsigned i = 0; i < 12u; i++) {                /* (holes for it to fall into) */
+				char p[16];
+				snprintf(p, sizeof p, "/h%02u", i);
+				CHECK(put_file(&v, p, 0, b, 3000u + i) == MSFS_OK);
+			}
+			for (unsigned i = 0; i < 12u; i += 2u) {
+				char p[16];
+				snprintf(p, sizeof p, "/h%02u", i);
+				CHECK(msfs_unlink(&v, p) == MSFS_OK);
+			}
+			v.free_clusters = 0xFFFFFFFFu;
+			CHECK(msfs_statvfs(&v, &vi) == MSFS_OK);
+			uint32_t room_bytes = vi.free_clusters * vi.cluster_size;
+			/* the last turn stops short of full; the others fill it, from near the end or from the middle */
+			uint32_t stop = k == 2u ? room_bytes - 5u * vi.cluster_size / 2u : 0xFFFFFFFFu;
+			v.alloc_hint = k == 1u ? vi.total_clusters / 2u : vi.total_clusters - 20u;
+			CHECK(msfs_open(&v, &f, "/all.bin", MSFS_O_WRITE | MSFS_O_CREATE | (k ? MSFS_O_REPLACE : MSFS_O_DEFER_CREATE)) == MSFS_OK);
+			msfs_err_t rc = MSFS_OK;
+			while (rc == MSFS_OK && total < stop) {
+				uint32_t want = stop - total < sizeof b ? stop - total : (uint32_t)sizeof b;
+				for (uint32_t i = 0; i < want; i++) b[i] = (uint8_t)((total + i) * 2654435761u >> 24);
+				rc = msfs_write(&f, b, want, &n);
+				total += (uint32_t)n;
+			}
+			CHECK(rc == (k == 2u ? MSFS_OK : MSFS_ERR_FULL));
+			CHECK_EQ_U32(total, k == 2u ? stop : room_bytes);
+			CHECK(msfs_close(&f) == MSFS_OK);
+			CHECK(msfs_vol_sync(&v) == MSFS_OK);
+			msfs_unmount(&v);
+			CHECK(msfs_mount(&v, &io) == MSFS_OK && msfs_open(&v, &f, "/all.bin", MSFS_O_READ) == MSFS_OK);
+			CHECK_EQ_U32((uint32_t)msfs_size(&f), total);
+			for (x = 0; x < total; x += (uint32_t)n) {
+				if (msfs_read(&f, b, sizeof b, &n) != MSFS_OK || n == 0) { bad++; break; }
+				for (uint32_t i = 0; i < n; i++) bad += b[i] != (uint8_t)((x + i) * 2654435761u >> 24);
+			}
+			CHECK_EQ_U32(bad, 0);
+			msfs_close(&f);
+			v.free_clusters = 0xFFFFFFFFu;
+			CHECK(msfs_statvfs(&v, &vi) == MSFS_OK && vi.free_clusters == (k == 2u ? 2u : 0u));
+			msfs_unmount(&v);
+			CHECK(d.oob == 0);
+			char nm[32];
+			snprintf(nm, sizeof nm, "round_%s_%u", geoms[g].name, k);
+			if (geoms[g].bits != 32) ram_save(&d, nm);
+			ram_free(&d);
+		}
+	}
+}
+
 void model_run(void)
 {
 	test_upcase_chain();
 	test_fold_apart();
 	test_empty_dir();
 	test_open_missing_folder();
+	test_chain_at_close();
+	test_stream_round();
+	test_replace_cuts();
 	test_model();
 }

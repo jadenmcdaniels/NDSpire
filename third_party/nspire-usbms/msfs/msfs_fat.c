@@ -542,6 +542,7 @@ typedef struct {
 	size_t           sfn_len;
 	uint16_t         dos_date;
 	uint16_t         dos_time;
+	uint32_t         start_clus;   /* the folder's cluster with the entry's first slot */
 } fat_dir_item_t;
 
 static msfs_err_t fat_next_83(msfs_vol_t *vol, msfs_dir_cur_t *c, uint32_t *idx, int *found)
@@ -569,7 +570,7 @@ static MSFS_NOINLINE msfs_err_t fat_dir_next(msfs_vol_t *vol, msfs_dir_cur_t *c,
 {
 	*has_entry = 0;
 	uint8_t lfn_active = 0, lfn_expected = 0, lfn_csum = 0, lfn_count = 0;
-	uint32_t lfn_start = 0;
+	uint32_t lfn_start = 0, lfn_clus = 0;
 	uint32_t idx = c->entry_index;
 
 	for (;;) {
@@ -609,6 +610,7 @@ static MSFS_NOINLINE msfs_err_t fat_dir_next(msfs_vol_t *vol, msfs_dir_cur_t *c,
 					lfn_expected = (uint8_t)(seq - 1u);
 					lfn_csum = e[13];
 					lfn_start = idx;
+					lfn_clus = c->cur_cluster;
 				} else if (lfn_active && seq == lfn_expected && e[13] == lfn_csum) {
 					lfn_expected = (uint8_t)(seq - 1u);
 				} else {
@@ -663,11 +665,20 @@ static MSFS_NOINLINE msfs_err_t fat_dir_next(msfs_vol_t *vol, msfs_dir_cur_t *c,
 		loc->entry_index = idx;
 		loc->lfn_start_index = (lfn_len > 0) ? lfn_start : idx;
 		loc->lfn_count = (lfn_len > 0) ? lfn_count : 0u;
+		item->start_clus = (lfn_len > 0) ? lfn_clus : c->cur_cluster;
 
 		*has_entry = 1;
 		c->entry_index = idx + 1u;
 		return MSFS_OK;
 	}
+}
+
+static uint16_t fat_name_hash(const uint16_t *u16, size_t len)
+{
+	uint16_t h = 0;
+	for (size_t i = 0; i < len; i++)
+		h = (uint16_t)(((uint16_t)(h << 5) | (h >> 11)) ^ msfs_fat_upcase(u16[i]));
+	return h;
 }
 
 msfs_err_t msfs_fat_dir_next_stat(msfs_vol_t *vol, msfs_dir_cur_t *cur,
@@ -679,6 +690,7 @@ msfs_err_t msfs_fat_dir_next_stat(msfs_vol_t *vol, msfs_dir_cur_t *cur,
 		const uint16_t *nm = item.lfn_len ? item.lfn : item.sfn;
 		size_t nlen = item.lfn_len ? item.lfn_len : item.sfn_len;
 		msfs_fill_stat(out, &item.loc, nm, nlen);
+		msfs_index_add(vol, cur->start_cluster, fat_name_hash(nm, nlen), item.loc.lfn_start_index, item.start_clus);
 	}
 	return rc;
 }
@@ -690,14 +702,26 @@ msfs_err_t msfs_fat_dir_lookup(msfs_vol_t *vol, const msfs_dir_ref_t *dir,
 	msfs_dir_cur_t cur;
 	msfs_dir_cur_init_ref(&cur, dir);
 
+	/* The slots the index has for the name first, then the folder from its start. */
+	int noted = msfs_index_has(vol, dir);
+	uint16_t hash = noted ? fat_name_hash(u16, u16_len) : 0u;
+	uint32_t pos = 0;
+
 	fat_dir_item_t item;
 	for (;;) {
+		if (noted && !msfs_index_seek(vol, dir, hash, &pos, &cur)) {
+			noted = 0;
+			msfs_dir_cur_init_ref(&cur, dir);
+		}
 		int has = 0;
 		msfs_err_t rc = fat_dir_next(vol, &cur, &item, 0, &has);
 		if (rc != MSFS_OK)
 			return rc;
-		if (!has)
+		if (!has) {
+			if (noted)
+				continue;
 			return MSFS_ERR_NOENT;
+		}
 
 		if ((item.lfn_len > 0 && msfs_fat_u16_casecmp(item.lfn, item.lfn_len, u16, u16_len)) ||
 		    msfs_fat_u16_casecmp(item.sfn, item.sfn_len, u16, u16_len)) {
@@ -966,6 +990,8 @@ msfs_err_t msfs_fat_update_entry(msfs_vol_t *vol, const msfs_entry_loc_t *loc)
 	msfs_time_t now;
 	msfs_now_time(vol, &now);
 	uint8_t *e = vol->win_buf + loc->entry_off;
+	if (!(e[11] & MSFS_ATTR_DIR))
+		e[11] |= MSFS_ATTR_ARC;      /* (changed since the last backup) */
 	msfs_wr16(e + 18, now.dos_date);
 	if (vol->fs_type == MSFS_TYPE_FAT32)
 		msfs_wr16(e + 20, (uint16_t)(loc->first_cluster >> 16));

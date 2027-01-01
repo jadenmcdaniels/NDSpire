@@ -1247,9 +1247,9 @@ static void test_exfat_regressions(void)
 		CHECK(msfs_open(&vol, &f, "/frag_abort.tmp", MSFS_O_WRITE | MSFS_O_CREATE | MSFS_O_TRUNC) == MSFS_OK);
 		size_t put = 0;
 		CHECK(msfs_write(&f, frag_data, frag_len, &put) == MSFS_OK && put == frag_len);
-		CHECK(f.exfat_fat_dirty == 1u);
+		CHECK(f.chain_pending == 1u);
 		CHECK(msfs_seek(&f, 0) == MSFS_OK && msfs_truncate(&f) == MSFS_OK);
-		CHECK(f.exfat_fat_dirty == 0u);
+		CHECK(f.chain_pending == 0u);
 		CHECK(msfs_close(&f) == MSFS_OK);
 		CHECK(msfs_unlink(&vol, "/frag_abort.tmp") == MSFS_OK);
 		CHECK(msfs_vol_sync(&vol) == MSFS_OK);
@@ -1485,6 +1485,24 @@ static void test_exfat_regressions(void)
 			snprintf(p, sizeof p, "/strad2/q%d.bin", i);
 			CHECK(write_whole_file(&vol, p, b1, sizeof b1) == MSFS_OK); /* 5 * 3 = 15 slots (0..14) */
 		}
+		/* msfs leaves slot 15 out (marked unused: 0x00 would end the folder there) ... */
+		CHECK(write_whole_file(&vol, "/strad2/split85c0.bin", b1, sizeof b1) == MSFS_OK);
+		CHECK(msfs_open(&vol, &f, "/strad2/split85c0.bin", MSFS_O_READ) == MSFS_OK);
+		CHECK(f.dir_entry_index == 16u);
+		CHECK(msfs_close(&f) == MSFS_OK && msfs_vol_sync(&vol) == MSFS_OK);
+		msfs_unmount(&vol);
+		/* ... so the set is moved there by hand, as another system may have placed it */
+		{
+			uint8_t two[1024];
+			CHECK(vblk_read(&vdev, d2_lba0, 2u, two) == MSFS_OK);
+			CHECK(two[15u * 32u] == 0x05u && two[16u * 32u] == 0x85u && two[19u * 32u] == 0x00u);
+			memmove(two + 15u * 32u, two + 16u * 32u, 96u);
+			two[18u * 32u] = 0x41u;
+			CHECK(vblk_write(&vdev, d2_lba0, 2u, two) == MSFS_OK);
+		}
+		CHECK(msfs_mount(&vol, &io) == MSFS_OK);
+		CHECK(msfs_open(&vol, &f, "/strad2/split85c0.bin",
+		                MSFS_O_WRITE | MSFS_O_CREATE | MSFS_O_REPLACE) == MSFS_ERR_NOT_ATOMIC);
 		CHECK(msfs_open(&vol, &f, "/strad2/split85c0.bin",
 		                MSFS_O_WRITE | MSFS_O_CREATE | MSFS_O_TRUNC) == MSFS_OK);
 		CHECK(f.dir_entry_index == 15u);

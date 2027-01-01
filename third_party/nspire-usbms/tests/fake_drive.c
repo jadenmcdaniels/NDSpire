@@ -174,7 +174,9 @@ static void scsi(const uint8_t *cdb, uint32_t xfer_len)
 	case 0x35:                      /* SYNCHRONIZE CACHE(10) */
 		if (fake.no_sync_cache) { fake.syncs_refused++; check(5, 0x20, 0); break; }
 		if (!has_media()) { check(2, 0x3a, 0); break; }
-		if (fake.sync_failures) {
+		if (fake.sync_failures && fake.sync_pass)
+			fake.sync_pass--;
+		else if (fake.sync_failures) {
 			fake.sync_failures--;
 			if (fake.protect_after_sync_failure) fake.write_protect = 1;
 			check(3, 0x0c, 0);

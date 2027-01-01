@@ -22,6 +22,7 @@ struct fake_faults {
 	int no_mode_sense;          /* MODE SENSE is no command of this drive (a WRITE still says protected) */
 	int no_sync_cache;          /* SYNCHRONIZE CACHE is no command of this drive */
 	unsigned sync_failures;     /* reject this many SYNCHRONIZE CACHE commands while attached */
+	unsigned sync_pass;         /* ... after this many that pass */
 	int protect_after_sync_failure; /* leave already written sectors visible and refuse later writes */
 	uint32_t write_error_every; /* every Nth WRITE fails once with a medium error, nothing written */
 	uint32_t write_fail_after;  /* every WRITE after the Nth fails (a drive that died): nothing written */

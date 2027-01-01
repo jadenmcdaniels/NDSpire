@@ -16,7 +16,7 @@ static int failures, checks;
 
 static const char *files_dir;
 
-/* (tests/run.sh links this with -Wl,--wrap=malloc) While set, an msfs file handle's malloc fails. */
+/* (tests/run.sh links this with -Wl,--wrap=malloc) While set, a file handle's malloc fails (the handle and its path). */
 static int fail_fil_malloc, fil_mallocs_failed;
 /* While > 0: the fail_big_at-th 64 KB malloc from now fails (a read cache window, the transport's memory). */
 static int fail_big_at, fail_big_all;
@@ -33,7 +33,7 @@ time_t __wrap_time(time_t *t)
 void *__real_malloc(size_t n);
 void *__wrap_malloc(size_t n)
 {
-	if (fail_fil_malloc && n == sizeof(msfs_file_t)) {
+	if (fail_fil_malloc && n >= sizeof(msfs_file_t) && n < sizeof(msfs_file_t) + 400) {
 		fil_mallocs_failed++;
 		return NULL;
 	}
@@ -330,6 +330,69 @@ static void scratch_copy(const char *image, char *out, size_t size)
 static const char *SAVE = "/gpsp/saves/Pok\xc3\xa9mon - Emerald Version (USA, Europe).gba.sav";
 static const char *STATE = "/gpsp/states/Pok\xc3\xa9mon - Emerald Version (USA, Europe).gba12.svs";
 
+/* A replacement as the library made every one before usbms_create_safe, still usbms.h's way for an exFAT entry across
+ * two blocks: "<path>.tmp" written and closed, then settled into the name. Cut short, it leaves the half-done forms
+ * usbms_settle and usbms_discard are for (and drives in use have them from earlier versions). */
+static int put_by_tmp(const char *path, const void *data, unsigned long len)
+{
+	char tmp[300];
+	int r = usbms_settle(path);
+	if (r != USBMS_OK)
+		return r;
+	snprintf(tmp, sizeof tmp, "%s.tmp", path);
+	usbms_file_t *f = usbms_create(tmp);
+	if (!f)
+		return usbms_error();
+	long put = usbms_write(f, data, len);
+	r = usbms_commit(f);
+	return put < 0 ? (int)put : r != USBMS_OK ? r : usbms_settle(path);
+}
+
+/* usbms_put in pieces */
+static int put_safe(const char *path, const unsigned char *data, unsigned long len)
+{
+	usbms_file_t *f = usbms_create_safe(path);
+	if (!f)
+		return usbms_error();
+	for (unsigned long at = 0, n; at < len; at += n) {
+		n = len - at < 32768 ? len - at : 32768;
+		if (usbms_write(f, data + at, n) != (long)n) {
+			int e = usbms_error();
+			usbms_abort(f);
+			return e;
+		}
+	}
+	return usbms_commit(f);
+}
+
+/* exFAT: the entry set of the file named name (15 letters or fewer), in a folder's run of blocks, moved so that its
+ * 0x85 entry is the last of a block and its 0xC0 the first of the next, as another system may place it: 1 done. */
+static int straddle_entry(const char *name, uint32_t bs, uint64_t bytes)
+{
+	static unsigned char span[65536 + 4096];
+	unsigned char want[30] = { 0 };
+	size_t n = strlen(name);
+	for (size_t i = 0; i < n; i++) want[i * 2] = (unsigned char)name[i];
+	uint32_t per = 65536 / bs, blocks = (uint32_t)(bytes / bs);
+	for (uint32_t lba = 0; lba + per + 1 <= blocks; lba += per) {
+		if (fake_raw_read(lba, per + 1, span) != 0) return 0;
+		for (uint32_t at = 64; at + 32 <= 65536; at += 32) {
+			unsigned char *e = span + at - 64;
+			if (span[at] != 0xc1 || memcmp(span + at + 2, want, n * 2) || e[0] != 0x85 || e[1] != 2) continue;
+			unsigned char set[96];
+			memcpy(set, e, 96);
+			uint32_t to = ((at - 64) / bs + 1) * bs - 32;          /* the last slot of its block */
+			for (uint32_t k = at + 32; k < to + 96; k += 32)
+				if (span[k] & 0x80) return 0;                  /* (the caller leaves room after it) */
+			for (uint32_t k = at - 64; k < to; k += 32) span[k] = span[k] ? span[k] & 0x7f : 5;
+			memcpy(span + to, set, 96);
+			uint32_t first = (at - 64) / bs, last = (to + 95) / bs;
+			return fake_raw_write(lba + first, last - first + 1, span + first * bs) == 0;
+		}
+	}
+	return 0;
+}
+
 static void test_write(uint32_t bs, const char *work)
 {
 	printf("writing on %s\n", work);
@@ -341,6 +404,9 @@ static void test_write(uint32_t bs, const char *work)
 	usbms_file_t *there = usbms_open("/FRAG.bin");
 	int populated = there != NULL;
 	usbms_close(there);
+	usbms_info_t fs_info;
+	usbms_info(&fs_info);
+	int is_exfat = fs_info.filesystem == 4;
 	CHECK(usbms_writable());
 	CHECK(fake.mode_senses == 1);                 /* asked once, and only now */
 
@@ -599,22 +665,24 @@ static void test_write(uint32_t bs, const char *work)
 	}
 
 	/* ---- pulled out at every point of a file's replacement ----
-	 * After each: the file is the old one, or the new one, or one of the three half-done forms of
-	 * usbms.h (the whole .tmp alone; both names for the new file; on exFAT an empty file of the name
-	 * beside the whole .tmp). usbms_settle then makes it the old file or the new one, whole, with no
+	 * After each of usbms_put's cuts (and usbms_create_safe's: way 0, by turns): the file is the old one
+	 * or the new one, nothing to settle. Of the way by "<path>.tmp" (way 1): that, or one of the three
+	 * half-done forms of usbms.h (the whole .tmp alone; both names for the new file; on exFAT an empty
+	 * file of the name beside the whole .tmp). usbms_settle then makes it the old file or the new one, whole, with no
 	 * .tmp left: never anything else. Another file is as it was, and the same write then works.
 	 * torn: the WRITE under way reached the medium in part. With more and more long-named files in the
 	 * folder before it (pad), so that the file's entries fall across the folder's sectors in every way:
 	 * a rename's two names for one cluster chain come from there (msfs_unlink on the .tmp would free
 	 * the file's clusters: msfs_unlink_entry_only). Then the same for a file that was not there before. */
 	{
-		int pads = 0, sweeps = 0, total_cuts = 0;
-		int olds = 0, news = 0, halves = 0, others = 0, settled_old = 0, settled_new = 0;
+		int pads = 0, sweeps = 0, others = 0;
+		struct { int cuts, olds, news, halves, settled_old, settled_new; } w[2];
+		memset(w, 0, sizeof w);
 		char tmp_name[300], pad_name[300];
 		snprintf(tmp_name, sizeof tmp_name, "%s.tmp", SAVE);
 		for (pads = 0; pads <= 12; pads++) {
-			for (int torn = 0; torn < 2; torn++) {
-				int n_cut;
+			for (int round = 0; round < 4; round++) {
+				int n_cut, torn = round & 1, way = round >> 1;
 				for (n_cut = 1; n_cut < 400; n_cut++) {
 					memset(&fake, 0, sizeof fake);
 					fake.block_size = bs;
@@ -624,7 +692,7 @@ static void test_write(uint32_t bs, const char *work)
 					if (fake_plug(work) != 0 || usbms_poll() != USBMS_READY) { CHECK(0); break; }
 					fake.torn_write = torn;
 					fake.gone_after = fake_commands() + n_cut;
-					r = usbms_put(SAVE, big, 700001);
+					r = way ? put_by_tmp(SAVE, big, 700001) : pads & 1 ? put_safe(SAVE, big, 700001) : usbms_put(SAVE, big, 700001);
 					fake.gone_after = 0;
 					if (r == USBMS_OK) {
 						usbms_stop();
@@ -636,29 +704,30 @@ static void test_write(uint32_t bs, const char *work)
 					int is_old = on_drive(SAVE, sav, 131072), is_new = on_drive(SAVE, big, 700001);
 					int tmp_new = on_drive(tmp_name, big, 700001);
 					int was = others;
-					if (is_old == 1 && tmp_new != 1) olds++;
-					else if (is_new == 1 && tmp_new == -1) news++;
-					else if (tmp_new == 1) halves++;      /* the whole new file is there, the name not done */
+					if (is_old == 1 && tmp_new != 1) w[way].olds++;
+					else if (is_new == 1 && tmp_new == -1) w[way].news++;
+					else if (way && tmp_new == 1) w[way].halves++;   /* the whole new file is there, the name not done */
 					else others++;
+					if (!way && has_name("/gpsp/saves", ".tmp")) others++;
 					/* made one: the old file or the new one, whole; no .tmp */
 					int st = usbms_settle(SAVE);
 					is_old = on_drive(SAVE, sav, 131072);
 					is_new = is_old == 1 ? 0 : on_drive(SAVE, big, 700001);
 					if (st != USBMS_OK || (is_old != 1 && is_new != 1) || has_name("/gpsp/saves", ".tmp")) others++;
-					settled_old += is_old == 1;
-					settled_new += is_new == 1;
+					w[way].settled_old += is_old == 1;
+					w[way].settled_new += is_new == 1;
 					if (tmp_new == 1 && is_new != 1) others++;   /* (a whole new file is never dropped) */
 					if (on_drive(STATE, state, 431007) != 1) others++;
 					r = usbms_put(SAVE, big, 700001);
 					if (r != USBMS_OK || on_drive(SAVE, big, 700001) != 1 || has_name("/gpsp/saves", ".tmp")) others++;
 					if (on_drive(STATE, state, 431007) != 1) others++;
 					if (others != was)
-						printf("  pad %d, cut %d%s: old %d new %d, the .tmp %d; settle %d; the write after %d\n",
-						       pads, n_cut, torn ? " (torn)" : "", is_old, is_new, tmp_new, st, r);
+						printf("  way %d, pad %d, cut %d%s: old %d new %d, the .tmp %d; settle %d; the write after %d\n",
+						       way, pads, n_cut, torn ? " (torn)" : "", is_old, is_new, tmp_new, st, r);
 					usbms_stop();
 				}
 				CHECK(n_cut > 10 && n_cut < 400);
-				total_cuts += n_cut - 1;
+				w[way].cuts += n_cut - 1;
 				sweeps++;
 			}
 			/* one more long name in the folder, for the next round (written for good: the copy) */
@@ -671,10 +740,69 @@ static void test_write(uint32_t bs, const char *work)
 			CHECK(usbms_put(pad_name, small, 513) == USBMS_OK);
 			usbms_stop();
 		}
-		printf("  pulled out at each command of a file's replacement, %d rounds, %d cuts: the old file %d times, "
-		       "the new %d, half done %d, anything else %d; after usbms_settle the old file %d, the new %d\n",
-		       sweeps, total_cuts, olds, news, halves, others, settled_old, settled_new);
-		CHECK(others == 0 && olds > 3 && news > 0 && halves > 0 && settled_old + settled_new == total_cuts);
+		for (int i = 0; i < 2; i++) {
+			printf("  pulled out at each command of a file's replacement%s, %d cuts: the old file %d times, the new %d, "
+			       "half done %d; after usbms_settle the old file %d, the new %d\n", i ? " by its .tmp" : "", w[i].cuts,
+			       w[i].olds, w[i].news, w[i].halves, w[i].settled_old, w[i].settled_new);
+			CHECK(w[i].olds > 3 && w[i].news > 0 && w[i].settled_old + w[i].settled_new == w[i].cuts);
+			CHECK(i ? w[i].halves > 0 : w[i].halves == 0);
+		}
+		printf("  %d rounds, anything else %d times\n", sweeps, others);
+		CHECK(others == 0);
+
+		/* ---- exFAT, the old entry across two blocks: by the .tmp inside usbms_put ---- */
+		if (is_exfat) {
+			static const unsigned long lens[] = { 431007, 0 };
+			int cuts = 0, was_old = 0, was_new = 0, later = 0;
+			others = 0;
+			for (int k = 0; k < 2; k++) {
+				int n_cut;
+				for (n_cut = 1; n_cut < 200; n_cut++) {
+					memset(&fake, 0, sizeof fake);
+					fake.block_size = bs;
+					fake_scratch(1);
+					usbms_info_t info;
+					CHECK(usbms_start() == 0);
+					if (fake_plug(work) != 0 || usbms_poll() != USBMS_READY) { CHECK(0); break; }
+					usbms_info(&info);
+					CHECK(usbms_mkdir("/across") == USBMS_OK && usbms_put("/across/slot.sav", sav, 5000) == USBMS_OK);
+					CHECK(straddle_entry("slot.sav", bs, info.bytes) == 1);   /* (on the medium, under the cache) */
+					fake_unplug();
+					CHECK(usbms_poll() == USBMS_NONE);
+					if (fake_plug(work) != 0 || usbms_poll() != USBMS_READY) { CHECK(0); break; }
+					CHECK(on_drive("/across/slot.sav", sav, 5000) == 1);
+					fake.gone_after = fake_commands() + n_cut;
+					r = k ? put_safe("/across/slot.sav", state, lens[k]) : usbms_put("/across/slot.sav", state, lens[k]);
+					fake.gone_after = 0;
+					if (r == USBMS_OK) {
+						/* and its entry is in one block now: the next one leaves no .tmp at any cut */
+						later = on_drive("/across/slot.sav", state, lens[k]) == 1 && !has_name("/across", ".tmp");
+						CHECK(later);
+						uint32_t c0 = fake_commands();
+						CHECK(usbms_put("/across/slot.sav", sav, 5000) == USBMS_OK);
+						CHECK(fake_commands() - c0 <= 7);
+						usbms_stop();
+						break;
+					}
+					cuts++;
+					if (fake_plug(work) != 0 || usbms_poll() != USBMS_READY) { CHECK(0); usbms_stop(); break; }
+					int st = usbms_settle("/across/slot.sav");
+					int o = on_drive("/across/slot.sav", sav, 5000) == 1, nw = on_drive("/across/slot.sav", state, lens[k]) == 1;
+					if (st != USBMS_OK || o + nw != 1 || has_name("/across", ".tmp") || count_dir("/across", NULL, NULL) != 1) {
+						others++;
+						printf("  across two blocks, %lu bytes, cut %d: settle %d, old %d, new %d\n", lens[k], n_cut, st, o, nw);
+					}
+					was_old += o;
+					was_new += nw;
+					if (usbms_put("/across/slot.sav", big, 70000) != USBMS_OK || on_drive("/across/slot.sav", big, 70000) != 1) others++;
+					usbms_stop();
+				}
+				CHECK(n_cut > 8 && n_cut < 200);
+			}
+			printf("  an exFAT entry across two blocks, %d cuts: the old file %d times, the new %d, anything else %d\n",
+			       cuts, was_old, was_new, others);
+			CHECK(others == 0 && was_old > 0 && was_new > 0);
+		}
 
 		/* a file that was not there before: after the cut and usbms_settle, not there or whole */
 		const char *fresh = "/gpsp/states/Pok\xc3\xa9mon - Emerald Version (USA, Europe).gba77.svs";
@@ -735,7 +863,7 @@ static void test_write(uint32_t bs, const char *work)
 				}
 				int had = pads > 3;                        /* (slot 4 is one of them then: replaced) */
 				fake.gone_after = fake_commands() + n_cut;
-				r = usbms_put(slot, state, 431007);
+				r = put_by_tmp(slot, state, 431007);
 				fake.gone_after = 0;
 				if (r == USBMS_OK) {
 					usbms_stop();
@@ -1020,6 +1148,19 @@ static void bench(const char *image, uint32_t bs)
 	bench_step("mount", &c, &r, &w);
 	CHECK(count_dir("/MANY", NULL, NULL) == 300);
 	bench_step("list a folder of 300", &c, &r, &w);
+	/* each file of the list looked into, in another order than the folder's: its first blocks and no more.
+	 * (the folder is not read again for every name, nor the FAT for a file's first cluster) */
+	for (int i = 0; i < 300; i++) {
+		char p[64];
+		unsigned char head[16];
+		snprintf(p, sizeof p, "/MANY/f%03d.bin", (i * 7) % 300);
+		usbms_file_t *f = usbms_open_lazy(p);
+		CHECK(f && usbms_read(f, head, sizeof head) == (long)sizeof head);
+		usbms_close(f);
+	}
+	CHECK(fake_commands() - c <= 300);         /* (one each at most; 512 to 885 before the index and META_KEEP) */
+	usbms_trim();                              /* (the list's index) */
+	bench_step("its 300 files looked into", &c, &r, &w);
 	CHECK(usbms_mkdir("/gpsp/states") == USBMS_OK);
 	bench_step("make /gpsp/states", &c, &r, &w);
 	unsigned char *st = pattern(70 * 1024 + 321, 9), *back = malloc(70 * 1024 + 321);
@@ -1033,6 +1174,7 @@ static void bench(const char *image, uint32_t bs)
 		snprintf(name, sizeof name, "/gpsp/states/game%d.svs", i);
 		CHECK(usbms_put(name, st, 70 * 1024 + 321) == USBMS_OK);
 	}
+	CHECK(fake_commands() - c <= 4 * 9);       /* data 2, the FAT twice, SYNC, the entry, SYNC, the FAT twice */
 	bench_step("4 states saved over", &c, &r, &w);
 	for (int i = 0; i < 4; i++) {
 		snprintf(name, sizeof name, "/gpsp/states/game%d.svs", i);
@@ -1060,6 +1202,15 @@ static void bench(const char *image, uint32_t bs)
 	CHECK(at == 16u << 20);
 	usbms_close(rom);
 	bench_step("a 16 MB ROM loaded (64 KB pieces)", &c, &r, &w);
+	/* a game's pages, 32 KB each at random: one command a page wherever the file starts, but where its clusters part */
+	rom = usbms_open(BIG);
+	for (uint32_t i = 0, x = 7; i < 128; i++) {
+		lcg(&x);
+		CHECK(usbms_seek(rom, 1536u + (x >> 8) % 500u * 32768u) == 0 && usbms_read(rom, buf, 32768) == 32768);
+	}
+	usbms_close(rom);
+	CHECK(fake_commands() - c <= 128 + 4);     /* (179 to 205 with aligned windows only) */
+	bench_step("128 pages of a ROM at random", &c, &r, &w);
 	usbms_info_t info;
 	usbms_info(&info);
 	printf("    cache %u hits / %u misses\n", info.cache_hits, info.cache_misses);

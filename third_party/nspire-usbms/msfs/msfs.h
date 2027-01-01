@@ -43,7 +43,8 @@ typedef enum {
 	MSFS_ERR_FULL = -14,        /* No free clusters or fixed root directory full */
 	MSFS_ERR_NOMEM = -15,       /* Heap allocation failure */
 	MSFS_ERR_BAD_ARG = -16,     /* Invalid argument or unopened handle */
-	MSFS_ERR_RANGE = -17        /* Offset or size exceeds filesystem limit */
+	MSFS_ERR_RANGE = -17,       /* Offset or size exceeds filesystem limit */
+	MSFS_ERR_NOT_ATOMIC = -18   /* MSFS_O_REPLACE: the old file's entry can't be changed in one sector write */
 } msfs_err_t;
 
 /* File open mode flags (bitmask). */
@@ -55,7 +56,16 @@ enum {
 	MSFS_O_APPEND       = 1u << 4,
 	MSFS_O_EXCL         = 1u << 5,
 	MSFS_O_DEFER_CREATE = 1u << 6, /* Defer dir entry creation until sync/close */
-	MSFS_O_NO_FSINFO    = 1u << 7  /* Skip advisory FAT32 FSInfo write during file sync */
+	MSFS_O_NO_FSINFO    = 1u << 7, /* Skip advisory FAT32 FSInfo write during file sync */
+	/* New contents for path, with MSFS_O_WRITE | MSFS_O_CREATE. The handle starts empty and the file of the
+	 * name, if any, stays as it is until the first sync or close. Then, with an io.sync between the steps:
+	 * the data and its chain; the one sector of the folder entry, which makes them the file; the old chain
+	 * freed. Whatever a power cut or the drive's own cache leaves, the name is the old file or the new one,
+	 * whole. (The freeing is not followed by an io.sync: lost, it costs space, never a file.) */
+	MSFS_O_REPLACE      = 1u << 8,
+	/* Read-only: the FAT is followed only as far as the reads go. A damaged chain shows at the read that
+	 * meets it, not at the opening. */
+	MSFS_O_LAZY         = 1u << 9
 };
 
 /* Standard FAT / exFAT file attribute bits. */
@@ -110,6 +120,24 @@ typedef struct {
 	uint32_t start_cluster;
 } msfs_extent_t;
 
+/* Where a directory is, and where its own entry is. */
+typedef struct {
+	uint32_t first_cluster;        /* 0: FAT12/16 fixed root, or a zero-length exFAT folder */
+	uint32_t total_clusters;       /* exFAT subdir allocated clusters (0 for FAT / exFAT root) */
+	uint8_t  is_fixed_root;        /* FAT12/16 fixed root */
+	uint8_t  is_root;              /* root directory on any FS */
+	uint8_t  no_fat_chain;         /* exFAT subdir NoFatChain */
+	/* exFAT subdir self-entry location inside its parent (valid when exFAT && !is_root). */
+	uint32_t parent_cluster;
+	uint32_t parent_total_clusters;
+	uint8_t  parent_no_fat_chain;
+	uint32_t self_entry_index;
+	uint8_t  self_sec_count;
+} msfs_dir_ref_t;
+
+struct msfs_file;
+struct msfs_dir_index;
+
 /* Caller-owned volume state (zero heap allocation at mount). */
 typedef struct msfs_vol {
 	msfs_io_t io;
@@ -140,6 +168,7 @@ typedef struct msfs_vol {
 	uint64_t fsinfo_lba;      /* 0 if absent/invalid */
 	uint8_t fsinfo_valid;
 	uint8_t fsinfo_dirty;
+	uint32_t fsinfo_free;     /* FSI_Free_Count as the drive has it: the same again is not written */
 
 	/* Free cluster tracking & allocation hint. */
 	uint32_t free_clusters;   /* 0xFFFFFFFFu if unknown */
@@ -172,6 +201,24 @@ typedef struct msfs_vol {
 	uint8_t win_is_fat;       /* When dirty, mirror dirty spans across FAT copies on flush */
 	uint8_t wrote_since_sync;
 	uint8_t win_buf[MSFS_MAX_SECTOR_SIZE];
+
+	/* For the caller's cache, while io.read_sectors runs: how many sectors from its lba on the msfs_read under way
+	 * wants (it may ask for the first of them alone: a read that starts inside a sector); 0 for the file system's
+	 * own sectors (folders, FAT, bitmap), which the next calls are likely to want again. */
+	uint32_t data_run;
+
+	/* FAT12/16/32: the unpublished file whose chain is only in its extent map so far (its clusters are still
+	 * free in the FAT). Whoever else allocates has it written first. */
+	struct msfs_file *chain_owner;
+
+	/* The folder the last path led to: the next path through it skips the walk from the root. */
+	uint8_t parent_len;       /* 0: none */
+	char    parent_path[95];
+	msfs_dir_ref_t parent_dir;
+
+	/* Where the names of the folder listed last are (heap; msfs_vol_trim gives it back): the files of a list
+	 * opened one after the other are each found in one step. A hint only: what it points to is compared. */
+	struct msfs_dir_index *dir_index;
 } msfs_vol_t;
 
 struct msfs_defer_create;
@@ -179,12 +226,14 @@ struct msfs_defer_create;
 /* Caller-owned open file handle. */
 typedef struct msfs_file {
 	msfs_vol_t *vol;
+	uint16_t flags;
 	uint8_t open;
-	uint8_t flags;
 	uint8_t dirty;            /* Entry metadata (size/first_cluster/mtime) needs commit */
 	uint8_t entry_published;  /* 1 if on-disk dir entry already points to data/size */
 	uint8_t no_fat_chain;     /* exFAT contiguous allocation flag */
-	uint8_t exfat_fat_dirty;  /* exFAT FAT chain deferred until sync for unpublished file */
+	uint8_t chain_pending;    /* The chain is only in extents[]: written to the FAT at sync (unpublished file) */
+	uint8_t publishing;       /* The folder entry's write was begun: after an error, it may be on the drive */
+	uint8_t map_partial;      /* MSFS_O_LAZY: extents[] does not reach the file's end yet */
 	uint8_t attr;
 
 	/* Parent directory & entry location for deferred metadata commit on sync/close. */
@@ -209,6 +258,7 @@ typedef struct msfs_file {
 	msfs_extent_t *extents;
 	uint32_t extent_count;
 	uint32_t extent_cap;
+	uint32_t map_tortoise, map_power, map_step;   /* (map_partial) cycle detection, kept between steps */
 
 	/* Dynamic single-sector write buffer (sector_size bytes, allocated only on write handles). */
 	uint8_t *wsec_buf;
@@ -241,10 +291,13 @@ typedef struct msfs_dir {
 msfs_err_t msfs_mount(msfs_vol_t *vol, const msfs_io_t *io);
 void       msfs_unmount(msfs_vol_t *vol);
 msfs_err_t msfs_vol_sync(msfs_vol_t *vol);
+msfs_err_t msfs_vol_flush(msfs_vol_t *vol);   /* as msfs_vol_sync, without the io.sync */
+size_t     msfs_vol_mem_bytes(const msfs_vol_t *vol);   /* heap held for the volume (the folder index) */
+void       msfs_vol_trim(msfs_vol_t *vol);              /* that heap given back */
 msfs_err_t msfs_vol_info(const msfs_vol_t *vol, msfs_vol_info_t *out);
 msfs_err_t msfs_statvfs(msfs_vol_t *vol, msfs_vol_info_t *out);
 
-/* File operations. */
+/* File operations. (A handle open for writing stays where it is: the volume may point to it.) */
 msfs_err_t msfs_open(msfs_vol_t *vol, msfs_file_t *file, const char *path, unsigned flags);
 msfs_err_t msfs_read(msfs_file_t *file, void *buf, size_t len, size_t *out_read);
 msfs_err_t msfs_write(msfs_file_t *file, const void *buf, size_t len, size_t *out_written);

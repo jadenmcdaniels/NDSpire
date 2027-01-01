@@ -3,7 +3,7 @@
  *  - a state's 6 MB copied between the calculator and the drive without holding it in memory: usbfile_put_from (the
  *    donors' safe replace made of the library's own pieces: what an earlier cut left settled, "<path>.tmp" written
  *    in 32 KB pieces and committed, a failed one discarded, then settled into the name: exactly the steps of
- *    nspire-usbms's usbms_put, nspire-usbms usbms.c:789-835) and usbfile_get_to;
+ *    nspire-usbms's usbms_create_safe) and usbfile_get_to;
  *  - the check gpSP r19 makes before a cut write's "<path>.tmp" may take the name (nspire_states.c states_scan: a
  *    state by its header, nspire_backup.c: a save by its size): usbfile_settle_checked.
  * Every call is inside vfs.h's bracket (vfs_drive_call_begin/end: the sound engine's), bounded by the library's
@@ -23,6 +23,7 @@ int usbfile_drive_ready_now(void);
 
 typedef struct usbfile usbfile;
 usbfile *usbfile_open(const char *path);   /* NULL: no drive, no such file, or no memory */
+usbfile *usbfile_open_look(const char *path);   /* for a header or a banner: the file's cluster chain followed only as far as the reads go */
 /* n bytes at off into dst: 0, or -1 (a read failed: the drive gone, an error, past the end) */
 int usbfile_read(usbfile *f, uint32_t off, void *dst, uint32_t n);
 uint32_t usbfile_size(const usbfile *f);

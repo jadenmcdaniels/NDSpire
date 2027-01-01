@@ -444,6 +444,7 @@ typedef struct {
 	uint16_t         name_hash;
 	uint32_t         mtime_raw;
 	uint8_t          mtime_10ms;
+	uint32_t         start_clus;   /* the folder's cluster with the 0x85 entry */
 } exfat_dir_item_t;
 
 static MSFS_NOINLINE msfs_err_t exfat_dir_next(msfs_vol_t *vol, msfs_dir_cur_t *c,
@@ -495,6 +496,7 @@ static MSFS_NOINLINE msfs_err_t exfat_dir_next(msfs_vol_t *vol, msfs_dir_cur_t *
 		loc->entry_off = c->slot_off;
 		loc->entry_index = idx;
 		loc->sec_count = sec_count;
+		item->start_clus = c->cur_cluster;
 
 		/* exFAT spec §7.4.1 allows 2..255 secondary entries (including benign 0xE0..0xFF). */
 		int corrupt = (sec_count < 2u);
@@ -563,8 +565,10 @@ msfs_err_t msfs_exfat_dir_next_stat(msfs_vol_t *vol, msfs_dir_cur_t *cur,
 {
 	exfat_dir_item_t item;
 	msfs_err_t rc = exfat_dir_next(vol, cur, &item, out != NULL, has_entry);
-	if (rc == MSFS_OK && *has_entry && out)
+	if (rc == MSFS_OK && *has_entry && out) {
 		msfs_fill_stat(out, &item.loc, item.name, item.name_len);
+		msfs_index_add(vol, cur->start_cluster, item.name_hash, item.loc.entry_index, item.start_clus);
+	}
 	return rc;
 }
 
@@ -580,14 +584,25 @@ msfs_err_t msfs_exfat_dir_lookup(msfs_vol_t *vol, const msfs_dir_ref_t *dir,
 	msfs_dir_cur_t cur;
 	msfs_dir_cur_init_ref(&cur, dir);
 
+	/* The slots the index has for the name first, then the folder from its start. */
+	int noted = msfs_index_has(vol, dir);
+	uint32_t pos = 0;
+
 	exfat_dir_item_t item;
 	for (;;) {
+		if (noted && !msfs_index_seek(vol, dir, target_hash, &pos, &cur)) {
+			noted = 0;
+			msfs_dir_cur_init_ref(&cur, dir);
+		}
 		int has = 0;
 		rc = exfat_dir_next(vol, &cur, &item, 0, &has);
 		if (rc != MSFS_OK)
 			return rc;
-		if (!has)
+		if (!has) {
+			if (noted)
+				continue;
 			return MSFS_ERR_NOENT;
+		}
 		if (item.name_len != u16_len || item.name_hash != target_hash)
 			continue;
 
@@ -663,6 +678,8 @@ static msfs_err_t exfat_rewrite_entry(msfs_vol_t *vol, const msfs_entry_loc_t *l
 				e85[21] = now.tenth;
 				e85[23] = 0x80u;
 				e85[24] = 0x80u;
+				if (!(e85[4] & MSFS_ATTR_DIR))
+					e85[4] |= MSFS_ATTR_ARC;   /* (changed since the last backup) */
 			}
 			csum = exfat_csum_entry(csum, e85, 1);
 		} else if (s == 1u) {
@@ -740,6 +757,17 @@ msfs_err_t msfs_exfat_create_entry(msfs_vol_t *vol, msfs_dir_ref_t *dir,
 
 	msfs_dir_cur_t cur;
 	msfs_dir_cur_init_ref(&cur, dir);
+
+	/* (msfs_dir_alloc_slots left out a sector's last slot: 0x00 there would end the folder before this set) */
+	if (start_idx > 0 && (start_idx & ((vol->sector_size >> 5) - 1u)) == 0) {
+		rc = msfs_dir_load_slot(vol, &cur, start_idx - 1u);
+		if (rc != MSFS_OK)
+			return rc;
+		if (vol->win_buf[cur.slot_off] == 0x00u) {
+			vol->win_buf[cur.slot_off] = 0x05u;
+			msfs_win_mark_dirty(vol, 0);
+		}
+	}
 
 	memset(ebuf, 0, sizeof ebuf);
 	ebuf[0] = 0xC0u;

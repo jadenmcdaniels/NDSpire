@@ -357,13 +357,26 @@ void suite_run(void)
     CHECK(fake.sync_failures == 0 && usbms_platform_attached() != 0);
     CHECK(usbfile_find(SLOT_ONE ".tmp", NULL) == 0);
     CHECK(saves_state_load(GAME, 1, NULL) == 0 && state_loaded_frame == 100 && !state_garbage);
+    /* The SYNC before the slot's folder entry is written fails, and the drive refuses all writes from then on: the slot
+     * is as it was, and that is certain. */
     fake.protect_after_sync_failure = 1;
+    timing = (state_timing) { .clock = platform_ticks };
+    CHECK(saves_state_save(GAME, 1, &timing) != 0 && saves_state_reason() == VFS_DRIVE_FAILED);
+    CHECK_EQ_U32(timing.ran, save_phases);
+    CHECK(fake.sync_failures == 0 && usbms_platform_attached() != 0);
+    CHECK(usbfile_find(SLOT_ONE ".tmp", NULL) == 0);
+    fake.protect_after_sync_failure = 0;
+    pull();
+    plug();
+    CHECK(saves_state_load(GAME, 1, NULL) == 0 && state_loaded_frame == 100 && !state_garbage);
+    /* The one after it: the entry may be on the medium or not, which the player is told. */
+    fake.protect_after_sync_failure = 1;
+    fake.sync_pass = 1;
     timing = (state_timing) { .clock = platform_ticks };
     CHECK(saves_state_save(GAME, 1, &timing) != 0 && saves_state_reason() == VFS_DRIVE_UNCERTAIN);
     CHECK_EQ_U32(timing.ran, save_phases);
-    CHECK(fake.sync_failures == 0 && usbms_platform_attached() != 0);
-    uint32_t pending_bytes = 0;
-    CHECK(usbfile_find(SLOT_ONE ".tmp", &pending_bytes) == 1 && pending_bytes == STATE_N);
+    CHECK(fake.sync_failures == 0 && fake.sync_pass == 0 && usbms_platform_attached() != 0);
+    CHECK(usbfile_find(SLOT_ONE ".tmp", NULL) == 0);
     fake.protect_after_sync_failure = 0;
     state_write_mode = STATE_WRITE_OK;
     pull();
@@ -813,21 +826,36 @@ void suite_run(void)
         saves_close();
     }
 
-    /* The directory entry for a complete claim can reach the drive before
-     * the close reports a failed sync. Reuse it on retry and after a replug. */
+    /* A claim whose first SYNC failed left nothing on the drive: the next save claims the name. */
     {
-        const char *game = "usb:/nds/ClaimRetry.ndz";
-        const char *id = "usb:/zNDS4NSPIRE_files/ClaimRetry.ndz.id";
-        const char *tmp = "usb:/zNDS4NSPIRE_files/ClaimRetry.ndz.id.tmp";
+        const char *game = "usb:/nds/ClaimAgain.ndz", *id = "usb:/zNDS4NSPIRE_files/ClaimAgain.ndz.id";
+        saves_open(game);
+        fake.sync_failures = 2;
+        CHECK(saves_state_save(game, 1, NULL) != 0);
+        CHECK(usbfile_find(id, NULL) == 0 && usbfile_find("usb:/zNDS4NSPIRE_files/ClaimAgain.ndz.id.tmp", NULL) == 0);
+        CHECK(saves_state_save(game, 1, NULL) == 0 && usbfile_find(id, NULL) == 1);
+        saves_close();
+    }
+    /* A complete claim can be on the drive though the save that made it failed: its second SYNC refused, or (whole, as
+     * "<name>.id.tmp") left by an earlier version. Reuse it on retry and after a replug. */
+    for (int left = 0; left < 2; left++) {
+        const char *game = left ? "usb:/nds/ClaimLeft.ndz" : "usb:/nds/ClaimRetry.ndz";
+        const char *id = left ? "usb:/zNDS4NSPIRE_files/ClaimLeft.ndz.id" : "usb:/zNDS4NSPIRE_files/ClaimRetry.ndz.id";
+        const char *tmp = left ? "usb:/zNDS4NSPIRE_files/ClaimLeft.ndz.id.tmp" : "usb:/zNDS4NSPIRE_files/ClaimRetry.ndz.id.tmp";
         uint32_t size = 0;
         unsigned writes = vfs_drive_writes(), sectors = fake.blocks_written;
         saves_open(game);
         CHECK_EQ_U32(vfs_drive_writes(), writes);
         CHECK_EQ_U32(fake.blocks_written, sectors);
-        fake.sync_failures = 2;
-        CHECK(saves_state_save(game, 1, NULL) != 0);
-        CHECK(usbfile_find(id, NULL) == 0);
-        CHECK(usbfile_find(tmp, &size) == 1 && size == sizeof code_a);
+        if (left) {
+            CHECK(vfs_put(tmp, code_a, sizeof code_a));
+        } else {
+            fake.sync_failures = 2;
+            fake.sync_pass = 1;
+            CHECK(saves_state_save(game, 1, NULL) != 0);
+        }
+        CHECK(usbfile_find(id, NULL) == !left);
+        CHECK(usbfile_find(left ? tmp : id, &size) == 1 && size == sizeof code_a);
         pull();
         plug();
         writes = vfs_drive_writes();
@@ -854,6 +882,7 @@ void suite_run(void)
         const char *tagged = "usb:/zNDS4NSPIRE_files/ClaimCollision.ndz~BBBE.st1.tns";
         saves_open(game);
         fake.sync_failures = 2;
+        fake.sync_pass = 1;
         CHECK(saves_state_save(game, 1, NULL) != 0);
         saves_close();
         pull();

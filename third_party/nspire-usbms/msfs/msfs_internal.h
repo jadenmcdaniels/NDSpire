@@ -139,20 +139,6 @@ static inline int msfs_brent_step(msfs_brent_t *b, uint32_t next)
 /* ---- Unified directory reference, cursor, entry location & creation args ---- */
 
 typedef struct {
-	uint32_t first_cluster;
-	uint32_t total_clusters;       /* exFAT subdir allocated clusters (0 for FAT / exFAT root) */
-	uint8_t  is_fixed_root;        /* FAT12/16 fixed root */
-	uint8_t  is_root;              /* root directory on any FS */
-	uint8_t  no_fat_chain;         /* exFAT subdir NoFatChain */
-	/* exFAT subdir self-entry location inside its parent (valid when exFAT && !is_root). */
-	uint32_t parent_cluster;
-	uint32_t parent_total_clusters;
-	uint8_t  parent_no_fat_chain;
-	uint32_t self_entry_index;
-	uint8_t  self_sec_count;
-} msfs_dir_ref_t;
-
-typedef struct {
 	uint8_t      is_fixed_root;
 	uint8_t      no_fat_chain;
 	uint8_t      at_end;
@@ -263,6 +249,14 @@ void       msfs_fill_stat(msfs_stat_t *out, const msfs_entry_loc_t *loc,
 void       msfs_fill_created_loc(msfs_entry_loc_t *out_loc, const msfs_dir_ref_t *dir,
                                  const msfs_create_args_t *args, const msfs_dir_cur_t *cur);
 void       msfs_now_time(const msfs_vol_t *vol, msfs_time_t *out);
+
+/* The index of the folder listed last (msfs_vol.c): begun by the first msfs_readdir of a listing, a name added
+ * per entry returned, dropped by whatever changes a folder's entries. */
+void msfs_index_begin(msfs_vol_t *vol, uint32_t dir_cluster);
+void msfs_index_add(msfs_vol_t *vol, uint32_t dir_cluster, uint16_t hash, uint32_t idx, uint32_t clus);
+int  msfs_index_has(const msfs_vol_t *vol, const msfs_dir_ref_t *dir);
+/* The next slot noted under hash, from *pos on: 1 with the cursor on it, 0 when there is none. */
+int  msfs_index_seek(msfs_vol_t *vol, const msfs_dir_ref_t *dir, uint16_t hash, uint32_t *pos, msfs_dir_cur_t *cur);
 
 /* ---- UTF, path, case folding, 8.3/LFN, NameHash, timestamps (msfs_utf.c) ---- */
 

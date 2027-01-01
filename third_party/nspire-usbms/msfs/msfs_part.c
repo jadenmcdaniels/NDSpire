@@ -37,7 +37,7 @@ static void reset_fs_fields(msfs_vol_t *vol)
 	memset(&vol->mounted, 0, offsetof(msfs_vol_t, win_lba) - offsetof(msfs_vol_t, mounted));
 	vol->sector_shift = sshift;
 	vol->sector_size = ssize;
-	vol->free_clusters = 0xFFFFFFFFu;
+	vol->free_clusters = vol->fsinfo_free = 0xFFFFFFFFu;
 	vol->alloc_hint = 2u;
 }
 
@@ -300,6 +300,7 @@ static MSFS_NOINLINE msfs_err_t probe_fat_vbr(msfs_vol_t *vol)
 			uint32_t free_cnt = msfs_rd32(f + 488);
 			uint32_t nxt_free = msfs_rd32(f + 492);
 			vol->free_clusters = (free_cnt <= clus_cnt) ? free_cnt : 0xFFFFFFFFu;
+			vol->fsinfo_free = free_cnt;
 			vol->alloc_hint = msfs_clus_valid(vol, nxt_free) ? nxt_free : 2u;
 		}
 	}

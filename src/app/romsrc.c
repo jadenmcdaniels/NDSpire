@@ -324,7 +324,7 @@ static int fill_drive_raw(void *ctx, uint32_t page, uint8_t *dst)
  * bytes; a raw .nds: 0x200 and the banner at header 0x68), one file open */
 static int peek_drive(const char *path, uint8_t hdr[0x200], uint8_t ban[0x840])
 {
-    usbfile *f = usbfile_open(path);
+    usbfile *f = usbfile_open_look(path);
     int r = -1;
     if (!f) return -1;
     if (is_ndz(path)) {

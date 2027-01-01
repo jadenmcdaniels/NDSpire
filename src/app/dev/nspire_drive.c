@@ -544,7 +544,7 @@ int nspire_drive_put(const char *path, const void *data, unsigned long size)
   if (e == USBMS_E_NAME)
   {
     /* its folder is not there yet: made, with the ones above it */
-    char dir[300];
+    char dir[800];
     const char *name = path + 4, *slash = strrchr(name, '/');
     if (slash && slash > name && (size_t)(slash - name) < sizeof(dir))
     {
