@@ -330,6 +330,7 @@ msfs_err_t msfs_exfat_dir_lookup(msfs_vol_t *vol, const msfs_dir_ref_t *dir,
                                  msfs_entry_loc_t *out_loc, char out_name[MSFS_NAME_MAX]);
 msfs_err_t msfs_exfat_create_entry(msfs_vol_t *vol, msfs_dir_ref_t *dir,
                                    const msfs_create_args_t *args, msfs_entry_loc_t *out_loc);
+msfs_err_t msfs_exfat_dir_ref_refresh(msfs_vol_t *vol, msfs_dir_ref_t *dir);
 msfs_err_t msfs_exfat_update_entry(msfs_vol_t *vol, const msfs_entry_loc_t *loc);
 msfs_err_t msfs_exfat_replace_entry(msfs_vol_t *vol, const msfs_entry_loc_t *dst_loc,
                                     const msfs_entry_loc_t *src_loc, const uint8_t raw_times[17]);

@@ -77,6 +77,10 @@ truncate -s 32M "$W/rw_fat16.img" && mkfs.vfat -F 16 -S 512 -s 4 -n RW16 "$W/rw_
 truncate -s 48M "$W/rw_fat32.img" && mkfs.vfat -F 32 -S 512 -s 1 -n RW32 "$W/rw_fat32.img" >/dev/null
 truncate -s 280M "$W/rw_fat32_4k.img" && mkfs.vfat -F 32 -S 4096 -s 1 -n RW324K "$W/rw_fat32_4k.img" >/dev/null
 truncate -s 48M "$W/rw_exfat.img" && mkfs.exfat -L RWEXFAT "$W/rw_exfat.img" >/dev/null
+# clusters below mkfs.exfat's 4 KB: the up-case table takes three or more of them
+for c in 512 1K 2K; do
+	truncate -s 48M "$W/rw_exfat_c$c.img" && mkfs.exfat -c $c -L RWEX$c "$W/rw_exfat_c$c.img" >/dev/null
+done
 
 python3 -I - "$W" <<'PY'
 import os, struct, subprocess, sys, zlib

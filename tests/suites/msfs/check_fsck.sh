@@ -40,6 +40,10 @@ check_fsck "$W/rw_fat16.img" fsck.fat 0 0
 check_fsck "$W/rw_fat32.img" fsck.fat 0 0
 check_fsck "$W/rw_fat32_4k.img" fsck.fat 0 0
 check_fsck "$W/rw_exfat.img" fsck.exfat 0 0
+for c in 512 1K 2K; do check_fsck "$W/rw_exfat_c$c.img" fsck.exfat 0 0; done
+for img in "$W"/model_*.img; do
+	case "$img" in *exfat*) check_fsck "$img" fsck.exfat 0 0 ;; *) check_fsck "$img" fsck.fat 0 0 ;; esac
+done
 check_fsck "$W/rw_mbr_fat32.img" fsck.fat 2048 0
 check_fsck "$W/rw_mbr_ebr_fat32.img" fsck.fat 4096 0
 check_fsck "$W/rw_mbr_exfat.img" fsck.exfat 2048 0

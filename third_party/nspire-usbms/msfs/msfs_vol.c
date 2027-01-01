@@ -190,7 +190,7 @@ static MSFS_NOINLINE msfs_err_t alloc_run(msfs_vol_t *vol, alloc_req_t *req)
 	if (!vol->io.write_sectors)
 		return MSFS_ERR_READONLY;
 
-	uint32_t hint = vol->alloc_hint;
+	uint32_t hint = vol->alloc_hint, next_hint;
 	msfs_err_t rc;
 	int is_exfat = (vol->fs_type == MSFS_TYPE_EXFAT);
 
@@ -262,7 +262,7 @@ static MSFS_NOINLINE msfs_err_t alloc_run(msfs_vol_t *vol, alloc_req_t *req)
 			return rc;
 	}
 
-	uint32_t next_hint = run_start + run_len;
+	next_hint = run_start + run_len;
 	vol->alloc_hint = msfs_clus_valid(vol, next_hint) ? next_hint : 2u;
 	req->run_start = run_start;
 	req->run_len = run_len;
@@ -290,6 +290,8 @@ static MSFS_NOINLINE msfs_err_t dir_grow_one(msfs_vol_t *vol, msfs_dir_ref_t *di
 		return rc;
 
 	dir->no_fat_chain = req.no_fat_chain;
+	if (dir->first_cluster == 0)
+		dir->first_cluster = req.run_start;   /* a zero-length exFAT folder's first */
 	*last_clus = req.run_start;
 	(*alloc_clus)++;
 
@@ -358,6 +360,9 @@ msfs_err_t msfs_dir_read_slot(msfs_vol_t *vol, msfs_dir_cur_t *c, uint32_t targe
 		uint32_t boff = target_idx << 5;
 		lba = vol->root_lba + (boff >> vol->sector_shift);
 		off = boff & (vol->sector_size - 1u);
+	} else if (c->start_cluster == 0) {
+		c->at_end = 1;          /* a zero-length exFAT folder: no slots at all */
+		return MSFS_OK;
 	} else {
 		uint32_t epc_shift = msfs_epc_shift(vol);
 		uint32_t want_cidx = target_idx >> epc_shift;
@@ -423,7 +428,8 @@ msfs_err_t msfs_dir_alloc_slots(msfs_vol_t *vol, msfs_dir_ref_t *dir,
 	msfs_dir_cur_t cur;
 	msfs_dir_cur_init_ref(&cur, dir);
 
-	uint32_t run_start = 0, run_len = 0, last_clus = dir->first_cluster, alloc_clus = 1u, idx = 0;
+	uint32_t run_start = 0, run_len = 0, last_clus = dir->first_cluster, idx = 0;
+	uint32_t alloc_clus = (dir->is_fixed_root || dir->first_cluster != 0) ? 1u : 0u;
 	int hit_eod = 0;
 
 	while (idx < max_slots) {
@@ -955,6 +961,9 @@ static MSFS_NOINLINE msfs_err_t dir_validate_subdir(const msfs_vol_t *vol,
                                                     uint32_t *out_tclus)
 {
 	*out_tclus = 0;
+	/* exFAT: a folder of length 0 has no cluster yet (the first entry made in it allocates one). */
+	if (vol->fs_type == MSFS_TYPE_EXFAT && loc->size == 0)
+		return MSFS_OK;
 	if (!msfs_clus_valid(vol, loc->first_cluster))
 		return MSFS_ERR_CORRUPT;
 	if (vol->fs_type == MSFS_TYPE_EXFAT) {
@@ -967,7 +976,7 @@ static MSFS_NOINLINE msfs_err_t dir_validate_subdir(const msfs_vol_t *vol,
 }
 
 static MSFS_NOINLINE msfs_err_t resolve_parent(msfs_vol_t *vol, const char *path,
-                                               int for_create, uint32_t forbid_clus,
+                                               int for_create, const msfs_entry_loc_t *forbid,
                                                msfs_parent_res_t *out)
 {
 	if (!path)
@@ -1015,7 +1024,7 @@ static MSFS_NOINLINE msfs_err_t resolve_parent(msfs_vol_t *vol, const char *path
 			return rc;
 		if (!loc.is_dir)
 			return MSFS_ERR_NOTDIR;
-		if (forbid_clus != 0 && loc.first_cluster == forbid_clus)
+		if (forbid && loc.entry_lba == forbid->entry_lba && loc.entry_off == forbid->entry_off)
 			return MSFS_ERR_DENIED;
 
 		uint32_t tclus = 0;
@@ -1046,7 +1055,7 @@ static MSFS_NOINLINE msfs_err_t resolve_entry(msfs_vol_t *vol, const char *path,
                                               msfs_parent_res_t *pr, msfs_entry_loc_t *loc,
                                               char out_name[MSFS_NAME_MAX])
 {
-	msfs_err_t rc = resolve_parent(vol, path, 0, 0u, pr);
+	msfs_err_t rc = resolve_parent(vol, path, 0, NULL, pr);
 	if (rc != MSFS_OK || pr->is_root_path)
 		return rc;
 	rc = dir_lookup(vol, &pr->parent, pr->last_u16, pr->last_len, loc, out_name);
@@ -1303,6 +1312,7 @@ msfs_err_t msfs_open(msfs_vol_t *vol, msfs_file_t *file, const char *path, unsig
 
 	memset(file, 0, sizeof *file);
 	uint8_t *wbuf = NULL;
+	struct msfs_defer_create *dc = NULL;   /* (before the first goto fail, which frees both) */
 	if (flags & MSFS_O_WRITE) {
 		wbuf = (uint8_t *)malloc(vol->sector_size);
 		if (!wbuf)
@@ -1310,7 +1320,7 @@ msfs_err_t msfs_open(msfs_vol_t *vol, msfs_file_t *file, const char *path, unsig
 	}
 
 	msfs_parent_res_t pr;
-	rc = resolve_parent(vol, path, (flags & MSFS_O_CREATE) != 0, 0u, &pr);
+	rc = resolve_parent(vol, path, (flags & MSFS_O_CREATE) != 0, NULL, &pr);
 	if (rc != MSFS_OK)
 		goto fail;
 	if (pr.is_root_path) {
@@ -1319,7 +1329,6 @@ msfs_err_t msfs_open(msfs_vol_t *vol, msfs_file_t *file, const char *path, unsig
 	}
 
 	msfs_entry_loc_t loc;
-	struct msfs_defer_create *dc = NULL;
 	rc = dir_lookup(vol, &pr.parent, pr.last_u16, pr.last_len, &loc, NULL);
 	if (rc == MSFS_OK) {
 		if (loc.is_dir)
@@ -1912,6 +1921,10 @@ msfs_err_t msfs_file_sync(msfs_file_t *file)
 		if (file->defer_create != NULL) {
 			msfs_create_args_t ca;
 			msfs_entry_loc_t loc;
+			/* (the folder may have got its first cluster, or more, since this file was opened) */
+			rc = msfs_exfat_dir_ref_refresh(vol, &file->defer_create->parent);
+			if (rc != MSFS_OK)
+				return rc;
 			memset(&ca, 0, sizeof ca);
 			ca.u16 = file->defer_create->name;
 			ca.u16_len = file->defer_create->name_len;
@@ -2106,7 +2119,7 @@ msfs_err_t msfs_mkdir(msfs_vol_t *vol, const char *path)
 		return rc;
 
 	msfs_parent_res_t pr;
-	rc = resolve_parent(vol, path, 1, 0u, &pr);
+	rc = resolve_parent(vol, path, 1, NULL, &pr);
 	if (rc != MSFS_OK)
 		return rc;
 	if (pr.is_root_path)
@@ -2234,6 +2247,15 @@ static msfs_err_t read_entry_raw_times(msfs_vol_t *vol, const msfs_entry_loc_t *
 	return MSFS_OK;
 }
 
+/* The chain a replaced entry pointed to, freed once nothing on the drive refers to it. */
+static msfs_err_t free_old_chain(msfs_vol_t *vol, uint32_t clus, uint32_t alloc, uint8_t no_fat_chain)
+{
+	if (clus == 0)
+		return MSFS_OK;
+	msfs_err_t rc = msfs_free_clusters(vol, clus, alloc, no_fat_chain);
+	return (rc != MSFS_OK) ? rc : msfs_win_flush(vol);
+}
+
 static MSFS_NOINLINE msfs_err_t rename_or_replace(msfs_vol_t *vol, const char *from,
                                                   const char *to, int allow_replace)
 {
@@ -2264,7 +2286,7 @@ static MSFS_NOINLINE msfs_err_t rename_or_replace(msfs_vol_t *vol, const char *f
 		return rc;
 
 	/* Resolve destination parent (also rejecting moves of a dir into itself). */
-	rc = resolve_parent(vol, to, 1, from_loc.is_dir ? from_loc.first_cluster : 0u, &pr);
+	rc = resolve_parent(vol, to, 1, from_loc.is_dir ? &from_loc : NULL, &pr);
 	if (rc != MSFS_OK)
 		return rc;
 	if (pr.is_root_path)
@@ -2327,7 +2349,7 @@ static MSFS_NOINLINE msfs_err_t rename_or_replace(msfs_vol_t *vol, const char *f
 				rc = dir_delete(vol, same_parent ? &pr.parent : &from_parent, &from_loc);
 				if (rc != MSFS_OK || (rc = msfs_win_flush(vol)) != MSFS_OK)
 					return rc;
-				goto free_old;
+				return free_old_chain(vol, old_clus, old_alloc, old_nfc);
 			}
 			/* exFAT 0x85/0xC0 sector-straddle fallback: delete dst before creating new entry. */
 			rc = dir_delete(vol, &pr.parent, &to_existing);
@@ -2386,14 +2408,7 @@ static MSFS_NOINLINE msfs_err_t rename_or_replace(msfs_vol_t *vol, const char *f
 		return msfs_win_flush(vol);
 	}
 
-free_old:
-	if (old_clus != 0) {
-		rc = msfs_free_clusters(vol, old_clus, old_alloc, old_nfc);
-		if (rc != MSFS_OK)
-			return rc;
-		return msfs_win_flush(vol);
-	}
-	return MSFS_OK;
+	return free_old_chain(vol, old_clus, old_alloc, old_nfc);
 }
 
 msfs_err_t msfs_rename(msfs_vol_t *vol, const char *from, const char *to)

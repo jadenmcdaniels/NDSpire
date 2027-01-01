@@ -540,9 +540,15 @@ static MSFS_NOINLINE msfs_err_t exfat_dir_next(msfs_vol_t *vol, msfs_dir_cur_t *
 		}
 
 		if (corrupt || csum != want_csum || loc->valid_data_len > loc->size ||
-		    (loc->is_dir && (loc->size == 0 || (loc->size & (vol->cluster_size - 1u)) != 0))) {
+		    (loc->is_dir && (loc->size & (vol->cluster_size - 1u)) != 0)) {
 			idx = scan_idx;
 			continue;
+		}
+		if (loc->is_dir && loc->size == 0) {
+			/* A folder of length 0 is a valid one without a cluster (fsck.exfat agrees). Passed over as
+			 * damaged, it was missing from listings and a new folder of its name made a second entry. */
+			loc->first_cluster = 0;
+			loc->no_fat_chain = 0;
 		}
 
 		item->name_len = name_len;
@@ -598,6 +604,33 @@ msfs_err_t msfs_exfat_dir_lookup(msfs_vol_t *vol, const msfs_dir_ref_t *dir,
 			return MSFS_OK;
 		}
 	}
+}
+
+/* A folder's first cluster, length and NoFatChain flag read again from its own entry: a reference kept
+ * across other calls goes stale when the folder grows. Nothing for a root or a FAT volume. */
+msfs_err_t msfs_exfat_dir_ref_refresh(msfs_vol_t *vol, msfs_dir_ref_t *dir)
+{
+	if (vol->fs_type != MSFS_TYPE_EXFAT || dir->is_root)
+		return MSFS_OK;
+	msfs_dir_cur_t cur;
+	msfs_dir_cur_init(&cur, dir->parent_cluster, dir->parent_total_clusters, 0u, dir->parent_no_fat_chain);
+	msfs_err_t rc = msfs_dir_load_slot(vol, &cur, dir->self_entry_index);
+	if (rc != MSFS_OK)
+		return rc;
+	const uint8_t *e = vol->win_buf + cur.slot_off;
+	if (e[0] != 0x85u || !(e[4] & MSFS_ATTR_DIR))
+		return MSFS_ERR_NO_PATH;
+	rc = msfs_dir_load_slot(vol, &cur, dir->self_entry_index + 1u);
+	if (rc != MSFS_OK)
+		return rc;
+	e = vol->win_buf + cur.slot_off;
+	uint64_t clusters = msfs_rd64(e + 24) >> msfs_clus_shift(vol);
+	if (e[0] != 0xC0u || clusters > vol->cluster_count)
+		return MSFS_ERR_CORRUPT;
+	dir->total_clusters = (uint32_t)clusters;
+	dir->first_cluster = clusters ? msfs_rd32(e + 20) : 0u;
+	dir->no_fat_chain = (clusters && (e[1] & 0x02u)) ? 1u : 0u;
+	return (clusters && !msfs_clus_valid(vol, dir->first_cluster)) ? MSFS_ERR_CORRUPT : MSFS_OK;
 }
 
 static msfs_err_t exfat_rewrite_entry(msfs_vol_t *vol, const msfs_entry_loc_t *loc,

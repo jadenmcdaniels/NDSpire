@@ -1,6 +1,7 @@
 /* Written from scratch for NDSpire to test clean-room msfs (FAT12/FAT16/FAT32 + exFAT + MBR/EBR/GPT). */
 #include "check.h"
 #include "msfs.h"
+#include "msfs_model.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -2210,6 +2211,9 @@ void suite_run(void)
 	test_exfat_regressions();
 	test_gpt_and_fat_regressions();
 	test_boot_fuzz();
+#ifdef __arm__
+	model_run();
+#endif
 
 #ifndef __arm__
 	const char *w = NDSPIRE_BUILD_DIR "/tests/msfs_work";
@@ -2217,6 +2221,22 @@ void suite_run(void)
 
 	snprintf(cmd, sizeof cmd, "tests/suites/msfs/gen_images.sh '%s'", w);
 	CHECK(run_sh(cmd) == 0);
+	model_run();          /* (its images go to check_fsck.sh with the others) */
+	for (int i = 0; i < 3; i++) {
+		static const char *const small[] = { "512", "1K", "2K" };
+		snprintf(p1, sizeof p1, "%s/rw_exfat_c%s.img", w, small[i]);
+		test_rw_suite(p1, 512, MSFS_TYPE_EXFAT, 0);
+	}
+	{
+		blkdev_t dev;
+		snprintf(p1, sizeof p1, "%s/rw_exfat.img", w);
+		CHECK(blk_open_file(&dev, p1, 512, 0) == 0);
+		uint8_t *img = malloc(8u << 20);
+		CHECK(img != NULL && blk_read(&dev, 0, (8u << 20) / 512u, img) == MSFS_OK);
+		model_check_upcase_table(img);
+		free(img);
+		blk_close(&dev);
+	}
 
 	snprintf(p1, sizeof p1, "%s/fat16.img", w);
 	snprintf(p2, sizeof p2, "%s/files", w);
