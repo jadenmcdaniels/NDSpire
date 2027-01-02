@@ -27,7 +27,7 @@ void heap_need_compute(heap_need *h, uint32_t cache_bytes, uint32_t save_bytes, 
 /* Branch fe/usbdrive: what the drive's driver may still take while the game runs, added to rest and total. game_on_drive:
  * the game's drive is open (its read cache and transfer memory are taken already: the probe sees them gone), so its
  * writes' memory: the library's 64 KB write buffer (usbms.h), the copy's 32 KB piece (usbfile.c) and two file handles
- * (FatFs's FIL with its 4 KB sector buffer: 16 KB); else open_room: what opening a drive takes (gpSP ms17's 389 KB,
+ * (msfs_file_t with its sector buffer and extent map: 16 KB); else open_room: what opening a drive takes (gpSP ms17's 389 KB,
  * nspire_drive_open_room; 0 when no driver runs or one is open), as the player may open the drive from the game's menu. */
 #define HEAP_DRIVE_WRITES (64u * 1024u + 32u * 1024u + 16u * 1024u)
 void heap_need_add_drive(heap_need *h, int game_on_drive, uint32_t open_room);

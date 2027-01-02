@@ -22,6 +22,7 @@ struct fake_faults {
 	int no_mode_sense;          /* MODE SENSE is no command of this drive (a WRITE still says protected) */
 	int no_sync_cache;          /* SYNCHRONIZE CACHE is no command of this drive */
 	unsigned sync_failures;     /* reject this many SYNCHRONIZE CACHE commands while attached */
+	unsigned sync_pass;         /* ... after this many that pass */
 	int protect_after_sync_failure; /* leave already written sectors visible and refuse later writes */
 	uint32_t write_error_every; /* every Nth WRITE fails once with a medium error, nothing written */
 	uint32_t write_fail_after;  /* every WRITE after the Nth fails (a drive that died): nothing written */
@@ -63,5 +64,9 @@ uint32_t fake_commands(void);
  * same image); 0, or 1 again: all of that forgotten. For tests that cut a
  * write at every point: no copy of the image each time. */
 void fake_scratch(int on);
+/* Direct sector read/write against the currently plugged image (including scratch overlay),
+ * for tests that intentionally corrupt an on-disk sector. 0 = ok, -1 = error. */
+int fake_raw_read(uint32_t lba, uint32_t count, void *buf);
+int fake_raw_write(uint32_t lba, uint32_t count, const void *buf);
 
 #endif

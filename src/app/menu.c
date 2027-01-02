@@ -1110,11 +1110,16 @@ int menu_main(game_entry *games, int count, const menu_ctx *c, int *pick)
         int ev = frame(&dirty), r = -1;
         if (facts_step()) dirty = 1;
         int w = m.words[m.word];
-        /* the drive (branch fe/usbdrive): a drive game's banner, one file a UI frame once the pick rested (gpSP's
-         * deferred reads); its folder read again when the drive came, went or was opened (its epoch); the USB DRIVE
-         * item's line drawn again when it changed */
-        if (w == WD_GAMES && pick_frames >= 10 && m.on_drive && !dev_quiet_why() &&
-            gamelist_banner_step(m.dir, m.games, m.count, m.gfirst, UK_GRID_ITEMS)) dirty = 1;
+        /* the drive (branch fe/usbdrive): drive game banners batched within an 8 ms UI budget once the pick rested
+         * (gpSP's deferred reads); its folder read again when the drive came, went or was opened (its epoch); the
+         * USB DRIVE item's line drawn again when it changed */
+        if (w == WD_GAMES && pick_frames >= 10 && m.on_drive && !dev_quiet_why()) {
+            uint32_t t0 = platform_ticks(), budget = TICK_HZ / 125u;
+            for (int steps = 0; steps < 8 && gamelist_banner_step(m.dir, m.games, m.count, m.gfirst, UK_GRID_ITEMS); steps++) {
+                dirty = 1;
+                if (platform_ticks() - t0 >= budget) break;
+            }
+        }
         if (w == WD_GAMES && (m.on_drive || (m.count && m.games[m.count - 1].kind == GE_DRIVE)) &&
             devices_drive_epoch() != m.drive_epoch) {
             platform_log("menu: the drive's epoch changed: the list again");

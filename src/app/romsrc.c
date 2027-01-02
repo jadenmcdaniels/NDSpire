@@ -200,7 +200,7 @@ static int samples_of(usbfile *f, uint32_t size, uint32_t *out)
     for (uint32_t i = 0; i <= SAMPLES; i++) {
         uint32_t at = i < SAMPLES ? (uint32_t) ((uint64_t) size * i / SAMPLES) : size >= sizeof buf ? size - (uint32_t) sizeof buf : 0;
         uint32_t k = size - at < sizeof buf ? size - at : (uint32_t) sizeof buf;
-        if (k && usbfile_read(f, at, buf, k)) return -1;
+        if (k && usbfile_read_small(f, at, buf, k)) return -1;
         h = fnv(h, buf, k);
     }
     *out = h;
@@ -324,7 +324,7 @@ static int fill_drive_raw(void *ctx, uint32_t page, uint8_t *dst)
  * bytes; a raw .nds: 0x200 and the banner at header 0x68), one file open */
 static int peek_drive(const char *path, uint8_t hdr[0x200], uint8_t ban[0x840])
 {
-    usbfile *f = usbfile_open(path);
+    usbfile *f = usbfile_open_look(path);
     int r = -1;
     if (!f) return -1;
     if (is_ndz(path)) {

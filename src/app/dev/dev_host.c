@@ -30,7 +30,7 @@
  *   audio staledev 1|0     the adapter's device pointer stale (another structure: review-usbdrive2 N11)
  *
  * The USB drive (branch fe/usbdrive): nspire-usbms's own pretend drive (third_party/nspire-usbms/tests/fake_drive.c:
- * Bulk-Only Transport and SCSI over a disk image, its faults) under the real msc.c, usbms.c and FatFs, through gpSP's
+ * Bulk-Only Transport and SCSI over a disk image, its faults) under the real msc.c, usbms.c and msfs, through gpSP's
  * nspire_drive.c, as PocketSNES's devices_host.c builds it. Here the OS's side: the drive is offered DRIVE_OFFER_SLEEPS
  * of its ticks after the plug (as the adapter's 30; "drive late N"), never when it was in before the driver registered
  * (fake_drive.c's rule: the OS enumerated it with no driver); every bulk transfer costs the OS's time the
@@ -46,6 +46,7 @@
  *   drive stall            it stops answering (not pulled out): every transfer times out until replugged
  *   drive protect 1|0      its write-protect switch
  *   drive syncfail 1|0     fail the next cache sync and optionally write-protect the drive afterward
+ *   drive syncpass N       let the next N cache syncs succeed before drive syncfail triggers
  *   drive layout unknown   the port's registers read in a layout neither the CX II's nor the CX's (before the start)
  *   drive nomem 1|0        the drive's transfer memory refused (its opening: "not enough memory")
  *   drive log              its counters into the test log
@@ -887,6 +888,7 @@ static int drive_script(const char *a, const char *b)
         fake.sync_failures = 2;
         fake.protect_after_sync_failure = atoi(b);
     }
+    else if (!strcmp(a, "syncpass")) fake.sync_pass = (unsigned) atoi(b);
     else if (!strcmp(a, "layout")) layout_unknown = !strcmp(b, "unknown");
     else if (!strcmp(a, "nomem")) { drive_nomem = atoi(b); platform_log("fake drive: memory refused %d (%u so far)", drive_nomem, drive_mem_refused); }
     else if (!strcmp(a, "log"))

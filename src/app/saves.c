@@ -6,6 +6,7 @@
 #include <dirent.h>
 #include "dev_quiet.h"
 #include "fe_api.h"
+#include "lz4s.h"
 #include "platform.h"
 #include "saves.h"
 #include "usbdev.h"
@@ -967,6 +968,72 @@ static int mem_seek(void *c, cookie_off *o, int w)
 static int whole_state(const uint8_t *tail, uint32_t size) { uint32_t t; memcpy(&t, tail, 4); return size >= 16 && t == 0x534D5246u; }
 
 int saves_test_refuse_load_memory;   /* (tests: the STAGE way of a drive state's load) */
+
+static int load_from_memory(const uint8_t *buf, uint32_t size)
+{
+    struct memrd m = { buf, size, 0 };
+    cookie_io_functions_t io = { mem_read, NULL, mem_seek, NULL };
+    FILE *mf = fopencookie(&m, "rb", io);
+    int r = mf ? nds_core_state_load_fp(mf) : -1;
+    if (mf) fclose(mf);
+    return r;
+}
+
+static int file_in(void *f, uint32_t off, void *dst, uint32_t n)
+{
+    return fseek(f, (long) off, SEEK_SET) || fread(dst, 1, n, f) != n;
+}
+static int file_out(void *f, const void *data, uint32_t n) { return fwrite(data, 1, n, f) != n; }
+
+/* A packed state (lz4s.h) of `size` bytes, its file read through in: unpacked whole, its checksum and its trailer right,
+ * and only then given to the core; in memory, or without the memory through STAGE. *good: it was whole. */
+static int load_packed(lz4s_in in, void *ctx, uint32_t file_size, uint32_t size, int *good, state_timing *timing)
+{
+    char stage[512];
+    int r = -1;
+    uint32_t start = state_now(timing);
+    *good = 0;
+    uint8_t *buf = saves_test_refuse_load_memory ? NULL : malloc(size);
+    if (buf) {
+        int u = lz4s_unpack(in, ctx, file_size, buf, size, NULL, NULL);
+        *good = !u && whole_state(buf + size - 8, size);
+        state_elapsed(timing, STATE_STAGE, start);
+        if (*good) {
+            start = state_now(timing);
+            r = load_from_memory(buf, size);
+            state_elapsed(timing, STATE_PAYLOAD, start);
+        }
+        free(buf);
+        if (u != LZ4S_NO_MEMORY) return r;
+        start = state_now(timing);
+    }
+    stage_path(stage, sizeof stage);
+    dev_quiet_note_write();
+    FILE *f = fopen(stage, "wb");
+    int ok = f && !lz4s_unpack(in, ctx, file_size, NULL, size, file_out, f);
+    if (f && fclose(f)) ok = 0;
+    if (ok) {
+        uint8_t tail[8];
+        ok = (f = fopen(stage, "rb")) && !fseek(f, -8, SEEK_END) && fread(tail, 1, 8, f) == 8 && whole_state(tail, size);
+        if (f) fclose(f);
+    }
+    *good = ok;
+    state_elapsed(timing, STATE_STAGE, start);
+    if (ok) {
+        start = state_now(timing);
+        r = nds_core_state_load(stage);
+        state_elapsed(timing, STATE_PAYLOAD, start);
+    }
+    platform_remove(stage);
+    return r;
+}
+
+/* The size of the state in a file of n bytes that ends in tail: 0 not a packed one */
+static uint32_t packed_size(const uint8_t tail[LZ4S_TAIL], uint32_t n)
+{
+    uint32_t size = n > LZ4S_TAIL ? lz4s_size(tail) : 0;
+    return size >= 16 && size <= 64u << 20 ? size : 0;
+}
 static int drive_state_load(const char *path, int slot, state_timing *timing)
 {
     char stage[512];
@@ -980,22 +1047,30 @@ static int drive_state_load(const char *path, int slot, state_timing *timing)
     state_reason = VFS_DRIVE_FAILED;
     if (f < 0) { platform_log("state load slot %d (USB drive): can't tell", slot); return -1; }
     start = state_now(timing);
+    usbfile *u = usbfile_open(path);
+    uint8_t end[LZ4S_TAIL];
+    int known = u && usbfile_size(u) == size &&
+                (size < sizeof end || !(size > 196608u ? usbfile_read_small : usbfile_read)(u, size - sizeof end, end, sizeof end));
+    uint32_t unpacked = known ? packed_size(end, size) : 0;
+    if (unpacked) {
+        int good;
+        r = load_packed(usbfile_in, u, size, unpacked, &good, timing);
+        usbfile_close(u);
+        if (good && (!r || r == -2)) state_reason = VFS_DRIVE_OK;
+        platform_log("state load slot %d (USB drive, %u bytes packed, %u whole): %d", slot, (unsigned) size, (unsigned) unpacked, r);
+        return r;
+    }
     uint8_t *buf = size >= 16 && !saves_test_refuse_load_memory ? malloc(size) : NULL;
     if (buf) {
-        usbfile *u = usbfile_open(path);
-        int ok = u && usbfile_size(u) == size;
-        for (uint32_t at = 0; ok && at < size; at += 32768u)
-            ok = usbfile_read(u, at, buf + at, size - at < 32768u ? size - at : 32768u) == 0;
+        int ok = known;
+        for (uint32_t at = 0; ok && at < size; at += 65536u)
+            ok = usbfile_read(u, at, buf + at, size - at < 65536u ? size - at : 65536u) == 0;
         usbfile_close(u);
         ok = ok && whole_state(buf + size - 8, size);
         state_elapsed(timing, STATE_STAGE, start);
         if (ok) {
             start = state_now(timing);
-            struct memrd m = { buf, size, 0 };
-            cookie_io_functions_t io = { mem_read, NULL, mem_seek, NULL };
-            FILE *mf = fopencookie(&m, "rb", io);
-            r = mf ? nds_core_state_load_fp(mf) : -1;
-            if (mf) fclose(mf);
+            r = load_from_memory(buf, size);
             state_elapsed(timing, STATE_PAYLOAD, start);
             if (!r || r == -2) state_reason = VFS_DRIVE_OK;
         }
@@ -1003,6 +1078,7 @@ static int drive_state_load(const char *path, int slot, state_timing *timing)
         platform_log("state load slot %d (USB drive, %u bytes read whole into memory): %d", slot, (unsigned) size, r);
         return r;
     }
+    usbfile_close(u);
     /* no memory for it: through STAGE on the calculator (the page or the menu: paused, inside the quiet wait) */
     stage_path(stage, sizeof stage);
     dev_quiet_note_write();
@@ -1066,9 +1142,22 @@ int saves_state_load(const char *game_path, int slot, state_timing *timing)
     int present = exists(path);
     state_elapsed(timing, STATE_STAGE, start);
     if (!present) { state_reason = STATE_EMPTY; platform_log("state load slot %d: none", slot); return -1; }
-    start = state_now(timing);
-    int r = nds_core_state_load(path);
-    state_elapsed(timing, STATE_PAYLOAD, start);
+    int r;
+    uint32_t size = 0, unpacked = 0;
+    uint8_t end[LZ4S_TAIL];
+    FILE *f = fopen(path, "rb");      /* (one copied here from a drive's folder is packed) */
+    if (f && !fseek(f, 0, SEEK_END) && (size = (uint32_t) ftell(f)) > sizeof end && !file_in(f, size - sizeof end, end, sizeof end))
+        unpacked = packed_size(end, size);
+    if (unpacked) {
+        int good;
+        r = load_packed(file_in, f, size, unpacked, &good, timing);
+        fclose(f);
+    } else {
+        if (f) fclose(f);
+        start = state_now(timing);
+        r = nds_core_state_load(path);
+        state_elapsed(timing, STATE_PAYLOAD, start);
+    }
     if (r == -1) state_reason = VFS_DRIVE_FAILED;
     if (r == 0) {
         /* A loaded state replaces backup RAM with the state's older save (saveDirty == 0). Clear any

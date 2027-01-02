@@ -54,7 +54,14 @@ const char *usbms_status(void);        /* one line for the user */
  * Reads are fast when large and sequential; seeks are cheap (fast seek). */
 typedef struct usbms_file usbms_file_t;
 usbms_file_t *usbms_open(const char *path);
+/* For a look at a part of a file (its header): the FAT is followed only as
+ * far as the reads go, none of it for the first cluster. A damaged chain
+ * shows at the read that meets it, where usbms_open refuses the file. */
+usbms_file_t *usbms_open_lazy(const char *path);
 long     usbms_read(usbms_file_t *f, void *buf, unsigned long len); /* bytes read, < 0 on error */
+/* Like usbms_read, but on a cache miss reads only the requested sectors instead of a 64 KB window
+ * (for scattered small probes such as file fingerprints). */
+long     usbms_read_small(usbms_file_t *f, void *buf, unsigned long len);
 int      usbms_seek(usbms_file_t *f, uint64_t pos);                 /* 0 = ok */
 uint64_t usbms_tell(usbms_file_t *f);
 uint64_t usbms_size(usbms_file_t *f);
@@ -62,10 +69,11 @@ void     usbms_close(usbms_file_t *f);
 
 /* Folders. */
 typedef struct {
-	char name[256];        /* UTF-8 */
+	char name[768];        /* UTF-8 (full 255 UTF-16 code units) */
 	uint64_t size;
 	int is_dir;
 	uint32_t mtime;        /* last written: seconds since 1970, the FAT time taken as it is (0: none) */
+	uint32_t where;        /* its first cluster (0: none): files looked into in this order cost the fewest commands */
 } usbms_entry_t;
 typedef struct usbms_dir usbms_dir_t;
 usbms_dir_t *usbms_opendir(const char *path);
@@ -89,9 +97,10 @@ void usbms_info(usbms_info_t *info);
  * windows, usbms.c's CACHE_SLOTS) and its transfer memory (64 KB) when it is attached and opened by
  * usbms_poll, given back when it is pulled out, can't be used, or at
  * usbms_stop; the write buffer (64 KB) from a writing call to usbms_tick
- * or usbms_trim (below); each open file
- * or folder its handle (a file ~4.4 KB: FatFs's FIL with its 4 KB sector
- * buffer, and its map of cluster runs). Not
+ * or usbms_trim (below); the index of the folder listed last (8 bytes a
+ * name, 32 KB at most), to the next write, usbms_trim or 10 s unused; each open file
+ * or folder its handle (a file ~0.3–4.3 KB: msfs handle, extent map, and
+ * sector buffer on write handles). Not
  * enough memory at a drive's opening: USBMS_ERROR, usbms_status() says so,
  * and usbms_retry() or a replug tries again. A transfer the OS could not be
  * made to give up keeps its 64 KB for good (the OS may still write it). */
@@ -100,7 +109,9 @@ size_t usbms_mem_held(void);
 /* The write buffer is kept through a burst of writing calls (a save is a
  * few): usbms_tick(), from the main loop (cheap, never touches the drive),
  * gives it back once no writing call came for 3 seconds; usbms_trim() at
- * once (memory wanted now). Never while blocks wait in it. */
+ * once (memory wanted now). Never while blocks wait in it. Both give the
+ * folder index back as well (usbms_tick after 10 s without a folder read or a
+ * file opened). */
 void usbms_tick(void);
 void usbms_trim(void);
 
@@ -111,22 +122,30 @@ void usbms_trim(void);
  * is left to be written later. They block for as long as the drive takes:
  * tens of milliseconds to seconds. Not for a main loop that must keep time.
  *
- * usbms_put is the safe way to replace a file: the data goes to
- * "<path>.tmp", is synced, then the old file is removed and the .tmp takes
- * its name. A drive pulled out (or a power cut) at any point leaves the old
- * file as it was, or the new one, or the two names of a replacement half
- * done: no file of the name and the whole new one as "<path>.tmp"; or both
- * names for the one new file (a rename's two folder writes); or, on exFAT,
- * an empty file of the name beside the whole .tmp. usbms_settle(path) makes
- * them one file again: the new one when it was written whole, else the old
- * one. usbms_put and usbms_remove do it first; a program that reads a file
- * it writes with usbms_put calls it before. One that can tell a whole file
- * of its own from a broken one looks at the .tmp first and, when it is not
- * whole (a drive that kept a name and lost the data), calls
- * usbms_discard(path) instead: the .tmp goes, the file of the name stays as
- * it is. Never usbms_remove on a .tmp: it may share its clusters with the
- * file. The drive needs room for the new file beside the old one
- * (USBMS_E_FULL otherwise, the old one kept).
+ * usbms_put (and usbms_create_safe, the same in pieces) is the safe way to
+ * replace a file. The data and its cluster chain are written beside the old
+ * file and synced; then the one block of the folder entry that makes them the
+ * file, synced; then the old clusters are freed. A drive pulled out (or a
+ * power cut) at any point, whatever of its own cache the drive kept, leaves
+ * the old file or the new one, whole; at worst some space stays taken that no
+ * file has (a PC's check gives it back). The freeing alone may still be in
+ * the drive's cache when the call returns: the next writing call, or
+ * usbms_stop, syncs it. The drive needs room for the new file beside the old
+ * one (USBMS_E_FULL otherwise, the old one kept).
+ *
+ * One case takes two blocks: on exFAT, an entry another system placed across
+ * two of them. There the new file is written as "<path>.tmp", which then
+ * takes the name, as earlier versions of this library did for every file. Cut
+ * short, that leaves no file of the name and the whole new one as the .tmp;
+ * or both names for the one new file; or an empty file of the name beside the
+ * whole .tmp. usbms_settle(path) makes them one file again: the new one when
+ * it was written whole, else the old one. usbms_put, usbms_create_safe and
+ * usbms_remove do it first; a program that reads a file it writes with them
+ * calls it before. One that can tell a whole file of its own from a broken
+ * one looks at the .tmp first and, when it is not whole (a drive that kept a
+ * name and lost the data), calls usbms_discard(path) instead: the .tmp goes,
+ * the file of the name stays as it is. Never usbms_remove on a .tmp: it may
+ * share its clusters with the file.
  *
  * After a write the drive failed, the file system is read from the drive
  * again: files opened before are dead (as after a replug). */
@@ -149,9 +168,18 @@ int usbms_put(const char *path, const void *data, unsigned long len);
 int usbms_settle(const char *path);
 int usbms_discard(const char *path);
 /* A new file written in pieces (it replaces one of that name at once: for a
- * safe replace use usbms_put). usbms_commit closes it: 0 when all of it is on
- * the drive. usbms_close() instead leaves whatever was written. */
+ * safe replace use usbms_create_safe). usbms_commit closes it: 0 when all of
+ * it is on the drive. usbms_close() instead leaves whatever was written. */
 usbms_file_t *usbms_create(const char *path);
+/* usbms_put in pieces: usbms_write, then usbms_commit makes them the file (or
+ * usbms_abort: the old one stays, as it does when a write or the commit
+ * fails). NULL: usbms_error(). */
+#define USBMS_HAS_CREATE_SAFE 1
+usbms_file_t *usbms_create_safe(const char *path);
+/* 1 when the last usbms_commit failed after it had begun to put the new file
+ * in the old one's place: the drive has one of them, whole, and a look at it
+ * says which. 0: the old one is there as it was. */
+int usbms_commit_unsure(void);
 long usbms_write(usbms_file_t *f, const void *buf, unsigned long len); /* len, or USBMS_E_* */
 int usbms_commit(usbms_file_t *f);
 /* Close an uncommitted writer without publishing its data or length. */

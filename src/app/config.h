@@ -24,7 +24,7 @@ typedef struct {
     int touch_peek;    /* 0/1: L1 shows the bottom screen while the pad is touched */
     int slot;          /* 1..5 */
     int help_seen;     /* 0/1: the keys' page shown before the first game (F3) */
-    char last_game[128];
+    char last_game[512];
     /* the fast CPU (the JIT, jitmode.h): whether it is used in this run, then what the program keeps about it (all in
      * the settings text, so they survive a freeze or a reset) */
     int cpu_jit;       /* 0/1: default 1 and 1 at every start (fe/trim: no tile); 0 for the rest of a run after a failed

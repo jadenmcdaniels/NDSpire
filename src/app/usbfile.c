@@ -1,6 +1,6 @@
 /* usbfile.h (new code, branch fe/usbdrive): over nspire-usbms (third_party) and gpSP's nspire_drive.c, in vfs.c's
  * bracket. The liveness test is vfs.c's drive_live (PocketSNES frontend/vfs.c:158-167); the safe replace is the
- * library's usbms_put (usbms.c:789-835) step for step, in pieces. */
+ * library's (usbms_create_safe: usbms_put in pieces). */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "lz4s.h"
 #include "platform.h"
 #include "usbfile.h"
 #include "vfs.h"
@@ -53,13 +54,13 @@ static const char *rel(const char *path)
     return path[4] == '/' ? path + 4 : NULL;
 }
 
-usbfile *usbfile_open(const char *path)
+static usbfile *open_as(const char *path, usbms_file_t *(*opener)(const char *))
 {
     const char *r = rel(path);
     usbfile *u;
     if (!r || !(u = calloc(1, sizeof *u))) return NULL;
     vfs_drive_call_begin();
-    u->f = live() ? usbms_open(r) : NULL;
+    u->f = live() ? opener(r) : NULL;
     vfs_drive_call_end();
     if (!u->f || usbms_size(u->f) > 0x7FFFFFFFu) {
         if (u->f) usbms_close(u->f);
@@ -70,7 +71,11 @@ usbfile *usbfile_open(const char *path)
     return u;
 }
 
-int usbfile_read(usbfile *u, uint32_t off, void *dst, uint32_t n)
+usbfile *usbfile_open(const char *path) { return open_as(path, usbms_open); }
+usbfile *usbfile_open_look(const char *path) { return open_as(path, usbms_open_lazy); }
+
+static int read_as(usbfile *u, uint32_t off, void *dst, uint32_t n,
+                   long (*reader)(usbms_file_t *, void *, unsigned long))
 {
     int ok;
     if (!u || !u->f || off > u->size || n > u->size - off) return -1;
@@ -79,13 +84,16 @@ int usbfile_read(usbfile *u, uint32_t off, void *dst, uint32_t n)
     uint32_t at = 0;
     /* (usbms_read may return less than asked only at the file's end or a failure: two tries of the rest at most) */
     for (int tries = 0; ok && at < n && tries < 3; tries++) {
-        long got = usbms_read(u->f, (uint8_t *) dst + at, n - at);
+        long got = reader(u->f, (uint8_t *) dst + at, n - at);
         if (got <= 0) { ok = 0; break; }
         at += (uint32_t) got;
     }
     vfs_drive_call_end();
     return ok && at == n ? 0 : -1;
 }
+
+int usbfile_read(usbfile *u, uint32_t off, void *dst, uint32_t n) { return read_as(u, off, dst, n, usbms_read); }
+int usbfile_read_small(usbfile *u, uint32_t off, void *dst, uint32_t n) { return read_as(u, off, dst, n, usbms_read_small); }
 
 uint32_t usbfile_size(const usbfile *u) { return u ? u->size : 0; }
 
@@ -119,7 +127,7 @@ static int tmp_whole(const char *tmp, int kind, uint32_t size)
     uint8_t t[8];
     int r = -1;
     if (f) {
-        if (usbms_seek(f, size - 8) == 0 && usbms_read(f, t, 8) == 8) r = !memcmp(t, "FRMS", 4);
+        if (usbms_seek(f, size - 8) == 0 && usbms_read_small(f, t, 8) == 8) r = !memcmp(t, "FRMS", 4);
         usbms_close(f);
     }
     return r;
@@ -128,7 +136,7 @@ static int tmp_whole(const char *tmp, int kind, uint32_t size)
 /* (inside the bracket, the drive live) the library's result */
 static int settle_checked(const char *r, int kind)
 {
-    char tmp[320];
+    char tmp[800];
     usbms_entry_t e;
     if (snprintf(tmp, sizeof tmp, "%s.tmp", r) >= (int) sizeof tmp) return USBMS_E_NAME;
     int s = usbms_stat(tmp, &e);
@@ -156,21 +164,42 @@ int usbfile_settle_checked(const char *path, int kind)
 
 struct state_writer {
     usbms_file_t *file;
-    uint32_t size;
+    lz4s_pack *pack;      /* NULL: written as it is */
+    uint32_t size, sent;  /* of the state; of the file */
     uint8_t tail[8];
     int error;
 };
+
+static int state_send(void *ctx, const void *data, uint32_t count)
+{
+    struct state_writer *w = ctx;
+    if (!w->error && count) {
+        long put = usbms_write(w->file, data, count);
+        if (put != (long) count) w->error = put < 0 ? (int) put : USBMS_E_IO;
+    }
+    w->sent += count;
+    return w->error ? -1 : 0;
+}
+
+/* The packer (lz4s.h: a state in a third of its commands), when there is memory for it and for the library's 64 KB write
+ * buffer after it: without that one every piece would be a command of its own, and the state goes as it is. */
+int usbfile_test_refuse_pack;   /* (tests: no memory for the packer) */
+static lz4s_pack *state_packer(struct state_writer *w)
+{
+    lz4s_pack *p = usbfile_test_refuse_pack ? NULL : lz4s_pack_new(state_send, w);
+    void *room = p ? malloc(65536) : NULL;
+    if (p && !room) { lz4s_pack_free(p); p = NULL; }
+    free(room);
+    return p;
+}
 
 static ssize_t state_write(void *cookie, const char *buf, size_t count)
 {
     struct state_writer *w = cookie;
     if (!w->error && count > 0x7FFFFFFFu - w->size) w->error = USBMS_E_IO;
-    for (size_t at = 0; !w->error && at < count; ) {
-        size_t n = count - at < PIECE ? count - at : PIECE;
-        long put = usbms_write(w->file, buf + at, n);
-        if (put != (long) n) w->error = put < 0 ? (int) put : USBMS_E_IO;
-        at += n;
-    }
+    if (w->error) ;
+    else if (w->pack) (void) lz4s_pack_add(w->pack, buf, (uint32_t) count);
+    else (void) state_send(w, buf, (uint32_t) count);
     if (w->error) { errno = EIO; return -1; }
     if (count >= sizeof w->tail) {
         memcpy(w->tail, buf + count - sizeof w->tail, sizeof w->tail);
@@ -186,8 +215,7 @@ int usbfile_save_state(const char *path, int (*serialize)(FILE *), state_timing 
 {
     uint32_t start = state_now(timing);
     const char *r = rel(path);
-    char tmp[300];
-    if (!r || snprintf(tmp, sizeof tmp, "%s.tmp", r) >= (int) sizeof tmp) {
+    if (!r) {
         state_elapsed(timing, STATE_STAGE, start);
         return VFS_DRIVE_FAILED;
     }
@@ -212,39 +240,31 @@ int usbfile_save_state(const char *path, int (*serialize)(FILE *), state_timing 
         e = usbms_stat(r, &entry);
         if (e == USBMS_OK && entry.is_dir) e = USBMS_E_EXIST;
         else if (e == USBMS_OK || e == USBMS_E_NOENT) e = settle_checked(r, USBF_STATE);
-        if (!e && !(w.file = usbms_create(tmp))) e = usbms_error();
+        if (!e && !(w.file = usbms_create_safe(r))) e = usbms_error();
+        if (w.file) w.pack = state_packer(&w);
     }
     state_elapsed(timing, STATE_STAGE, start);
     start = state_now(timing);
     int ok = w.file && serialize(stream) == 0 && fflush(stream) == 0 && !ferror(stream);
     /* A close after a failed serializer may still call the cookie. Keep the
-     * write failure sticky, and close FatFs only after checking the stream. */
+     * write failure sticky, and close the USB file handle only after checking the stream. */
     if (!ok && !w.error) w.error = USBMS_E_IO;
     if (fclose(stream)) ok = 0;
+    if (ok && !w.error && w.pack) (void) lz4s_pack_end(w.pack);
+    lz4s_pack_free(w.pack);
     if (w.file) state_elapsed(timing, STATE_PAYLOAD, start);
     int uncertain = 0;
     if (w.file) {
-        if (!ok || w.error || w.size < 16 || usbms_size(w.file) != w.size ||
+        if (!ok || w.error || w.size < 16 || usbms_size(w.file) != w.sent ||
             memcmp(w.tail, "FRMS", 4)) {
             e = w.error ? w.error : USBMS_E_IO;
             usbms_abort(w.file);
         } else {
             start = state_now(timing);
-            e = usbms_commit(w.file);
-            if (!e) {
-                e = usbms_stat(tmp, &entry);
-                if (!e && (entry.is_dir || entry.size != w.size)) e = USBMS_E_IO;
-            }
-            if (e) {
-                /* The close may have published the length before sync failed.
-                 * Discard only before promotion and only on the same mount's
-                 * attachment. This call does not reopen a removed drive. */
-                uncertain = usbms_discard(r) != USBMS_OK;
-            } else {
-                /* A failed settle may already have removed the old entry.
-                 * Keep the checked temp for recovery. */
-                uncertain = usbms_settle(r) != USBMS_OK;
-            }
+            /* Up to here the slot is as it was. The commit syncs the data, then puts it in the slot's place in one
+             * write: only an error from that write on leaves it open which of the two states the drive has. */
+            e = usbms_commit(w.file);   /* (0: synced and in place, whatever happens to the drive from here on) */
+            if (e) uncertain = usbms_commit_unsure();
             state_elapsed(timing, STATE_COMMIT, start);
         }
     }
@@ -253,21 +273,22 @@ int usbfile_save_state(const char *path, int (*serialize)(FILE *), state_timing 
     return uncertain ? VFS_DRIVE_UNCERTAIN : reason_of(e);
 }
 
+int usbfile_in(void *u, uint32_t off, void *dst, uint32_t n) { return usbfile_read(u, off, dst, n); }
+
 int usbfile_put_from(const char *calc_src, const char *path, int kind)
 {
     const char *r = rel(path);
-    char tmp[320];
     FILE *in;
     uint8_t *buf;
     int e = USBMS_E_GONE;
-    if (!r || snprintf(tmp, sizeof tmp, "%s.tmp", r) >= (int) sizeof tmp) return VFS_DRIVE_FAILED;
+    if (!r) return VFS_DRIVE_FAILED;
     if (!(in = fopen(calc_src, "rb"))) return VFS_DRIVE_FAILED;
     if (!(buf = malloc(PIECE))) { fclose(in); return VFS_DRIVE_MEMORY; }
     vfs_drive_call_begin();
     if (!live()) goto out;
     /* its folder, with the ones above it (nspire_drive_put's rule for a name whose folder is not there yet) */
     {
-        char dir[320];
+        char dir[800];
         const char *slash = strrchr(r, '/');
         if (slash && slash > r && (size_t) (slash - r) < sizeof dir) {
             memcpy(dir, r, (size_t) (slash - r));
@@ -275,16 +296,14 @@ int usbfile_put_from(const char *calc_src, const char *path, int kind)
             if ((e = usbms_mkdir(dir)) != USBMS_OK) goto out;
         }
     }
-    /* usbms_put: what an earlier put cut short left of this file, first (a .tmp that shares its clusters with the
-     * file must not be written over) */
-    /* review-usbdrive 14: a folder of the name is an error (usbms_put's E_EXIST, usbms.c:802-803): settle() leaves a
-     * folder alone and reports OK, so without this the copy would end as the .tmp with "done" said */
+    /* review-usbdrive 14: a folder of the name is an error (usbms_put's E_EXIST), told before its leftovers are
+     * settled */
     {
         usbms_entry_t de;
         if (usbms_stat(r, &de) == USBMS_OK && de.is_dir) { e = USBMS_E_EXIST; goto out; }
     }
     if ((e = settle_checked(r, kind)) != USBMS_OK) goto out;
-    usbms_file_t *f = usbms_create(tmp);
+    usbms_file_t *f = usbms_create_safe(r);
     if (!f) { e = usbms_error(); goto out; }
     size_t n;
     e = USBMS_OK;
@@ -293,16 +312,8 @@ int usbfile_put_from(const char *calc_src, const char *path, int kind)
         if (w != (long) n) e = w < 0 ? (int) w : USBMS_E_IO;
     }
     if (e == USBMS_OK && ferror(in)) e = USBMS_E_IO;
-    int c = usbms_commit(f);   /* (its close: the data and its folder entry on the drive, synced) */
-    if (e == USBMS_OK) e = c;
-    if (e != USBMS_OK) {
-        /* usbms_put's "the part that fitted" removed: dropped without the name's clusters (usbms_discard) */
-        (void) usbms_discard(r);
-        goto out;
-    }
-    /* the whole .tmp takes the name (the old file removed first): usbms_settle's case "two files", which is
-     * usbms_put's f_unlink + f_rename */
-    e = usbms_settle(r);
+    if (e == USBMS_OK) e = usbms_commit(f);   /* (all of it on the drive, then in the old file's place) */
+    else usbms_abort(f);                      /* (the part that fitted: the old file stays) */
 out:
     vfs_drive_call_end();
     free(buf);
@@ -366,10 +377,17 @@ int usbfile_find(const char *path, uint32_t *size)
 
 static uint32_t crc32_step(uint32_t c, const uint8_t *p, uint32_t n)
 {
+    static const uint32_t tab[16] = {
+        0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu,
+        0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
+        0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu,
+        0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu,
+    };
     c = ~c;
     while (n--) {
         c ^= *p++;
-        for (int k = 0; k < 8; k++) c = c >> 1 ^ (0xEDB88320u & -(c & 1u));
+        c = (c >> 4) ^ tab[c & 15u];
+        c = (c >> 4) ^ tab[c & 15u];
     }
     return ~c;
 }
@@ -380,11 +398,13 @@ int usbfile_crc(const char *path, uint32_t *size, uint32_t *crc)
     int f = usbfile_find(path, size);
     if (f <= 0) return f;
     usbfile *u = usbfile_open(path);
-    uint8_t *buf = malloc(PIECE);
+    uint32_t piece = u && u->size > PIECE ? STAGE_PIECE : PIECE;
+    uint8_t *buf = u ? malloc(piece) : NULL;
+    if (!buf && u && piece == STAGE_PIECE) { piece = PIECE; buf = malloc(piece); }
     int ok = u && buf;
     uint32_t c = 0;
     for (uint32_t at = 0; ok && at < u->size; ) {
-        uint32_t k = u->size - at < PIECE ? u->size - at : PIECE;
+        uint32_t k = u->size - at < piece ? u->size - at : piece;
         ok = usbfile_read(u, at, buf, k) == 0;
         if (ok) c = crc32_step(c, buf, k);
         at += k;
@@ -415,8 +435,11 @@ int usbfile_stat(const char *path, uint32_t *size, uint32_t *mtime)
 int usbfile_drive_live(void) { return 0; }
 int usbfile_drive_ready_now(void) { return 0; }
 usbfile *usbfile_open(const char *path) { (void) path; return NULL; }
+usbfile *usbfile_open_look(const char *path) { (void) path; return NULL; }
 int usbfile_read(usbfile *f, uint32_t off, void *dst, uint32_t n) { (void) f; (void) off; (void) dst; (void) n; return -1; }
+int usbfile_read_small(usbfile *f, uint32_t off, void *dst, uint32_t n) { (void) f; (void) off; (void) dst; (void) n; return -1; }
 uint32_t usbfile_size(const usbfile *f) { (void) f; return 0; }
+int usbfile_in(void *f, uint32_t off, void *dst, uint32_t n) { (void) f; (void) off; (void) dst; (void) n; return -1; }
 void usbfile_close(usbfile *f) { (void) f; }
 int usbfile_settle_checked(const char *path, int kind) { (void) path; (void) kind; return -1; }
 int usbfile_save_state(const char *path, int (*serialize)(FILE *), state_timing *timing) { (void) path; (void) serialize; (void) timing; return VFS_DRIVE_GONE; }
@@ -427,9 +450,19 @@ int usbfile_find(const char *path, uint32_t *size) { (void) path; (void) size; r
 int usbfile_crc(const char *path, uint32_t *size, uint32_t *crc) { (void) path; (void) size; (void) crc; return -1; }
 uint32_t usbfile_crc32(uint32_t crc, const void *data, uint32_t n)
 {
+    static const uint32_t tab[16] = {
+        0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu,
+        0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
+        0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu,
+        0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu,
+    };
     const uint8_t *p = data;
     crc = ~crc;
-    while (n--) { crc ^= *p++; for (int k = 0; k < 8; k++) crc = crc >> 1 ^ (0xEDB88320u & -(crc & 1u)); }
+    while (n--) {
+        crc ^= *p++;
+        crc = (crc >> 4) ^ tab[crc & 15u];
+        crc = (crc >> 4) ^ tab[crc & 15u];
+    }
     return ~crc;
 }
 #endif

@@ -544,7 +544,7 @@ int nspire_drive_put(const char *path, const void *data, unsigned long size)
   if (e == USBMS_E_NAME)
   {
     /* its folder is not there yet: made, with the ones above it */
-    char dir[300];
+    char dir[800];
     const char *name = path + 4, *slash = strrchr(name, '/');
     if (slash && slash > name && (size_t)(slash - name) < sizeof(dir))
     {
@@ -772,8 +772,8 @@ const char *nspire_drive_load_error(const char *reason)
 #ifdef USBMS_HAS_MEM_HELD
 unsigned long nspire_drive_mem_held(void) { return (unsigned long)usbms_mem_held(); }
 /* What a drive takes from its opening to its first save (usbms.h): the read cache 4 x 64 KB, the
- * transfer memory 64 KB, the write buffer 64 KB and a first file's handle (FatFs's FIL with its 4 KB
- * sector buffer and its cluster map: ~4.6 KB, 5 here): 389 KB. */
+ * transfer memory 64 KB, the write buffer 64 KB and a first file's handle (msfs_file_t with its sector
+ * buffer and extent map: ~4.6 KB, 5 here): 389 KB. */
 unsigned long nspire_drive_open_room(void) { return started && state != DRIVE_READY ? 389ul * 1024 : 0; }
 void nspire_drive_trim(void) { usbms_trim(); }
 #else

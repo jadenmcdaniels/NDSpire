@@ -66,7 +66,12 @@ static void fill_from_banner(game_entry *g, const uint8_t *hdr, const uint8_t *b
 
 static void title_of_file(game_entry *g)
 {
-    snprintf(g->title, sizeof g->title, "%.95s", g->file);
+    size_t n = (size_t) snprintf(g->title, sizeof g->title, "%s", g->file);
+    if (n >= sizeof g->title) {   /* (cut at a whole letter) */
+        n = sizeof g->title - 1;
+        while (n && (g->file[n] & 0xC0) == 0x80) n--;
+        g->title[n] = 0;
+    }
     char *dot;
     while ((dot = strrchr(g->title, '.')) && (!strcasecmp(dot, ".tns") || !strcasecmp(dot, ".nds") || !strcasecmp(dot, ".ndz")))
         *dot = 0;
@@ -93,8 +98,9 @@ static int scan_drive(const char *dir, game_entry **out)
     vfs_dir *d = vfs_opendir(dir);
     struct vfs_entry e;
     while (d && n < DRIVE_LIST_MAX && vfs_readdir(d, &e) == 1) {
-        if (e.name[0] == '.' || strlen(e.name) >= sizeof list->file) continue;
+        if (e.name[0] == '.') continue;
         if (!e.is_dir && (!vfs_drive_game_name(e.name) || romsrc_is_ndz_part(e.name))) continue;
+        if (strlen(e.name) > GAME_FILE_MAX) { platform_log("list: not shown, its name is over %d bytes: %s", GAME_FILE_MAX, e.name); continue; }
         if (!(g = grow(&list, &n, &cap))) break;
         snprintf(g->file, sizeof g->file, "%s", e.name);
         if (e.is_dir) {
@@ -104,6 +110,7 @@ static int scan_drive(const char *dir, game_entry **out)
             g->kind = GE_GAME;
             g->is_ndz = strstr(e.name, ".ndz") != NULL || strstr(e.name, ".NDZ") != NULL;
             g->banner_due = 1;
+            g->where = e.where;
             title_of_file(g);
         }
     }
@@ -122,9 +129,13 @@ int gamelist_banner_step(const char *dir, game_entry *list, int count, int first
 {
     int k = -1;
     for (int i = first; i < first + n && i < count && k < 0; i++) if (i >= 0 && list[i].banner_due) k = i;
-    for (int i = 0; i < count && k < 0; i++) if (list[i].banner_due) k = i;
+    static uint32_t last;         /* where the last one read begins: on from there, then from the drive's start */
+    for (int turn = 0; turn < 2 && k < 0; turn++)
+        for (int i = 0; i < count; i++)
+            if (list[i].banner_due && (turn || list[i].where > last) && (k < 0 || list[i].where < list[k].where)) k = i;
     if (k < 0) return 0;
     game_entry *g = &list[k];
+    last = g->where;
     static uint8_t hdr[0x200], ban[0x840];
     char path[600];
     g->banner_due = 0;
@@ -143,7 +154,8 @@ int gamelist_scan(const char *dir, game_entry **out, int with_drive)
     *out = NULL;
     struct dirent *e;
     while (d && (e = readdir(d))) {
-        if (!is_game(e->d_name) || strlen(e->d_name) >= sizeof list->file) continue;
+        if (!is_game(e->d_name)) continue;
+        if (strlen(e->d_name) > GAME_FILE_MAX) { platform_log("list: not shown, its name is over %d bytes: %s", GAME_FILE_MAX, e->d_name); continue; }
         if (n == cap) {
             game_entry *nl = realloc(list, (size_t) (cap = cap ? cap * 2 : 16) * sizeof *list);
             if (!nl) break;

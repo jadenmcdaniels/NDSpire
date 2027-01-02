@@ -9,8 +9,12 @@
 #define APP_GAMELIST_H
 #include <stdint.h>
 
+/* The longest file name listed, in bytes: 74 letters of a script that takes three each (the list held 42). What is made
+ * of it must fit a name of 255 on the calculator and the drive: "<name>.CODE.sav.usb.tns.rollback" is the longest. */
+#define GAME_FILE_MAX 224
+
 typedef struct {
-    char file[128];          /* file name in the games folder */
+    char file[GAME_FILE_MAX + 1];   /* file name in the games folder */
     char title[96];          /* English banner title, or the file name without extensions */
     char code[5];            /* game code (header 0x0C) */
     char author[64];         /* the title's last line (publisher), "" when it has one line */
@@ -21,6 +25,7 @@ typedef struct {
     uint16_t icon[32 * 32];  /* RGB565 */
     uint8_t kind;            /* GE_* below */
     uint8_t banner_due;      /* a drive game whose header and banner were not read yet */
+    uint32_t where;          /* a drive game: where its file begins */
 } game_entry;
 enum { GE_GAME, GE_FOLDER, GE_DRIVE, GE_BACK };
 
@@ -28,7 +33,8 @@ enum { GE_GAME, GE_FOLDER, GE_DRIVE, GE_BACK };
  * malloc'd into *out (free it). The calculator's: the games sorted by title, then the USB DRIVE item when
  * with_drive. The drive's: its games sorted by file name, its folders, BACK; NULL/0 never (BACK at least). */
 int gamelist_scan(const char *dir, game_entry **out, int with_drive);
-/* A drive game's header and banner: the first one due among [first, first+n), else any due one (one file read);
+/* A drive game's header and banner: the first one due among [first, first+n), else the next due one in the order the
+ * files lie on the drive, which reads its FAT and folder once (one file read);
  * 1 when one was read (redraw). */
 int gamelist_banner_step(const char *dir, game_entry *list, int count, int first, int n);
 /* The games are shown by the menus (menu.c, the GAMES grid). */

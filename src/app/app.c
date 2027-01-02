@@ -491,7 +491,7 @@ static int index_of_game(void)
  * that is gone once the drive is back: the drive's top; ".." from the drive's top: the calculator's list, on USB DRIVE */
 static void list_follow(int r, int *pick)
 {
-    char dir[512], name[160] = "";
+    char dir[512], name[GAME_FILE_MAX + 1] = "";
     snprintf(dir, sizeof dir, "%s", list_dir);
     if (r == MENU_FOLDER && *pick >= 0 && *pick < ngames) {
         const game_entry *g = &games[*pick];

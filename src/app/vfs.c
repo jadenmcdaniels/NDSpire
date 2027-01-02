@@ -1,5 +1,5 @@
 /* nds4nspire: PocketSNES dev-ui f166d34 frontend/vfs.c; its changes are marked "nds4nspire:" (src/app/PROVENANCE.md).
- * vfs.h: a path under "usb:/" to the USB drive (nspire-usbms, its FatFs,
+ * vfs.h: a path under "usb:/" to the USB drive (nspire-usbms and its msfs,
  * through gpSP's nspire_drive.c), any other to the C library. DEVNOTES.md
  * "Devices (from gpSP)", T7 (reading) and T8 (the saves' writes).
  *
@@ -28,7 +28,7 @@
 #include "vfs.h"
 #include "usbdev.h"   /* nds4nspire: devices_call_begin/end */
 
-#define DRIVE_PATH_MAX 300   /* usbms's own limit for a path (usbms.c's part[300]) */
+#define DRIVE_PATH_MAX 800   /* usbms's own limit for a path (usbms.c's part[800]) */
 
 int vfs_on_drive(const char *path)
 {
@@ -583,6 +583,7 @@ int vfs_readdir(vfs_dir *d, struct vfs_entry *e)
             e->is_dir = -1;
             e->size = 0;
             e->mtime = 0;
+            e->where = 0;
             return 1;
         }
         return 0;
@@ -605,6 +606,7 @@ int vfs_readdir(vfs_dir *d, struct vfs_entry *e)
             e->is_dir = u.is_dir != 0;
             e->size = u.size;
             e->mtime = u.mtime;
+            e->where = u.where;
             return 1;
         }
     }

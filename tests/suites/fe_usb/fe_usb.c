@@ -132,8 +132,9 @@ static void state_sync_failure(void)
     CHECK(run("grep -Eq 'drive reads in play: [1-9][0-9]* reads.* failed [1-9][0-9]*, reopened 2,' "
               D "/sync.log") == 0);
     /* The write-protect status for this attachment is still cached, so the
-     * checked load can read the old slot while promotion waits for replug. */
-    CHECK(run("awk '/state load slot 1 .*: 0$/ {load=1; next} load && /^fhash / {ok=($2 == 16); exit} "
+     * checked load reads the replaced slot (whose synced data and updated
+     * directory entry reached the drive before the second SYNC failed) without writing. */
+    CHECK(run("awk '/state load slot 1 .*: 0$/ {load=1; next} load && /^fhash / {ok=($2 == 28); exit} "
               "END {exit !ok}' " D "/sync.log") == 0);
     const char *prof = D "/sync/files/nds4nspire_log.txt.tns";
     char cmd[512];

@@ -1,7 +1,7 @@
 #!/bin/bash
 if [ -z "$CAPMEM_IN" ]; then d=$(cd "$(dirname "$0")" && pwd); while [ ! -x "$d/tools/capmem.sh" ] && [ "$d" != / ]; do d=$(dirname "$d"); done; exec "$d/tools/capmem.sh" "$0" "$@"; fi   # memory cap: tools/capmem.sh
 # The brief's point 4 (branch fe/usbdrive): the three bench games played from the PC's pretend USB drive
-# (src/app/dev/dev_host.c: nspire-usbms's fake_drive.c under the real msc.c, usbms.c and FatFs, an OS tick of virtual
+# (src/app/dev/dev_host.c: nspire-usbms's fake_drive.c under the real msc.c, usbms.c and msfs, an OS tick of virtual
 # time per bulk transfer) for their first FRAMES emulated frames with the noods_games key scripts, the fake USB sound
 # adapter streaming beside the drive. Prints, per game, the ROM reads from the drive in play (count, bytes, time
 # inside them, the longest) and their spread over the seconds, and what the sound bracket did (calls, the ones its

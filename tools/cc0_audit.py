@@ -70,7 +70,6 @@ ORIGIN_RULES = [
     ("LICENSE", "license_text", "GPL-3.0 licence text"),
     ("LICENSES/*", "license_text", "Licence texts"),
     ("src/noods/LICENSE", "license_text", "NooDS licence text"),
-    ("third_party/nspire-usbms/fatfs/LICENSE.txt", "license_text", "FatFs licence text"),
 
     # NDSpire-authored files inside src/noods/ (sound driver / own additions)
     ("src/noods/noods_core.cpp", "ours", "NDSpire NooDS wrapper"),
@@ -113,7 +112,6 @@ ORIGIN_RULES = [
     ("tools/r3dbench/r3dbench.c", "noods_in_ours", "NooDS polygon bounds loop"),
 
     # Other third-party parts (#115 part 3)
-    ("third_party/nspire-usbms/fatfs/*", "fatfs", "ChaN FatFs (BSD-style)"),
     ("data/gamedb.bin", "gamedb", "Save-type list from melonDS/SeedlessDS"),
     ("tests/suites/ndz/small.ndz", "gamedb", "Contains gamedb metadata"),
     ("src/core/cpu/thumb2arm.*", "seedlessds", "Ported from SeedlessDS-Core"),

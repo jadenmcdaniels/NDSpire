@@ -1,9 +1,10 @@
-# Fail close after the new temp entry reaches the drive. Resume the uncached
-# ROM read through the usual recovery page, without a physical replug.
+# Fail the post-publish SYNC after the updated directory entry reaches the drive.
+# Resume the uncached ROM read through the usual recovery page, without a physical replug.
 screen game
 waitframe 15
 press S
 waitframe 27
+drive syncpass 1
 drive syncfail 1
 press S
 screen drive_lost

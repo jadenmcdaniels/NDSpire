@@ -92,7 +92,7 @@ void config_parse(const char *text)
     while (p && *p) {
         const char *end = strchr(p, '\n');
         size_t len = end ? (size_t) (end - p) : strlen(p);
-        char line[256];
+        char line[560];
         if (len >= sizeof line) len = sizeof line - 1;
         memcpy(line, p, len);
         line[len] = 0;

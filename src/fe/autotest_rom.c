@@ -20,7 +20,9 @@ void autotest_rom_close(void)
 
 /* romsrc.c's drive side: never there */
 usbfile *usbfile_open(const char *path) { (void) path; return NULL; }
+usbfile *usbfile_open_look(const char *path) { (void) path; return NULL; }
 int usbfile_read(usbfile *f, uint32_t off, void *dst, uint32_t n) { (void) f; (void) off; (void) dst; (void) n; return -1; }
+int usbfile_read_small(usbfile *f, uint32_t off, void *dst, uint32_t n) { (void) f; (void) off; (void) dst; (void) n; return -1; }
 uint32_t usbfile_size(const usbfile *f) { (void) f; return 0; }
 void usbfile_close(usbfile *f) { (void) f; }
 int usbfile_drive_ready_now(void) { return 0; }

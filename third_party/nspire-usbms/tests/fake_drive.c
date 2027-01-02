@@ -174,7 +174,9 @@ static void scsi(const uint8_t *cdb, uint32_t xfer_len)
 	case 0x35:                      /* SYNCHRONIZE CACHE(10) */
 		if (fake.no_sync_cache) { fake.syncs_refused++; check(5, 0x20, 0); break; }
 		if (!has_media()) { check(2, 0x3a, 0); break; }
-		if (fake.sync_failures) {
+		if (fake.sync_failures && fake.sync_pass)
+			fake.sync_pass--;
+		else if (fake.sync_failures) {
 			fake.sync_failures--;
 			if (fake.protect_after_sync_failure) fake.write_protect = 1;
 			check(3, 0x0c, 0);
@@ -439,6 +441,49 @@ void fake_unplug(void)
 }
 
 uint32_t fake_commands(void) { return f.commands; }
+
+int fake_raw_read(uint32_t lba, uint32_t count, void *buf)
+{
+	uint32_t bs = fake.block_size ? fake.block_size : 512u;
+	uint64_t len = (uint64_t)count * bs;
+	if (!f.img || !buf || !count || (uint64_t)lba * bs + len > f.img_bytes)
+		return -1;
+	fseek(f.img, (long)((uint64_t)lba * bs), SEEK_SET);
+	if (fread(buf, 1, (size_t)len, f.img) != (size_t)len)
+		return -1;
+	for (uint32_t i = 0; scratch && i < count; i++)
+		if (lba + i < scratch_blocks && scratch[lba + i])
+			memcpy((uint8_t *)buf + (size_t)i * bs, scratch[lba + i], bs);
+	return 0;
+}
+
+int fake_raw_write(uint32_t lba, uint32_t count, const void *buf)
+{
+	uint32_t bs = fake.block_size ? fake.block_size : 512u;
+	uint64_t len = (uint64_t)count * bs;
+	if (!f.img || !buf || !count || (uint64_t)lba * bs + len > f.img_bytes)
+		return -1;
+	if (scratch_on) {
+		if (!scratch || scratch_bs != bs) {
+			fake_scratch(1);
+			scratch_blocks = f.img_bytes / bs;
+			scratch_bs = bs;
+			scratch = calloc(scratch_blocks ? scratch_blocks : 1, sizeof *scratch);
+		}
+		for (uint32_t i = 0; i < count && lba + i < scratch_blocks; i++) {
+			uint8_t **b = &scratch[lba + i];
+			if (!*b)
+				*b = malloc(bs);
+			memcpy(*b, (const uint8_t *)buf + (size_t)i * bs, bs);
+		}
+		return 0;
+	}
+	fseek(f.img, (long)((uint64_t)lba * bs), SEEK_SET);
+	if (fwrite(buf, bs, count, f.img) != count)
+		return -1;
+	fflush(f.img);
+	return 0;
+}
 
 int usbms_platform_start(void) { f.registered = 1; return 0; }
 void usbms_platform_stop(void)
