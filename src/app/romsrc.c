@@ -200,7 +200,7 @@ static int samples_of(usbfile *f, uint32_t size, uint32_t *out)
     for (uint32_t i = 0; i <= SAMPLES; i++) {
         uint32_t at = i < SAMPLES ? (uint32_t) ((uint64_t) size * i / SAMPLES) : size >= sizeof buf ? size - (uint32_t) sizeof buf : 0;
         uint32_t k = size - at < sizeof buf ? size - at : (uint32_t) sizeof buf;
-        if (k && usbfile_read(f, at, buf, k)) return -1;
+        if (k && usbfile_read_small(f, at, buf, k)) return -1;
         h = fnv(h, buf, k);
     }
     *out = h;

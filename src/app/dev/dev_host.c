@@ -46,6 +46,7 @@
  *   drive stall            it stops answering (not pulled out): every transfer times out until replugged
  *   drive protect 1|0      its write-protect switch
  *   drive syncfail 1|0     fail the next cache sync and optionally write-protect the drive afterward
+ *   drive syncpass N       let the next N cache syncs succeed before drive syncfail triggers
  *   drive layout unknown   the port's registers read in a layout neither the CX II's nor the CX's (before the start)
  *   drive nomem 1|0        the drive's transfer memory refused (its opening: "not enough memory")
  *   drive log              its counters into the test log
@@ -887,6 +888,7 @@ static int drive_script(const char *a, const char *b)
         fake.sync_failures = 2;
         fake.protect_after_sync_failure = atoi(b);
     }
+    else if (!strcmp(a, "syncpass")) fake.sync_pass = (unsigned) atoi(b);
     else if (!strcmp(a, "layout")) layout_unknown = !strcmp(b, "unknown");
     else if (!strcmp(a, "nomem")) { drive_nomem = atoi(b); platform_log("fake drive: memory refused %d (%u so far)", drive_nomem, drive_mem_refused); }
     else if (!strcmp(a, "log"))

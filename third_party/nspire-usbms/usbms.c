@@ -62,6 +62,7 @@ static struct {
 	int unsure;             /* usbms_commit_unsure() */
 	uint32_t unbuffered;    /* writes that went out unbuffered: no memory for the write buffer */
 	int no_memory;          /* the drive in could not be opened: not enough memory (usbms_no_memory) */
+	int small_read;         /* usbms_read_small: read exact requested sectors on miss */
 } g;
 
 /* safe: usbms_create_safe's, for path, which follows the struct; by_tmp: through "<path>.tmp" */
@@ -288,6 +289,7 @@ static int cached_read(uint32_t lba, uint32_t count, uint8_t *out)
 	}
 	uint32_t run = g.fs.data_run;             /* (the file's blocks the whole read wants from lba on) */
 	int meta = run == 0;
+	int small = !meta && (g.fs.data_lazy || g.small_read);
 	if (run < count)
 		run = count;
 	while (count) {
@@ -303,11 +305,21 @@ static int cached_read(uint32_t lba, uint32_t count, uint8_t *out)
 			s->valid = s->meta = 0;
 			/* An aligned window; or from lba on, when what is read would take two of them (a 32 KB page of a
 			 * ROM whose clusters do not start on a window's edge, a compressed one that starts anywhere):
-			 * one command instead of two. */
-			s->base = lba - lba % per;
-			if (run > s->base + per - lba)
+			 * one command instead of two. Lazy header/banner peeks use a 4 KB window and explicit small
+			 * probes read only the requested sectors, avoiding 64 KB read amplification. */
+			uint32_t win = per;
+			if (small) {
+				uint32_t minw = g.small_read ? 1u : (4096u / d->block_size);
+				if (!minw)
+					minw = 1u;
+				win = run < minw ? minw : run;
+				if (win > per)
+					win = per;
+			}
+			s->base = lba - lba % win;
+			if (run > s->base + win - lba)
 				s->base = lba;
-			s->blocks = d->blocks - s->base < per ? d->blocks - s->base : per;
+			s->blocks = d->blocks - s->base < win ? d->blocks - s->base : win;
 			int r = wb_before_read(s->base, s->blocks);
 			if (r == MSC_OK)
 				r = msc_read(d, s->base, s->blocks, s->buf);
@@ -605,6 +617,14 @@ long usbms_read(usbms_file_t *f, void *buf, unsigned long len)
 	if (rc != MSFS_OK || !alive(f->epoch))
 		return -1;
 	return (long)got;
+}
+
+long usbms_read_small(usbms_file_t *f, void *buf, unsigned long len)
+{
+	g.small_read = 1;
+	long r = usbms_read(f, buf, len);
+	g.small_read = 0;
+	return r;
 }
 
 int usbms_seek(usbms_file_t *f, uint64_t pos)

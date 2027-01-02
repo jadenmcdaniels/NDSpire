@@ -59,6 +59,9 @@ usbms_file_t *usbms_open(const char *path);
  * shows at the read that meets it, where usbms_open refuses the file. */
 usbms_file_t *usbms_open_lazy(const char *path);
 long     usbms_read(usbms_file_t *f, void *buf, unsigned long len); /* bytes read, < 0 on error */
+/* Like usbms_read, but on a cache miss reads only the requested sectors instead of a 64 KB window
+ * (for scattered small probes such as file fingerprints). */
+long     usbms_read_small(usbms_file_t *f, void *buf, unsigned long len);
 int      usbms_seek(usbms_file_t *f, uint64_t pos);                 /* 0 = ok */
 uint64_t usbms_tell(usbms_file_t *f);
 uint64_t usbms_size(usbms_file_t *f);

@@ -26,6 +26,7 @@ usbfile *usbfile_open(const char *path);   /* NULL: no drive, no such file, or n
 usbfile *usbfile_open_look(const char *path);   /* for a header or a banner: the file's cluster chain followed only as far as the reads go */
 /* n bytes at off into dst: 0, or -1 (a read failed: the drive gone, an error, past the end) */
 int usbfile_read(usbfile *f, uint32_t off, void *dst, uint32_t n);
+int usbfile_read_small(usbfile *f, uint32_t off, void *dst, uint32_t n);   /* scattered small probe without 64 KB read-ahead */
 int usbfile_in(void *file, uint32_t off, void *dst, uint32_t n);   /* the same as an lz4s_in */
 uint32_t usbfile_size(const usbfile *f);
 void usbfile_close(usbfile *f);

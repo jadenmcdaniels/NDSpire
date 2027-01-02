@@ -204,8 +204,10 @@ typedef struct msfs_vol {
 
 	/* For the caller's cache, while io.read_sectors runs: how many sectors from its lba on the msfs_read under way
 	 * wants (it may ask for the first of them alone: a read that starts inside a sector); 0 for the file system's
-	 * own sectors (folders, FAT, bitmap), which the next calls are likely to want again. */
+	 * own sectors (folders, FAT, bitmap), which the next calls are likely to want again. data_lazy is 1 when the
+	 * active read belongs to an MSFS_O_LAZY handle (header/banner peeks: bounded small cache window). */
 	uint32_t data_run;
+	uint8_t  data_lazy;
 
 	/* FAT12/16/32: the unpublished file whose chain is only in its extent map so far (its clusters are still
 	 * free in the FAT). Whoever else allocates has it written first. */

@@ -13,7 +13,7 @@
 /* Takes n bytes of the packed file; 0 taken, else it ends there. */
 typedef int (*lz4s_out)(void *ctx, const void *data, uint32_t n);
 typedef struct lz4s_pack lz4s_pack;
-lz4s_pack *lz4s_pack_new(lz4s_out out, void *ctx);           /* NULL: no memory (76 KB) */
+lz4s_pack *lz4s_pack_new(lz4s_out out, void *ctx);           /* NULL: no memory (68 KB) */
 int lz4s_pack_add(lz4s_pack *p, const void *data, uint32_t n);
 int lz4s_pack_end(lz4s_pack *p);                             /* the frame closed, the tail written */
 void lz4s_pack_free(lz4s_pack *p);

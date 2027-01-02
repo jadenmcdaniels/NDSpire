@@ -1889,8 +1889,10 @@ static MSFS_NOINLINE msfs_err_t file_io(msfs_file_t *file, io_buf_t buf,
 				rc = msfs_raw_write_sectors(vol, sp.lba, nsecs, buf.w + done);
 			} else {
 				vol->data_run = run;
+				vol->data_lazy = (uint8_t)((file->flags & MSFS_O_LAZY) != 0);
 				rc = msfs_raw_read_sectors(vol, sp.lba, nsecs, buf.r + done);
 				vol->data_run = 0;
+				vol->data_lazy = 0;
 			}
 			if (rc != MSFS_OK)
 				break;
@@ -1926,8 +1928,10 @@ static MSFS_NOINLINE msfs_err_t file_io(msfs_file_t *file, io_buf_t buf,
 				}
 			} else {
 				vol->data_run = run;
+				vol->data_lazy = (uint8_t)((file->flags & MSFS_O_LAZY) != 0);
 				rc = msfs_win_read(vol, sp.lba);
 				vol->data_run = 0;
+				vol->data_lazy = 0;
 				if (rc != MSFS_OK)
 					break;
 				memcpy(buf.r + done, vol->win_buf + sp.in_sec, take);

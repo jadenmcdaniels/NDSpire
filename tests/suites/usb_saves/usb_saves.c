@@ -237,6 +237,10 @@ static int buf_in(void *c, uint32_t off, void *d, uint32_t n)
 }
 static void test_lz4s(void)
 {
+    /* Canonical IEEE CRC-32 check values (nibble-table implementation in usbfile.c). */
+    CHECK_EQ_U32(usbfile_crc32(0, "", 0), 0x00000000u);
+    CHECK_EQ_U32(usbfile_crc32(0, "123456789", 9), 0xCBF43926u);
+    CHECK_EQ_U32(usbfile_crc32(usbfile_crc32(0, "1234", 4), "56789", 5), 0xCBF43926u);
     CHECK_EQ_U32(lz4s_xxh32("", 0), 0x02CC5D05u);
     CHECK_EQ_U32(lz4s_xxh32("a", 1), 0x550D7456u);
     CHECK_EQ_U32(lz4s_xxh32("abc", 3), 0x32D153FFu);
@@ -325,6 +329,23 @@ static void test_packed_state(void)
     CHECK(packed_cmds < fake_commands() - c0);
     usbfile_test_refuse_pack = 0;
     CHECK(usbfile_find(calc, &raw_size) == 1 && raw_size == STATE_N);
+    /* usbfile_read_small reads exact sectors instead of a 64 KB cache window on scattered probes. */
+    {
+        pull();
+        plug();
+        usbfile *u = usbfile_open(calc);
+        CHECK(u != NULL && usbfile_size(u) == STATE_N);
+        uint8_t s1[512], s2[512];
+        uint32_t br0 = fake.blocks_read;
+        CHECK(usbfile_read_small(u, 0, s1, 512) == 0);
+        CHECK(usbfile_read_small(u, STATE_N / 2u, s2, 512) == 0);
+        uint32_t small_blks = fake.blocks_read - br0;
+        CHECK(small_blks > 0 && small_blks <= 4u);
+        uint8_t full1[512], full2[512];
+        CHECK(usbfile_read(u, 0, full1, 512) == 0 && !memcmp(s1, full1, 512));
+        CHECK(usbfile_read(u, STATE_N / 2u, full2, 512) == 0 && !memcmp(s2, full2, 512));
+        usbfile_close(u);
+    }
     for (int staged = 0; staged < 2; staged++) {
         saves_test_refuse_load_memory = staged;
         CHECK(saves_state_load(GAME, 3, NULL) == 0 && state_loaded_frame == 801 && !state_garbage);

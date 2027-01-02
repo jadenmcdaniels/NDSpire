@@ -1049,7 +1049,8 @@ static int drive_state_load(const char *path, int slot, state_timing *timing)
     start = state_now(timing);
     usbfile *u = usbfile_open(path);
     uint8_t end[LZ4S_TAIL];
-    int known = u && usbfile_size(u) == size && (size < sizeof end || !usbfile_read(u, size - sizeof end, end, sizeof end));
+    int known = u && usbfile_size(u) == size &&
+                (size < sizeof end || !(size > 196608u ? usbfile_read_small : usbfile_read)(u, size - sizeof end, end, sizeof end));
     uint32_t unpacked = known ? packed_size(end, size) : 0;
     if (unpacked) {
         int good;
@@ -1062,8 +1063,8 @@ static int drive_state_load(const char *path, int slot, state_timing *timing)
     uint8_t *buf = size >= 16 && !saves_test_refuse_load_memory ? malloc(size) : NULL;
     if (buf) {
         int ok = known;
-        for (uint32_t at = 0; ok && at < size; at += 32768u)
-            ok = usbfile_read(u, at, buf + at, size - at < 32768u ? size - at : 32768u) == 0;
+        for (uint32_t at = 0; ok && at < size; at += 65536u)
+            ok = usbfile_read(u, at, buf + at, size - at < 65536u ? size - at : 65536u) == 0;
         usbfile_close(u);
         ok = ok && whole_state(buf + size - 8, size);
         state_elapsed(timing, STATE_STAGE, start);

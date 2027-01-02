@@ -1207,6 +1207,8 @@ static void bench(const char *image, uint32_t bs)
 		usbms_close(f);
 	}
 	CHECK(fake_commands() - c <= 300);         /* (one each at most; 512 to 885 before the index and META_KEEP) */
+	/* Lazy header/banner peeks use a 4 KB window instead of 64 KB: <= ~1.5 MB for 300 files (vs ~19 MB before). */
+	CHECK((uint64_t)(fake.blocks_read - r) * fake.block_size <= 300u * 8192u);
 	usbms_trim();                              /* (the list's index) */
 	bench_step("its 300 files looked into", &c, &r, &w);
 	CHECK(usbms_mkdir("/gpsp/states") == USBMS_OK);
@@ -1250,6 +1252,19 @@ static void bench(const char *image, uint32_t bs)
 	CHECK(at == 16u << 20);
 	usbms_close(rom);
 	bench_step("a 16 MB ROM loaded (64 KB pieces)", &c, &r, &w);
+	/* 32 scattered 512-byte probes (samples_of fingerprint): read exact sectors, no 64 KB read amplification. */
+	rom = usbms_open(BIG);
+	CHECK(rom != NULL);
+	uint32_t sr0 = fake.blocks_read;
+	for (uint32_t i = 0; i < 32u; i++) {
+		unsigned char probe[512];
+		uint32_t off = (uint32_t)((uint64_t)(16u << 20) * i / 32u);
+		CHECK(usbms_seek(rom, off) == 0 && usbms_read_small(rom, probe, sizeof probe) == (long)sizeof probe);
+		CHECK(memcmp(probe, buf + off, sizeof probe) == 0);
+	}
+	usbms_close(rom);
+	CHECK((uint64_t)(fake.blocks_read - sr0) * fake.block_size <= 32u * (bs > 512u ? bs : 1024u));
+	bench_step("32 x 512 B probes (read_small)", &c, &r, &w);
 	/* a game's pages, 32 KB each at random: one command a page wherever the file starts, but where its clusters part */
 	rom = usbms_open(BIG);
 	for (uint32_t i = 0, x = 7; i < 128; i++) {
