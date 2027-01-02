@@ -1,10 +1,83 @@
-# NDSpire Optimization Roadmap: Stacked Wins Toward 60 FPS
+# NDSpire Roadmap
 
-**Date:** December 23, 2026  
-**Baseline:** `main` at `68eead6` (PR #41 / [EXP-0110](experiments/EXP-0110-palette-trans-and-flip-arm.md))  
-**Performance report:** [PERF-REPORT.md](PERF-REPORT.md) | **Experiment log:** [INDEX.md](experiments/INDEX.md)
+**Draft, 1 January 2027**, checked against `main` `b4d170b`. Part A is the one plan: it joins CC0 (#115), the open issues
+(#108 had their order) and the speed waves that were this page. Part B keeps those waves as they were written on
+23 December 2026, for their measurements and reasoning. Where the two differ, part A holds.
 
 ---
+
+# Part A: The plan
+
+**Goal:** all code our own (CC0), all 48 open issues settled, Platinum still heading for 60 fps.
+
+**How they combine:** where the code lives decides when an issue is done.
+- In our own files: do it now, as normal PRs.
+- In our code inside NooDS files: move the code out first, then fix it there.
+- In NooDS's own code: no patch. The issue becomes a requirement and a test for the replacement.
+
+Deferring that last group costs the main games little. Its big gains are in Metroid, Animal Crossing and Zelda.
+
+### Step 1: Finish what is open
+- Merge #120 (closes #71), then #121, then #122. Conflicts to resolve: `LICENSING.md` and `tools/cc0_audit.py`.
+- One calculator session: #122's smoke test before it merges, a long run with level-3 on-chip memory (Platinum was 0.93 ms faster), and the roadmap's 3-5 minute Platinum run.
+- Make this page the only plan. Close #108 into it; #115 stays open as the CC0 checklist, without an order of its own. Fix the outdated docs (#106, #89).
+
+### Step 2: Measurements we can trust
+- Bench and tool faults: #103, #105. Calculator memory without resets: #51 (plan in #52).
+- Replace the clock, then SPI. They are small, so they test the clean-room method, and they fix #95 and #98.
+- #109: let Black 2 keep its own sound driver for now.
+- Then #104 (loading, two-screen and new held-out scenes), then #100 (noise bands), then fill in the scoreboard.
+
+### Step 3: Gains in our own code (alongside 4 and 5)
+- **Platinum first:** #72 (44 to 52 fps, simulated), #73, #82, #81.
+- **JIT:** #66 and #67 (Mario Kart loading, -19 ms a frame), #68, #69, then the roadmap's base-register guards for NSMB and Mario Kart.
+- **2D:** #59, then #57 with its Super Mario 64 DS fix.
+- **App:** #70, #74, #111, and #123 together with #85.
+- The audit's prototypes for #66, #67, #74 and #81 still apply to `b4d170b`.
+
+### Step 4: Separate our code from NooDS's
+- **Geometry** out of `gpu_3d`, then #60, #61, #62, #63, #75, with one profile retrain for all.
+- **Sound mixing** out of `spu`, then #83, part 1 of #64, and the end-of-sound item of #99. #64's Platinum loss must be solved first.
+- Our parts of `gpu` and `hle_arm7`, moved without changes.
+- Rewrite the NooDS passages in the 2D, 3D and geometry files, and replace the GPL save-type list.
+- **Then the large Platinum item:** reuse the last 3D picture when the view only shifts (estimated 3-5 ms on heavy scrolling frames; opt-in if not exact). Also #88 and hidden spans on the NSMB map.
+
+### Step 5: Replace the NooDS core, one module at a time
+1. **Scheduler, interrupts, state format.** Old save states stop loading here, once; battery saves are unaffected.
+2. **Memory map and video memory:** store hooks for #56 and #58, direct stores for #77, the prefetch item of #99. Count #87 first, and leave room for the guest-MMU idea.
+3. **2D registers, display timing, capture:** #56, #58, #76, part 2 of #64, and the line and 2D leads of #90.
+4. **CPU run loops, CP15, decode tables:** #86. NooDS's interpreter goes.
+5. **DMA, timers, IPC, division:** #65, #84, part 3 of #64, the zero-count item of #99.
+6. **Cartridge, Wi-Fi registers, input, BIOS, cheats, DLDI:** the card-read lead of #90.
+7. **Rest of 3D, sound unit, ARM7 replacement, sound driver:** the real fix for #109, #80, the command-29 item of #99, optional half-rate sound.
+
+### Step 6: Last
+- Guest memory through the MMU (0.6 ms Platinum, 1.9 ms Mario Kart): only after module 2, with its own go-ahead because it can freeze the calculator.
+- Two small roadmap leftovers: time the old fast switches again (`gxfast`, `dmanow`, `spuev`), and the JIT's unaligned-load cut (under 0.15 ms, so perhaps dropped).
+- #78 (on-chip code per game), what is left of #90, a full profile retrain, new reference hashes, then the CC0 release.
+
+### Rules for every step
+- **Clean room, as in #120 and #121:** one session writes the specification and tests; another writes the code without seeing NooDS, the issue links or the audit patches.
+- **Each new module** has a build switch and runs against the old one. First identical, then the bug fixes, then the speed-ups, in separate commits.
+- **To ship:** same pictures, sound and states, no scene slower past its noise band, and a calculator run for each core module.
+- Only one open PR at a time may change the link order or the trained profiles.
+
+### Decided
+- **Sound driver:** it stays and is written again, last. Dropping it would cost about 5.7 ms on NSMB.
+
+### Still open (the plan assumes these)
+- **Core:** module by module, so every step ships. The alternative, a whole new core beside the old one, ships nothing until the end.
+- **Speed bar for replaced modules:** the average of five link layouts, not two single ones. In #119, 130 of 136 trial layouts made some scene slower, mostly by under 1%.
+- **From #115:** keep `g2d*` and `interp*` once the copied passages are gone, ship a notice file with the `.tns`, and stay in this repository.
+
+---
+
+# Part B: The speed waves of December 2026 (reference)
+
+**Baseline:** `68eead6` (PR #41 / [EXP-0110](experiments/EXP-0110-palette-trans-and-flip-arm.md)), Platinum 24.9 ms; it is 22.2 ms at `b4d170b`.  
+**Performance report:** [PERF-REPORT.md](PERF-REPORT.md) | **Experiment log:** [INDEX.md](experiments/INDEX.md)
+
+The 432 MHz column in section 2 does not go with USB sound: the program refuses a raised clock while a USB sound adapter is in use (#106).
 
 ## 1. Philosophy: Stack Real Wins, Retire Silver-Bullet Gates
 
@@ -323,12 +396,8 @@ flowchart TD
 - **Populate `docs/bench/scoreboard.csv`:** run `tools/speed/scoreboard.sh` on a clean `main` checkout with the bench ROMs
   and commit the initial `calc-4` rows.
 
-#### Execution Order From Here
-1. **W2.1, what is left** — the pages passed on one CX II and Platinum is `0.93 ms` faster there
-   ([EXP-0116](experiments/EXP-0116-sram-level3-hot-data.md)). Open: the program itself at level 3 in a long session, the cable pulled by
-   hand, NSMB and MKDS on the calculator, and then whether `SRAM_L3=1fff` becomes the default.
-2. **Wave 0** *(parallel, anytime on CX II)* — 3–5 min continuous Platinum hardware run to check steady-state ROM read ms and
-   real 396 MHz frame times.
+#### Execution Order
+Replaced by part A. What was left here (W2.1 on the calculator, Wave 0) is in its step 1.
 
 Done: **W1.2** ([EXP-0114](experiments/EXP-0114-geometry-kernels.md)), then the **clean PGO retrain and SRAM re-rank**
 ([EXP-0115](experiments/EXP-0115-pgo-retrain-sram-rerank.md)), **W2.2** ([EXP-0117](experiments/EXP-0117-native-sdk-routines.md)), and **W2.3**
